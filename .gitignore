@@ -1,0 +1,14 @@
+# Android / Gradle build output
+/build/
+/app/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+# IDE
+.idea/
+*.iml
+# Logs
+*.log
+# Local SDKs (never commit)
+/sdk/

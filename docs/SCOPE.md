@@ -1,0 +1,34 @@
+# linkpoint-quest — Scope and first work queue (Dec 3, 2026)
+
+## In scope for M1 (scaffold + login)
+
+- [x] Repo founded: `Kaleaon/linkpoint-quest` (public), founding README + ARCHITECTURE / EYE-TRACKING / SCOPE docs.
+- [x] Localhost port assigned for this work in the family port registry (18780, Dec 3, 2026) — no ephemeral ports, ever.
+- [ ] Android VR activity skeleton: OpenXR session probe reporting headset model + eye-tracking capability (present / absent / permission-denied), flat fallback panel, login form calling the shared core login flow.
+- [ ] Consume the trunk XR seam (XrCameraRig / XrSession) — verify the seam's home (base vs Android trunk) and land any shared move in linkpoint-base first.
+
+## Founding requirement — eye tracking for avatars (M3, designed now)
+
+- [x] Design pinned: docs/EYE-TRACKING.md — Quest Pro first, Bento eye bones + grid LookAt, privacy rules (double opt-in, local-only, never logged/reported), head-gaze fallback for Quest 2/3/3S.
+- [ ] Base work (lands in linkpoint-base first): gaze → LookAt core surface with grid-rate throttling owned by the core.
+- [ ] Shell work: OpenXR eye-gaze capture, clamp/smoothing, eye-bone drive, indicator + toggles.
+
+## Explicitly NOT in this repo
+
+- PC VR (Rift, or Quest-over-Link) — that is `linkpoint-oculus`.
+- The flat phone/tablet app — that is `Linkpoint-Android`.
+- Face tracking — Quest Pro, evaluated at M5 under the same privacy rules; not a founding requirement.
+- Any gaze analytics / attention history — never, per EYE-TRACKING.md rule 5.
+
+## Open questions for Joe (do not decide unilaterally)
+
+1. Eye-tracking toggle default (doc proposes opt-in, default off) and whether local eye bones vs LookAt are separately toggleable — see EYE-TRACKING.md.
+2. Is a Quest Pro in reach for M3 verification? Which Quest models are the test targets?
+3. Does linkpoint-quest join the 30-minute mirror rotation (a seventh surface), get its own loop, or stay manual?
+4. Distribution when there's a build: sideload first, SideQuest, or straight at the Meta store review?
+
+## Risks / unknowns
+
+- Gradle cannot run on the dev VM (documented daemon limitation) — builds verify by kotlinc checks here and real builds on a proper machine / CI; nothing is claimed built that wasn't.
+- Meta's eye-tracking permission and data policies for store distribution are strict and change; M3 includes a policy re-check before any store submission.
+- Disk on the dev VM is ~53 GB, below the 55 GB floor — no SDK downloads until resolved with Joe.

@@ -5,6 +5,7 @@
 - [x] Repo founded: `Kaleaon/linkpoint-quest` (public), founding README + ARCHITECTURE / EYE-TRACKING / SCOPE docs.
 - [x] Localhost port assigned for this work in the family port registry (18780, Dec 3, 2026) — no ephemeral ports, ever.
 - [x] Android VR activity skeleton: OpenXR session probe reporting headset model + eye-tracking capability (present / absent / permission-denied), flat fallback panel, login form calling the shared core login flow. Landed Dec 3, 2026 (docs/M1-SKELETON.md) — probe + panel + form + real core-login binding done (TrunkCoreLogin over vendored LoginClient.login, verified against canned XML-RPC responses; no real grid login attempted yet); the native OpenXR loader is the outstanding M1 step.
+- [x] Native OpenXR loader probe (M1 loader step, landed Dec 3, 2026 — docs/NATIVE-LOADER.md): real JNI probe (`xrEnumerateInstanceExtensionProperties` + `xrCreateInstance` + HMD system, OpenXR SDK 1.1.65) feeding `extensionPresent` / `permissionGranted` from one probe call; honest stub without the SDK; NDK compile-checked + host-tested against a stock loader with no runtime. M1 is complete except for first-run-on-hardware verification.
 - [x] Consume the trunk XR seam (XrCameraRig / XrSession) — verified: the seam lives in the Linkpoint-Android trunk (not linkpoint-base); vendored byte-identical and SHA-pinned in docs/SEAM.md (trunk head 11b5e5d2).
 
 ## Founding requirement — eye tracking for avatars (M3, designed now)

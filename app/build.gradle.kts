@@ -34,6 +34,17 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+
+    // Native OpenXR probe (M1 loader step): libquest_xr in
+    // src/main/cpp. The CMake step is optional at configure time —
+    // without the OpenXR SDK it builds the honest no-runtime stub.
+    // A real Quest build needs the NDK (the probe links the loader
+    // from the AAR below); the dev VM never runs Gradle.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
 }
 
 // M1 core-login binding: coroutines for the trunk Http transport
@@ -43,4 +54,8 @@ android {
 dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    // OpenXR loader (Khronos 1.1.65, the pin in docs/SEAM.md): the
+    // native probe links it when the SDK is present at build time.
+    // The AAR ships the arm64-v8a loader .so the APK needs.
+    implementation(libs.openxr.loader.for.android)
 }

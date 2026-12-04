@@ -61,6 +61,35 @@ checkboxes into those fields; the rule "never hardcoded true"
 still holds on the shell side, and the harness checks the wire
 (`agree_to_tos` 0/1 follows the checkboxes).
 
+## Native loader (M1 loader step)
+
+The native probe is shell code against the Khronos OpenXR 1.x
+spec — not trunk-vendored, so no blob pin; the pin is the SDK
+version instead.
+
+- OpenXR SDK **1.1.65** (`KhronosGroup/OpenXR-SDK-Source`
+  release-1.1.65): headers + Android loader AAR
+  `org.khronos.openxr:openxr_loader_for_android:1.1.65` (see
+  `gradle/libs.versions.toml`). The Gradle build links the AAR's
+  prefab `OpenXR::openxr_loader`; without the SDK the CMake step
+  builds the honest no-runtime stub (`LINKPOINT_QUEST_HAVE_OPENXR`
+  undefined). Never bump the pin without re-running the NDK
+  compile check in `hidden_files/verify.sh`.
+- Native sources: `app/src/main/cpp/xr_probe.h` / `xr_probe.cpp`
+  (extension enumeration + instance + HMD system, real/stub
+  two-build pattern mirroring the oculus shell's probe),
+  `xr_probe_jni.cpp` (one JNI call, `String[7]` wire format —
+  see `docs/NATIVE-LOADER.md`), `CMakeLists.txt`
+  (`libquest_xr`, Gradle `externalNativeBuild`).
+- Kotlin side: `quest/xr/NativeXrProbe.kt` (`XrLoaderFacts`,
+  `XrLoaderBridge`, `parseNativeProbe`, `NativeXrProbe` over the
+  trunk `XrRuntimeProbe`) + `quest/xr/JniXrLoaderBridge.kt`
+  (loads `libquest_xr.so`, degrades to loader-missing when it is
+  absent). The eye-tracking permission is a platform fact
+  (`com.oculus.permission.EYE_TRACKING`, Meta docs — see the
+  manifest + `docs/NATIVE-LOADER.md`), read by the activity at
+  probe time, not by native code.
+
 ## Rules
 
 1. These two files are copied byte-identical from the trunk. Do not

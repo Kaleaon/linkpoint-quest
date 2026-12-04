@@ -10,10 +10,16 @@ kotlin = "2.1.21"
 # kotlinx-coroutines (Dispatchers.IO). Versions are the trunk's.
 coroutines = "1.10.2"
 serialization = "1.8.1"
+# Native OpenXR probe (M1 loader step): Khronos OpenXR SDK pin —
+# the AAR carries the Android loader .so + prefab headers. See
+# docs/SEAM.md. Never bump without re-running the NDK compile
+# check in hidden_files/verify.sh.
+openxr-loader = "1.1.65"
 
 [libraries]
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+openxr-loader-for-android = { module = "org.khronos.openxr:openxr_loader_for_android", version.ref = "openxr-loader" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

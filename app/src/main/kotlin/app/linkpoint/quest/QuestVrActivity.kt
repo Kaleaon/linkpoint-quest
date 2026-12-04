@@ -1,6 +1,7 @@
 package app.linkpoint.quest
 
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -25,6 +26,9 @@ import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.xr.AndroidQuestProbe
+import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.JniXrLoaderBridge
+import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
 
@@ -40,11 +44,12 @@ import app.linkpoint.quest.xr.QuestVrSession
  * oracle's probe contract).
  *
  * What it does NOT do yet: stereo rendering and the OpenXR session
- * attach are M2; the native OpenXR loader probe is the remaining M1
- * step (until then `runtimeProbe` is [NoRuntimeXrProbe] and the
- * eye-tracking `extensionPresent` / `permissionGranted` facts stay
- * unknown). Everything is UNVERIFIED-ON-DEVICE
- * until a real Quest runs it.
+ * attach are M2. The native OpenXR loader probe landed with M1
+ * ([NativeXrProbe] over the JNI bridge): the runtime probe now
+ * enumerates instance extensions and creates an instance for the
+ * runtime name, and the eye-tracking facts come from that one
+ * probe call plus the Horizon OS permission check — until a real
+ * Quest runs it, everything is still UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -60,11 +65,25 @@ class QuestVrActivity : Activity() {
     /** The real binding (M1 login step); [NotLinkedCoreLogin] is the stand-in if it is ever unwired. */
     var coreLogin: CoreLogin = NotLinkedCoreLogin
 
-    /** Swapped for the native-loader probe when the JNI loader lands. */
-    var questProbe: QuestProbe = AndroidQuestProbe()
+    /**
+     * The native OpenXR runtime probe (M1 loader step): one JNI
+     * call enumerates extensions + creates an instance for the
+     * runtime name. If `libquest_xr.so` is absent the bridge
+     * degrades to loader-missing and the session reports
+     * NO_RUNTIME honestly — never a crash on load.
+     */
+    var nativeProbe: NativeXrProbe = NativeXrProbe(
+        JniXrLoaderBridge.tryCreate(),
+    ) { eyeTrackingPermissionGranted(this) }
 
-    /** Swapped for the native OpenXR runtime probe when the loader lands. */
-    var runtimeProbe: XrRuntimeProbe = NoRuntimeXrProbe
+    /** The eye-tracking facts come from the one native probe call above. */
+    var questProbe: QuestProbe = AndroidQuestProbe(
+        extensionPresent = { nativeProbe.eyeTrackingExtensionPresent() },
+        permissionGranted = { nativeProbe.eyeTrackingPermissionGranted() },
+    )
+
+    /** The native probe is the runtime probe; [NoRuntimeXrProbe] is the fallback if it is ever unwired. */
+    var runtimeProbe: XrRuntimeProbe = nativeProbe
 
     private lateinit var session: QuestVrSession
     private lateinit var statusView: TextView
@@ -150,6 +169,20 @@ class QuestVrActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
     )
+
+    /**
+     * The Horizon OS eye-tracking permission, read at probe time.
+     * `checkSelfPermission` returns DENIED for an undeclared or
+     * unknown permission, which is the honest "not granted" answer
+     * on a headset without the permission — and on Quest 2/3/3S the
+     * hardware check in `resolveEyeTracking` fires first anyway, so
+     * a denied permission there never misreports as
+     * PERMISSION_DENIED. The OS prompt itself is an M3 item (the
+     * user grants it in Settings / on first eye-tracking use).
+     */
+    private fun eyeTrackingPermissionGranted(activity: Activity): Boolean =
+        activity.checkSelfPermission(EYE_TRACKING_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
 
     /** The probe result, as plain lines. Unknown values show "—", never invented. */
     private fun renderStatus() {

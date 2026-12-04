@@ -21,6 +21,14 @@ import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.buildReport
 import app.linkpoint.quest.xr.hasEyeTrackingHardware
 import app.linkpoint.quest.xr.resolveEyeTracking
+import app.linkpoint.quest.xr.EYE_GAZE_EXTENSION
+import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.LoaderMissingXrBridge
+import app.linkpoint.quest.xr.NativeXrProbe
+import app.linkpoint.quest.xr.XrLoaderBridge
+import app.linkpoint.quest.xr.XrLoaderFacts
+import app.linkpoint.quest.xr.XrLoaderKind
+import app.linkpoint.quest.xr.parseNativeProbe
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.PI
@@ -433,6 +441,131 @@ fun main(args: Array<String>) {
         // The request body carries only the $1$-md5 hash, never the cleartext password.
         password !in ok.toString() && password !in refused.toString() &&
             password !in (http.lastBody ?: "") && password !in (bad.lastBody ?: "")
+    }
+
+    // --- 11. M1 native OpenXR loader probe: JNI wire parsing + NativeXrProbe mapping.
+    check("loader permission constant") {
+        EYE_TRACKING_PERMISSION == "com.oculus.permission.EYE_TRACKING"
+    }
+    check("loader gaze extension constant") {
+        EYE_GAZE_EXTENSION == "XR_EXT_eye_gaze_interaction"
+    }
+    check("loader parse present with gaze") {
+        val facts = parseNativeProbe(arrayOf("PRESENT", "Meta XR", "Quest Pro", "XR_EXT_eye_gaze_interaction,XR_KHR_vulkan_enable2", "1", "", "0"))
+        facts.kind == XrLoaderKind.PRESENT && facts.runtimeName == "Meta XR" &&
+            facts.systemName == "Quest Pro" && facts.extensionsKnown &&
+            EYE_GAZE_EXTENSION in facts.extensions && facts.xrResult == 0
+    }
+    check("loader parse present without gaze") {
+        val facts = parseNativeProbe(arrayOf("PRESENT", "Meta XR", "Quest 3", "XR_KHR_vulkan_enable2", "1", "", "0"))
+        facts.kind == XrLoaderKind.PRESENT && facts.extensionsKnown &&
+            EYE_GAZE_EXTENSION !in facts.extensions
+    }
+    check("loader parse absent keeps real code") {
+        val facts = parseNativeProbe(arrayOf("ABSENT", "", "", "", "0", "xrCreateInstance failed", "-51"))
+        facts.kind == XrLoaderKind.ABSENT && facts.xrResult == -51 &&
+            !facts.extensionsKnown && facts.reason == "xrCreateInstance failed"
+    }
+    check("loader parse loader-missing") {
+        val facts = parseNativeProbe(arrayOf("LOADER_MISSING", "", "", "", "0", "no loader", ""))
+        facts.kind == XrLoaderKind.LOADER_MISSING && facts.xrResult == null
+    }
+    check("loader parse malformed short array") {
+        val facts = parseNativeProbe(arrayOf("PRESENT", "Meta XR"))
+        facts.kind == XrLoaderKind.LOADER_MISSING && "Malformed" in facts.reason
+    }
+    check("loader parse unknown kind is error") {
+        val facts = parseNativeProbe(arrayOf("WEIRD", "", "", "", "0", "", ""))
+        facts.kind == XrLoaderKind.ERROR && "Unknown native probe kind" in facts.reason
+    }
+    check("loader parse garbage result code") {
+        val facts = parseNativeProbe(arrayOf("ABSENT", "", "", "", "0", "boom", "not-a-number"))
+        facts.xrResult == null && facts.reason == "boom"
+    }
+    check("loader parse empty reason on absent gets a default") {
+        val facts = parseNativeProbe(arrayOf("ABSENT", "", "", "", "0", "", ""))
+        facts.reason.isNotEmpty()
+    }
+    check("loader missing bridge is honest") {
+        val facts = LoaderMissingXrBridge.probe()
+        facts.kind == XrLoaderKind.LOADER_MISSING && facts.xrResult == null &&
+            !facts.extensionsKnown
+    }
+    check("native probe present maps to Present") {
+        val probe = NativeXrProbe(XrLoaderBridge {
+            XrLoaderFacts(XrLoaderKind.PRESENT, "Meta XR", "Quest Pro", setOf(EYE_GAZE_EXTENSION), true, "", 0)
+        }) { true }
+        val result = probe.probe()
+        result is XrProbeResult.Present && result.runtimeName == "Meta XR" &&
+            probe.eyeTrackingExtensionPresent() == true &&
+            probe.eyeTrackingPermissionGranted() == true
+    }
+    check("native probe present without runtime name falls back") {
+        val probe = NativeXrProbe(XrLoaderBridge {
+            XrLoaderFacts(XrLoaderKind.PRESENT, null, null, emptySet(), true, "", 0)
+        })
+        val result = probe.probe()
+        result is XrProbeResult.Present && result.runtimeName == "OpenXR runtime"
+    }
+    check("native probe absent maps with real code") {
+        val probe = NativeXrProbe(XrLoaderBridge {
+            XrLoaderFacts(XrLoaderKind.ABSENT, null, null, emptySet(), false, "xrCreateInstance failed", -51)
+        }) { null }
+        val result = probe.probe()
+        result is XrProbeResult.Absent && result.reason == "xrCreateInstance failed" &&
+            result.xrResult == -51 && probe.eyeTrackingExtensionPresent() == null &&
+            probe.eyeTrackingPermissionGranted() == null
+    }
+    check("native probe error maps to Absent with the code") {
+        val probe = NativeXrProbe(XrLoaderBridge {
+            XrLoaderFacts(XrLoaderKind.ERROR, null, null, emptySet(), true, "validation failed", -1)
+        })
+        val result = probe.probe()
+        result is XrProbeResult.Absent && result.xrResult == -1
+    }
+    check("native probe loader-missing maps") {
+        val probe = NativeXrProbe(LoaderMissingXrBridge)
+        probe.probe() is XrProbeResult.LoaderMissing &&
+            probe.eyeTrackingExtensionPresent() == null
+    }
+    check("native probe unknown extensions stay unknown") {
+        val probe = NativeXrProbe(XrLoaderBridge {
+            XrLoaderFacts(XrLoaderKind.PRESENT, "Meta XR", "Quest Pro", emptySet(), false, "", 0)
+        }) { true }
+        probe.probe()
+        probe.eyeTrackingExtensionPresent() == null
+    }
+    check("native probe permission denied passes through") {
+        val probe = NativeXrProbe(XrLoaderBridge {
+            XrLoaderFacts(XrLoaderKind.PRESENT, "Meta XR", "Quest Pro", setOf(EYE_GAZE_EXTENSION), true, "", 0)
+        }) { false }
+        probe.probe()
+        probe.eyeTrackingPermissionGranted() == false &&
+            probe.eyeTrackingExtensionPresent() == true
+    }
+    check("native probe bridge runs once per probe call") {
+        var calls = 0
+        val probe = NativeXrProbe(XrLoaderBridge {
+            calls++
+            XrLoaderFacts(XrLoaderKind.PRESENT, "Meta XR", null, emptySet(), true, "", 0)
+        })
+        probe.probe()
+        calls == 1
+    }
+    check("quest session plus native probe call the bridge once") {
+        var calls = 0
+        val nativeProbe = NativeXrProbe(XrLoaderBridge {
+            calls++
+            XrLoaderFacts(XrLoaderKind.PRESENT, "Meta XR", "Quest Pro", setOf(EYE_GAZE_EXTENSION), true, "", 0)
+        }) { true }
+        val questProbe = QuestProbe { runtime ->
+            buildReport("Quest Pro", "Meta", runtime, nativeProbe.eyeTrackingExtensionPresent(), nativeProbe.eyeTrackingPermissionGranted())
+        }
+        val session = QuestVrSession(nativeProbe, questProbe)
+        session.probeRuntime()
+        calls == 1 && session.state == XrSessionState.READY &&
+            session.report?.eyeTracking == EyeTrackingCapability.PRESENT &&
+            session.report?.eyeTrackingDetail?.contains("XR_EXT_eye_gaze_interaction") == true
     }
 
     println()

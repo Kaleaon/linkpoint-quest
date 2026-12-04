@@ -22,8 +22,14 @@ app/src/main/kotlin/app/linkpoint/core/
     net/Http.kt             vendored byte-identical from the trunk (login binding)
 app/src/main/kotlin/app/linkpoint/quest/xr/
     QuestProbe.kt           headset model + eye-tracking capability (pure Kotlin)
-    AndroidQuestProbe.kt    platform half (Build.MODEL; loader facts null until JNI lands)
+    AndroidQuestProbe.kt    platform half (Build.MODEL; loader facts as suppliers)
     QuestVrSession.kt       trunk session graph + probe report, one native probe call
+    NativeXrProbe.kt        native loader facts + trunk XrRuntimeProbe mapping (pure Kotlin)
+    JniXrLoaderBridge.kt    JNI bridge + tryCreate() (loader-missing degrade)
+app/src/main/cpp/
+    xr_probe.h / .cpp       native probe: extension enumeration + instance (real/stub)
+    xr_probe_jni.cpp        JNI entry point -> String[7] wire format
+    CMakeLists.txt          libquest_xr (Gradle externalNativeBuild)
 app/src/main/kotlin/app/linkpoint/quest/login/
     CoreLogin.kt            shell-side login contract + NotLinked stand-in + validation
     TrunkCoreLogin.kt       real binding: LoginClient.login over UrlConnectionHttp
@@ -34,8 +40,10 @@ app/src/main/kotlin/app/linkpoint/quest/
                             with app/build.gradle.kts versionName by a harness check
 tools/
     ProbeHarness.kt         JVM verification harness (see Verification)
+    xr_probe_host_test.cpp  host C++ probe test (stub + real, no runtime)
 docs/
     SEAM.md                 seam pins (trunk head + blob SHAs) and re-sync rules
+    NATIVE-LOADER.md        the native loader probe (wire format, build pin)
     M1-SKELETON.md          this file
 ```
 
@@ -88,7 +96,7 @@ docs/
 
 ## Verification (Dec 3, 2026, Linux development VM)
 
-- `tools/ProbeHarness.kt`: **61 checks, 0 failures** — vendored blob
+- `tools/ProbeHarness.kt`: **81 checks, 0 failures** — vendored blob
   SHAs (XR seam + login files), the eye-tracking hardware table and decision table (all
   branches, including permission-denied distinct from absent),
   single-probe-call counting, the full trunk session graph including
@@ -98,16 +106,29 @@ docs/
   fake transport: success / MFA challenge / bad credentials / HTTP
   500 / garbage XML mapping, ToS + critical mapping from the real
   checkboxes, unknown-grid fallback to Agni, stored `mfa_hash`
-  sent on the next login, and the build-version sync check. Run via
+  sent on the next login, and the build-version sync check — plus
+  the native loader probe: the JNI wire parsing (all kinds,
+  malformed arrays, garbage result codes), the `NativeXrProbe`
+  mapping onto the trunk contract, the extension-known/unknown
+  distinction, the permission passthrough, and the one-native-call
+  rule through `QuestVrSession`. Run via
   `hidden_files/verify.sh` in the goal workspace.
 - `QuestVrActivity.kt` + `AndroidQuestProbe.kt` + `DeviceId.kt`
   compile clean with `kotlinc` 2.4.21 against
   `android-34/android.jar` (same verify script). They have never run
   — no Quest, no emulator here.
+- Native probe: NDK `aarch64-linux-android35-clang++` compiles
+  `xr_probe.cpp` + `xr_probe_jni.cpp` clean for arm64 (real +
+  stub builds); the host test runs the real probe against the
+  stock OpenXR loader on this VM (no runtime: `xrCreateInstance`
+  fails with the real code `-51`, mapped to Absent). See
+  `docs/NATIVE-LOADER.md`.
 - Gradle files are written, not built: the Gradle daemon does not run
   on this VM, and the disk floor forbids downloading a toolchain.
   The login binding adds coroutines 1.10.2 + serialization-json
   1.8.1 (the trunk's versions) and the kotlin-serialization plugin.
+  The loader step adds the OpenXR loader AAR 1.1.65 +
+  `externalNativeBuild` (CMake `src/main/cpp/CMakeLists.txt`).
 - **UNVERIFIED-ON-DEVICE:** nothing here has run on a Quest. The
   probe panel, the eye-tracking states and the login form are all
   first-run-on-hardware items. No real grid login has been attempted
@@ -116,8 +137,7 @@ docs/
 
 ## Still M1, not yet done
 
-- The native OpenXR loader (JNI): a real `XrRuntimeProbe` and the
-  `XR_EXT_eye_gaze_interaction` enumeration that turn
-  `extensionPresent` / `permissionGranted` from null into facts.
-  Until then the probe reports the honest "not run" states.
+- Nothing: the skeleton, the core-login binding and the native
+  OpenXR loader probe have all landed. M1 is complete except for
+  first-run-on-hardware verification.
 - Filament stereo rendering is M2.

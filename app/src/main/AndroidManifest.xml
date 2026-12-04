@@ -4,6 +4,14 @@
      launches the flat probe + login activity. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Eye tracking (M1 probe / M3): the feature is optional —
+         Quest 2/3/3S have no eye-tracking cameras and must still
+         install — and the permission is a runtime permission (Meta
+         docs: com.oculus.permission.EYE_TRACKING). The OS prompt
+         is separate from the in-viewer toggle (docs/EYE-TRACKING.md). -->
+    <uses-feature android:name="oculus.software.eye_tracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.EYE_TRACKING" />
+
     <application
         android:label="Linkpoint Quest"
         android:theme="@android:style/Theme.Material.NoActionBar">

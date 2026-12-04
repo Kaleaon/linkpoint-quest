@@ -15,12 +15,15 @@ import kotlin.math.max
  * projection + viewport — and drives the renderer through it, one
  * frame at a time, gated on the trunk session state machine.
  *
- * What it is NOT: the session attach, the swapchain, or the
- * renderer. The native session (`xrCreateSession` + Vulkan binding)
- * and the swapchain acquire/release land in the next M2 step; the
- * Filament renderer implements [StereoEyeRenderer] and plugs in
- * here. Until then the driver is verified against a recording fake
- * in `tools/ProbeHarness.kt`.
+ * What it is NOT: the session attach, the swapchain creation, or
+ * the renderer. The native session (`xrCreateSession` + Vulkan
+ * binding) landed with M2, and the swapchain create + acquire /
+ * wait / release landed with M2 too (`quest/xr/NativeXrSwapchain`,
+ * native `xr_swapchain`) — the driver takes the swapchain through
+ * the [SwapchainEyeImages] hook below, so each eye's render draws
+ * into its own acquired image. The Filament renderer implements
+ * [StereoEyeRenderer] and plugs in here. Until then the driver is
+ * verified against a recording fake in `tools/ProbeHarness.kt`.
  *
  * Rules (from docs/ARCHITECTURE.md, pinned here so the renderer
  * and the flat world agree instead of inventing a second set):
@@ -134,6 +137,23 @@ fun interface StereoEyeRenderer {
 }
 
 /**
+ * The swapchain acquire / wait / release around one eye's render.
+ * The implementation acquires the eye's swapchain image (and waits
+ * for it to be available) and returns its index; the driver renders
+ * that eye into it and releases it after. [acquireEye] throws on
+ * failure — the driver counts the frame failed instead of rendering
+ * into an image it does not own. [releaseEye] throws on failure the
+ * same way; it always runs, even when the renderer throws, so an
+ * acquired image is never left out. The native adapter
+ * ([SwapchainEyeImagesAdapter]) maps LEFT to view 0 and RIGHT to
+ * view 1, the OpenXR `PRIMARY_STEREO` view order.
+ */
+interface SwapchainEyeImages {
+    fun acquireEye(eye: XrCameraRig.XrEye): Int
+    fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int)
+}
+
+/**
  * The stereo frame driver.
  *
  * [sessionState] is read at every [beginFrame] — the driver frames
@@ -149,7 +169,10 @@ fun interface StereoEyeRenderer {
  * frame that is not in flight, throws `IllegalStateException`. If
  * the renderer throws, the frame still ends (scale updated, failure
  * counted) and the exception propagates — the caller does not need
- * a separate `endFrame`.
+ * a separate `endFrame`. With a [SwapchainEyeImages] passed, each
+ * eye is acquired before its render and released after (in a
+ * `finally`, so a renderer throw still releases); an acquire
+ * failure fails the frame the same way a renderer throw does.
  */
 class StereoFrameDriver(
     private val sessionState: () -> XrSessionState,
@@ -236,13 +259,21 @@ class StereoFrameDriver(
      * then ends the frame (render scale updated from the measured
      * frame time). Throws `IllegalStateException` when [frame] is
      * not the frame in flight. A renderer throw is counted in
-     * [framesFailed] and rethrown; the frame still ends.
+     * [framesFailed] and rethrown; the frame still ends. With a
+     * [swapchain], each eye's image is acquired before its render
+     * and released after; an acquire failure counts the frame
+     * failed and rethrows, and a renderer throw still releases the
+     * image it acquired.
      */
-    fun renderFrame(frame: StereoFrame, renderer: StereoEyeRenderer) {
+    fun renderFrame(
+        frame: StereoFrame,
+        renderer: StereoEyeRenderer,
+        swapchain: SwapchainEyeImages? = null,
+    ) {
         check(frameInFlight === frame) { "renderFrame() requires the frame in flight" }
         try {
-            renderer.renderEye(frame, frame.left)
-            renderer.renderEye(frame, frame.right)
+            renderEye(frame, frame.left, renderer, swapchain)
+            renderEye(frame, frame.right, renderer, swapchain)
             framesRendered++
         } catch (t: Throwable) {
             framesFailed++
@@ -250,6 +281,24 @@ class StereoFrameDriver(
         } finally {
             updateScale(clockNs() - frameStartNs)
             frameInFlight = null
+        }
+    }
+
+    private fun renderEye(
+        frame: StereoFrame,
+        eyeFrame: StereoEyeFrame,
+        renderer: StereoEyeRenderer,
+        swapchain: SwapchainEyeImages?,
+    ) {
+        if (swapchain == null) {
+            renderer.renderEye(frame, eyeFrame)
+            return
+        }
+        val imageIndex = swapchain.acquireEye(eyeFrame.eye)
+        try {
+            renderer.renderEye(frame, eyeFrame)
+        } finally {
+            swapchain.releaseEye(eyeFrame.eye, imageIndex)
         }
     }
 

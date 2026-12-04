@@ -36,12 +36,22 @@ import app.linkpoint.core.xr.XrSessionState
  * recorded in [lastSessionCall], not hidden, and the activity can
  * retry it with [detachNativeSession].
  *
+ * M2 swapchain: [nativeSwapchain] (null when unwired) owns the
+ * per-view swapchains behind the same graph. [createSwapchains]
+ * runs after the attach (READY) and before the begin; a failed
+ * create detaches the native session, so the state stays READY and
+ * Enter VR retries cleanly from scratch. [endSession] destroys
+ * the swapchains after the native end and before the detach — a
+ * destroy failure is recorded in [lastSwapchainCall], not hidden,
+ * and does not stop the end (the session did end).
+ *
  * Pure Kotlin; the Android activity owns the platform probes.
  */
 class QuestVrSession(
     runtimeProbe: XrRuntimeProbe,
     private val questProbe: QuestProbe,
     private val nativeSession: NativeXrSession? = null,
+    private val nativeSwapchain: NativeXrSwapchain? = null,
 ) {
     private var cachedRuntime: XrProbeResult? = null
 
@@ -78,6 +88,20 @@ class QuestVrSession(
     var lastSessionCall: XrSessionCallFacts? = null
         private set
 
+    /** Whether the native swapchains are created (false when unwired). */
+    val swapchainsCreated: Boolean get() = nativeSwapchain?.created == true
+
+    /** The created swapchain views (empty when unwired or not created). */
+    val swapchainViews: List<XrSwapchainView> get() = nativeSwapchain?.views ?: emptyList()
+
+    /** Facts from the latest swapchain create attempt, null before the first. */
+    var lastSwapchain: XrSwapchainFacts? = null
+        private set
+
+    /** Facts from the latest swapchain acquire / wait / release / destroy call, null before the first. */
+    var lastSwapchainCall: XrSwapchainCallFacts? = null
+        private set
+
     /**
      * Runs the runtime probe once and builds the Quest report from its
      * result. Requires IDLE (the trunk graph); throws
@@ -111,6 +135,39 @@ class QuestVrSession(
     }
 
     /**
+     * Creates the native swapchains (one per `PRIMARY_STEREO`
+     * view). Requires READY — run after [attachNativeSession] and
+     * before [beginSession]. A failed create detaches the native
+     * session, so the state stays READY and the caller can report
+     * the failure and retry Enter VR from scratch. With no native
+     * swapchain wired, returns the loader-missing facts.
+     */
+    fun createSwapchains(): XrSwapchainFacts {
+        check(state == XrSessionState.READY) {
+            "createSwapchains() requires READY, was $state"
+        }
+        val facts = nativeSwapchain?.create()
+            ?: LoaderMissingXrSwapchainBridge.create()
+        lastSwapchain = facts
+        if (facts.kind != XrSwapchainKind.CREATED && nativeSession?.attached == true) {
+            lastSessionCall = nativeSession.detach()
+        }
+        return facts
+    }
+
+    /**
+     * Destroys the native swapchains; a no-op when not created or
+     * unwired. Returns the destroy facts — a failure is recorded
+     * in [lastSwapchainCall], not hidden.
+     */
+    fun destroySwapchains(): XrSwapchainCallFacts {
+        val call = nativeSwapchain?.destroy()
+            ?: LoaderMissingXrSwapchainBridge.destroy()
+        lastSwapchainCall = call
+        return call
+    }
+
+    /**
      * Begins the session. With a native session wired, requires it
      * attached and runs the native begin first: a native begin
      * failure throws IllegalStateException (state stays READY) and
@@ -137,8 +194,12 @@ class QuestVrSession(
     /**
      * Ends the session. With a native session wired, ends the native
      * session first (a native end failure throws, state stays
-     * SESSION_RUNNING), then the trunk transition, then the native
-     * detach — a detach failure after a clean end is recorded in
+     * SESSION_RUNNING), then destroys the native swapchains — a
+     * destroy failure after a clean end is recorded in
+     * [lastSwapchainCall] and does not throw (the session did end;
+     * the native session cleanup destroys any swapchains still
+     * standing) — then the trunk transition, then the native
+     * detach. A detach failure after a clean end is recorded in
      * [lastSessionCall] and does not throw (the runtime session did
      * end; retry with [detachNativeSession]).
      */
@@ -152,6 +213,9 @@ class QuestVrSession(
                     (call.xrResult?.let { " (XrResult $it)" } ?: "") +
                     (call.vkResult?.let { " (VkResult $it)" } ?: "")
             }
+        }
+        if (nativeSwapchain?.created == true) {
+            destroySwapchains()
         }
         controller.endSession()
         if (native != null && native.attached) {
@@ -174,5 +238,7 @@ class QuestVrSession(
         report = null
         lastAttach = null
         lastSessionCall = null
+        lastSwapchain = null
+        lastSwapchainCall = null
     }
 }

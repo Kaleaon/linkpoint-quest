@@ -29,11 +29,15 @@ import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrLoaderBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
+import app.linkpoint.quest.xr.JniXrSwapchainBridge
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
+import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.XrSessionAttachKind
+import app.linkpoint.quest.xr.XrSwapchainFacts
+import app.linkpoint.quest.xr.XrSwapchainKind
 
 /**
  * M1 VR activity skeleton for linkpoint-quest.
@@ -46,13 +50,15 @@ import app.linkpoint.quest.xr.XrSessionAttachKind
  * stays usable — never a crash, never a fake session (the trunk
  * oracle's probe contract).
  *
- * What it does NOT do yet: stereo rendering (the swapchain and the
- * frame loop are the next M2 steps) and VR panels for the login form.
- * The native session attach landed with M2 ([NativeXrSession] over
- * the JNI bridge): the "Enter VR" button attaches the OpenXR session
- * (instance + Vulkan + xrCreateSession) and begins it on
- * PRIMARY_STEREO — until a real Quest runs it, everything is still
- * UNVERIFIED-ON-DEVICE.
+ * What it does NOT do yet: stereo rendering (the frame loop is the
+ * next M2 step) and VR panels for the login form. The native session
+ * attach landed with M2 ([NativeXrSession] over the JNI bridge): the
+ * "Enter VR" button attaches the OpenXR session (instance + Vulkan +
+ * xrCreateSession) and begins it on PRIMARY_STEREO — and the
+ * swapchains landed with M2 too ([NativeXrSwapchain]: one swapchain
+ * per PRIMARY_STEREO view, created between attach and begin, so the
+ * frame loop has images to render into). Until a real Quest runs it,
+ * everything is still UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -98,6 +104,17 @@ class QuestVrActivity : Activity() {
         JniXrSessionBridge.tryCreate(),
     )
 
+    /**
+     * The native swapchains (M2 swapchain step): one swapchain per
+     * `PRIMARY_STEREO` view, created between the attach and the
+     * begin. If `libquest_xr.so` is absent the bridge degrades to
+     * loader-missing and the create reports it honestly — the
+     * activity never crashes on load.
+     */
+    var nativeSwapchain: NativeXrSwapchain = NativeXrSwapchain(
+        JniXrSwapchainBridge.tryCreate(),
+    )
+
     private lateinit var session: QuestVrSession
     private lateinit var statusView: TextView
     private lateinit var vrButton: Button
@@ -125,7 +142,7 @@ class QuestVrActivity : Activity() {
             saveMfaHash = { saveQuestMfaHash(this, it) },
         )
 
-        session = QuestVrSession(runtimeProbe, questProbe, nativeSession)
+        session = QuestVrSession(runtimeProbe, questProbe, nativeSession, nativeSwapchain)
         session.probeRuntime()
 
         val root = LinearLayout(this).apply {
@@ -252,11 +269,16 @@ class QuestVrActivity : Activity() {
         vrButton.isEnabled = session.state == XrSessionState.READY ||
             session.state == XrSessionState.SESSION_RUNNING
         val attach = session.lastAttach
+        val swapchain = session.lastSwapchain
         vrStatusView.text = when {
             session.state == XrSessionState.SESSION_RUNNING ->
                 "VR session running" +
                     (attach?.systemName?.let { " on $it" } ?: "") +
-                    " — stereo rendering lands in the next M2 step."
+                    swapchainLine(swapchain) +
+                    " — the frame loop lands in the next M2 step."
+            swapchain != null && swapchain.kind != XrSwapchainKind.CREATED ->
+                "VR swapchains failed: ${swapchain.reason}" +
+                    (swapchain.xrResult?.let { " (XrResult $it)" } ?: "")
             attach == null -> "VR session not attached yet."
             attach.kind == XrSessionAttachKind.ATTACHED ->
                 "VR session attached" +
@@ -268,10 +290,20 @@ class QuestVrActivity : Activity() {
         }
     }
 
+    /** " — swapchains 2× 2064×2208 (format 100)" or "" when none were created. */
+    private fun swapchainLine(swapchain: XrSwapchainFacts?): String {
+        val views = swapchain?.views
+        if (swapchain?.kind != XrSwapchainKind.CREATED || views.isNullOrEmpty()) return ""
+        return " — swapchains ${views.size}× ${views[0].width}×${views[0].height}" +
+            " (format ${views[0].format})"
+    }
+
     /**
-     * Enter / exit VR. The attach + begin run on a worker thread
-     * (xrCreateSession can block); every failure is shown with its
-     * real reason and native code, never a fake session.
+     * Enter / exit VR. The attach + swapchains + begin run on a
+     * worker thread (xrCreateSession can block); every failure is
+     * shown with its real reason and native code, never a fake
+     * session. A failed swapchain create detaches the session
+     * again (see QuestVrSession), so Enter VR retries cleanly.
      */
     private fun onVrClicked() {
         vrButton.isEnabled = false
@@ -279,8 +311,11 @@ class QuestVrActivity : Activity() {
             val message = try {
                 if (session.state == XrSessionState.SESSION_RUNNING) {
                     session.endSession()
+                    val swapchainCall = session.lastSwapchainCall
                     val call = session.lastSessionCall
-                    if (call != null && !call.ok) {
+                    if (swapchainCall != null && !swapchainCall.ok) {
+                        "VR session ended, but swapchain destroy failed: ${swapchainCall.reason}"
+                    } else if (call != null && !call.ok) {
                         "VR session ended, but detach failed: ${call.reason}"
                     } else {
                         "VR session ended."
@@ -290,8 +325,14 @@ class QuestVrActivity : Activity() {
                     if (attach.kind != XrSessionAttachKind.ATTACHED) {
                         "VR attach failed: ${attach.reason}"
                     } else {
-                        session.beginSession()
-                        "VR session running on ${attach.systemName ?: "headset"}."
+                        val swapchains = session.createSwapchains()
+                        if (swapchains.kind != XrSwapchainKind.CREATED) {
+                            "VR swapchains failed: ${swapchains.reason}" +
+                                (swapchains.xrResult?.let { " (XrResult $it)" } ?: "")
+                        } else {
+                            session.beginSession()
+                            "VR session running on ${attach.systemName ?: "headset"}."
+                        }
                     }
                 }
             } catch (t: Throwable) {

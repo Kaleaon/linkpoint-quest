@@ -30,7 +30,18 @@
   activity as an "Enter VR" / "Exit VR" button. Finding: the
   eye-gaze extension is deliberately not enabled at this instance —
   M3 extends the enabled list at attach time.
-- [ ] Swapchain (`PRIMARY_STEREO`, acquire/release around the driver).
+- [x] Swapchain (landed Dec 3, 2026 — docs/M2-SWAPCHAIN.md): one
+  swapchain per `PRIMARY_STEREO` view (runtime-recommended size +
+  sample count, format picked from the runtime's list — R8G8B8A8_SRGB
+  then B8G8R8A8_SRGB then first offer), acquire / wait (bounded 1 s)
+  / release around the driver's per-eye renders via the
+  `SwapchainEyeImages` hook (`SwapchainEyeImagesAdapter`: view 0
+  LEFT, view 1 RIGHT; a failed wait releases so the next acquire is
+  not wedged). Created between attach and begin in the activity's
+  Enter VR flow; a failed create detaches and leaves READY for a
+  clean retry; the session cleanup destroys swapchains first so
+  none outlives its session. Images stay native (Kotlin sees counts
+  + indices) for the Filament renderer step to import.
 - [ ] Filament renderer implementing `StereoEyeRenderer`, hooked to the flat world's scene.
 - [ ] VR panels (quad layers) for the login form.
 - [ ] First run on a Quest.

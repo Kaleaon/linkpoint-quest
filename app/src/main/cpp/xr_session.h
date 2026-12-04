@@ -28,6 +28,14 @@
 #include <cstdint>
 #include <string>
 
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+// The session-handle accessor below needs the OpenXR types; it is
+// only declared in the real build, and any translation unit that
+// includes this header in the real build has the SDK headers on
+// its include path (see hidden_files/verify.sh / CMakeLists.txt).
+#include <openxr/openxr.h>
+#endif
+
 namespace lpquest {
 
 enum class AttachKind : int32_t {
@@ -82,5 +90,20 @@ SessionCallResult detach_xr_session();
 // for the JNI layer's own bookkeeping; the Kotlin side does not
 // depend on it).
 bool xr_session_attached();
+
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+// The attached session's handles, for the modules that borrow the
+// session (the swapchain module creates against it; the frame loop
+// step will wait/locate against it). All three are null/zero when
+// nothing is attached. The session module keeps owning the
+// lifetime — borrowers never destroy these handles.
+struct XrSessionHandles {
+    XrInstance instance = XR_NULL_HANDLE;
+    XrSystemId system_id = XR_NULL_SYSTEM_ID;
+    XrSession session = XR_NULL_HANDLE;
+};
+
+XrSessionHandles xr_session_handles();
+#endif
 
 }  // namespace lpquest

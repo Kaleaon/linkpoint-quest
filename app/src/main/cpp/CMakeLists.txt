@@ -21,7 +21,9 @@ add_library(quest_xr SHARED
     xr_probe.cpp
     xr_probe_jni.cpp
     xr_session.cpp
-    xr_session_jni.cpp)
+    xr_session_jni.cpp
+    xr_swapchain.cpp
+    xr_swapchain_jni.cpp)
 target_include_directories(quest_xr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(OpenXR QUIET)

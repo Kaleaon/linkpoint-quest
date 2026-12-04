@@ -25,13 +25,17 @@ import app.linkpoint.quest.xr.EYE_GAZE_EXTENSION
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.LoaderMissingXrBridge
 import app.linkpoint.quest.xr.LoaderMissingXrSessionBridge
+import app.linkpoint.quest.xr.LoaderMissingXrSwapchainBridge
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
+import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.StereoEyePose
 import app.linkpoint.quest.xr.StereoFrameContract
 import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.StereoHeadPose
 import app.linkpoint.quest.xr.StereoEyeRenderer
+import app.linkpoint.quest.xr.SwapchainEyeImages
+import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
 import app.linkpoint.quest.xr.XrLoaderBridge
 import app.linkpoint.quest.xr.XrLoaderFacts
@@ -40,9 +44,16 @@ import app.linkpoint.quest.xr.XrSessionAttachFacts
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSessionBridge
 import app.linkpoint.quest.xr.XrSessionCallFacts
+import app.linkpoint.quest.xr.XrSwapchainBridge
+import app.linkpoint.quest.xr.XrSwapchainCallFacts
+import app.linkpoint.quest.xr.XrSwapchainFacts
+import app.linkpoint.quest.xr.XrSwapchainKind
+import app.linkpoint.quest.xr.XrSwapchainView
 import app.linkpoint.quest.xr.parseNativeAttach
 import app.linkpoint.quest.xr.parseNativeProbe
 import app.linkpoint.quest.xr.parseNativeSessionCall
+import app.linkpoint.quest.xr.parseNativeSwapchainCall
+import app.linkpoint.quest.xr.parseNativeSwapchains
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.PI
@@ -963,6 +974,284 @@ fun main(args: Array<String>) {
         } catch (e: IllegalArgumentException) { true }
     }
 
+    // --- 13. M2 swapchains: JNI wire parsing + NativeXrSwapchain mapping + driver hook + session wiring.
+    val createdFacts = XrSwapchainFacts(
+        XrSwapchainKind.CREATED,
+        listOf(XrSwapchainView(2064, 2208, 100L, 3), XrSwapchainView(2064, 2208, 100L, 3)),
+        "", null,
+    )
+    check("swapchain parse created two views") {
+        val facts = parseNativeSwapchains(arrayOf(
+            "CREATED", "", "", "2",
+            "2064", "2208", "100", "3",
+            "2064", "2208", "100", "3",
+        ))
+        facts.kind == XrSwapchainKind.CREATED && facts.views.size == 2 &&
+            facts.views[0] == XrSwapchainView(2064, 2208, 100L, 3) &&
+            facts.views[1] == XrSwapchainView(2064, 2208, 100L, 3) &&
+            facts.xrResult == null && facts.reason.isEmpty()
+    }
+    check("swapchain parse absent keeps real code") {
+        val facts = parseNativeSwapchains(arrayOf("ABSENT", "runtime died", "-51", "0"))
+        facts.kind == XrSwapchainKind.ABSENT && facts.xrResult == -51 && facts.views.isEmpty()
+    }
+    check("swapchain parse error keeps reason") {
+        val facts = parseNativeSwapchains(arrayOf("ERROR", "no session attached", "", "0"))
+        facts.kind == XrSwapchainKind.ERROR && facts.reason == "no session attached" &&
+            facts.xrResult == null
+    }
+    check("swapchain parse malformed short array degrades loader-missing") {
+        val facts = parseNativeSwapchains(arrayOf("CREATED", ""))
+        facts.kind == XrSwapchainKind.LOADER_MISSING && "Malformed" in facts.reason
+    }
+    check("swapchain parse view count mismatch degrades loader-missing") {
+        val facts = parseNativeSwapchains(
+            arrayOf("CREATED", "", "", "2", "2064", "2208", "100", "3"),
+        )
+        facts.kind == XrSwapchainKind.LOADER_MISSING && "Malformed" in facts.reason
+    }
+    check("swapchain parse garbage view number degrades loader-missing") {
+        val facts = parseNativeSwapchains(
+            arrayOf("CREATED", "", "", "1", "wide", "2208", "100", "3"),
+        )
+        facts.kind == XrSwapchainKind.LOADER_MISSING
+    }
+    check("swapchain parse unknown kind is error") {
+        val facts = parseNativeSwapchains(arrayOf("WEIRD", "", "", "0"))
+        facts.kind == XrSwapchainKind.ERROR && "Unknown native swapchain kind" in facts.reason
+    }
+    check("swapchain parse garbage code is null not invented") {
+        val facts = parseNativeSwapchains(arrayOf("ERROR", "boom", "not-a-number", "0"))
+        facts.xrResult == null && facts.reason == "boom"
+    }
+    check("swapchain parse empty reason on error gets one") {
+        val facts = parseNativeSwapchains(arrayOf("ERROR", "", "", "0"))
+        facts.reason.isNotEmpty()
+    }
+    check("swapchain call parse acquire ok with index") {
+        val call = parseNativeSwapchainCall(arrayOf("OK", "", "2", ""))
+        call.ok && call.imageIndex == 2 && call.xrResult == null
+    }
+    check("swapchain call parse error keeps code") {
+        val call = parseNativeSwapchainCall(arrayOf("ERROR", "already acquired", "", "-9"))
+        !call.ok && call.reason == "already acquired" && call.xrResult == -9 &&
+            call.imageIndex == null
+    }
+    check("swapchain call parse malformed fails with reason") {
+        val call = parseNativeSwapchainCall(arrayOf("OK", ""))
+        !call.ok && "Malformed" in call.reason
+    }
+    check("swapchain call parse unknown kind fails") {
+        val call = parseNativeSwapchainCall(arrayOf("WEIRD", "", "", ""))
+        !call.ok && "Unknown native swapchain call kind" in call.reason
+    }
+    check("native swapchain flags follow create destroy") {
+        val bridge = FakeSwapchainBridge(createdFacts)
+        val swapchain = NativeXrSwapchain(bridge)
+        val facts = swapchain.create()
+        facts.kind == XrSwapchainKind.CREATED && swapchain.created &&
+            swapchain.views.size == 2 && bridge.createCalls == 1 &&
+            run {
+                val destroyed = swapchain.destroy()
+                destroyed.ok && !swapchain.created && swapchain.views.isEmpty() &&
+                    bridge.destroyCalls == 1
+            }
+    }
+    check("native swapchain failed create clears flags") {
+        val bridge = FakeSwapchainBridge(
+            XrSwapchainFacts(XrSwapchainKind.ERROR, emptyList(), "no session attached", null),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        !swapchain.created && swapchain.views.isEmpty()
+    }
+    check("loader-missing swapchain bridge") {
+        val facts = LoaderMissingXrSwapchainBridge.create()
+        facts.kind == XrSwapchainKind.LOADER_MISSING && facts.xrResult == null &&
+            !LoaderMissingXrSwapchainBridge.acquire(0).ok &&
+            LoaderMissingXrSwapchainBridge.destroy().ok
+    }
+    check("swapchain adapter maps eyes to views and waits") {
+        val bridge = FakeSwapchainBridge(
+            createdFacts,
+            acquireFacts = XrSwapchainCallFacts(true, "", 1, null),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        val adapter = SwapchainEyeImagesAdapter(swapchain)
+        val left = adapter.acquireEye(XrCameraRig.XrEye.LEFT)
+        val right = adapter.acquireEye(XrCameraRig.XrEye.RIGHT)
+        left == 1 && right == 1 &&
+            bridge.acquireViews == listOf(0, 1) && bridge.waitViews == listOf(0, 1) &&
+            run {
+                adapter.releaseEye(XrCameraRig.XrEye.LEFT, left)
+                adapter.releaseEye(XrCameraRig.XrEye.RIGHT, right)
+                bridge.releaseViews == listOf(0, 1)
+            }
+    }
+    check("swapchain adapter wait failure releases and throws") {
+        val bridge = FakeSwapchainBridge(
+            XrSwapchainFacts(
+                XrSwapchainKind.CREATED,
+                listOf(XrSwapchainView(2064, 2208, 100L, 3)), "", null,
+            ),
+            acquireFacts = XrSwapchainCallFacts(true, "", 0, null),
+            waitFacts = XrSwapchainCallFacts(false, "timed out", null, -7),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        val adapter = SwapchainEyeImagesAdapter(swapchain)
+        try {
+            adapter.acquireEye(XrCameraRig.XrEye.LEFT)
+            false
+        } catch (e: IllegalStateException) {
+            "timed out" in (e.message ?: "") && bridge.releaseCalls == 1
+        }
+    }
+    check("driver renders through swapchain left then right") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val order = mutableListOf<String>()
+        val swapchain = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                order += "acquire-$eye"
+                return if (eye == XrCameraRig.XrEye.LEFT) 0 else 1
+            }
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                order += "release-$eye-$imageIndex"
+            }
+        }
+        val frame = driver.beginFrame(identityPose)!!
+        var eyes = 0
+        driver.renderFrame(frame, StereoEyeRenderer { _, eyeFrame ->
+            order += "render-${eyeFrame.eye}"
+            eyes++
+        }, swapchain)
+        eyes == 2 && driver.framesRendered == 1 &&
+            order == listOf(
+                "acquire-LEFT", "render-LEFT", "release-LEFT-0",
+                "acquire-RIGHT", "render-RIGHT", "release-RIGHT-1",
+            )
+    }
+    check("driver swapchain acquire failure fails the frame") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val swapchain = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int =
+                throw IllegalStateException("swapchain acquire failed for $eye: boom")
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) = Unit
+        }
+        val frame = driver.beginFrame(identityPose)!!
+        var rendered = 0
+        try {
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ -> rendered++ }, swapchain)
+            false
+        } catch (e: IllegalStateException) {
+            rendered == 0 && driver.framesFailed == 1 && driver.framesRendered == 0
+        }
+    }
+    check("driver releases the image when the renderer throws") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val released = mutableListOf<String>()
+        val swapchain = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                released += "$eye-$imageIndex"
+            }
+        }
+        val frame = driver.beginFrame(identityPose)!!
+        try {
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ ->
+                throw RuntimeException("render boom")
+            }, swapchain)
+            false
+        } catch (e: RuntimeException) {
+            released == listOf("LEFT-0") && driver.framesFailed == 1
+        }
+    }
+    check("quest session create swapchains requires READY") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(FakeSessionBridge(attachedFacts)),
+            NativeXrSwapchain(FakeSwapchainBridge(createdFacts)),
+        )
+        try {
+            session.createSwapchains(); false
+        } catch (e: IllegalStateException) { true }
+    }
+    check("quest session swapchain flow attach create begin end destroy") {
+        val sessionBridge = FakeSessionBridge(attachedFacts)
+        val swapchainBridge = FakeSwapchainBridge(createdFacts)
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(sessionBridge),
+            NativeXrSwapchain(swapchainBridge),
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        session.createSwapchains().kind == XrSwapchainKind.CREATED &&
+            session.swapchainsCreated && session.swapchainViews.size == 2 &&
+            swapchainBridge.createCalls == 1 &&
+            run {
+                session.beginSession()
+                session.state == XrSessionState.SESSION_RUNNING
+            } &&
+            run {
+                session.endSession()
+                session.state == XrSessionState.SESSION_STOPPED &&
+                    !session.swapchainsCreated && swapchainBridge.destroyCalls == 1 &&
+                    sessionBridge.detachCalls == 1
+            } &&
+            run {
+                session.reset()
+                session.lastSwapchain == null && session.lastSwapchainCall == null
+            }
+    }
+    check("quest session failed swapchain create detaches and stays READY") {
+        val sessionBridge = FakeSessionBridge(attachedFacts)
+        val swapchainBridge = FakeSwapchainBridge(
+            XrSwapchainFacts(XrSwapchainKind.ERROR, emptyList(), "no usable format", -9),
+        )
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(sessionBridge),
+            NativeXrSwapchain(swapchainBridge),
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        val facts = session.createSwapchains()
+        facts.kind == XrSwapchainKind.ERROR && session.state == XrSessionState.READY &&
+            !session.nativeAttached && sessionBridge.detachCalls == 1 &&
+            session.lastSwapchain?.xrResult == -9 &&
+            run {
+                swapchainBridge.createFacts = createdFacts
+                session.attachNativeSession().kind == XrSessionAttachKind.ATTACHED &&
+                    session.createSwapchains().kind == XrSwapchainKind.CREATED &&
+                    session.swapchainsCreated
+            }
+    }
+    check("quest session unwired swapchains are loader-missing") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(FakeSessionBridge(attachedFacts)),
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        session.createSwapchains().kind == XrSwapchainKind.LOADER_MISSING &&
+            !session.swapchainsCreated
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -1025,6 +1314,52 @@ private class FakeSessionBridge(
     override fun detach(): XrSessionCallFacts {
         detachCalls++
         return detachFacts
+    }
+}
+
+/** [XrSwapchainBridge] fake for the swapchain checks: canned facts + call counts. */
+private class FakeSwapchainBridge(
+    var createFacts: XrSwapchainFacts,
+    var destroyFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
+    var acquireFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", 0, null),
+    var waitFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
+    var releaseFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
+) : XrSwapchainBridge {
+    var createCalls = 0
+    var destroyCalls = 0
+    var acquireCalls = 0
+    var waitCalls = 0
+    var releaseCalls = 0
+    var acquireViews = mutableListOf<Int>()
+    var waitViews = mutableListOf<Int>()
+    var releaseViews = mutableListOf<Int>()
+
+    override fun create(): XrSwapchainFacts {
+        createCalls++
+        return createFacts
+    }
+
+    override fun destroy(): XrSwapchainCallFacts {
+        destroyCalls++
+        return destroyFacts
+    }
+
+    override fun acquire(viewIndex: Int): XrSwapchainCallFacts {
+        acquireCalls++
+        acquireViews += viewIndex
+        return acquireFacts
+    }
+
+    override fun wait(viewIndex: Int): XrSwapchainCallFacts {
+        waitCalls++
+        waitViews += viewIndex
+        return waitFacts
+    }
+
+    override fun release(viewIndex: Int): XrSwapchainCallFacts {
+        releaseCalls++
+        releaseViews += viewIndex
+        return releaseFacts
     }
 }
 

@@ -84,7 +84,14 @@ version instead.
   via the enable2 helpers + `xrCreateSession` + begin/end/detach,
   same two-build pattern), `xr_session_jni.cpp` (four JNI calls,
   `String[7]` attach / `String[4]` calls — see
-  `docs/M2-SESSION-ATTACH.md`), `CMakeLists.txt`
+  `docs/M2-SESSION-ATTACH.md`), `xr_swapchain.h` / `xr_swapchain.cpp`
+  (one swapchain per `PRIMARY_STEREO` view, format picked from the
+  runtime's list, acquire / wait / release, same two-build pattern;
+  borrows the session via `xr_session_handles()` in `xr_session.h`,
+  and the session cleanup destroys the swapchains first),
+  `xr_swapchain_jni.cpp` (five JNI calls, `String[4 + 4 * viewCount]`
+  create / `String[4]` calls — see `docs/M2-SWAPCHAIN.md`),
+  `CMakeLists.txt`
   (`libquest_xr`, Gradle `externalNativeBuild`; links `vulkan`
   only in the real build).
 - Kotlin side: `quest/xr/NativeXrProbe.kt` (`XrLoaderFacts`,
@@ -103,7 +110,15 @@ version instead.
   (failed attach leaves READY; failed native begin never claims
   SESSION_RUNNING). The attach instance enables only
   `XR_KHR_vulkan_enable2` — M3 extends the enabled-extension list
-  at attach time with the eye-gaze extension.
+  at attach time with the eye-gaze extension. Swapchain side:
+  `quest/xr/NativeXrSwapchain.kt` (`XrSwapchainFacts` /
+  `XrSwapchainView`, `XrSwapchainBridge`, `parseNativeSwapchains` /
+  `parseNativeSwapchainCall`, `NativeXrSwapchain`,
+  `SwapchainEyeImagesAdapter`) +
+  `quest/xr/JniXrSwapchainBridge.kt` (same library, same degrade) +
+  the `SwapchainEyeImages` hook on `StereoFrameDriver.renderFrame`
+  + `QuestVrSession` create/destroy wiring (failed create detaches
+  and leaves READY; end destroys the swapchains before the detach).
 
 ## Rules
 

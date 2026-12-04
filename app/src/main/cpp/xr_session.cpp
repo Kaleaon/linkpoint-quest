@@ -18,6 +18,8 @@
 // created with the extension), see docs/M2-SESSION-ATTACH.md.
 #include "xr_session.h"
 
+#include "xr_swapchain.h"
+
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
 // XR_USE_GRAPHICS_API_VULKAN must be defined before
 // openxr_platform.h: the XR_KHR_vulkan_enable2 types (structs,
@@ -57,8 +59,11 @@ SessionState g_state;
 
 // Destroys everything attach() created, in reverse order, and
 // resets the state. Safe to call on a half-built state (a failed
-// attach) and on an empty one.
+// attach) and on an empty one. The swapchains go first: a live
+// swapchain must never outlive the session it was created
+// against (destroy_xr_swapchains() is a no-op when none exist).
 void cleanup_state() {
+    destroy_xr_swapchains();
     if (g_state.session != XR_NULL_HANDLE) {
         xrDestroySession(g_state.session);
         g_state.session = XR_NULL_HANDLE;
@@ -532,6 +537,14 @@ SessionCallResult detach_xr_session() {
 
 bool xr_session_attached() {
     return g_state.session != XR_NULL_HANDLE;
+}
+
+XrSessionHandles xr_session_handles() {
+    XrSessionHandles out;
+    out.instance = g_state.instance;
+    out.system_id = g_state.system_id;
+    out.session = g_state.session;
+    return out;
 }
 
 #else  // no OpenXR SDK at build time

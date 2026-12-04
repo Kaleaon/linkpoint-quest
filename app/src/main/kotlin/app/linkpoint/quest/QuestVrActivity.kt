@@ -25,6 +25,8 @@ import app.linkpoint.quest.login.loadQuestMfaHash
 import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.login.validateLoginRequest
+import app.linkpoint.quest.render.FilamentStereoRenderer
+import app.linkpoint.quest.render.SkyboxWorldScene
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrLoaderBridge
@@ -35,6 +37,7 @@ import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
+import app.linkpoint.quest.xr.SwapchainLayout
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSwapchainFacts
 import app.linkpoint.quest.xr.XrSwapchainKind
@@ -50,15 +53,19 @@ import app.linkpoint.quest.xr.XrSwapchainKind
  * stays usable — never a crash, never a fake session (the trunk
  * oracle's probe contract).
  *
- * What it does NOT do yet: stereo rendering (the frame loop is the
- * next M2 step) and VR panels for the login form. The native session
- * attach landed with M2 ([NativeXrSession] over the JNI bridge): the
- * "Enter VR" button attaches the OpenXR session (instance + Vulkan +
- * xrCreateSession) and begins it on PRIMARY_STEREO — and the
- * swapchains landed with M2 too ([NativeXrSwapchain]: one swapchain
- * per PRIMARY_STEREO view, created between attach and begin, so the
- * frame loop has images to render into). Until a real Quest runs it,
- * everything is still UNVERIFIED-ON-DEVICE.
+ * What it does NOT do yet: the frame loop (the next M2 step) —
+ * the Filament stereo renderer is created on Enter VR (one camera
+ * per eye, offscreen targets, sky-only scene) and destroyed on
+ * Exit VR, but nothing drives it per frame until the loop lands.
+ * VR panels for the login form are still flat-only. The native
+ * session attach landed with M2 ([NativeXrSession] over the JNI
+ * bridge): the "Enter VR" button attaches the OpenXR session
+ * (instance + Vulkan + xrCreateSession) and begins it on
+ * PRIMARY_STEREO — and the swapchains landed with M2 too
+ * ([NativeXrSwapchain]: one swapchain per PRIMARY_STEREO view,
+ * created between attach and begin, so the frame loop has images
+ * to render into). Until a real Quest runs it, everything is still
+ * UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -114,6 +121,19 @@ class QuestVrActivity : Activity() {
     var nativeSwapchain: NativeXrSwapchain = NativeXrSwapchain(
         JniXrSwapchainBridge.tryCreate(),
     )
+
+    /**
+     * The Filament stereo renderer (M2 renderer step): created on
+     * Enter VR after the swapchains, destroyed on Exit VR. Null
+     * outside a VR session. The renderer owns its Vulkan engine
+     * and the sky-only world scene until the world sync lands
+     * behind the same seam — see `render/FilamentStereoRenderer.kt`
+     * and docs/M2-FILAMENT.md. The frame loop (next M2 step) drives
+     * it; until then it is created, reported, and destroyed, and
+     * renders nothing per frame.
+     */
+    var renderer: FilamentStereoRenderer? = null
+        private set
 
     private lateinit var session: QuestVrSession
     private lateinit var statusView: TextView
@@ -275,6 +295,7 @@ class QuestVrActivity : Activity() {
                 "VR session running" +
                     (attach?.systemName?.let { " on $it" } ?: "") +
                     swapchainLine(swapchain) +
+                    rendererLine() +
                     " — the frame loop lands in the next M2 step."
             swapchain != null && swapchain.kind != XrSwapchainKind.CREATED ->
                 "VR swapchains failed: ${swapchain.reason}" +
@@ -290,6 +311,13 @@ class QuestVrActivity : Activity() {
         }
     }
 
+    /** " — renderer ready (Filament 1.81.0, Vulkan, sky scene)" or "" when none. */
+    private fun rendererLine(): String {
+        val r = renderer ?: return ""
+        return " — renderer ready (Filament 1.81.0, Vulkan, sky scene" +
+            ", ${r.eyesRendered} eyes rendered)"
+    }
+
     /** " — swapchains 2× 2064×2208 (format 100)" or "" when none were created. */
     private fun swapchainLine(swapchain: XrSwapchainFacts?): String {
         val views = swapchain?.views
@@ -299,11 +327,14 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Enter / exit VR. The attach + swapchains + begin run on a
-     * worker thread (xrCreateSession can block); every failure is
-     * shown with its real reason and native code, never a fake
-     * session. A failed swapchain create detaches the session
-     * again (see QuestVrSession), so Enter VR retries cleanly.
+     * Enter / exit VR. The attach + swapchains + renderer + begin
+     * run on a worker thread (xrCreateSession can block); every
+     * failure is shown with its real reason and native code, never
+     * a fake session. A failed swapchain create detaches the
+     * session again (see QuestVrSession), so Enter VR retries
+     * cleanly — and a failed renderer create destroys the
+     * swapchains and detaches too, for the same reason. Exit VR
+     * ends the session, then destroys the renderer.
      */
     private fun onVrClicked() {
         vrButton.isEnabled = false
@@ -311,6 +342,8 @@ class QuestVrActivity : Activity() {
             val message = try {
                 if (session.state == XrSessionState.SESSION_RUNNING) {
                     session.endSession()
+                    renderer?.destroy()
+                    renderer = null
                     val swapchainCall = session.lastSwapchainCall
                     val call = session.lastSessionCall
                     if (swapchainCall != null && !swapchainCall.ok) {
@@ -330,8 +363,29 @@ class QuestVrActivity : Activity() {
                             "VR swapchains failed: ${swapchains.reason}" +
                                 (swapchains.xrResult?.let { " (XrResult $it)" } ?: "")
                         } else {
-                            session.beginSession()
-                            "VR session running on ${attach.systemName ?: "headset"}."
+                            val firstView = swapchains.views[0]
+                            var rendererError: String? = null
+                            val createdRenderer = try {
+                                FilamentStereoRenderer(
+                                    worldSceneFactory = { engine -> SkyboxWorldScene(engine) },
+                                    swapchainWidth = firstView.width,
+                                    swapchainHeight = firstView.height,
+                                    layout = SwapchainLayout.PER_EYE,
+                                )
+                            } catch (t: Throwable) {
+                                rendererError = t.message
+                                    ?: t::class.simpleName ?: "unknown error"
+                                null
+                            }
+                            if (createdRenderer == null) {
+                                session.destroySwapchains()
+                                session.detachNativeSession()
+                                "VR renderer failed: $rendererError"
+                            } else {
+                                renderer = createdRenderer
+                                session.beginSession()
+                                "VR session running on ${attach.systemName ?: "headset"}."
+                            }
                         }
                     }
                 }

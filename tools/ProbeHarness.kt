@@ -32,6 +32,7 @@ import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.StereoEyePose
 import app.linkpoint.quest.xr.StereoFrameContract
 import app.linkpoint.quest.xr.StereoFrameDriver
+import app.linkpoint.quest.xr.StereoFrustum
 import app.linkpoint.quest.xr.StereoHeadPose
 import app.linkpoint.quest.xr.StereoEyeRenderer
 import app.linkpoint.quest.xr.SwapchainEyeImages
@@ -59,6 +60,7 @@ import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * M1 verification harness for linkpoint-quest. JVM only, no Android
@@ -1252,6 +1254,118 @@ fun main(args: Array<String>) {
             !session.swapchainsCreated
     }
 
+    // --- 14. M2 Filament renderer: frustum recovery from the rig's
+    // projection matrix + swapchain image-handle plumbing. The
+    // renderer itself (Filament engine, cameras, views) cannot run
+    // on the JVM — no native libs here — so the harness checks the
+    // pure math it depends on and the handle path it will copy
+    // from; the renderer file is compile-checked against the
+    // Filament 1.81.0 classes.jar (hidden_files/verify.sh).
+    check("frustum recovery symmetric fov") {
+        val near = StereoFrameContract.NEAR_METERS
+        val far = StereoFrameContract.FAR_METERS
+        val fov = XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8)
+        val planes = StereoFrustum.fromProjection(
+            XrCameraRig.fovToProjection(fov, near, far), near, far,
+        )
+        approx(planes.left, near * tan(-0.8)) &&
+            approx(planes.right, near * tan(0.8)) &&
+            approx(planes.bottom, near * tan(-0.8)) &&
+            approx(planes.top, near * tan(0.8))
+    }
+    check("frustum recovery asymmetric fov differs per eye") {
+        val near = StereoFrameContract.NEAR_METERS
+        val far = StereoFrameContract.FAR_METERS
+        val leftPlanes = StereoFrustum.fromProjection(
+            XrCameraRig.fovToProjection(XrCameraRig.XrFov(-0.9, 0.7, 0.8, -0.8), near, far),
+            near, far,
+        )
+        val rightPlanes = StereoFrustum.fromProjection(
+            XrCameraRig.fovToProjection(XrCameraRig.XrFov(-0.7, 0.9, 0.8, -0.8), near, far),
+            near, far,
+        )
+        approx(leftPlanes.left, near * tan(-0.9)) &&
+            approx(leftPlanes.right, near * tan(0.7)) &&
+            approx(rightPlanes.left, near * tan(-0.7)) &&
+            approx(rightPlanes.right, near * tan(0.9)) &&
+            !approx(leftPlanes.left, rightPlanes.left) &&
+            leftPlanes.top == rightPlanes.top &&
+            leftPlanes.bottom == rightPlanes.bottom
+    }
+    check("frustum recovery round-trips through the rig projector") {
+        // Recovering the planes and rebuilding the matrix must
+        // reproduce the rig's own matrix exactly.
+        val near = StereoFrameContract.NEAR_METERS
+        val far = StereoFrameContract.FAR_METERS
+        val fov = XrCameraRig.XrFov(-0.75, 0.85, 0.7, -0.9)
+        val m = XrCameraRig.fovToProjection(fov, near, far)
+        val planes = StereoFrustum.fromProjection(m, near, far)
+        val rebuilt = XrCameraRig.fovToProjection(
+            XrCameraRig.XrFov(
+                kotlin.math.atan(planes.left / near),
+                kotlin.math.atan(planes.right / near),
+                kotlin.math.atan(planes.top / near),
+                kotlin.math.atan(planes.bottom / near),
+            ),
+            near, far,
+        )
+        approxVec(m, rebuilt, 1e-12)
+    }
+    check("frustum recovery rejects wrong-size matrix") {
+        try {
+            StereoFrustum.fromProjection(DoubleArray(15), 0.05, 512.0)
+            false
+        } catch (e: IllegalArgumentException) { true }
+    }
+    check("frustum recovery rejects non-finite matrix") {
+        val m = XrCameraRig.fovToProjection(XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), 0.05, 512.0)
+        m[0] = Double.NaN
+        try {
+            StereoFrustum.fromProjection(m, 0.05, 512.0)
+            false
+        } catch (e: IllegalArgumentException) { true }
+    }
+    check("frustum recovery rejects non-positive scale") {
+        val m = DoubleArray(16)
+        m[0] = -1.0
+        m[5] = 1.0
+        try {
+            StereoFrustum.fromProjection(m, 0.05, 512.0)
+            false
+        } catch (e: IllegalArgumentException) { true }
+    }
+    check("frustum recovery rejects bad near far") {
+        val m = XrCameraRig.fovToProjection(XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), 0.05, 512.0)
+        try {
+            StereoFrustum.fromProjection(m, 512.0, 0.05)
+            false
+        } catch (e: IllegalArgumentException) { true }
+    }
+    check("swapchain image handle returns the bridge value when created") {
+        val bridge = FakeSwapchainBridge(createdFacts, imageHandleValue = 0x1234_5678_9ABCL)
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        swapchain.imageHandle(0, 2) == 0x1234_5678_9ABCL &&
+            swapchain.imageHandle(1, 0) == 0x1234_5678_9ABCL
+    }
+    check("swapchain image handle is zero when not created") {
+        val bridge = FakeSwapchainBridge(createdFacts, imageHandleValue = 0x1234_5678_9ABCL)
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.imageHandle(0, 0) == 0L
+    }
+    check("swapchain image handle is zero out of range") {
+        val bridge = FakeSwapchainBridge(createdFacts, imageHandleValue = 0x1234_5678_9ABCL)
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        swapchain.imageHandle(2, 0) == 0L &&
+            swapchain.imageHandle(0, 3) == 0L &&
+            swapchain.imageHandle(-1, 0) == 0L &&
+            swapchain.imageHandle(0, -1) == 0L
+    }
+    check("loader-missing swapchain image handle is zero") {
+        LoaderMissingXrSwapchainBridge.imageHandle(0, 0) == 0L
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -1324,6 +1438,7 @@ private class FakeSwapchainBridge(
     var acquireFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", 0, null),
     var waitFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
     var releaseFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
+    var imageHandleValue: Long = 0L,
 ) : XrSwapchainBridge {
     var createCalls = 0
     var destroyCalls = 0
@@ -1361,6 +1476,8 @@ private class FakeSwapchainBridge(
         releaseViews += viewIndex
         return releaseFacts
     }
+
+    override fun imageHandle(viewIndex: Int, imageIndex: Int): Long = imageHandleValue
 }
 
 /** Minimal successful login response, same shape as the trunk MockGrid's `loginResponse()`. */

@@ -42,7 +42,10 @@
   clean retry; the session cleanup destroys swapchains first so
   none outlives its session. Images stay native (Kotlin sees counts
   + indices) for the Filament renderer step to import.
-- [ ] Filament renderer implementing `StereoEyeRenderer`, hooked to the flat world's scene.
+- [x] Filament renderer implementing `StereoEyeRenderer`, hooked to the flat world's scene (landed Dec 3, 2026 — docs/M2-FILAMENT.md): `FilamentStereoRenderer` (Vulkan engine, headless swapchain, one camera + view per eye from the driver's `EyeView` + projection via `StereoFrustum`, offscreen render targets, LEFT-opens/RIGHT-closes frame discipline), `FilamentWorldScene` seam + `SkyboxWorldScene` (the trunk `Lighting` sky, nothing else — the world sync lands behind the same seam next), native image-handle plumbing (`xr_swapchain_image_handle` + JNI + Kotlin, 0 when none), Filament **1.81.0** (the trunk's current pin, read off remote main). Finding: Filament 1.81.0 documents NO Vulkan path for rendering into a runtime-owned `VkImage` (`importTexture` is OpenGL/Metal only; `setExternalImage` takes an `AHardwareBuffer`, not a `VkImage`) — so the renderer draws into its own targets and a native copy step (next M2 item) lands the pixels; the headset shows nothing yet. Wired into the activity (Enter VR: attach → swapchains → renderer → begin; failed renderer create detaches for a clean retry; Exit VR destroys it).
+- [ ] Native copy from the offscreen targets into the acquired swapchain images (device sharing + layout transition + BGRA conversion).
+- [ ] World sync behind `FilamentWorldScene` (vendored trunk `WorldRenderer` sync: objects / terrain / environment).
+- [ ] Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` / `xrEndFrame`) driving the renderer through the driver.
 - [ ] VR panels (quad layers) for the login form.
 - [ ] First run on a Quest.
 

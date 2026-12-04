@@ -3,8 +3,10 @@
 // M2 step: after the session attach, one swapchain per view of the
 // PRIMARY_STEREO view configuration, with acquire / wait / release
 // around the stereo frame driver's per-eye renders. The Filament
-// renderer (next M2 step) imports the swapchain images; this step
-// only creates them and drives the acquire/wait/release cycle.
+// renderer (next M2 step) copies into the swapchain images — see
+// xr_swapchain_image_handle() and docs/M2-FILAMENT.md for why it
+// copies instead of importing them. This step only creates the
+// swapchains and drives the acquire/wait/release cycle.
 //
 // Same honesty rules as the probe and the session attach
 // (xr_probe.h / xr_session.h): a result returns a kind, never
@@ -103,6 +105,27 @@ SwapchainCallResult release_xr_swapchain_image(uint32_t view_index);
 // error. Also called by the session cleanup, so swapchains never
 // outlive their session.
 SwapchainCallResult destroy_xr_swapchains();
+
+// One swapchain image's native Vulkan handle, for the Filament
+// renderer step's copy into the runtime's image. The handle is
+// stable for the swapchain's lifetime; it does NOT require the
+// image to be currently acquired — the caller acquires first and
+// passes the index it got. The handle is the raw VkImage value
+// (never 0 for a real image); 0 means "no handle" (no swapchains
+// created, or the view / image index is out of range). The
+// renderer never takes ownership: the runtime owns the image and
+// destroys it with the swapchain.
+struct SwapchainImageHandle {
+    bool ok = false;
+    uint64_t handle = 0;  // VkImage, 0 when !ok
+    std::string reason;   // human text when !ok
+};
+
+// The VkImage handle of one enumerated swapchain image. Never
+// throws. The stub build (no OpenXR SDK) answers !ok with the
+// loader-missing reason.
+SwapchainImageHandle xr_swapchain_image_handle(uint32_t view_index,
+                                               uint32_t image_index);
 
 // Whether a swapchain set is currently created (for the host test
 // and for the JNI layer's own bookkeeping; the Kotlin side does

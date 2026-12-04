@@ -202,8 +202,13 @@ SwapchainResult create_xr_swapchains() {
         g_swapchains.swapchains.push_back(swapchain);
 
         // 4. The swapchain's images (Vulkan handles the Filament
-        // renderer step imports). The count is reported; the
-        // handles stay native — Kotlin never sees a raw VkImage.
+        // renderer step copies into — see
+        // xr_swapchain_image_handle() and docs/M2-FILAMENT.md:
+        // Filament 1.81.0 documents no VkImage import, so the
+        // renderer draws into its own offscreen targets and a
+        // native copy lands the pixels). The count is reported;
+        // the handles stay native — Kotlin sees counts, indices,
+        // and the handle value for the copy.
         uint32_t image_count = 0;
         rc = xrEnumerateSwapchainImages(swapchain, 0, &image_count, nullptr);
         if (XR_FAILED(rc) || image_count == 0) {
@@ -348,6 +353,34 @@ bool xr_swapchains_created() {
     return !g_swapchains.swapchains.empty();
 }
 
+SwapchainImageHandle xr_swapchain_image_handle(uint32_t view_index,
+                                               uint32_t image_index) {
+    SwapchainImageHandle out;
+    if (g_swapchains.swapchains.empty()) {
+        out.reason = "No swapchains created — create first";
+        return out;
+    }
+    if (view_index >= g_swapchains.images.size()) {
+        out.reason = "Swapchain view index out of range";
+        return out;
+    }
+    if (image_index >= g_swapchains.images[view_index].size()) {
+        out.reason = "Swapchain image index out of range";
+        return out;
+    }
+    const VkImage image =
+        g_swapchains.images[view_index][image_index].image;
+    if (image == VK_NULL_HANDLE) {
+        out.reason = "Runtime reported a null VkImage for this swapchain image";
+        return out;
+    }
+    out.ok = true;
+    // VkImage is a dispatchable handle (a pointer type), so the
+    // integer cast is a reinterpret, not a static cast.
+    out.handle = reinterpret_cast<uint64_t>(image);
+    return out;
+}
+
 #else  // no OpenXR SDK at build time
 
 SwapchainResult create_xr_swapchains() {
@@ -387,6 +420,14 @@ SwapchainCallResult release_xr_swapchain_image(uint32_t /* view_index */) {
 SwapchainCallResult destroy_xr_swapchains() {
     SwapchainCallResult out;
     out.kind = SwapchainKind::kCreated;  // stub: nothing was ever created
+    return out;
+}
+
+SwapchainImageHandle xr_swapchain_image_handle(uint32_t /* view_index */,
+                                               uint32_t /* image_index */) {
+    SwapchainImageHandle out;
+    out.reason =
+        "No swapchains created — the loader stub never creates them";
     return out;
 }
 

@@ -76,19 +76,23 @@ accounting, scale down / floor / step-up / hold, side-by-side +
 per-eye viewports, 1px floor, width validation) + android.jar
 compile clean + NDK compile + host probe tests unchanged.
 
+**Update (Dec 3, 2026):** the native session attach, the swapchain,
+and the Filament renderer have since landed in that order — see
+`docs/M2-FILAMENT.md` for the renderer's contract, verification
+(harness 158/158, host probe 5/5 + 4/4, session 12/12 + 14/14,
+swapchain 17/17 + 18/18, android compile clean, NDK compile clean),
+and the no-Vulkan-import finding. The driver still has no frame
+loop to drive it (next M2 item).
+
 ## Still M2 (next steps, in order)
 
-1. Native session attach: `xrCreateSession` + Vulkan graphics
-   binding (`XR_KHR_vulkan_enable2`) behind the session state
-   machine, so `READY -> SESSION_RUNNING` is a real session, not
-   just a state flip.
-2. Swapchain: `PRIMARY_STEREO` color swapchain creation,
-   acquire/release around the driver's `renderFrame`, viewports
-   from the driver's `viewportFor`.
-3. Filament renderer implementing `StereoEyeRenderer`: one
-   Filament camera per eye from `EyeView` + projection, rendering
-   into the swapchain image — hooked to the flat world's
-   `WorldRenderer` scene, not a new scene.
+1. Native copy from the renderer's offscreen targets into the
+   acquired swapchain images (device sharing + layout transition +
+   BGRA conversion) — the headset shows nothing until this lands.
+2. World sync behind `FilamentWorldScene` (vendored trunk
+   `WorldRenderer` sync: objects / terrain / environment).
+3. Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` /
+   `xrEndFrame`) driving the renderer through the driver.
 4. VR panels (quad layers) for the login form — the flat form
    stays usable until then.
 5. First run on a Quest.

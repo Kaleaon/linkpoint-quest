@@ -17,9 +17,10 @@ import app.linkpoint.core.xr.XrCameraRig
  * The format is picked by native code from the runtime's enumerated
  * list (R8G8B8A8_SRGB, then B8G8R8A8_SRGB, then the runtime's first
  * offer — never invented), at the runtime's recommended size and
- * sample count. The images stay native: Kotlin sees counts and
- * acquire indices, never a raw `VkImage` — the Filament renderer
- * step imports the images on the native side.
+ * sample count. The images stay native: Kotlin sees counts, acquire
+ * indices, and the image handle value ([imageHandle]) for the
+ * Filament renderer's copy step — never a `VkImage` object, and
+ * never ownership of one (the runtime owns the images).
  *
  * The acquire / wait / release cycle wraps the stereo frame
  * driver's per-eye renders: [SwapchainEyeImagesAdapter] adapts this
@@ -85,6 +86,16 @@ interface XrSwapchainBridge {
     fun acquire(viewIndex: Int): XrSwapchainCallFacts
     fun wait(viewIndex: Int): XrSwapchainCallFacts
     fun release(viewIndex: Int): XrSwapchainCallFacts
+
+    /**
+     * The raw `VkImage` handle of one enumerated swapchain image, as
+     * a Long — or 0 when there is none (no swapchains created, or the
+     * view / image index is out of range). 0 is `VK_NULL_HANDLE`,
+     * never a real image. The handle is for the Filament renderer's
+     * native copy step only (docs/M2-FILAMENT.md); Kotlin never
+     * destroys it or hands it to anything that would take ownership.
+     */
+    fun imageHandle(viewIndex: Int, imageIndex: Int): Long
 }
 
 /** The honest degrade: no native library, no swapchains — never a crash. */
@@ -113,6 +124,8 @@ object LoaderMissingXrSwapchainBridge : XrSwapchainBridge {
     override fun wait(viewIndex: Int): XrSwapchainCallFacts = acquire(viewIndex)
 
     override fun release(viewIndex: Int): XrSwapchainCallFacts = acquire(viewIndex)
+
+    override fun imageHandle(viewIndex: Int, imageIndex: Int): Long = 0L
 }
 
 /**
@@ -284,6 +297,23 @@ class NativeXrSwapchain(private val bridge: XrSwapchainBridge) {
         val facts = bridge.release(viewIndex)
         lastCall = facts
         return facts
+    }
+
+    /**
+     * The raw `VkImage` handle of one enumerated swapchain image, or
+     * 0 when there is none (not created, or the view / image index
+     * is out of range). The handle is stable for the swapchain's
+     * lifetime; it is for the Filament renderer's native copy step
+     * only — Kotlin never destroys it. A negative index is a
+     * caller bug and returns 0, never a native call.
+     */
+    fun imageHandle(viewIndex: Int, imageIndex: Int): Long {
+        if (!created || viewIndex < 0 || viewIndex >= views.size ||
+            imageIndex < 0 || imageIndex >= views[viewIndex].imageCount
+        ) {
+            return 0L
+        }
+        return bridge.imageHandle(viewIndex, imageIndex)
     }
 }
 

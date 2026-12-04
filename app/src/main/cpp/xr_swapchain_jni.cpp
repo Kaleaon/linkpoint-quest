@@ -1,6 +1,6 @@
 // xr_swapchain_jni.cpp — JNI bridge for the native OpenXR swapchains.
 //
-// Five entry points on JniXrSwapchainBridge:
+// Six entry points on JniXrSwapchainBridge:
 //
 //   nativeCreateRaw()  -> String[4 + 4 * viewCount]:
 //     [0] kind:        "CREATED" | "ABSENT" | "LOADER_MISSING" | "ERROR"
@@ -22,6 +22,15 @@
 //   nativeWaitRaw(viewIndex) / nativeReleaseRaw(viewIndex) /
 //   nativeDestroyRaw() -> String[4]: same shape, imageIndex always
 //   "" (only acquire reports an index).
+//
+//   nativeImageHandleRaw(viewIndex, imageIndex) -> long: the raw
+//   VkImage handle for one enumerated swapchain image, or 0 when
+//   there is none (no swapchains created, or the view / image
+//   index is out of range, or the runtime reported a null image).
+//   0 is VK_NULL_HANDLE, so it is the honest "no handle" value,
+//   never a real image. The Kotlin side owns no lifetime here —
+//   the runtime owns the image; the handle is only for the
+//   Filament renderer's native copy step (docs/M2-FILAMENT.md).
 //
 // The Kotlin side (JniXrSwapchainBridge / parseNativeSwapchains /
 // parseNativeSwapchainCall) parses these and treats a malformed
@@ -145,4 +154,17 @@ Java_app_linkpoint_quest_xr_JniXrSwapchainBridge_nativeDestroyRaw(
     const lpquest::SwapchainCallResult result =
         lpquest::destroy_xr_swapchains();
     return call_result_array(env, result);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_app_linkpoint_quest_xr_JniXrSwapchainBridge_nativeImageHandleRaw(
+    JNIEnv* /* env */, jobject /* this */, jint view_index,
+    jint image_index) {
+    if (view_index < 0 || image_index < 0) return 0;
+    const lpquest::SwapchainImageHandle result =
+        lpquest::xr_swapchain_image_handle(
+            static_cast<uint32_t>(view_index),
+            static_cast<uint32_t>(image_index));
+    if (!result.ok) return 0;
+    return static_cast<jlong>(result.handle);
 }

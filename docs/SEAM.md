@@ -116,9 +116,15 @@ version instead.
   `parseNativeSwapchainCall`, `NativeXrSwapchain`,
   `SwapchainEyeImagesAdapter`) +
   `quest/xr/JniXrSwapchainBridge.kt` (same library, same degrade) +
+  `quest/xr/StereoFrustum.kt` (pure-Kotlin frustum recovery from the
+  rig's projection matrix — no Filament, no native code) +
   the `SwapchainEyeImages` hook on `StereoFrameDriver.renderFrame`
   + `QuestVrSession` create/destroy wiring (failed create detaches
   and leaves READY; end destroys the swapchains before the detach).
+  The swapchain image handle for the native copy step is
+  `xr_swapchain_image_handle` (`xr_swapchain.h/.cpp`, JNI
+  `nativeImageHandleRaw`, `NativeXrSwapchain.imageHandle` — 0 when
+  none, never a fake handle).
 
 ## Rules
 
@@ -137,6 +143,17 @@ version instead.
    shell-owned code built on the two vendored seam files, not a
    vendored contract; if the trunk later lands a frame contract,
    this driver is re-checked against it before being replaced.
+   **Renderer correction (Dec 3, 2026):** the M2 Filament renderer
+   (`quest/render/FilamentStereoRenderer.kt`, docs/M2-FILAMENT.md)
+   is likewise shell-owned — no trunk frame contract exists to
+   consume. It pins Filament **1.81.0**, the trunk's current pin
+   (read off Linkpoint-Android remote main this run; the local
+   android-seed still says 1.53.4 and is stale), and consumes the
+   trunk only for the sky colour (`Lighting` default) and the rig
+   projection it inverts via `StereoFrustum`. The native copy from
+   the renderer's offscreen targets into the runtime-owned swapchain
+   images is a native step, not a Filament one — Filament 1.81.0
+   documents no Vulkan path for importing a runtime `VkImage`.
 3. The gaze → LookAt core surface does NOT live in the seam yet: it
    lands in linkpoint-base commonMain first, and this shell consumes
    it (docs/EYE-TRACKING.md).

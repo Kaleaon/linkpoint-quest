@@ -83,6 +83,17 @@ int main() {
 
     check(!xr_swapchains_created(), "created() is false after a failed create");
 
+    // The image-handle accessor without a created set is !ok with a
+    // reason and a zero handle — never a crash, never a fake
+    // VkImage. The copy step (docs/M2-FILAMENT.md) only ever calls
+    // it for an acquired image of a created set.
+    const SwapchainImageHandle no_handle = xr_swapchain_image_handle(0, 0);
+    check(!no_handle.ok && no_handle.handle == 0 && !no_handle.reason.empty(),
+          "image handle without swapchains is !ok, zero, with a reason");
+    const SwapchainImageHandle bad_view = xr_swapchain_image_handle(99, 0);
+    check(!bad_view.ok && bad_view.handle == 0 && !bad_view.reason.empty(),
+          "image handle with an out-of-range view is !ok, zero, with a reason");
+
     // acquire / wait / release without a created set are errors,
     // never a crash — and an out-of-range view is an error too.
     const SwapchainCallResult acquire = acquire_xr_swapchain_image(0);

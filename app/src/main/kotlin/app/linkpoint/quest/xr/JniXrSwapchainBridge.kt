@@ -2,8 +2,9 @@ package app.linkpoint.quest.xr
 
 /**
  * The JNI bridge for the native OpenXR swapchains: one native call
- * per operation ([create], [destroy], [acquire], [wait], [release]),
- * parsed by [parseNativeSwapchains] / [parseNativeSwapchainCall].
+ * per operation ([create], [destroy], [acquire], [wait], [release],
+ * [imageHandle]), parsed by [parseNativeSwapchains] /
+ * [parseNativeSwapchainCall].
  *
  * The library load is the failure point, not the call: if
  * `libquest_xr.so` is absent (a build without the native step, or a
@@ -43,6 +44,14 @@ class JniXrSwapchainBridge : XrSwapchainBridge {
     override fun release(viewIndex: Int): XrSwapchainCallFacts =
         call("release") { nativeReleaseRaw(viewIndex) }
 
+    override fun imageHandle(viewIndex: Int, imageIndex: Int): Long {
+        return try {
+            nativeImageHandleRaw(viewIndex, imageIndex)
+        } catch (t: Throwable) {
+            0L
+        }
+    }
+
     private inline fun call(
         op: String,
         raw: () -> Array<String>,
@@ -79,6 +88,13 @@ class JniXrSwapchainBridge : XrSwapchainBridge {
 
     /** One native destroy call. Returns the String[4] from xr_swapchain_jni.cpp. */
     private external fun nativeDestroyRaw(): Array<String>
+
+    /**
+     * One native image-handle call. Returns the raw `VkImage`
+     * handle for the enumerated swapchain image, or 0 when there is
+     * none — see app/src/main/cpp/xr_swapchain_jni.cpp.
+     */
+    private external fun nativeImageHandleRaw(viewIndex: Int, imageIndex: Int): Long
 
     companion object {
         /** Loads `libquest_xr.so` and returns the JNI bridge, or the loader-missing bridge. */

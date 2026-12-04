@@ -54,6 +54,11 @@ android {
 dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    // Filament 1.81.0 (M2 renderer step, the trunk's current pin):
+    // the stereo renderer runs the Vulkan backend into offscreen
+    // render targets. No filamat-android yet — no runtime material
+    // compilation in this step (the sky-only scene needs none).
+    implementation(libs.filament.android)
     // OpenXR loader (Khronos 1.1.65, the pin in docs/SEAM.md): the
     // native probe links it when the SDK is present at build time.
     // The AAR ships the arm64-v8a loader .so the APK needs.

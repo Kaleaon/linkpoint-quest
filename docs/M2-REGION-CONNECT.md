@@ -146,19 +146,12 @@ test-expectation fixes — see below):
 
 ## Landing
 
-- Local commit `LOCAL` (tree `TREE`, parent `6e44e006`).
-- Remote head read immediately before push: `6e44e006`
-  (tree `53ac9ca3`, unchanged since run start; local parent
-  tree == remote head tree — sync gate OK).
-- `api_push`: gate OK, N entries, remote tree == local tree
-  `TREE`, remote commit `REMOTE`, expected 422 on ref creation
-  (branch exists).
-- `patch_ref main REMOTE`: gate OK, PATCH 200:
-  `refs/heads/main -> REMOTE`.
-- Post-landing verification: remote commit `REMOTE`,
-  tree `TREE` == local tree, parent `6e44e006`, message
-  correct; new files (`RegionConnect.kt`,
-  `docs/M2-REGION-CONNECT.md`) present in the remote tree.
+Landed on main Dec 4, 2026 (remote commit `f2c49592`,
+tree `5897de3f`, parent `6e44e006` — verified after landing:
+tree == local tree, new files present in the remote tree).
+The per-run landing record (push gate, entry counts, timings)
+lives in the run's session note under the goal's
+`hidden_files/`, not in this doc.
 
 ## Notes
 

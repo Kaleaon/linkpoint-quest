@@ -2731,6 +2731,20 @@ fun main(args: Array<String>) {
         val snap = s.snapshot()
         snap?.environment == env && s.store.version == 0L
     }
+    check("feed clearWorld forgets the region's objects") {
+        val s = feedSession()
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f)))
+        val env = trunkEnv(waterHeight = 21f)
+        s.applyEnvironment(env)
+        s.clearWorld()
+        // The old region's objects are gone, the session stays
+        // CONNECTED with its snapshot live, and the environment
+        // stands until the new region's fetch replaces it (the
+        // trunk's enterSimulator clears the scene, not the sky).
+        s.state == ViewerSessionState.CONNECTED && s.store.size == 0 &&
+            s.snapshot()?.objects?.isEmpty() == true && s.snapshot()?.environment == env
+    }
     check("feed disconnect clears and nulls") {
         val s = feedSession()
         val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
@@ -2772,7 +2786,13 @@ fun main(args: Array<String>) {
         created: MutableList<FakeRegionCircuit>,
         mode: FakeRegionCircuit.ReplyMode = FakeRegionCircuit.ReplyMode.NORMAL,
     ): (CoroutineScope, String, Int) -> RegionCircuit =
-        { _, _, _ -> FakeRegionCircuit(mode).also { created += it } }
+        { _, h, p ->
+            // One handle per circuit, counting from the first
+            // circuit's 987654321 — the existing checks pin that
+            // value for the first connect, and a re-enter must
+            // land on a different handle to prove it moved.
+            FakeRegionCircuit(mode, h, p, 987654321L + created.size).also { created += it }
+        }
 
     check("connect login region facts map to RegionFacts") {
         val facts = RegionFacts.fromLogin(
@@ -2958,6 +2978,199 @@ fun main(args: Array<String>) {
             c.seedCapability == "http://10.0.0.2:9000/seed" &&
             c.position.contentEquals(floatArrayOf(200f, 200f, 30f))
         rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect auto re-enters on a region crossing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        // The re-enter runs on its own job: poll until the second
+        // circuit is connected (bounded, so a stuck re-enter
+        // fails the check instead of hanging the harness).
+        var reentered = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654322L
+                ) { reentered = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        // The neighbour's handshake used the same login token,
+        // and the first idle update reports the crossing's
+        // position, not the region default.
+        val firstUpdate = created.getOrNull(1)?.sent?.firstOrNull { it.id == Msg.AgentUpdate }
+        val r = firstUpdate?.let { WireReader(it.body) }
+        r?.uuid(); r?.uuid()
+        repeat(3) { r?.f32() }; repeat(3) { r?.f32() }; r?.u8()
+        val camera = r?.vec3()
+        val secondUse = created.getOrNull(1)?.sent?.firstOrNull { it.id == Msg.UseCircuitCode }
+        val u = secondUse?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && reentered &&
+            created.size == 2 && created[0].closed && !created[1].closed &&
+            created[1].host == "10.0.0.2" && created[1].port == 9001 &&
+            rc.crossingCount == 1 && rc.lastCrossingError == null &&
+            rc.pendingCrossing?.regionHandle == 555L &&
+            secondUse != null && u?.u32() == 12345L &&
+            u?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            u?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            camera?.contentEquals(floatArrayOf(200f, 200f, 30f)) == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect re-enter clears the old region's objects") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val rc = RegionConnect(s, scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        created[0].emitReceived(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val before = s.store.size
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var reentered = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654322L
+                ) { reentered = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected && before == 1 && reentered &&
+            s.store.size == 0 && s.snapshot()?.objects?.isEmpty() == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect chained crossing re-enters again") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var second = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654322L
+                ) { second = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        // The next crossing arrives on the new region's circuit,
+        // once it is live — the chain follows it the same way.
+        created[1].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.3", 9002, 777L, "http://10.0.0.3:9000/seed",
+                floatArrayOf(10f, 10f, 30f), floatArrayOf(1f, 0f, 0f),
+            ),
+        )
+        var third = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 3 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654323L
+                ) { third = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected && second && third &&
+            created.size == 3 && created[1].closed && !created[2].closed &&
+            created[2].host == "10.0.0.3" && created[2].port == 9002 &&
+            rc.crossingCount == 2 && rc.lastCrossingError == null
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect failed re-enter reports the crossing failure") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        // The neighbour never answers: only the first circuit
+        // talks, the re-enter's circuit stays silent.
+        val factory: (CoroutineScope, String, Int) -> RegionCircuit = { _, h, p ->
+            val mode = if (created.isEmpty()) FakeRegionCircuit.ReplyMode.NORMAL
+                else FakeRegionCircuit.ReplyMode.SILENT
+            FakeRegionCircuit(mode, h, p, 987654321L + created.size).also { created += it }
+        }
+        val rc = RegionConnect(feedSession(), scope, factory, handshakeTimeoutMs = 200)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var failed = false
+        runBlocking {
+            for (i in 0 until 60) {
+                if (rc.state == RegionConnectState.FAILED) { failed = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val reason = "Crossing into the next region failed: " +
+            "The simulator did not complete the handshake in 0.2 seconds"
+        val ok = result is RegionConnectResult.Connected && failed &&
+            rc.state == RegionConnectState.FAILED &&
+            rc.lastError == "The simulator did not complete the handshake in 0.2 seconds" &&
+            rc.lastCrossingError == reason && rc.crossingCount == 1 &&
+            created.size == 2 && created[0].closed && created[1].closed && rc.region == null
+        scope.cancel()
+        ok
+    }
+    check("connect disconnect cancels an in-flight re-enter") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val factory: (CoroutineScope, String, Int) -> RegionCircuit = { _, h, p ->
+            val mode = if (created.isEmpty()) FakeRegionCircuit.ReplyMode.NORMAL
+                else FakeRegionCircuit.ReplyMode.SILENT
+            FakeRegionCircuit(mode, h, p, 987654321L + created.size).also { created += it }
+        }
+        // A long handshake budget so the re-enter is still in
+        // flight when the disconnect lands.
+        val rc = RegionConnect(feedSession(), scope, factory, handshakeTimeoutMs = 5_000)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var connecting = false
+        runBlocking {
+            for (i in 0 until 60) {
+                if (rc.state == RegionConnectState.CONNECTING) { connecting = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        rc.disconnect()
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val ok = result is RegionConnectResult.Connected && connecting &&
+            rc.state == RegionConnectState.DISCONNECTED &&
+            created.size == 2 && created[1].closed && rc.crossingCount == 1
+        scope.cancel()
         ok
     }
     check("connect timeout fails with the trunk wording") {
@@ -3683,6 +3896,12 @@ private fun goodFrameViewsFacts(): XrFrameViewsFacts = XrFrameViewsFacts(
 /** [RegionCircuit] fake for the region-connect checks: scripted simulator replies + call recording. */
 private class FakeRegionCircuit(
     var mode: ReplyMode = ReplyMode.NORMAL,
+    /** The host the connect asked for (recorded so re-enter checks can tell the neighbour apart). */
+    var host: String = "",
+    /** The port the connect asked for. */
+    var port: Int = 0,
+    /** The region handle the movement-complete answers with (one per circuit, so a re-enter lands somewhere new). */
+    var movementHandle: Long = 987654321L,
 ) : RegionCircuit {
     enum class ReplyMode { NORMAL, SILENT, HANDSHAKE_ONLY }
 
@@ -3714,7 +3933,7 @@ private class FakeRegionCircuit(
                     emitReceived(
                         Msg.AgentMovementComplete,
                         agentMovementCompleteBody(
-                            floatArrayOf(128f, 128f, 30f), floatArrayOf(1f, 0f, 0f), 987654321L,
+                            floatArrayOf(128f, 128f, 30f), floatArrayOf(1f, 0f, 0f), movementHandle,
                         ),
                     )
                 else -> {}
@@ -3753,6 +3972,25 @@ private fun agentMovementCompleteBody(position: FloatArray, lookAt: FloatArray, 
         .vec3(position[0], position[1], position[2])
         .vec3(lookAt[0], lookAt[1], lookAt[2])
         .u64(handle).toByteArray()
+
+/** A minimal CrossedRegion body (same layout the "records a region crossing" check builds inline). */
+private fun crossedRegionBody(
+    ip: String,
+    port: Int,
+    handle: Long,
+    seed: String,
+    position: FloatArray,
+    lookAt: FloatArray,
+): ByteArray {
+    val octets = ip.split(".").map { it.toInt().toByte() }.toByteArray()
+    return WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+        .bytes(octets).bytes(byteArrayOf((port ushr 8).toByte(), (port and 0xFF).toByte()))
+        .u64(handle).str2(seed)
+        .vec3(position[0], position[1], position[2])
+        .vec3(lookAt[0], lookAt[1], lookAt[2]).toByteArray()
+}
 
 /** Minimal successful login response, same shape as the trunk MockGrid's `loginResponse()`. */
 private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params><param><value><struct>

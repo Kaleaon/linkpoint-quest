@@ -161,10 +161,11 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * `onMessage`): the store's `process` answer is honoured —
  * objects announced by id only are requested in full
  * (`RequestMultipleObjects`, chunked at 255). Everything else is
- * decoded with the vendored `Messages.parse`: `CrossedRegion` is
- * recorded as [pendingCrossing] (the auto re-enter is a later
- * step — this one never teleports on its own), anything else is
- * not this step's concern and is ignored.
+ * decoded with the vendored `Messages.parse`: a `CrossedRegion`
+ * is recorded as [pendingCrossing] and re-entered on the
+ * neighbour (see [reenterLoop] — the trunk's `onMessage` +
+ * `enterSimulator` discipline, head `e5839404`); anything else
+ * is not this step's concern and is ignored.
  *
  * The circuit is opened on the calling scope's dispatcher; the
  * activity passes its IO scope. [connect] is suspending and
@@ -172,7 +173,8 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * returns Failed. [disconnect] closes the circuit and is
  * idempotent; it does not clear the session's store — the
  * activity owns the session and decides whether the last-known
- * world stays drawn.
+ * world stays drawn. [disconnect] also cancels an in-flight
+ * re-enter, so a disconnect never resurrects the connection.
  *
  * Once CONNECTED, the region's environment is fetched on the
  * same scope ([EnvironmentFetch]: the seed capability →
@@ -186,8 +188,7 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * activity passes the real client, so on-device the fetch
  * always runs).
  *
- * What is NOT here yet: the CrossedRegion auto re-enter and
- * terrain. Until a real Quest runs it, everything is
+ * What is NOT here yet: terrain. Until a real Quest runs it, everything is
  * UNVERIFIED-ON-DEVICE.
  */
 class RegionConnect(
@@ -216,6 +217,19 @@ class RegionConnect(
     var pendingCrossing: CrossedRegionFacts? = null
         private set
 
+    /**
+     * How many region crossings the simulator has announced on
+     * this connection (lifetime count — a disconnect does not
+     * erase it; the activity creates a fresh [RegionConnect]
+     * per login).
+     */
+    var crossingCount: Int = 0
+        private set
+
+    /** The last re-enter failure, when a crossing could not be followed. */
+    var lastCrossingError: String? = null
+        private set
+
     /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog. */
     var lastError: String? = null
         private set
@@ -226,6 +240,12 @@ class RegionConnect(
     private var updateJob: Job? = null
     private var watchdogJob: Job? = null
     private var environmentJob: Job? = null
+    /** The re-enter loop, when one is running (at most one). */
+    private var reenterJob: Job? = null
+    /** The next crossing for the re-enter loop (latest wins — the simulator only ever announces where we are now). */
+    private var queuedCrossing: CrossedRegionFacts? = null
+    /** The camera position the next connect starts from (a crossing's position, or null for the region default). */
+    private var startPosition: FloatArray? = null
     private var movementDone: CompletableDeferred<RegionConnectResult>? = null
     private var handshake: Incoming.RegionHandshake? = null
     private var facts: RegionFacts? = null
@@ -250,10 +270,14 @@ class RegionConnect(
         this.facts = facts
         state = RegionConnectState.CONNECTING
         lastError = null
-        pendingCrossing = null
         region = null
         handshake = null
-        cameraPosition = floatArrayOf(128f, 128f, 30f)
+        // A re-enter starts at the crossing's position (the
+        // trunk's `enterSimulator(initialPosition)`); a first
+        // connect starts at the region default. Consumed here so
+        // a later connect never reuses a stale position.
+        cameraPosition = startPosition?.copyOf() ?: floatArrayOf(128f, 128f, 30f)
+        startPosition = null
 
         val c = circuitFactory(scope, facts.simIp, facts.simPort)
         circuit = c
@@ -319,12 +343,26 @@ class RegionConnect(
     /**
      * Disconnect: stop the loops, close the circuit, forget the
      * region. Idempotent; safe to call from the watchdog itself.
-     * A connect still awaiting its handshake is left to time out
-     * on its own (bounded by [handshakeTimeoutMs]) — it finds the
-     * circuit already closed and reports Failed, never CONNECTED.
+     * Cancels an in-flight re-enter first, so a disconnect never
+     * resurrects the connection. A connect still awaiting its
+     * handshake is left to time out on its own (bounded by
+     * [handshakeTimeoutMs]) — it finds the circuit already closed
+     * and reports Failed, never CONNECTED.
      */
     fun disconnect() {
-        if (state == RegionConnectState.DISCONNECTED && circuit == null) return
+        // The re-enter window matters here: between the loop's
+        // closeCircuit and its next connect the state is
+        // DISCONNECTED with no circuit, yet a re-enter is in
+        // flight — an early return then would let it resurrect
+        // the connection after the caller asked to stop.
+        if (state == RegionConnectState.DISCONNECTED && circuit == null &&
+            reenterJob?.isActive != true
+        ) return
+        reenterJob?.cancel()
+        reenterJob = null
+        queuedCrossing = null
+        pendingCrossing = null
+        lastCrossingError = null
         closeCircuit()
         state = RegionConnectState.DISCONNECTED
     }
@@ -342,6 +380,70 @@ class RegionConnect(
         environmentJob = null
         circuit?.close()
         circuit = null
+    }
+
+    /**
+     * The CrossedRegion auto re-enter (the trunk's
+     * `onMessage` → `enterSimulator` discipline, head
+     * `e5839404`): follow the queued crossing onto the
+     * neighbour with the same session / agent / circuit code,
+     * starting at the crossing's position, then loop — a
+     * crossing that arrived while the handshake was in flight
+     * is re-entered once the region is CONNECTED.
+     *
+     * The loop waits out a handshake in flight instead of
+     * tearing it down (the trunk's `switchLock` serializes the
+     * same way); a crossing that arrives while the state is
+     * FAILED or DISCONNECTED is left queued and inert — the
+     * next crossing overwrites the slot, so nothing stale is
+     * ever followed. The old region's objects are forgotten
+     * BEFORE the new circuit starts (the trunk's
+     * `enterSimulator` clears the scene first, so the new
+     * region's stream is never wiped by a later clear); the
+     * environment stands until the new region's fetch replaces
+     * it.
+     *
+     * A failed re-enter ends the connection (state FAILED,
+     * [lastCrossingError] carries the trunk's wording) with no
+     * circuit left behind — unlike the trunk, the shell closes
+     * the old circuit before the new handshake, so there is no
+     * old circuit to fall back to; the activity re-connects by
+     * logging in again. A crossing that arrives on a circuit
+     * already closing is dropped (its collector is gone) — the
+     * trunk drops it the same way when it cancels the old
+     * circuit's jobs.
+     */
+    private suspend fun reenterLoop() {
+        while (true) {
+            while (state == RegionConnectState.CONNECTING) delay(50)
+            if (state != RegionConnectState.CONNECTED) return
+            val crossing = queuedCrossing ?: return
+            queuedCrossing = null
+            lastCrossingError = null
+            session.clearWorld()
+            closeCircuit()
+            state = RegionConnectState.DISCONNECTED
+            startPosition = crossing.position.copyOf()
+            val next = RegionFacts(
+                simIp = crossing.ip,
+                simPort = crossing.port,
+                circuitCode = circuitCode(),
+                seedCapability = crossing.seedCapability,
+                sessionId = sessionId(),
+                agentId = agentId(),
+            )
+            when (val result = connect(next)) {
+                is RegionConnectResult.Connected -> {
+                    // Loop: a crossing may have queued while the
+                    // handshake was in flight.
+                }
+                is RegionConnectResult.Failed -> {
+                    lastCrossingError =
+                        "Crossing into the next region failed: ${result.reason}"
+                    return
+                }
+            }
+        }
     }
 
     /**
@@ -366,9 +468,9 @@ class RegionConnect(
      * One raw simulator message, as the circuit emits it. Object
      * messages feed the session (unknown ids are requested in
      * full); the handshake messages drive the connect; a region
-     * crossing is recorded for the re-enter step; anything else
-     * is ignored — the connect step never chats, teleports, or
-     * answers dialogs on its own.
+     * crossing is recorded and re-entered on the neighbour (see
+     * [reenterLoop]); anything else is ignored — the connect step
+     * never chats, teleports, or answers dialogs on its own.
      */
     private fun onMessage(rx: Received) {
         if (rx.id in ObjectDecoder.MESSAGE_IDS) {
@@ -404,7 +506,13 @@ class RegionConnect(
                 }
             }
             is Incoming.CrossedRegion -> {
-                pendingCrossing = CrossedRegionFacts(
+                // The simulator moved us to the neighbour: record
+                // the crossing and follow it. The re-enter runs on
+                // its own job (the trunk's `scope.launch` around
+                // `enterSimulator`) — never inline here, because
+                // the re-enter closes this circuit, and this
+                // message is being collected on it.
+                val crossing = CrossedRegionFacts(
                     ip = m.ip,
                     port = m.port,
                     regionHandle = m.regionHandle,
@@ -412,6 +520,12 @@ class RegionConnect(
                     position = m.position,
                     lookAt = m.lookAt,
                 )
+                pendingCrossing = crossing
+                crossingCount++
+                queuedCrossing = crossing
+                if (reenterJob?.isActive != true) {
+                    reenterJob = scope.launch { reenterLoop() }
+                }
             }
             else -> { /* not the connect step's concern */ }
         }

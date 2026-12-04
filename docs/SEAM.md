@@ -388,6 +388,44 @@ carries.
 `CoreLoginResult.LoggedIn` (the login reply's region facts,
 mapped by `TrunkCoreLogin` from the vendored `LoginResult`).
 
+## Region-crossing sources (M2 CrossedRegion auto re-enter)
+
+No new vendoring — the step drives the already-vendored
+`Circuit` + `Messages` + `Wire` + `SceneStore` closure, and
+the shell-owned `ViewerSession.clearWorld()` (store clear
+only). The discipline is the trunk's `onMessage` →
+`enterSimulator` in `core/.../ViewerSession.kt` (head
+`e5839404`, blob `7c1d7396f2cdecd9fe1791f5a8e842c07971839f`,
+241,083 bytes — re-fetched this run from
+`raw.githubusercontent.com` and SHA-verified against the
+tree; the local android-seed copy is at a different revision
+and is not a pin source): a `CrossedRegion` (both the UDP
+`onMessage` branch and the caps EventQueue branch) runs
+`scope.launch { try { enterSimulator(ip, port, seedCap,
+initialPosition = position) } catch { notice "Crossing into
+the next region failed: …" } }`; `enterSimulator` under its
+switch lock cancels the old circuit's jobs, clears the scene
+(+ heightmap / parcel / media), sets the initial position,
+opens a fresh circuit (or promotes a held child circuit),
+subscribes UNDISPATCHED, `UseCircuitCode` →
+`CompleteAgentMovement` → idle `AgentUpdate`, waits for
+`AgentMovementComplete`, and on timeout closes the fresh
+circuit and goes back to listening to the old simulator.
+
+Shell adaptations (deliberate deviations, not drift): the
+shell holds no child circuits, so every re-enter opens a
+fresh circuit; the shell has no switch lock, so the re-enter
+loop waits out a handshake in flight instead of tearing it
+down; the shell closes the old circuit before the new
+handshake, so a failed re-enter has no old circuit to fall
+back to — it ends the connection (state FAILED,
+`lastCrossingError` with the trunk's wording) and the
+activity re-connects by logging in again. The environment is
+kept until the new region's fetch replaces it (the trunk's
+`startCaps` replaces it the same way). `pendingCrossing` is
+the last crossing announced (a fresh `connect` no longer
+clears it); `crossingCount` is the lifetime count.
+
 ## Environment-fetch sources (M2 caps environment fetch)
 
 The environment fetch vendors the trunk's env types and caps

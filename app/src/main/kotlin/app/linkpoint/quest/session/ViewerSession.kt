@@ -122,6 +122,19 @@ class ViewerSession(
         agentUuid?.let { store.findByFullId(it) }
 
     /**
+     * The region changed: forget the old region's objects. The
+     * session stays CONNECTED and the environment stands until
+     * the new region's fetch replaces it — the trunk's
+     * `enterSimulator` clears the scene before the new circuit
+     * starts, and its `startCaps` re-fetches the environment
+     * after the handshake. Called by [RegionConnect] at the
+     * start of a CrossedRegion re-enter, never by the renderer.
+     */
+    fun clearWorld() {
+        store.clear()
+    }
+
+    /**
      * Disconnect: the store is cleared, the environment dropped,
      * and the provider goes null. The session cannot be
      * re-connected — log in again for a new one.

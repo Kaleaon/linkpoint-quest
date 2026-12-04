@@ -13,6 +13,24 @@ import app.linkpoint.core.scene.SculptInfo
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.scene.TextureEntry
 import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.ArmIkSolver
+import app.linkpoint.core.tracking.AvatarShape
+import app.linkpoint.core.tracking.CapabilityState
+import app.linkpoint.core.tracking.Finger
+import app.linkpoint.core.tracking.FingerBone
+import app.linkpoint.core.tracking.HandMapper
+import app.linkpoint.core.tracking.HandSide
+import app.linkpoint.core.tracking.JointId
+import app.linkpoint.core.tracking.JointPose
+import app.linkpoint.core.tracking.Provenance
+import app.linkpoint.core.tracking.TorsoEstimator
+import app.linkpoint.core.tracking.TrackedPose
+import app.linkpoint.core.tracking.TwoBoneIk
+import app.linkpoint.core.tracking.pitchQuat
+import app.linkpoint.core.tracking.quatAngleBetween
+import app.linkpoint.core.tracking.resolveCapability
+import app.linkpoint.core.tracking.withinReach
+import app.linkpoint.core.tracking.yawQuat
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrCameraRig
 import app.linkpoint.core.xr.XrProbeResult
@@ -3701,6 +3719,226 @@ fun main(args: Array<String>) {
         val facts = LoaderMissingXrFilamentPlatformBridge.create()
         facts.kind == XrFilamentPlatformKind.LOADER_MISSING && facts.xrResult == null &&
             LoaderMissingXrFilamentPlatformBridge.destroy().ok
+    }
+
+    // --- 22. M3 tracking core: TrackedPose + capability states +
+    // two-bone IK + torso estimator + hand mapper (docs/TRACKING.md).
+    val shape = AvatarShape()
+    check("tracking capability present") {
+        val (state, _) = resolveCapability("body tracking", true, "XR_FB_body_tracking", true, true)
+        state == CapabilityState.PRESENT
+    }
+    check("tracking capability absent hardware") {
+        val (state, detail) = resolveCapability("body tracking", false, "XR_FB_body_tracking", true, true)
+        state == CapabilityState.ABSENT && "not available on this headset" in detail
+    }
+    check("tracking capability permission denied distinct") {
+        val (state, detail) = resolveCapability("hand tracking", true, "XR_EXT_hand_tracking", true, false)
+        state == CapabilityState.PERMISSION_DENIED && "permission is off" in detail
+    }
+    check("tracking capability absent extension") {
+        val (state, detail) = resolveCapability("hand tracking", true, "XR_EXT_hand_tracking", false, true)
+        state == CapabilityState.ABSENT && "not enumerated" in detail
+    }
+    check("tracking capability unknown is absent not present") {
+        val (state, detail) = resolveCapability("controllers", true, null, null, null)
+        state == CapabilityState.ABSENT && "unknown" in detail
+    }
+    check("ik reaches a reachable target") {
+        val shoulder = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.ESTIMATED)
+        val target = JointPose(Vec3(0.40f, 0f, 0f), Quat.IDENTITY, Provenance.TRACKED)
+        val arm = ArmIkSolver.solve(shoulder, target, shape, Vec3(0f, 0f, -1f))
+        arm.reachedTarget &&
+            (arm.wrist.position - target.position).length() < 1e-3f &&
+            abs((arm.elbow.position - arm.shoulder.position).length() - shape.upperArmLength) < 1e-3f &&
+            abs((arm.wrist.position - arm.elbow.position).length() - shape.forearmLength) < 1e-3f &&
+            withinReach(Vec3.ZERO, target.position, shape.upperArmLength, shape.forearmLength)
+    }
+    check("ik clamps an unreachable target") {
+        val shoulder = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.ESTIMATED)
+        val target = JointPose(Vec3(1.20f, 0f, 0f), Quat.IDENTITY, Provenance.TRACKED)
+        val arm = ArmIkSolver.solve(shoulder, target, shape, Vec3(0f, 0f, -1f))
+        val reach = arm.wrist.position.length()
+        !arm.reachedTarget && reach < shape.upperArmLength + shape.forearmLength &&
+            reach > shape.upperArmLength + shape.forearmLength - 0.01f &&
+            arm.wrist.position.x > 0.5f && abs(arm.wrist.position.y) < 1e-3f && abs(arm.wrist.position.z) < 1e-3f
+    }
+    check("ik elbow follows the pole") {
+        val shoulder = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.ESTIMATED)
+        val target = JointPose(Vec3(0.40f, 0f, 0f), Quat.IDENTITY, Provenance.TRACKED)
+        val arm = ArmIkSolver.solve(shoulder, target, shape, Vec3(0f, 0f, -1f))
+        arm.elbow.position.z < -0.05f
+    }
+    check("ik provenance: tracked target solves, shoulder passes through") {
+        val shoulder = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.ESTIMATED)
+        val target = JointPose(Vec3(0.40f, 0f, 0f), Quat.IDENTITY, Provenance.TRACKED)
+        val arm = ArmIkSolver.solve(shoulder, target, shape, Vec3(0f, 0f, -1f))
+        arm.elbow.provenance == Provenance.IK_SOLVED &&
+            arm.shoulder.provenance == Provenance.ESTIMATED &&
+            arm.wrist.provenance == Provenance.TRACKED
+    }
+    check("ik provenance: estimated target is never upgraded") {
+        val shoulder = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.ESTIMATED)
+        val target = JointPose(Vec3(0.40f, 0f, 0f), Quat.IDENTITY, Provenance.ESTIMATED)
+        val arm = ArmIkSolver.solve(shoulder, target, shape, Vec3(0f, 0f, -1f))
+        arm.elbow.provenance == Provenance.ESTIMATED && arm.wrist.provenance == Provenance.ESTIMATED
+    }
+    check("two-bone raw solve keeps segment lengths") {
+        val r = TwoBoneIk.solve(Vec3(0f, 0f, 1f), Vec3(0.3f, 0.2f, 0.6f), 0.45f, 0.45f, Vec3(1f, 0f, 0f))
+        abs((r.middle - r.root).length() - 0.45f) < 1e-3f && abs((r.end - r.middle).length() - 0.45f) < 1e-3f
+    }
+    check("torso standing: pelvis at leg height, head tracked, pelvis estimated") {
+        val est = TorsoEstimator(shape)
+        val pose = est.estimate(Vec3(0f, 0f, shape.eyeHeight), Quat.IDENTITY, 0.016f)
+        abs(pose.pelvis.position.z - shape.pelvisHeight) < 1e-3f && pose.crouch < 0.01f &&
+            pose.head.provenance == Provenance.TRACKED && pose.pelvis.provenance == Provenance.ESTIMATED &&
+            pose.chest.provenance == Provenance.ESTIMATED
+    }
+    check("torso crouch: head drop lowers pelvis") {
+        val est = TorsoEstimator(shape)
+        val pose = est.estimate(Vec3(0f, 0f, shape.eyeHeight - 0.45f), Quat.IDENTITY, 0.016f)
+        pose.pelvis.position.z < shape.pelvisHeight - 0.30f && pose.crouch > 0.4f
+    }
+    check("torso body yaw lags then follows head yaw") {
+        val est = TorsoEstimator(shape)
+        est.estimate(Vec3(0f, 0f, shape.eyeHeight), Quat.IDENTITY, 0.016f)
+        val first = est.estimate(Vec3(0f, 0f, shape.eyeHeight), yawQuat(Math.PI.toFloat() / 2f), 0.016f)
+        val lagging = first.bodyYaw > 0.03f && first.bodyYaw < Math.PI.toFloat() / 2f - 0.2f
+        var last = first
+        repeat(90) { last = est.estimate(Vec3(0f, 0f, shape.eyeHeight), yawQuat(Math.PI.toFloat() / 2f), 0.016f) }
+        lagging && abs(last.bodyYaw - Math.PI.toFloat() / 2f) < 0.05f
+    }
+    check("torso untwist: big twist catches up faster than small") {
+        val big = TorsoEstimator(shape)
+        big.estimate(Vec3(0f, 0f, shape.eyeHeight), Quat.IDENTITY, 0.016f)
+        val bigYaw = big.estimate(Vec3(0f, 0f, shape.eyeHeight), yawQuat(2.0f), 0.016f).bodyYaw
+        val small = TorsoEstimator(shape)
+        small.estimate(Vec3(0f, 0f, shape.eyeHeight), Quat.IDENTITY, 0.016f)
+        val smallYaw = small.estimate(Vec3(0f, 0f, shape.eyeHeight), yawQuat(0.5f), 0.016f).bodyYaw
+        (bigYaw / 2.0f) > (smallYaw / 0.5f) + 0.05f
+    }
+    check("torso shoulders sit out along the chest") {
+        val est = TorsoEstimator(shape)
+        val pose = est.estimate(Vec3(0f, 0f, shape.eyeHeight), Quat.IDENTITY, 0.016f)
+        val left = est.shoulderPosition(pose.chest, 1f)
+        val right = est.shoulderPosition(pose.chest, -1f)
+        abs(left.y - shape.shoulderWidth / 2f) < 0.02f && abs(right.y + shape.shoulderWidth / 2f) < 0.02f &&
+            left.z > pose.chest.position.z
+    }
+    check("torso stance leg plants the ankle and bends the knee forward") {
+        val est = TorsoEstimator(shape)
+        val pose = est.estimate(Vec3(0f, 0f, shape.eyeHeight), Quat.IDENTITY, 0.016f)
+        val (_, knee, ankle) = est.estimateLeg(pose.pelvis, 1f)
+        abs(ankle.position.z) < 2e-3f && knee.position.x > ankle.position.x + 0.05f &&
+            ankle.provenance == Provenance.ESTIMATED && knee.provenance == Provenance.ESTIMATED
+    }
+    check("provenance cappedBy never raises") {
+        Provenance.ESTIMATED.cappedBy(Provenance.TRACKED) == Provenance.ESTIMATED &&
+            Provenance.TRACKED.cappedBy(Provenance.IK_SOLVED) == Provenance.IK_SOLVED &&
+            Provenance.DEFAULT.cappedBy(Provenance.TRACKED) == Provenance.DEFAULT
+    }
+    check("pose fillMissing adds defaults and never rewrites") {
+        val pose = TrackedPose(
+            1L,
+            mapOf(JointId.PELVIS to JointPose(Vec3(0f, 0f, 0.9f), Quat.IDENTITY, Provenance.ESTIMATED)),
+        )
+        val filled = pose.fillMissing(TrackedPose.restPose(shape))
+        filled.joints.size == JointId.entries.size &&
+            filled.joint(JointId.PELVIS)?.provenance == Provenance.ESTIMATED &&
+            filled.joint(JointId.HEAD)?.provenance == Provenance.DEFAULT
+    }
+    check("pose smoothing never upgrades provenance") {
+        val estimated = TrackedPose(
+            1L,
+            mapOf(JointId.PELVIS to JointPose(Vec3(0f, 0f, 0f), Quat.IDENTITY, Provenance.ESTIMATED)),
+        )
+        val tracked = TrackedPose(
+            2L,
+            mapOf(JointId.PELVIS to JointPose(Vec3(1f, 0f, 0f), Quat.IDENTITY, Provenance.TRACKED)),
+        )
+        val blended = tracked.smoothedFrom(estimated, 0.5f)
+        val p = blended.joint(JointId.PELVIS)!!
+        p.provenance == Provenance.ESTIMATED && abs(p.position.x - 0.5f) < 1e-3f
+    }
+    check("rest pose is complete and all default") {
+        val rest = TrackedPose.restPose(shape)
+        rest.keys == JointId.entries.toSet() && rest.values.all { it.provenance == Provenance.DEFAULT }
+    }
+    // A straight tracked hand: every finger chain collinear along +X.
+    fun straightHand(bentIndex: Boolean): List<Vec3> {
+        val joints = MutableList(26) { Vec3.ZERO }
+        joints[HandMapper.XR_PALM] = Vec3(-0.01f, 0f, 0f)
+        joints[HandMapper.XR_WRIST] = Vec3(-0.04f, 0f, 0f)
+        for (finger in Finger.entries) {
+            val start = HandMapper.xrChainStart(finger)
+            val len = HandMapper.xrChainLength(finger)
+            val y = finger.ordinal * 0.012f
+            for (k in 0 until len) {
+                joints[start + k] = Vec3(k * 0.025f, y, 0f)
+            }
+        }
+        if (bentIndex) {
+            val s = HandMapper.XR_INDEX_METACARPAL
+            joints[s + 3] = Vec3(0.050f, joints[s].y, -0.025f)
+            joints[s + 4] = Vec3(0.050f, joints[s].y, -0.050f)
+        }
+        return joints
+    }
+    check("hand tracked: straight hand has no finger bend") {
+        val hand = HandMapper.fromHandTracking(HandSide.LEFT, straightHand(false), Quat.IDENTITY)
+        hand.fingers.size == 15 && hand.tips.size == 5 &&
+            hand.fingers.values.all { quatAngleBetween(it.rotation, Quat.IDENTITY) < 0.01f } &&
+            hand.fingers.values.all { it.provenance == Provenance.TRACKED } &&
+            hand.wrist.provenance == Provenance.TRACKED
+    }
+    check("hand tracked: 90-degree index bend lands on the middle bone") {
+        val hand = HandMapper.fromHandTracking(HandSide.LEFT, straightHand(true), Quat.IDENTITY)
+        val mid = hand.finger(Finger.INDEX, 2)!!
+        val prox = hand.finger(Finger.INDEX, 1)!!
+        val other = hand.finger(Finger.MIDDLE, 2)!!
+        abs(quatAngleBetween(mid.rotation, Quat.IDENTITY) - Math.PI.toFloat() / 2f) < 0.02f &&
+            quatAngleBetween(prox.rotation, Quat.IDENTITY) < 0.01f &&
+            quatAngleBetween(other.rotation, Quat.IDENTITY) < 0.01f
+    }
+    check("hand bento bone names") {
+        FingerBone(Finger.INDEX, 2).bentoName(HandSide.LEFT) == "mHandIndex2Left" &&
+            FingerBone(Finger.THUMB, 1).bentoName(HandSide.RIGHT) == "mHandThumb1Right" &&
+            JointId.WRIST_LEFT.bentoName == "mWristLeft"
+    }
+    check("hand controller: open hand is fully extended and solver-flagged") {
+        val wrist = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.TRACKED)
+        val hand = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, trigger = 0f, grip = 0f)
+        val tip = hand.tip(Finger.INDEX)!!
+        // Template: base (0.082, 0.030) fanned by 0.06 rad, then
+        // 0.085 m of straight segments along the fan direction.
+        val ex = 0.082f + 0.085f * kotlin.math.cos(0.06f)
+        val ey = 0.030f + 0.085f * kotlin.math.sin(0.06f)
+        val expected = kotlin.math.sqrt(ex * ex + ey * ey)
+        abs(tip.position.length() - expected) < 2e-3f &&
+            hand.fingers.values.all { it.provenance == Provenance.IK_SOLVED } &&
+            hand.wrist.provenance == Provenance.TRACKED
+    }
+    check("hand controller: trigger curl closes the index monotonically") {
+        val wrist = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.TRACKED)
+        val open = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, 0f, 0f).tip(Finger.INDEX)!!.position.length()
+        val half = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, 0.5f, 0f).tip(Finger.INDEX)!!.position.length()
+        val full = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, 1f, 0f).tip(Finger.INDEX)!!.position.length()
+        open > half + 0.01f && half > full + 0.01f
+    }
+    check("hand controller: grip curls the other fingers, not the index") {
+        val wrist = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.TRACKED)
+        val openHand = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, 0f, 0f)
+        val gripped = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, 0f, 1f)
+        val middleOpen = openHand.tip(Finger.MIDDLE)!!.position.length()
+        val middleGripped = gripped.tip(Finger.MIDDLE)!!.position.length()
+        val indexOpen = openHand.tip(Finger.INDEX)!!.position.length()
+        val indexGripped = gripped.tip(Finger.INDEX)!!.position.length()
+        middleGripped < middleOpen - 0.04f && abs(indexGripped - indexOpen) < 2e-3f &&
+            gripped.tip(Finger.THUMB)!!.position.length() < openHand.tip(Finger.THUMB)!!.position.length()
+    }
+    check("tracking pitch helper: pitchQuat tips forward up") {
+        val f = pitchQuat(0.5f).rotate(Vec3(1f, 0f, 0f))
+        abs(f.z - kotlin.math.sin(0.5f)) < 1e-3f && abs(f.x - kotlin.math.cos(0.5f)) < 1e-3f
     }
 
     println()

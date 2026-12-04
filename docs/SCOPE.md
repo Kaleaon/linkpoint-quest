@@ -70,6 +70,54 @@
 - [ ] Base work (lands in linkpoint-base first): gaze → LookAt core surface with grid-rate throttling owned by the core.
 - [ ] Shell work: OpenXR eye-gaze capture, clamp/smoothing, eye-bone drive, indicator + toggles.
 
+## M3 full tracked avatar (Joe's order, Dec 4, 2026)
+
+Joe: "build it out and everything. and we need proper arm, body,
+etc tracking, and sending those poses back to grid so others see
+them" — spec: the quest goal's `files/tracking-spec.md`, design:
+docs/TRACKING.md. Eye tracking (above) is one capture source of
+this milestone, under the same privacy family.
+
+- [x] Core pose package (landed Dec 4, 2026 — docs/TRACKING.md):
+  pure-Kotlin `app.linkpoint.core.tracking` — `TrackedPose` +
+  joint/provenance model (TRACKED / IK_SOLVED / ESTIMATED /
+  DEFAULT, never upgraded — blends weaken, IK from an estimated
+  target caps at ESTIMATED, skeleton filling forces DEFAULT),
+  three-state capability types for body / hand / controller /
+  eye sources (`resolveCapability`, mirroring the eye-tracking
+  probe), analytic two-bone IK (`TwoBoneIk` + `ArmIkSolver`:
+  shoulder from the torso, wrist target, elbow pole, honest
+  reach clamping), the torso estimator (pelvis / chest / body
+  yaw from head pose + avatar shape: lagged yaw follow with
+  untwist, crouch from head height, stance legs through the
+  same IK), and the hand-joint mapper (26-joint XR hand
+  tracking → Bento finger bones + tips; controller
+  trigger/grip curl fallback via template FK, IK_SOLVED).
+  Host-verified by ProbeHarness section 22 (IK reach/clamp,
+  torso crouch/yaw, provenance never-upgrade, finger extremes).
+  Capture and egress are NOT in this chunk — nothing here has
+  seen a live signal or a device.
+- [ ] Capture seams at session attach: controller / hand /
+  body extension enablement alongside eye gaze (the attach
+  instance's extension list grows here), per-frame samples
+  feeding the core solver; body-tracked joints pass through
+  with retargeting, flagged TRACKED.
+- [ ] Grid egress Layer 1: RegionConnect's AgentUpdate path
+  extended with the solved head/torso at grid rate; LookAt
+  rides the base gaze→LookAt surface (linkpoint-base first,
+  still owed, shared with eye tracking).
+- [ ] Local avatar drive: the solved pose drives the wearer's
+  own Bento avatar (mirror / self view), then Layer 2
+  (Linkpoint↔Linkpoint pose stream, base surface first) —
+  stock viewers do not see Layer 2 and the UI must not imply
+  they do.
+- [ ] Layer 3 (stock-viewer procedural animation assets):
+  later, Joe's call after Layer 2 works, with the
+  bandwidth/latency cost documented first.
+- [ ] Simulator / device verification: SpatialSim for the
+  functional flow, a real Quest for truth — nothing in M3 is
+  claimed on-device until then.
+
 ## Explicitly NOT in this repo
 
 - PC VR (Rift, or Quest-over-Link) — that is `linkpoint-oculus`.

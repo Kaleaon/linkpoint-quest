@@ -10,13 +10,14 @@ package app.linkpoint.quest.xr
  * uses a fake bridge.
  *
  * The attach is the native session: instance (with
- * `XR_KHR_vulkan_enable2` only — the eye-gaze extension is an M3
- * item and lands in the enabled-extension list at attach time) +
- * Vulkan instance/device through the loader's enable2 helpers +
- * `xrCreateSession` with a Vulkan graphics binding. Begin binds
- * `PRIMARY_STEREO`; the swapchain and the frame loop are the next
- * M2 steps. One session at a time, native-side: a second attach
- * without a detach is an error, never a second instance.
+ * `XR_KHR_vulkan_enable2` + the capture extensions the runtime
+ * offers — eye gaze, hand tracking, body tracking, M3, see
+ * docs/M3-CAPTURE.md) + Vulkan instance/device through the
+ * loader's enable2 helpers + `xrCreateSession` with a Vulkan
+ * graphics binding. Begin binds `PRIMARY_STEREO`; the swapchain
+ * and the frame loop are the next M2 steps. One session at a time,
+ * native-side: a second attach without a detach is an error, never
+ * a second instance.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -40,6 +41,13 @@ enum class XrSessionAttachKind {
  * rule, extended to Vulkan). [viewConfig] is the view
  * configuration begin binds (`PRIMARY_STEREO`), empty when not
  * attached.
+ *
+ * The M3 capture facts (docs/M3-CAPTURE.md): whether each capture
+ * extension was enabled on the instance (`*Enabled`) and whether
+ * the runtime reported it supported (`*Supported`) — null when
+ * the attach never reported capture facts (a failed attach, or a
+ * build without the native step). Null is "unknown", never false:
+ * an unreported extension is not a missing one.
  */
 data class XrSessionAttachFacts(
     val kind: XrSessionAttachKind,
@@ -49,6 +57,12 @@ data class XrSessionAttachFacts(
     val xrResult: Int?,
     val vkResult: Int?,
     val viewConfig: String,
+    val eyeGazeEnabled: Boolean? = null,
+    val handTrackingEnabled: Boolean? = null,
+    val bodyTrackingEnabled: Boolean? = null,
+    val eyeGazeSupported: Boolean? = null,
+    val handTrackingSupported: Boolean? = null,
+    val bodyTrackingSupported: Boolean? = null,
 )
 
 /** One native begin / end / detach call: success or the honest failure. */
@@ -101,16 +115,18 @@ object LoaderMissingXrSessionBridge : XrSessionBridge {
  * app/src/main/cpp/xr_session_jni.cpp for the field order). Never
  * throws: a malformed array — wrong length, unknown kind, garbage
  * result code — degrades to loader-missing facts, never a crash
- * and never an invented capability.
+ * and never an invented capability. The capture flags are "1" /
+ * "0" / "" — anything else reads as null (unknown), never as a
+ * guessed boolean.
  */
 fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
-    if (raw.size != 7) {
+    if (raw.size != 13) {
         return XrSessionAttachFacts(
             kind = XrSessionAttachKind.LOADER_MISSING,
             runtimeName = null,
             systemName = null,
             reason = "Malformed native attach result " +
-                "(expected 7 fields, got ${raw.size})",
+                "(expected 13 fields, got ${raw.size})",
             xrResult = null,
             vkResult = null,
             viewConfig = "",
@@ -142,7 +158,20 @@ fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
         xrResult = raw[4].ifEmpty { null }?.toIntOrNull(),
         vkResult = raw[5].ifEmpty { null }?.toIntOrNull(),
         viewConfig = raw[6],
+        eyeGazeEnabled = parseFlag(raw[7]),
+        handTrackingEnabled = parseFlag(raw[8]),
+        bodyTrackingEnabled = parseFlag(raw[9]),
+        eyeGazeSupported = parseFlag(raw[10]),
+        handTrackingSupported = parseFlag(raw[11]),
+        bodyTrackingSupported = parseFlag(raw[12]),
     )
+}
+
+/** "1" -> true, "0" -> false, anything else (incl. "") -> null (unknown). */
+private fun parseFlag(raw: String): Boolean? = when (raw) {
+    "1" -> true
+    "0" -> false
+    else -> null
 }
 
 /**

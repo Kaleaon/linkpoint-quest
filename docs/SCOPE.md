@@ -97,11 +97,26 @@ this milestone, under the same privacy family.
   torso crouch/yaw, provenance never-upgrade, finger extremes).
   Capture and egress are NOT in this chunk — nothing here has
   seen a live signal or a device.
-- [ ] Capture seams at session attach: controller / hand /
-  body extension enablement alongside eye gaze (the attach
-  instance's extension list grows here), per-frame samples
-  feeding the core solver; body-tracked joints pass through
-  with retargeting, flagged TRACKED.
+- [x] Capture seams at session attach (landed Dec 4, 2026 —
+  docs/M3-CAPTURE.md): the attach instance enables the capture
+  extensions the runtime offers — eye gaze
+  (`XR_EXT_eye_gaze_interaction`), hand tracking
+  (`XR_EXT_hand_tracking`), body tracking (`XR_FB_body_tracking`)
+  — reads each one's system-properties support flag, and resolves
+  the three-state capabilities (`TrackingCapabilities`) from the
+  headset model + attach facts + OS permissions (read live at
+  attach). Controllers stay ABSENT-unknown until the action-set
+  chunk probes the Touch interaction profile. The JNI attach wire
+  grew `String[7]` → `String[13]` for the six capture flags.
+  Host-verified by ProbeHarness section 23 + the host session
+  test (selection rule unit-checked; a failed attach reports no
+  capture facts). The enablement + support query only run on a
+  live runtime — nothing here has seen a live signal.
+- [ ] Per-frame capture sampling: action sets / hand trackers /
+  eye-gaze + body spaces feeding the core solver per frame, with
+  One-Euro filtering landing with the first live signal;
+  body-tracked joints pass through with retargeting, flagged
+  TRACKED; controllers probed via the Touch interaction profile.
 - [ ] Grid egress Layer 1: RegionConnect's AgentUpdate path
   extended with the solved head/torso at grid rate; LookAt
   rides the base gaze→LookAt surface (linkpoint-base first,

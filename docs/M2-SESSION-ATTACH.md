@@ -34,13 +34,22 @@ what was already created, in reverse order, before returning.
 
 1. `xrEnumerateInstanceExtensionProperties` — `XR_KHR_vulkan_enable2`
    must be offered; without it there is no Vulkan binding to attach.
-2. `xrCreateInstance` with only that extension enabled. The
-   eye-gaze extension (`XR_EXT_eye_gaze_interaction`) is
-   deliberately NOT enabled here — M3 extends the enabled list at
-   attach time, since the instance must be created with the
-   extension. `RUNTIME_UNAVAILABLE` / `RUNTIME_FAILURE` map to
+2. `xrCreateInstance` with the Vulkan extension plus the capture
+   extensions the runtime offered — eye gaze
+   (`XR_EXT_eye_gaze_interaction`), hand tracking
+   (`XR_EXT_hand_tracking`), body tracking (`XR_FB_body_tracking`),
+   enabled only when enumerated (M3 capture seams,
+   docs/M3-CAPTURE.md: `select_capture_extensions` picks them from
+   the enumerated list in pinned order; a missing one never fails
+   the attach). `RUNTIME_UNAVAILABLE` / `RUNTIME_FAILURE` map to
    Absent; any other failure is Error with the real code.
-3. `xrGetSystem` (HMD) + system/runtime names, same as the probe.
+3. `xrGetSystem` (HMD) + system/runtime names, same as the probe,
+   plus the capture support flags: `XrSystemProperties` with the
+   property structs chained only for the enabled extensions
+   (`supportsEyeGazeInteraction` / `supportsHandTracking` /
+   `supportsBodyTracking`). The query is best-effort — if it
+   fails, the capture facts stay unreported and the attach still
+   proceeds.
 4. The enable2 entry points via `xrGetInstanceProcAddr`
    (`xrGetVulkanGraphicsRequirementsKHR`, `xrCreateVulkanInstanceKHR`,
    `xrGetVulkanGraphicsDeviceKHR`, `xrCreateVulkanDeviceKHR`,

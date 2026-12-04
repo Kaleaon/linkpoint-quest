@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.tracking.TrackingCapabilities
 import app.linkpoint.core.xr.XrProbeResult
 import app.linkpoint.core.xr.XrRuntimeProbe
 import app.linkpoint.core.xr.XrSessionController
@@ -58,6 +59,15 @@ import app.linkpoint.core.xr.XrSessionState
  * end (the native session cleanup destroys any spaces still
  * standing).
  *
+ * M3 capture seams: a successful attach resolves the tracking
+ * capabilities ([captureCapabilities]) from the probe report's
+ * headset model + the attach facts + the Horizon OS permissions
+ * ([capturePermissions], read by the activity at attach time).
+ * Before the first successful attach they are
+ * [TrackingCapabilities.NONE] — all ABSENT, never a guess — and
+ * [reset] clears them again. A failed attach leaves the previous
+ * capabilities untouched (NONE on the first run).
+ *
  * Pure Kotlin; the Android activity owns the platform probes.
  */
 class QuestVrSession(
@@ -66,6 +76,7 @@ class QuestVrSession(
     private val nativeSession: NativeXrSession? = null,
     private val nativeSwapchain: NativeXrSwapchain? = null,
     private val nativeFrame: NativeXrFrame? = null,
+    private val capturePermissions: () -> CapturePermissions = { CapturePermissions() },
 ) {
     private var cachedRuntime: XrProbeResult? = null
 
@@ -83,6 +94,14 @@ class QuestVrSession(
 
     /** The probe exception that put the session in ERROR, if any. */
     val lastError: Throwable? get() = controller.lastError
+
+    /**
+     * The tracking capabilities resolved at the last successful
+     * attach (M3 capture seams) — [TrackingCapabilities.NONE]
+     * before the first successful attach and after [reset].
+     */
+    var captureCapabilities: TrackingCapabilities = TrackingCapabilities.NONE
+        private set
 
     /** The headset + eye-tracking report from the last probe, null before probing or when the probe threw. */
     var report: QuestProbeReport? = null
@@ -143,7 +162,13 @@ class QuestVrSession(
      * xrCreateSession). Requires READY; returns the attach facts —
      * a failure leaves the state READY with the reason in
      * [lastAttach], so the caller can report it and retry. With no
-     * native session wired, returns the loader-missing facts.
+     * native session wired, returns the loader-missing facts. A
+     * successful attach resolves the M3 tracking capabilities
+     * ([captureCapabilities]) from the probe report's headset
+     * model + the attach facts + the OS permissions — the model
+     * comes from the report, so an attach before any probe leaves
+     * the capabilities at NONE rather than resolving from a
+     * missing model.
      */
     fun attachNativeSession(): XrSessionAttachFacts {
         check(state == XrSessionState.READY) {
@@ -152,6 +177,12 @@ class QuestVrSession(
         val facts = nativeSession?.attach()
             ?: LoaderMissingXrSessionBridge.attach()
         lastAttach = facts
+        val model = report?.headsetModel
+        if (facts.kind == XrSessionAttachKind.ATTACHED && model != null) {
+            captureCapabilities = resolveTrackingCapabilities(
+                model, facts, capturePermissions(),
+            )
+        }
         return facts
     }
 
@@ -285,6 +316,7 @@ class QuestVrSession(
         controller.reset()
         cachedRuntime = null
         report = null
+        captureCapabilities = TrackingCapabilities.NONE
         lastAttach = null
         lastSessionCall = null
         lastSwapchain = null

@@ -12,10 +12,12 @@
 //    kLoaderMissing, begin/end answer kError, detach succeeds
 //    (nothing to destroy).
 //
-// The eye-gaze extension is deliberately NOT enabled here: this
-// instance enables only XR_KHR_vulkan_enable2. M3 extends the
-// enabled-extension list at attach time (the instance must be
-// created with the extension), see docs/M2-SESSION-ATTACH.md.
+// The eye-gaze extension is enabled here when the runtime offers
+// it (M3 capture seams, docs/M3-CAPTURE.md): this instance
+// enables XR_EXT_eye_gaze_interaction, XR_EXT_hand_tracking and
+// XR_FB_body_tracking alongside XR_KHR_vulkan_enable2 — only the
+// ones the runtime enumerated — and reads each one's
+// system-properties support flag at attach time.
 #include "xr_session.h"
 
 #include "xr_copy.h"
@@ -32,11 +34,35 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 #endif
 
 namespace lpquest {
+
+// The pinned capture-extension order (eye gaze, hand tracking,
+// body tracking): the order they are enabled on the instance and
+// reported on the wire. Pure std:: — no OpenXR dependency, so
+// both builds define it and the host test exercises the rule.
+std::vector<std::string> select_capture_extensions(
+    const std::vector<std::string>& enumerated) {
+    static const char* kCaptureExtensions[] = {
+        kCaptureEyeGazeExtensionName,
+        kCaptureHandTrackingExtensionName,
+        kCaptureBodyTrackingExtensionName,
+    };
+    std::vector<std::string> out;
+    for (const char* name : kCaptureExtensions) {
+        for (const std::string& offered : enumerated) {
+            if (offered == name) {
+                out.emplace_back(name);
+                break;
+            }
+        }
+    }
+    return out;
+}
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
 
@@ -206,12 +232,18 @@ AttachResult attach_xr_session() {
         return error_result("OpenXR session is already attached");
     }
 
-    // 1. Instance extensions: XR_KHR_vulkan_enable2 must be there —
-    // without it there is no Vulkan graphics binding to attach.
+    // 1. Instance extensions: enumerate the runtime's list once.
+    // XR_KHR_vulkan_enable2 must be there — without it there is no
+    // Vulkan graphics binding to attach. The capture extensions
+    // are best-effort (M3, docs/M3-CAPTURE.md): only the ones the
+    // runtime enumerated are enabled on the instance, and a missing
+    // one never fails the attach — the facts report which ones
+    // were enabled instead.
     uint32_t count = 0;
     XrResult rc = xrEnumerateInstanceExtensionProperties(
         nullptr, 0, &count, nullptr);
     bool vulkan_enable2 = false;
+    std::vector<std::string> enumerated;
     if (XR_SUCCEEDED(rc) && count > 0) {
         std::vector<XrExtensionProperties> props(
             count, {XR_TYPE_EXTENSION_PROPERTIES});
@@ -219,6 +251,7 @@ AttachResult attach_xr_session() {
             nullptr, count, &count, props.data());
         if (XR_SUCCEEDED(rc)) {
             for (uint32_t i = 0; i < count; ++i) {
+                enumerated.emplace_back(props[i].extensionName);
                 if (std::strcmp(props[i].extensionName,
                                 XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME) == 0) {
                     vulkan_enable2 = true;
@@ -231,11 +264,19 @@ AttachResult attach_xr_session() {
             "Runtime does not offer XR_KHR_vulkan_enable2 — "
             "no Vulkan session attach possible");
     }
+    const std::vector<std::string> capture_extensions =
+        select_capture_extensions(enumerated);
 
-    // 2. Instance, with only the Vulkan extension enabled (M3
-    // extends this list with the eye-gaze extension).
-    const char* enabled_extensions[] = {
-        XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    // 2. Instance, with the Vulkan extension plus the capture
+    // extensions the runtime offered (M3). The enabled list is
+    // built from the enumerated names, so xrCreateInstance can
+    // never fail for a capture extension the runtime does not
+    // have — it simply is not in the list.
+    std::vector<const char*> enabled_extensions;
+    enabled_extensions.push_back(XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
+    for (const std::string& name : capture_extensions) {
+        enabled_extensions.push_back(name.c_str());
+    }
     XrInstanceCreateInfo create_info{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strncpy(create_info.applicationInfo.applicationName,
                  "Linkpoint Quest", XR_MAX_APPLICATION_NAME_SIZE - 1);
@@ -244,8 +285,9 @@ AttachResult attach_xr_session() {
                  XR_MAX_ENGINE_NAME_SIZE - 1);
     create_info.applicationInfo.engineVersion = 1;
     create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
-    create_info.enabledExtensionCount = 1;
-    create_info.enabledExtensionNames = enabled_extensions;
+    create_info.enabledExtensionCount =
+        static_cast<uint32_t>(enabled_extensions.size());
+    create_info.enabledExtensionNames = enabled_extensions.data();
     XrInstance instance = XR_NULL_HANDLE;
     rc = xrCreateInstance(&create_info, &instance);
     if (XR_FAILED(rc)) {
@@ -273,10 +315,65 @@ AttachResult attach_xr_session() {
         return out;
     }
     g_state.system_id = system_id;
+
+    // Capture support (M3): which capture extensions this instance
+    // enabled, and the runtime's system-properties answer for each
+    // one. The property structs are chained onto
+    // XrSystemProperties only for extensions that are enabled —
+    // the spec says the app must not send structs for extensions
+    // it did not enable. The query is best-effort like the names:
+    // if it fails, the capture facts stay unreported
+    // (capture_known false) and the attach still proceeds — the
+    // session is about rendering; capture is best-effort.
+    const bool eye_gaze_enabled =
+        std::find(capture_extensions.begin(), capture_extensions.end(),
+                  std::string(kCaptureEyeGazeExtensionName)) !=
+        capture_extensions.end();
+    const bool hand_tracking_enabled =
+        std::find(capture_extensions.begin(), capture_extensions.end(),
+                  std::string(kCaptureHandTrackingExtensionName)) !=
+        capture_extensions.end();
+    const bool body_tracking_enabled =
+        std::find(capture_extensions.begin(), capture_extensions.end(),
+                  std::string(kCaptureBodyTrackingExtensionName)) !=
+        capture_extensions.end();
+    bool capture_known = false;
+    bool eye_gaze_supported = false;
+    bool hand_tracking_supported = false;
+    bool body_tracking_supported = false;
     {
+        XrSystemEyeGazeInteractionPropertiesEXT eye_props{
+            XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
+        XrSystemHandTrackingPropertiesEXT hand_props{
+            XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
+        XrSystemBodyTrackingPropertiesFB body_props{
+            XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_FB};
+        // Chain head first: each struct's next points at the
+        // previous head, so the last enabled one leads.
+        void* chain = nullptr;
+        if (body_tracking_enabled) {
+            body_props.next = chain;
+            chain = &body_props;
+        }
+        if (hand_tracking_enabled) {
+            hand_props.next = chain;
+            chain = &hand_props;
+        }
+        if (eye_gaze_enabled) {
+            eye_props.next = chain;
+            chain = &eye_props;
+        }
         XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+        props.next = chain;
         if (XR_SUCCEEDED(xrGetSystemProperties(instance, system_id, &props))) {
             g_state.system_name = props.systemName;
+            capture_known = true;
+            eye_gaze_supported =
+                eye_gaze_enabled && eye_props.supportsEyeGazeInteraction != 0;
+            hand_tracking_supported =
+                hand_tracking_enabled && hand_props.supportsHandTracking != 0;
+            body_tracking_supported =
+                body_tracking_enabled && body_props.supportsBodyTracking != 0;
         }
         XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
         if (XR_SUCCEEDED(xrGetInstanceProperties(instance, &instance_props))) {
@@ -485,6 +582,13 @@ AttachResult attach_xr_session() {
     out.kind = AttachKind::kAttached;
     out.runtime_name = g_state.runtime_name;
     out.system_name = g_state.system_name;
+    out.capture_known = capture_known;
+    out.eye_gaze_enabled = eye_gaze_enabled;
+    out.hand_tracking_enabled = hand_tracking_enabled;
+    out.body_tracking_enabled = body_tracking_enabled;
+    out.eye_gaze_supported = eye_gaze_supported;
+    out.hand_tracking_supported = hand_tracking_supported;
+    out.body_tracking_supported = body_tracking_supported;
     return out;
 }
 

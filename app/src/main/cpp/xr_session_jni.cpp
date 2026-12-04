@@ -2,7 +2,7 @@
 //
 // Four entry points on JniXrSessionBridge:
 //
-//   nativeAttachRaw()  -> String[7]:
+//   nativeAttachRaw()  -> String[13]:
 //     [0] kind:        "ATTACHED" | "ABSENT" | "LOADER_MISSING" | "ERROR"
 //     [1] runtimeName  ("" when none)
 //     [2] systemName   ("" when none)
@@ -10,6 +10,17 @@
 //     [4] xrResult     (decimal XrResult code, "" when no OpenXR call produced one)
 //     [5] vkResult     (decimal VkResult code, "" when no Vulkan call produced one)
 //     [6] viewConfig   "PRIMARY_STEREO" (what begin binds; "" when not attached)
+//     [7] eyeGazeEnabled       "1" | "0" ("" when the attach never reported capture facts)
+//     [8] handTrackingEnabled  "1" | "0" ("")
+//     [9] bodyTrackingEnabled  "1" | "0" ("")
+//     [10] eyeGazeSupported    "1" | "0" ("")
+//     [11] handTrackingSupported "1" | "0" ("")
+//     [12] bodyTrackingSupported "1" | "0" ("")
+//   The capture fields (M3, docs/M3-CAPTURE.md) ride the attach
+//   result because the extensions are enabled at instance creation:
+//   "1"/"0" only when the native attach reached the
+//   system-properties query; "" otherwise (unknown — the Kotlin
+//   side reads them as null, never as false).
 //
 //   nativeBeginRaw() / nativeEndRaw() / nativeDetachRaw() -> String[4]:
 //     [0] kind:        "OK" | "ERROR"
@@ -50,6 +61,10 @@ std::string code_string(bool has_code, int32_t code) {
     return has_code ? std::to_string(code) : "";
 }
 
+std::string flag_string(bool known, bool value) {
+    return known ? (value ? "1" : "0") : "";
+}
+
 jobjectArray new_string_array(JNIEnv* env, int size) {
     return env->NewObjectArray(
         size, env->FindClass("java/lang/String"), env->NewStringUTF(""));
@@ -74,7 +89,7 @@ Java_app_linkpoint_quest_xr_JniXrSessionBridge_nativeAttachRaw(
     JNIEnv* env, jobject /* this */) {
     const lpquest::AttachResult result = lpquest::attach_xr_session();
 
-    const std::string fields[7] = {
+    const std::string fields[13] = {
         attach_kind_name(result.kind),
         result.runtime_name,
         result.system_name,
@@ -84,9 +99,15 @@ Java_app_linkpoint_quest_xr_JniXrSessionBridge_nativeAttachRaw(
         result.kind == lpquest::AttachKind::kAttached
             ? "PRIMARY_STEREO"
             : "",
+        flag_string(result.capture_known, result.eye_gaze_enabled),
+        flag_string(result.capture_known, result.hand_tracking_enabled),
+        flag_string(result.capture_known, result.body_tracking_enabled),
+        flag_string(result.capture_known, result.eye_gaze_supported),
+        flag_string(result.capture_known, result.hand_tracking_supported),
+        flag_string(result.capture_known, result.body_tracking_supported),
     };
-    jobjectArray out = new_string_array(env, 7);
-    if (!fill_string_array(env, out, fields, 7)) return nullptr;
+    jobjectArray out = new_string_array(env, 13);
+    if (!fill_string_array(env, out, fields, 13)) return nullptr;
     return out;
 }
 

@@ -38,8 +38,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import app.linkpoint.quest.xr.AndroidQuestProbe
+import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.CapturePermissions
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FrameLoop
+import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrCopyBridge
 import app.linkpoint.quest.xr.JniXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.JniXrFrameBridge
@@ -272,7 +275,19 @@ class QuestVrActivity : Activity() {
             saveMfaHash = { saveQuestMfaHash(this, it) },
         )
 
-        session = QuestVrSession(runtimeProbe, questProbe, nativeSession, nativeSwapchain, nativeFrame)
+        session = QuestVrSession(
+            runtimeProbe, questProbe, nativeSession, nativeSwapchain, nativeFrame,
+            // The M3 capture permissions, read live at attach time
+            // (the OS permission can be granted between probe and
+            // attach; the resolver treats a null as unknown).
+            capturePermissions = {
+                CapturePermissions(
+                    eyeTracking = eyeTrackingPermissionGranted(this),
+                    handTracking = handTrackingPermissionGranted(this),
+                    bodyTracking = bodyTrackingPermissionGranted(this),
+                )
+            },
+        )
         session.probeRuntime()
 
         val root = LinearLayout(this).apply {
@@ -361,6 +376,27 @@ class QuestVrActivity : Activity() {
         activity.checkSelfPermission(EYE_TRACKING_PERMISSION) ==
             PackageManager.PERMISSION_GRANTED
 
+    /**
+     * The Horizon OS hand-tracking permission, read at attach time
+     * (M3 capture seams). Same `checkSelfPermission` discipline
+     * as eye tracking; the in-viewer toggle is a later M3 item and
+     * the OS permission alone never starts capture.
+     */
+    private fun handTrackingPermissionGranted(activity: Activity): Boolean =
+        activity.checkSelfPermission(HAND_TRACKING_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * The Horizon OS body-tracking permission, read at attach time
+     * (M3 capture seams). Meta documents it as an install-time
+     * permission (granted automatically once declared), so this
+     * normally reads granted — the resolver still asks the OS
+     * rather than assuming, because the OS is the authority.
+     */
+    private fun bodyTrackingPermissionGranted(activity: Activity): Boolean =
+        activity.checkSelfPermission(BODY_TRACKING_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+
     /** The probe result, as plain lines. Unknown values show "—", never invented. */
     private fun renderStatus() {
         val report = session.report
@@ -388,6 +424,18 @@ class QuestVrActivity : Activity() {
             lines.append("Eye tracking: —\n")
         } else {
             lines.append("Eye tracking: ${report.eyeTracking}\n${report.eyeTrackingDetail}\n")
+        }
+        // The M3 capture capabilities, resolved at attach time from
+        // the attach facts + OS permissions — shown only once a
+        // session is attached, so the pre-attach NONE (all ABSENT)
+        // never reads as a probed answer.
+        if (session.nativeAttached) {
+            val caps = session.captureCapabilities
+            lines.append(
+                "Capture: eyes ${caps.eyeTracking} · hands ${caps.handTracking} · " +
+                    "body ${caps.bodyTracking} · controllers ${caps.controllers} " +
+                    "(controllers probed at action-set creation, next chunk)\n",
+            )
         }
         if (session.state == XrSessionState.NO_RUNTIME) {
             lines.append("\nNo XR runtime found on this device — flat login below. " +

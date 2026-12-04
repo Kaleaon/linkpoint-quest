@@ -12,6 +12,24 @@
     <uses-feature android:name="oculus.software.eye_tracking" android:required="false" />
     <uses-permission android:name="com.oculus.permission.EYE_TRACKING" />
 
+    <!-- Hand tracking (M3 capture seams): the permission is a
+         runtime permission (Meta docs: com.oculus.permission.
+         HAND_TRACKING); the feature is optional — controllers keep
+         working where hands are absent. Meta's own docs spell the
+         feature two ways (Unity setup: oculus.software.handtracking;
+         Qt quick-start: oculus.software.hand-tracking); the Unity
+         hand-tracking setup spelling is used here. -->
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+
+    <!-- Body tracking (M3 capture seams): Meta's Movement body
+         tracking doc gives exactly these two lines (note the
+         com.oculus. prefix on the feature, unlike eye/hand) and
+         says the permission is install-time — granted automatically
+         once declared. The feature is optional. -->
+    <uses-feature android:name="com.oculus.software.body_tracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.BODY_TRACKING" />
+
     <application
         android:label="Linkpoint Quest"
         android:theme="@android:style/Theme.Material.NoActionBar">

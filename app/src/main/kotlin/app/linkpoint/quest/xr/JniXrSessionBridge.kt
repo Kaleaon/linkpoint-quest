@@ -58,9 +58,10 @@ class JniXrSessionBridge : XrSessionBridge {
     }
 
     /**
-     * One native attach call. Returns the String[7] documented in
+     * One native attach call. Returns the String[13] documented in
      * app/src/main/cpp/xr_session_jni.cpp (kind, runtimeName,
-     * systemName, reason, xrResult, vkResult, viewConfig).
+     * systemName, reason, xrResult, vkResult, viewConfig, then the
+     * six M3 capture flags).
      */
     private external fun nativeAttachRaw(): Array<String>
 

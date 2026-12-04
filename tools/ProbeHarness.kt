@@ -25,6 +25,7 @@ import app.linkpoint.core.tracking.JointPose
 import app.linkpoint.core.tracking.Provenance
 import app.linkpoint.core.tracking.TorsoEstimator
 import app.linkpoint.core.tracking.TrackedPose
+import app.linkpoint.core.tracking.TrackingCapabilities
 import app.linkpoint.core.tracking.TwoBoneIk
 import app.linkpoint.core.tracking.pitchQuat
 import app.linkpoint.core.tracking.quatAngleBetween
@@ -101,6 +102,15 @@ import app.linkpoint.quest.xr.hasEyeTrackingHardware
 import app.linkpoint.quest.xr.resolveEyeTracking
 import app.linkpoint.quest.xr.EYE_GAZE_EXTENSION
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.BODY_TRACKING_EXTENSION
+import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.CapturePermissions
+import app.linkpoint.quest.xr.HAND_TRACKING_EXTENSION
+import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.hasBodyTrackingHardware
+import app.linkpoint.quest.xr.hasHandTrackingHardware
+import app.linkpoint.quest.xr.isKnownQuestModel
+import app.linkpoint.quest.xr.resolveTrackingCapabilities
 import app.linkpoint.quest.xr.LoaderMissingXrBridge
 import app.linkpoint.quest.xr.LoaderMissingXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.LoaderMissingXrSessionBridge
@@ -393,18 +403,22 @@ fun main(args: Array<String>) {
         XrSessionAttachKind.ATTACHED, "Meta XR", "Quest 3", "", 0, null, "PRIMARY_STEREO",
     )
     check("attach parse attached") {
-        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO"))
+        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO", "1", "1", "0", "1", "1", "0"))
         f.kind == XrSessionAttachKind.ATTACHED && f.runtimeName == "Meta XR" &&
             f.systemName == "Quest 3" && f.reason == "" && f.xrResult == 0 &&
-            f.vkResult == null && f.viewConfig == "PRIMARY_STEREO"
+            f.vkResult == null && f.viewConfig == "PRIMARY_STEREO" &&
+            f.eyeGazeEnabled == true && f.handTrackingEnabled == true &&
+            f.bodyTrackingEnabled == false && f.eyeGazeSupported == true &&
+            f.handTrackingSupported == true && f.bodyTrackingSupported == false
     }
     check("attach parse absent keeps real code") {
-        val f = parseNativeAttach(arrayOf("ABSENT", "", "", "xrCreateInstance failed", "-51", "", ""))
+        val f = parseNativeAttach(arrayOf("ABSENT", "", "", "xrCreateInstance failed", "-51", "", "", "", "", "", "", "", ""))
         f.kind == XrSessionAttachKind.ABSENT && f.xrResult == -51 &&
-            f.vkResult == null && f.reason == "xrCreateInstance failed"
+            f.vkResult == null && f.reason == "xrCreateInstance failed" &&
+            f.eyeGazeEnabled == null && f.handTrackingSupported == null
     }
     check("attach parse error keeps vk code") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "xrCreateVulkanDeviceKHR failed", "-1", "-3", ""))
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "xrCreateVulkanDeviceKHR failed", "-1", "-3", "", "", "", "", "", "", ""))
         f.kind == XrSessionAttachKind.ERROR && f.xrResult == -1 && f.vkResult == -3
     }
     check("attach parse malformed degrades loader-missing") {
@@ -412,16 +426,24 @@ fun main(args: Array<String>) {
         f.kind == XrSessionAttachKind.LOADER_MISSING && f.xrResult == null && f.vkResult == null
     }
     check("attach parse unknown kind is error") {
-        val f = parseNativeAttach(arrayOf("BOGUS", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("BOGUS", "", "", "", "", "", "", "", "", "", "", "", ""))
         f.kind == XrSessionAttachKind.ERROR && "BOGUS" in f.reason
     }
     check("attach parse garbage code is null not invented") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", ""))
-        f.xrResult == null && f.vkResult == null && f.kind == XrSessionAttachKind.ERROR
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", "", "maybe", "yes", "", "", "", ""))
+        f.xrResult == null && f.vkResult == null && f.kind == XrSessionAttachKind.ERROR &&
+            f.eyeGazeEnabled == null && f.handTrackingEnabled == null
     }
     check("attach parse empty reason on error gets one") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "", "", "", "", "", "", "", "", "", ""))
         f.reason.isNotEmpty()
+    }
+    check("attach parse old 7-field array degrades loader-missing") {
+        // The wire grew 7 -> 13 fields with the M3 capture flags;
+        // an array from an older native library is malformed, never
+        // trusted as a partial answer.
+        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO"))
+        f.kind == XrSessionAttachKind.LOADER_MISSING && f.runtimeName == null
     }
     check("session call parse ok") {
         val f = parseNativeSessionCall(arrayOf("OK", "", "", ""))
@@ -3939,6 +3961,167 @@ fun main(args: Array<String>) {
     check("tracking pitch helper: pitchQuat tips forward up") {
         val f = pitchQuat(0.5f).rotate(Vec3(1f, 0f, 0f))
         abs(f.z - kotlin.math.sin(0.5f)) < 1e-3f && abs(f.x - kotlin.math.cos(0.5f)) < 1e-3f
+    }
+
+    // --- 23. M3 capture seams at session attach: model tables +
+    // capability resolution from the attach facts + the session's
+    // captureCapabilities (docs/M3-CAPTURE.md).
+    val allGranted = CapturePermissions(true, true, true)
+    fun captureFacts(
+        eyeEnabled: Boolean?, handEnabled: Boolean?, bodyEnabled: Boolean?,
+        eyeSupported: Boolean?, handSupported: Boolean?, bodySupported: Boolean?,
+    ) = XrSessionAttachFacts(
+        XrSessionAttachKind.ATTACHED, "Meta XR", "Quest Pro", "", null, null, "PRIMARY_STEREO",
+        eyeGazeEnabled = eyeEnabled, handTrackingEnabled = handEnabled,
+        bodyTrackingEnabled = bodyEnabled, eyeGazeSupported = eyeSupported,
+        handTrackingSupported = handSupported, bodyTrackingSupported = bodySupported,
+    )
+    check("capture model: known Quest models") {
+        isKnownQuestModel("Quest 2") && isKnownQuestModel("Quest 3") &&
+            isKnownQuestModel("Quest 3S") && isKnownQuestModel("Quest Pro") &&
+            isKnownQuestModel("quest pro") && !isKnownQuestModel("Unknown Headset") &&
+            !isKnownQuestModel("")
+    }
+    check("capture model: hand/body hardware is any known Quest") {
+        hasHandTrackingHardware("Quest 2") && hasHandTrackingHardware("Quest 3S") &&
+            hasBodyTrackingHardware("Quest 2") && hasBodyTrackingHardware("Quest Pro") &&
+            !hasHandTrackingHardware("Unknown Headset") && !hasBodyTrackingHardware("")
+    }
+    check("capture resolve: Quest Pro with everything live") {
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro", captureFacts(true, true, true, true, true, true), allGranted,
+        )
+        caps.eyeTracking == CapabilityState.PRESENT &&
+            caps.handTracking == CapabilityState.PRESENT &&
+            caps.bodyTracking == CapabilityState.PRESENT &&
+            caps.controllers == CapabilityState.ABSENT
+    }
+    check("capture resolve: Quest 3 has no eye cameras, hands + body live") {
+        val caps = resolveTrackingCapabilities(
+            "Quest 3", captureFacts(true, true, true, true, true, true), allGranted,
+        )
+        caps.eyeTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.PRESENT &&
+            caps.bodyTracking == CapabilityState.PRESENT
+    }
+    check("capture resolve: Quest 2 body tracking is not gated out") {
+        // Meta's body-tracking doc: XR_FB_body_tracking reconstructs
+        // from headset + hands/controllers, so it works on the older
+        // headsets too — the runtime's support flag decides.
+        val caps = resolveTrackingCapabilities(
+            "Quest 2", captureFacts(false, true, true, false, true, true), allGranted,
+        )
+        caps.eyeTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.PRESENT &&
+            caps.bodyTracking == CapabilityState.PRESENT
+    }
+    check("capture resolve: refused eye permission is its own state") {
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro", captureFacts(true, true, true, true, true, true),
+            CapturePermissions(eyeTracking = false, handTracking = true, bodyTracking = true),
+        )
+        caps.eyeTracking == CapabilityState.PERMISSION_DENIED &&
+            caps.handTracking == CapabilityState.PRESENT
+    }
+    check("capture resolve: extension not enumerated is absent") {
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro", captureFacts(false, false, false, false, false, false), allGranted,
+        )
+        caps.eyeTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.ABSENT &&
+            caps.bodyTracking == CapabilityState.ABSENT
+    }
+    check("capture resolve: enabled but unsupported is absent, not unknown") {
+        // The extension was enumerated (enabled) but the runtime's
+        // system-properties flag says unsupported — ABSENT with the
+        // precise wording, via the resolveCapability detail override.
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro", captureFacts(true, true, true, false, true, true), allGranted,
+        )
+        caps.eyeTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.PRESENT
+    }
+    check("capture resolve: no capture facts is unknown-absent") {
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro",
+            XrSessionAttachFacts(
+                XrSessionAttachKind.LOADER_MISSING, null, null,
+                "Native OpenXR loader library (quest_xr) is not linked on this build",
+                null, null, "",
+            ),
+            allGranted,
+        )
+        caps.eyeTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.ABSENT &&
+            caps.bodyTracking == CapabilityState.ABSENT &&
+            caps.controllers == CapabilityState.ABSENT
+    }
+    check("capture resolve: unknown model claims nothing") {
+        val caps = resolveTrackingCapabilities(
+            "Unknown Headset", captureFacts(true, true, true, true, true, true), allGranted,
+        )
+        caps.eyeTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.ABSENT &&
+            caps.bodyTracking == CapabilityState.ABSENT
+    }
+    check("capture resolveCapability detail override") {
+        val (_, custom) = resolveCapability(
+            "body tracking", true, BODY_TRACKING_EXTENSION, false, true,
+            "XR_FB_body_tracking is offered but the runtime reports body tracking unsupported on this headset",
+        )
+        val (_, default) = resolveCapability(
+            "body tracking", true, BODY_TRACKING_EXTENSION, false, true,
+        )
+        "unsupported on this headset" in custom && "not enumerated" in default
+    }
+    check("quest session attach resolves capture capabilities") {
+        val bridge = FakeSessionBridge(captureFacts(true, true, true, true, true, true))
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            capturePermissions = { allGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession().kind == XrSessionAttachKind.ATTACHED &&
+            session.captureCapabilities.eyeTracking == CapabilityState.PRESENT &&
+            session.captureCapabilities.handTracking == CapabilityState.PRESENT &&
+            session.captureCapabilities.bodyTracking == CapabilityState.PRESENT &&
+            session.captureCapabilities.controllers == CapabilityState.ABSENT &&
+            run {
+                // reset() only accepts SESSION_STOPPED (like the
+                // other session tests), so walk the attach through
+                // begin/end first — the reset-clearing check is the
+                // point, not the state it is called from.
+                session.beginSession()
+                session.endSession()
+                session.reset()
+                session.captureCapabilities == TrackingCapabilities.NONE
+            }
+    }
+    check("quest session failed attach leaves capture capabilities NONE") {
+        val bridge = FakeSessionBridge(
+            XrSessionAttachFacts(XrSessionAttachKind.ERROR, null, null, "no vulkan", null, -3, ""),
+        )
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            capturePermissions = { allGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession().kind == XrSessionAttachKind.ERROR &&
+            session.captureCapabilities == TrackingCapabilities.NONE
+    }
+    check("quest session unwired attach leaves capture capabilities NONE") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            capturePermissions = { allGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession().kind == XrSessionAttachKind.LOADER_MISSING &&
+            session.captureCapabilities == TrackingCapabilities.NONE
     }
 
     println()

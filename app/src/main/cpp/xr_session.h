@@ -6,6 +6,17 @@
 // Begin/end/destroy are here too; the swapchain and the frame loop
 // are the next M2 steps, not this one.
 //
+// M3 capture seams (docs/M3-CAPTURE.md): the attach instance also
+// enables the capture extensions the runtime offers — eye gaze
+// (XR_EXT_eye_gaze_interaction), hand tracking
+// (XR_EXT_hand_tracking) and body tracking (XR_FB_body_tracking) —
+// and reads each one's system-properties support flag, so the
+// shell can resolve the three-state tracking capabilities at
+// attach time. A missing capture extension never fails the attach:
+// only the extensions the runtime enumerated are enabled, and the
+// facts say which ones those were (capture_known false when the
+// attach never got far enough to report them).
+//
 // Same honesty rules as the probe (xr_probe.h): a result returns a
 // kind, never crashes, and never invents a native result code.
 // has_xr_result is 1 only when a real OpenXR call produced the
@@ -27,6 +38,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
 // The session-handle accessor below needs the OpenXR types, and
@@ -59,7 +71,42 @@ struct AttachResult {
     int32_t xr_result = 0;
     bool has_vk_result = false;
     int32_t vk_result = 0;
+    // M3 capture facts (docs/M3-CAPTURE.md): meaningful only for
+    // kAttached with capture_known true. The *_enabled flags say
+    // which capture extensions this instance enabled (only ones
+    // the runtime enumerated); the *_supported flags are the
+    // runtime's system-properties answers for the enabled ones.
+    // capture_known false means the attach never reached the
+    // system-properties query — the flags are unreported, never
+    // false-by-default, and the Kotlin side reads them as null.
+    bool capture_known = false;
+    bool eye_gaze_enabled = false;
+    bool hand_tracking_enabled = false;
+    bool body_tracking_enabled = false;
+    bool eye_gaze_supported = false;
+    bool hand_tracking_supported = false;
+    bool body_tracking_supported = false;
 };
+
+// The capture extensions the M3 attach enables (plain strings so
+// the JNI layer and the Kotlin side can compare without depending
+// on the SDK headers — same shape as xr_probe.h's
+// kEyeGazeExtensionName).
+inline const char* kCaptureEyeGazeExtensionName =
+    "XR_EXT_eye_gaze_interaction";
+inline const char* kCaptureHandTrackingExtensionName =
+    "XR_EXT_hand_tracking";
+inline const char* kCaptureBodyTrackingExtensionName =
+    "XR_FB_body_tracking";
+
+// The attach's extension-selection rule, pure and host-testable:
+// the capture extensions from the pinned list above that appear
+// in `enumerated`, in pinned order (eye gaze, hand tracking, body
+// tracking). An extension the runtime did not enumerate is never
+// enabled — and never claimed. No OpenXR dependency, so the host
+// test calls it in both builds.
+std::vector<std::string> select_capture_extensions(
+    const std::vector<std::string>& enumerated);
 
 // A begin/end/detach call result: kind is kAttached on success
 // (the session is in the requested state) and kError otherwise,

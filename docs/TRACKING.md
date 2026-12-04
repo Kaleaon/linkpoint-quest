@@ -45,9 +45,12 @@ docs/EYE-TRACKING.md for the eye-tracking instance of the rule).
 | Body tracking | Meta body-tracking extension / Movement SDK where offered (Quest 3/Pro class) | `TrackingCapabilities.bodyTracking` | full Bento body joints directly |
 | Face tracking | Quest Pro | M5 evaluation, same privacy rules | (later — not this feature's founding scope) |
 
-Capture enablement lands at session attach (the M3 chunk that
-extends the attach instance's extension list, alongside eye
-gaze); this chunk defines only the core model the capture feeds.
+Capture enablement landed at session attach Dec 4, 2026
+(docs/M3-CAPTURE.md): the attach instance enables the capture
+extensions the runtime offers and resolves the three-state
+capabilities — the core model below is what the capture feeds.
+The per-frame sampling that actually reads the sources is the
+next chunk.
 
 ## The pose model — `app.linkpoint.core.tracking`
 
@@ -190,11 +193,19 @@ finger sits at the XR tip joint with the last measured bend.
   `TorsoEstimator`, `HandMapper`); host harness tests
   (ProbeHarness section 22: IK reach/clamp, torso crouch/yaw,
   provenance never-upgrade, finger-mapper extremes).
-- **Owed:** capture seams at session attach (controller / hand
-  / body extension enablement feeding the solver per frame);
+- **Landed (chunk 3, Dec 4, 2026 — docs/M3-CAPTURE.md):** capture
+  seams at session attach — the attach instance enables the
+  capture extensions the runtime offers (eye gaze / hand /
+  body), reads each one's system-properties support flag, and
+  resolves the three-state `TrackingCapabilities` from the
+  headset model + attach facts + OS permissions (ProbeHarness
+  section 23). Controllers stay ABSENT-unknown until the
+  action-set chunk.
+- **Owed:** per-frame capture sampling (action sets / hand
+  trackers / eye-gaze + body spaces feeding the solver;
+  One-Euro filtering lands with the first live signal);
   Layer 1 egress (RegionConnect AgentUpdate extension + the
   base LookAt surface); local Bento avatar drive; Layer 2 (base
-  surface first); One-Euro filtering with the capture chunk;
-  Layer 3 decision for Joe. Everything remains
+  surface first); Layer 3 decision for Joe. Everything remains
   UNVERIFIED-ON-DEVICE until a real Quest (and, for body
   tracking, a Quest 3/Pro-class headset) runs it.

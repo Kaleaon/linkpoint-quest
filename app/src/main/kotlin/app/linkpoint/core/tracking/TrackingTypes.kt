@@ -66,7 +66,12 @@ enum class CapabilityState {
  * "hand tracking", …); [extension] the OpenXR extension name when
  * the source has one, null for controller presence (no extension).
  * Null facts mean "the probe did not say" — unknown is ABSENT with
- * an "unknown" wording, never PRESENT.
+ * an "unknown" wording, never PRESENT. [extensionAbsentDetail]
+ * overrides the detail when the caller knows more precisely why the
+ * extension fact is absent — e.g. the extension was enumerated but
+ * the runtime reports the feature unsupported, or the attach never
+ * reported any capture facts at all; null keeps the default
+ * "was not enumerated" wording.
  */
 fun resolveCapability(
     feature: String,
@@ -74,6 +79,7 @@ fun resolveCapability(
     extension: String?,
     extensionPresent: Boolean?,
     permissionGranted: Boolean?,
+    extensionAbsentDetail: String? = null,
 ): Pair<CapabilityState, String> {
     if (!hardwarePresent) {
         return CapabilityState.ABSENT to "$feature is not available on this headset"
@@ -84,7 +90,7 @@ fun resolveCapability(
     }
     if (extension != null && extensionPresent != true) {
         return CapabilityState.ABSENT to
-            "$extension was not enumerated by the runtime — $feature is unavailable"
+            (extensionAbsentDetail ?: "$extension was not enumerated by the runtime — $feature is unavailable")
     }
     if (permissionGranted == null && extension == null) {
         return CapabilityState.ABSENT to "$feature support is unknown — the probe did not report it"

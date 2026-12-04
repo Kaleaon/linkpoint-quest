@@ -121,9 +121,13 @@ version instead.
   `quest/xr/JniXrSessionBridge.kt` (same library, same degrade) +
   `QuestVrSession` attach/begin/end wiring behind the trunk graph
   (failed attach leaves READY; failed native begin never claims
-  SESSION_RUNNING). The attach instance enables only
-  `XR_KHR_vulkan_enable2` — M3 extends the enabled-extension list
-  at attach time with the eye-gaze extension. Swapchain side:
+  SESSION_RUNNING). The attach instance enables `XR_KHR_vulkan_enable2`
+  plus the capture extensions the runtime offers — eye gaze
+  (`XR_EXT_eye_gaze_interaction`), hand tracking
+  (`XR_EXT_hand_tracking`), body tracking (`XR_FB_body_tracking`)
+  — and reports each one's support flag (M3 capture seams,
+  docs/M3-CAPTURE.md; the JNI attach wire is `String[13]`).
+  Swapchain side:
   `quest/xr/NativeXrSwapchain.kt` (`XrSwapchainFacts` /
   `XrSwapchainView`, `XrSwapchainBridge`, `parseNativeSwapchains` /
   `parseNativeSwapchainCall`, `NativeXrSwapchain`,

@@ -76,6 +76,56 @@ int main() {
 
     check(!xr_session_attached(), "attached() is false after a failed attach");
 
+    // M3 capture seams: the extension-selection rule is pure, so
+    // it is unit-checked in both builds. Only the extensions the
+    // runtime enumerated are enabled, in the pinned order (eye
+    // gaze, hand, body); duplicates in the input never double an
+    // entry; an empty enumeration enables nothing.
+    check(select_capture_extensions({}) == std::vector<std::string>{},
+          "capture selection: empty enumeration enables nothing");
+    check(select_capture_extensions({
+                "XR_KHR_vulkan_enable2",
+                "XR_EXT_hand_tracking",
+            }) == std::vector<std::string>{"XR_EXT_hand_tracking"},
+          "capture selection: only the enumerated hand extension");
+    check(select_capture_extensions({
+                "XR_FB_body_tracking",
+                "XR_EXT_eye_gaze_interaction",
+                "XR_EXT_hand_tracking",
+            }) == std::vector<std::string>{
+                "XR_EXT_eye_gaze_interaction",
+                "XR_EXT_hand_tracking",
+                "XR_FB_body_tracking",
+            },
+          "capture selection: all three, in pinned order regardless of input order");
+    check(select_capture_extensions({
+                "XR_EXT_hand_tracking",
+                "XR_EXT_hand_tracking",
+                "XR_FB_body_tracking",
+            }) == std::vector<std::string>{
+                "XR_EXT_hand_tracking",
+                "XR_FB_body_tracking",
+            },
+          "capture selection: duplicates collapse to one entry each");
+    check(select_capture_extensions({
+                "XR_EXT_eye_gaze_interaction",
+                "XR_SOME_OTHER_EXTENSION",
+            }) == std::vector<std::string>{"XR_EXT_eye_gaze_interaction"},
+          "capture selection: unknown extensions are ignored");
+
+    // A failed attach reports no capture facts — the flags are
+    // unreported, never false-by-default. (The enablement +
+    // system-properties query only run on a live runtime, so no
+    // host build can exercise them; the selection rule above is
+    // what this VM can prove. UNVERIFIED-ON-DEVICE.)
+    check(!a.capture_known, "failed attach reports no capture facts");
+    check(!a.eye_gaze_enabled && !a.hand_tracking_enabled &&
+              !a.body_tracking_enabled,
+          "failed attach enables no capture extension");
+    check(!a.eye_gaze_supported && !a.hand_tracking_supported &&
+              !a.body_tracking_supported,
+          "failed attach supports no capture source");
+
     // begin / end without an attach are errors, never a crash.
     const SessionCallResult begin = begin_xr_session();
     check(begin.kind == AttachKind::kError && !begin.reason.empty(),

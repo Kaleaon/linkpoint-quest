@@ -44,7 +44,19 @@
   + indices) for the Filament renderer step to import.
 - [x] Filament renderer implementing `StereoEyeRenderer`, hooked to the flat world's scene (landed Dec 3, 2026 — docs/M2-FILAMENT.md): `FilamentStereoRenderer` (Vulkan engine, headless swapchain, one camera + view per eye from the driver's `EyeView` + projection via `StereoFrustum`, offscreen render targets, LEFT-opens/RIGHT-closes frame discipline), `FilamentWorldScene` seam + `SkyboxWorldScene` (the trunk `Lighting` sky, nothing else — the world sync lands behind the same seam next), native image-handle plumbing (`xr_swapchain_image_handle` + JNI + Kotlin, 0 when none), Filament **1.81.0** (the trunk's current pin, read off remote main). Finding: Filament 1.81.0 documents NO Vulkan path for rendering into a runtime-owned `VkImage` (`importTexture` is OpenGL/Metal only; `setExternalImage` takes an `AHardwareBuffer`, not a `VkImage`) — so the renderer draws into its own targets and a native copy step (next M2 item) lands the pixels; the headset shows nothing yet. Wired into the activity (Enter VR: attach → swapchains → renderer → begin; failed renderer create detaches for a clean retry; Exit VR destroys it).
 - [x] Native copy from the offscreen targets into the acquired swapchain images (landed Dec 3, 2026 — docs/M2-COPY.md): host-staging read-back — Filament `readPixels` per eye into a direct `ByteBuffer` after `render()` inside the frame, Fence wait (FLUSH, 100 ms) after `endFrame`, native upload into the acquired swapchain image on the XR session's Vulkan device (staging buffer + `vkCmdCopyBufferToImage`, UNDEFINED → TRANSFER_DST_OPTIMAL → copy → COLOR_ATTACHMENT_OPTIMAL), formats R8G8B8A8_SRGB (43, direct memcpy) + B8G8R8A8_SRGB (50, R↔B swizzle). The driver's `renderFrameWithCopy` acquires LEFT → renders LEFT → acquires RIGHT → renders RIGHT → copies → releases RIGHT then LEFT; one eye's copy failure never hides the other. Finding: `readPixels` is Filament's debugging read-back ("will impact performance significantly") — this is an interim path; the zero-copy follow-up is Filament on the XR session's Vulkan device. The headset still shows nothing until the frame loop drives this path.
-- [ ] Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` / `xrEndFrame`) driving the renderer through the driver.
+- [x] Frame loop (landed Dec 3, 2026 — docs/M2-FRAME-LOOP.md):
+  `xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` (+
+  `xrLocateSpace` for the head pose) / `xrEndFrame` driving the
+  renderer through the driver, on the loop's own thread. LOCAL +
+  VIEW reference spaces created per VR session; `xrPollEvent`
+  drain stops the loop on STOPPING / EXITING / LOSS_PENDING;
+  empty frames (no layers) for `shouldRender == false`, skipped
+  and failed frames; the projection layer carries the located
+  views' poses + FOVs and the acquired image indices (recorded
+  by an adapter, released before the end per spec). A renderer
+  or copy throw ends the frame empty and the loop continues —
+  one bad frame never kills VR. The headset should now show the
+  sky scene — first run on a Quest still unverified.
 - [ ] World sync behind `FilamentWorldScene` (vendored trunk `WorldRenderer` sync: objects / terrain / environment).
 - [ ] Zero-copy path: Filament on the XR session's Vulkan device (replaces the host-staging copy).
 - [ ] VR panels (quad layers) for the login form.

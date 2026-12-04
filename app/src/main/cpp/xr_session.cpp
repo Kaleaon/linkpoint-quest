@@ -19,6 +19,7 @@
 #include "xr_session.h"
 
 #include "xr_copy.h"
+#include "xr_frame.h"
 #include "xr_swapchain.h"
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
@@ -61,13 +62,15 @@ SessionState g_state;
 
 // Destroys everything attach() created, in reverse order, and
 // resets the state. Safe to call on a half-built state (a failed
-// attach) and on an empty one. The swapchains go first: a live
-// swapchain must never outlive the session it was created
-// against (destroy_xr_swapchains() is a no-op when none exist) —
-// and the copy state goes with them, before the Vulkan device it
-// was created on is destroyed (destroy_xr_copy() is a no-op when
-// no copy ever ran).
+// attach) and on an empty one. The frame spaces go first: a live
+// reference space must never outlive the session it was created
+// against (destroy_xr_frame_spaces() is a no-op when none exist)
+// — and the swapchains go with them, before the Vulkan device
+// they were created on is destroyed (destroy_xr_swapchains() is
+// a no-op when none exist; destroy_xr_copy() is a no-op when no
+// copy ever ran).
 void cleanup_state() {
+    destroy_xr_frame_spaces();
     destroy_xr_swapchains();
     destroy_xr_copy();
     if (g_state.session != XR_NULL_HANDLE) {

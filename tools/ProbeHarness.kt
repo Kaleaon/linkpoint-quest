@@ -18,12 +18,28 @@ import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.EyeTrackingCapability
+import app.linkpoint.quest.xr.FrameLoop
+import app.linkpoint.quest.xr.FrameLoopResult
 import app.linkpoint.quest.xr.LoaderMissingXrCopyBridge
+import app.linkpoint.quest.xr.LoaderMissingXrFrameBridge
 import app.linkpoint.quest.xr.NativeXrCopy
+import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.XrCopyBridge
 import app.linkpoint.quest.xr.XrCopyFacts
 import app.linkpoint.quest.xr.XrCopyKind
+import app.linkpoint.quest.xr.XrFrameBridge
+import app.linkpoint.quest.xr.XrFrameCallFacts
+import app.linkpoint.quest.xr.XrFrameEventsFacts
+import app.linkpoint.quest.xr.XrFrameKind
+import app.linkpoint.quest.xr.XrFrameSessionState
+import app.linkpoint.quest.xr.XrFrameView
+import app.linkpoint.quest.xr.XrFrameViewsFacts
+import app.linkpoint.quest.xr.XrFrameWaitFacts
 import app.linkpoint.quest.xr.parseNativeCopy
+import app.linkpoint.quest.xr.parseNativeFrameCall
+import app.linkpoint.quest.xr.parseNativeFrameEvents
+import app.linkpoint.quest.xr.parseNativeFrameViews
+import app.linkpoint.quest.xr.parseNativeFrameWait
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.buildReport
@@ -1692,6 +1708,456 @@ fun main(args: Array<String>) {
             pipeline.lastFailure?.contains("LEFT") == true
     }
 
+    // --- 10. Native frame loop: wire formats, guards, and the loop driver.
+    val goodViewsRaw: Array<String> = run {
+        val fields = mutableListOf("OK", "", "", "2")
+        fields += listOf("0.0", "0.0", "0.0", "0.0", "0.0", "0.0", "1.0", "3")
+        fields += listOf("-0.032", "0.0", "0.0", "0.0", "0.0", "0.0", "1.0", "-0.8", "0.8", "0.8", "-0.8", "3")
+        fields += listOf("0.032", "0.0", "0.0", "0.0", "0.0", "0.0", "1.0", "-0.8", "0.8", "0.8", "-0.8", "3")
+        fields.toTypedArray()
+    }
+    check("frame wait parse ok renders") {
+        val facts = parseNativeFrameWait(arrayOf("OK", "1", "123456789", "13888889", "", ""))
+        facts.kind == XrFrameKind.OK && facts.shouldRender &&
+            facts.predictedDisplayTimeNs == 123456789L &&
+            facts.predictedDisplayPeriodNs == 13_888_889L && facts.xrResult == null
+    }
+    check("frame wait parse no-render") {
+        val facts = parseNativeFrameWait(arrayOf("OK", "0", "123456789", "13888889", "", ""))
+        facts.kind == XrFrameKind.OK && !facts.shouldRender
+    }
+    check("frame wait parse error keeps code") {
+        val facts = parseNativeFrameWait(arrayOf("ERROR", "0", "0", "0", "session lost", "-2"))
+        facts.kind == XrFrameKind.ERROR && facts.reason == "session lost" && facts.xrResult == -2
+    }
+    check("frame wait parse malformed degrades loader-missing") {
+        val facts = parseNativeFrameWait(arrayOf("OK", "1"))
+        facts.kind == XrFrameKind.LOADER_MISSING && !facts.reason.isEmpty()
+    }
+    check("frame wait parse unknown kind is error") {
+        val facts = parseNativeFrameWait(arrayOf("BOGUS", "1", "1", "1", "", ""))
+        facts.kind == XrFrameKind.ERROR
+    }
+    check("frame wait parse garbage time is loader-missing") {
+        val facts = parseNativeFrameWait(arrayOf("OK", "1", "soon", "13888889", "", ""))
+        facts.kind == XrFrameKind.LOADER_MISSING
+    }
+    check("frame views parse ok two views") {
+        val facts = parseNativeFrameViews(goodViewsRaw)
+        facts.kind == XrFrameKind.OK && facts.views.size == 2 &&
+            approxVec(facts.headPosition, doubleArrayOf(0.0, 0.0, 0.0)) &&
+            approxVec(facts.headOrientation, doubleArrayOf(0.0, 0.0, 0.0, 1.0)) &&
+            facts.headPositionValid && facts.headOrientationValid &&
+            approx(facts.views[0].position[0], -0.032) &&
+            approx(facts.views[1].position[0], 0.032) &&
+            approx(facts.views[0].fov.angleLeft, -0.8) &&
+            approx(facts.views[1].fov.angleRight, 0.8) &&
+            facts.views.all { it.positionValid && it.orientationValid }
+    }
+    check("frame views parse error keeps reason") {
+        val facts = parseNativeFrameViews(arrayOf("ERROR", "no session", "-2", "0"))
+        facts.kind == XrFrameKind.ERROR && facts.views.isEmpty() &&
+            facts.reason == "no session" && facts.xrResult == -2
+    }
+    check("frame views parse one view is malformed") {
+        val raw = goodViewsRaw.copyOfRange(0, 24).toMutableList()
+        raw[3] = "1"
+        val facts = parseNativeFrameViews(raw.toTypedArray())
+        facts.kind == XrFrameKind.ERROR && facts.views.isEmpty()
+    }
+    check("frame views parse garbage number is malformed") {
+        val raw = goodViewsRaw.copyOf()
+        raw[4] = "abc"
+        val facts = parseNativeFrameViews(raw)
+        facts.kind == XrFrameKind.ERROR && facts.views.isEmpty()
+    }
+    check("frame views parse unknown kind is error") {
+        val facts = parseNativeFrameViews(arrayOf("BOGUS", "", "", "0"))
+        facts.kind == XrFrameKind.ERROR
+    }
+    check("frame call parse ok") {
+        val facts = parseNativeFrameCall(arrayOf("OK", "", ""))
+        facts.ok && facts.reason.isEmpty() && facts.xrResult == null
+    }
+    check("frame call parse error keeps code") {
+        val facts = parseNativeFrameCall(arrayOf("ERROR", "xrBeginFrame failed", "-2"))
+        !facts.ok && facts.reason == "xrBeginFrame failed" && facts.xrResult == -2
+    }
+    check("frame call parse malformed fails with reason") {
+        val facts = parseNativeFrameCall(arrayOf("OK"))
+        !facts.ok && facts.reason.isNotEmpty()
+    }
+    check("frame call parse unknown kind fails") {
+        val facts = parseNativeFrameCall(arrayOf("BOGUS", "", ""))
+        !facts.ok
+    }
+    check("frame events parse stopping") {
+        val facts = parseNativeFrameEvents(arrayOf("OK", "STOPPING", "", ""))
+        facts.kind == XrFrameKind.OK && facts.state == XrFrameSessionState.STOPPING &&
+            facts.stateChanged
+    }
+    check("frame events parse none") {
+        val facts = parseNativeFrameEvents(arrayOf("OK", "NONE", "", ""))
+        facts.kind == XrFrameKind.OK && facts.state == XrFrameSessionState.NONE &&
+            !facts.stateChanged
+    }
+    check("frame events parse unknown state is error") {
+        val facts = parseNativeFrameEvents(arrayOf("OK", "BOGUS", "", ""))
+        facts.kind == XrFrameKind.ERROR && facts.state == XrFrameSessionState.NONE
+    }
+    check("frame events parse malformed fails") {
+        val facts = parseNativeFrameEvents(arrayOf("OK", "NONE"))
+        facts.kind == XrFrameKind.ERROR && facts.reason.isNotEmpty()
+    }
+    check("loader-missing frame bridge") {
+        val bridge = LoaderMissingXrFrameBridge
+        !bridge.createSpaces().ok && bridge.destroySpaces().ok &&
+            bridge.waitFrame().kind == XrFrameKind.LOADER_MISSING &&
+            bridge.locateViews(1L).kind == XrFrameKind.LOADER_MISSING &&
+            bridge.pollEvents().kind == XrFrameKind.LOADER_MISSING &&
+            !bridge.endFrame(0, 0, true).ok
+    }
+    check("native frame flags follow create destroy") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces().ok && native.spacesCreated &&
+            native.beginFrame().ok && native.frameBegun &&
+            native.locateViews(123456789L).kind == XrFrameKind.OK &&
+            native.endFrame(7, 9, true).ok && !native.frameBegun &&
+            native.destroySpaces().ok && !native.spacesCreated &&
+            bridge.createCalls == 1 && bridge.beginCalls == 1 &&
+            bridge.locateCalls == 1 && bridge.endCalls == 1 &&
+            bridge.destroyCalls == 1
+    }
+    check("native frame guards reject caller bugs without a native call") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        val waitBefore = native.waitFrame()
+        val beginBefore = native.beginFrame()
+        val locateBefore = native.locateViews(1L)
+        val endBefore = native.endFrame(0, 0, true)
+        val created = native.createSpaces()
+        val endWithoutBegin = native.endFrame(0, 0, true)
+        val secondCreate = native.createSpaces()
+        val begun = native.beginFrame()
+        val secondBegin = native.beginFrame()
+        val destroyed = native.destroySpaces()
+        waitBefore.kind == XrFrameKind.ERROR && !beginBefore.ok &&
+            locateBefore.kind == XrFrameKind.ERROR && !endBefore.ok &&
+            created.ok && !endWithoutBegin.ok && !secondCreate.ok &&
+            begun.ok && !secondBegin.ok && destroyed.ok &&
+            bridge.waitCalls == 0 && bridge.beginCalls == 1 &&
+            bridge.locateCalls == 0 && bridge.endCalls == 0 &&
+            bridge.createCalls == 1 && bridge.destroyCalls == 1 &&
+            !native.spacesCreated && !native.frameBegun
+    }
+    check("quest session frame spaces require running") {
+        val frameBridge = FakeFrameBridge()
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(FakeSessionBridge(attachedFacts)),
+            null,
+            NativeXrFrame(frameBridge),
+        )
+        session.probeRuntime()
+        var threw = false
+        try {
+            session.createFrameSpaces()
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        threw && run {
+            session.attachNativeSession()
+            session.beginSession()
+            session.state == XrSessionState.SESSION_RUNNING &&
+                session.createFrameSpaces().ok && session.frameSpacesCreated &&
+                frameBridge.createCalls == 1 &&
+                session.destroyFrameSpaces().ok && !session.frameSpacesCreated
+        }
+    }
+    check("frame loop renders one frame in order") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        events.clear()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                events += "acquire-$eye"
+                return if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+            }
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                events += "release-$eye-$imageIndex"
+            }
+        }
+        var copied: Map<XrCameraRig.XrEye, XrSwapchainImage>? = null
+        val copy = StereoFrameCopy { _, imgs ->
+            events += "copy"
+            copied = imgs
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+            images, copy,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesRendered == 1 &&
+            loop.iterations == 1 &&
+            events == listOf(
+                "poll", "wait", "begin", "locate",
+                "acquire-LEFT", "render-LEFT",
+                "acquire-RIGHT", "render-RIGHT",
+                "copy", "release-RIGHT-9", "release-LEFT-7",
+                "end-layers-7-9",
+            ) &&
+            copied == mapOf(
+                XrCameraRig.XrEye.LEFT to XrSwapchainImage(0, 7),
+                XrCameraRig.XrEye.RIGHT to XrSwapchainImage(1, 9),
+            ) &&
+            bridge.lastEndLeft == 7 && bridge.lastEndRight == 9 &&
+            bridge.lastEndHasLayers == true
+    }
+    check("frame loop empty frame when shouldRender false") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(
+            waitFacts = XrFrameWaitFacts(XrFrameKind.OK, false, 123456789L, 13_888_889L, "", null),
+            events = events,
+        )
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> events += "render" },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                    events += "acquire-$eye"
+                    return 0
+                }
+
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                    events += "release-$eye"
+                }
+            },
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.EMPTY && loop.framesEmpty == 1 &&
+            "render" !in events && "locate" !in events &&
+            bridge.locateCalls == 0 && bridge.endCalls == 1 &&
+            bridge.lastEndHasLayers == false
+    }
+    check("frame loop locate failure ends empty and continues") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        var locates = 0
+        bridge.locateOverride = { _ ->
+            if (locates++ == 0) {
+                XrFrameViewsFacts(
+                    XrFrameKind.ERROR,
+                    doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+                    false, false, emptyList(), "locate lost", null,
+                )
+            } else {
+                goodFrameViewsFacts()
+            }
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int =
+                    if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        val first = loop.runOnce()
+        val eventsAfterFirst = events.toList()
+        val second = loop.runOnce()
+        first == FrameLoopResult.FAILED && loop.framesFailed == 1 &&
+            loop.lastFailure?.contains("locate lost") == true &&
+            "render-LEFT" !in eventsAfterFirst && "render-RIGHT" !in eventsAfterFirst &&
+            second == FrameLoopResult.RENDERED && loop.framesRendered == 1
+    }
+    check("frame loop invalid pose skips") {
+        val events = mutableListOf<String>()
+        val badViews = goodFrameViewsFacts().let { facts ->
+            facts.copy(views = listOf(facts.views[0].copy(positionValid = false), facts.views[1]))
+        }
+        val bridge = FakeFrameBridge(locateFacts = badViews, events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> events += "render" },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.SKIPPED && loop.framesSkipped == 1 &&
+            "render" !in events && bridge.endCalls == 1 &&
+            bridge.lastEndHasLayers == false
+    }
+    check("frame loop renderer throw ends empty and continues") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        var throwing = true
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye ->
+                events += "render-${eye.eye}"
+                if (throwing) throw RuntimeException("gpu down")
+            },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                    events += "acquire-$eye"
+                    return if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+                }
+
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                    events += "release-$eye-$imageIndex"
+                }
+            },
+        )
+        val first = loop.runOnce()
+        throwing = false
+        val second = loop.runOnce()
+        first == FrameLoopResult.FAILED && loop.framesFailed == 1 &&
+            loop.lastFailure?.contains("gpu down") == true &&
+            events.contains("release-RIGHT-9") && events.contains("release-LEFT-7") &&
+            second == FrameLoopResult.RENDERED && loop.framesRendered == 1
+    }
+    check("frame loop stopping event stops") {
+        val bridge = FakeFrameBridge(
+            eventsFacts = XrFrameEventsFacts(
+                XrFrameKind.OK, XrFrameSessionState.STOPPING, true, "", null,
+            ),
+        )
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.STOPPED && bridge.waitCalls == 0 &&
+            loop.stopReason?.contains("STOPPING") == true
+    }
+    check("frame loop wait failure stops") {
+        val bridge = FakeFrameBridge(
+            waitFacts = XrFrameWaitFacts(
+                XrFrameKind.ERROR, false, 0L, 0L, "session lost", -2,
+            ),
+        )
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.STOPPED && bridge.beginCalls == 0 &&
+            bridge.endCalls == 0 && loop.stopReason?.contains("session lost") == true
+    }
+    check("frame loop end failure stops") {
+        val bridge = FakeFrameBridge(
+            endFacts = XrFrameCallFacts(false, "xrEndFrame failed", -2),
+        )
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int =
+                    if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.STOPPED && loop.framesFailed == 1 &&
+            loop.stopReason?.contains("end failed") == true
+    }
+    check("frame loop run renders three frames") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        val result = loop.run(3)
+        result == FrameLoopResult.RENDERED && loop.framesRendered == 3 &&
+            loop.iterations == 3 && bridge.waitCalls == 3
+    }
+    check("frame loop requestStop stops run") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+        )
+        loop.requestStop()
+        val result = loop.run()
+        result == FrameLoopResult.STOPPED && loop.iterations == 1 &&
+            loop.framesRendered == 0 && bridge.waitCalls == 0
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -1835,6 +2301,109 @@ private class FakeCopyBridge(
         return if (viewIndex == failView) failFacts else facts
     }
 }
+
+/** [XrFrameBridge] fake for the frame-loop checks: canned facts + call counts + event log. */
+private class FakeFrameBridge(
+    var waitFacts: XrFrameWaitFacts = XrFrameWaitFacts(
+        XrFrameKind.OK, true, 123456789L, 13_888_889L, "", null,
+    ),
+    var locateFacts: XrFrameViewsFacts = goodFrameViewsFacts(),
+    var beginFacts: XrFrameCallFacts = XrFrameCallFacts(true, "", null),
+    var endFacts: XrFrameCallFacts = XrFrameCallFacts(true, "", null),
+    var createFacts: XrFrameCallFacts = XrFrameCallFacts(true, "", null),
+    var destroyFacts: XrFrameCallFacts = XrFrameCallFacts(true, "", null),
+    var eventsFacts: XrFrameEventsFacts = XrFrameEventsFacts(
+        XrFrameKind.OK, XrFrameSessionState.NONE, false, "", null,
+    ),
+    var events: MutableList<String>? = null,
+    var locateOverride: ((Long) -> XrFrameViewsFacts)? = null,
+    var waitOverride: (() -> XrFrameWaitFacts)? = null,
+) : XrFrameBridge {
+    var createCalls = 0
+    var destroyCalls = 0
+    var waitCalls = 0
+    var beginCalls = 0
+    var locateCalls = 0
+    var endCalls = 0
+    var pollCalls = 0
+    var lastEndLeft: Int? = null
+    var lastEndRight: Int? = null
+    var lastEndHasLayers: Boolean? = null
+    var lastLocateTime: Long? = null
+
+    override fun createSpaces(): XrFrameCallFacts {
+        createCalls++
+        events?.add("create-spaces")
+        return createFacts
+    }
+
+    override fun destroySpaces(): XrFrameCallFacts {
+        destroyCalls++
+        events?.add("destroy-spaces")
+        return destroyFacts
+    }
+
+    override fun waitFrame(): XrFrameWaitFacts {
+        waitCalls++
+        events?.add("wait")
+        return waitOverride?.invoke() ?: waitFacts
+    }
+
+    override fun beginFrame(): XrFrameCallFacts {
+        beginCalls++
+        events?.add("begin")
+        return beginFacts
+    }
+
+    override fun locateViews(displayTimeNs: Long): XrFrameViewsFacts {
+        locateCalls++
+        lastLocateTime = displayTimeNs
+        events?.add("locate")
+        return locateOverride?.invoke(displayTimeNs) ?: locateFacts
+    }
+
+    override fun endFrame(
+        leftImageIndex: Int,
+        rightImageIndex: Int,
+        hasLayers: Boolean,
+    ): XrFrameCallFacts {
+        endCalls++
+        lastEndLeft = leftImageIndex
+        lastEndRight = rightImageIndex
+        lastEndHasLayers = hasLayers
+        events?.add(
+            if (hasLayers) "end-layers-$leftImageIndex-$rightImageIndex" else "end-empty",
+        )
+        return endFacts
+    }
+
+    override fun pollEvents(): XrFrameEventsFacts {
+        pollCalls++
+        events?.add("poll")
+        return eventsFacts
+    }
+}
+
+/** The located views the fake frame bridge returns: identity head pose, symmetric FOVs, valid flags. */
+private fun goodFrameViewsFacts(): XrFrameViewsFacts = XrFrameViewsFacts(
+    kind = XrFrameKind.OK,
+    headPosition = doubleArrayOf(0.0, 0.0, 0.0),
+    headOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+    headPositionValid = true,
+    headOrientationValid = true,
+    views = listOf(
+        XrFrameView(
+            doubleArrayOf(-0.032, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), true, true,
+        ),
+        XrFrameView(
+            doubleArrayOf(0.032, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), true, true,
+        ),
+    ),
+    reason = "",
+    xrResult = null,
+)
 
 /** Minimal successful login response, same shape as the trunk MockGrid's `loginResponse()`. */
 private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params><param><value><struct>

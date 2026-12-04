@@ -2,12 +2,10 @@
 
 Status: copy step landed. Filament's offscreen-target pixels now
 reach the runtime-owned swapchain images through a native
-host-staging copy. What has NOT landed: the frame loop that drives
-this path — the headset still shows nothing until
-`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` / `xrEndFrame`
-drives the renderer through the driver. Nothing has run on a
-Quest. Everything is UNVERIFIED-ON-DEVICE until a real Quest runs
-it.
+host-staging copy. The frame loop that drives this path has
+landed too (docs/M2-FRAME-LOOP.md) — the headset should now show
+the sky scene. Nothing has run on a Quest. Everything is
+UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## The path, and why it is host-staging
 

@@ -1,0 +1,311 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.xr.XrCameraRig
+
+/**
+ * The M2 frame loop — pure Kotlin, no Android imports, no native
+ * code, no Filament imports.
+ *
+ * What it is: the per-frame driver that turns the native frame
+ * loop ([NativeXrFrame]) + the stereo frame driver
+ * ([StereoFrameDriver]) into rendered frames on the headset. One
+ * iteration, in the order the OpenXR 1.x spec wants:
+ *
+ *   poll events -> wait -> begin -> (shouldRender? locate -> build
+ *   pose -> driver renders both eyes through the swapchain ->
+ *   copy -> release) -> end (with the projection layer, or empty
+ *   when the frame was skipped or shouldRender was false).
+ *
+ * What it is NOT: the session attach, the swapchain creation, or
+ * the renderer. The native frame loop ([NativeXrFrame]) owns the
+ * `xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` / `xrEndFrame`
+ * calls and the reference spaces; the driver owns the per-eye
+ * frames and the swapchain acquire / release cycle; the renderer
+ * owns the Filament work. This class only sequences them and
+ * counts what happened.
+ *
+ * Failure discipline (the loop runs on its own thread, so one bad
+ * frame must never kill VR):
+ * - A session-state event (STOPPING / EXITING / LOSS_PENDING), a
+ *   failed wait / begin / end, or [requestStop] stops the loop
+ *   ([FrameLoopResult.STOPPED], reason in [stopReason]).
+ * - A failed locate, an invalid pose, a skipped driver frame, or
+ *   a renderer / copy throw ends the frame empty (begin + end
+ *   with no layers, so the runtime keeps its pacing), counts the
+ *   frame failed or skipped, and the loop continues to the next
+ *   frame — the next wait re-paces it, so a failing frame can
+ *   never spin hot.
+ * - The swapchain images are released by the driver before
+ *   `endFrame` runs (the spec requires release before end), and
+ *   the layer's image indices come from a recording adapter
+ *   around the swapchain hook — the loop never asks the driver
+ *   for them, it records what the driver acquired.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** One frame-loop iteration's outcome. */
+enum class FrameLoopResult {
+    /** Both eyes rendered and the projection layer submitted. */
+    RENDERED,
+
+    /** The frame was skipped (invalid pose, or the driver skipped it) — empty frame submitted. */
+    SKIPPED,
+
+    /** The runtime asked for no render this tick — empty frame submitted. */
+    EMPTY,
+
+    /** A per-frame failure (locate, render, copy) — empty frame submitted, loop continues. */
+    FAILED,
+
+    /** The loop stopped (state event, session-level failure, or [FrameLoop.requestStop]). */
+    STOPPED,
+}
+
+/** The session states that stop the loop. */
+private val STOPPING_STATES = setOf(
+    XrFrameSessionState.STOPPING,
+    XrFrameSessionState.EXITING,
+    XrFrameSessionState.LOSS_PENDING,
+)
+
+/**
+ * The frame loop.
+ *
+ * [frame] is the native frame loop, [driver] the stereo frame
+ * driver, [renderer] the eye renderer (Filament), [swapchain] the
+ * acquire / wait / release hook, [copy] the per-frame copy into
+ * the swapchain images (null when the renderer draws straight
+ * into them — the zero-copy follow-up, not this step).
+ *
+ * Lifecycle: `run()` on a worker thread (it blocks in
+ * `xrWaitFrame` between frames), `requestStop()` from the UI
+ * thread to end it. `run(maxFrames)` runs at most that many
+ * iterations — the harness uses it for deterministic checks.
+ * Counters are written by the loop thread only; the activity
+ * reads them for the status line.
+ */
+class FrameLoop(
+    private val frame: NativeXrFrame,
+    private val driver: StereoFrameDriver,
+    private val renderer: StereoEyeRenderer,
+    private val swapchain: SwapchainEyeImages,
+    private val copy: StereoFrameCopy? = null,
+) {
+    /** Frames fully rendered and submitted with a layer. */
+    var framesRendered: Int = 0
+        private set
+
+    /** Frames skipped (invalid pose or driver skip) — empty frame submitted. */
+    var framesSkipped: Int = 0
+        private set
+
+    /** Frames the runtime asked not to render — empty frame submitted. */
+    var framesEmpty: Int = 0
+        private set
+
+    /** Frames that failed (locate, render, copy) — empty frame submitted, loop continued. */
+    var framesFailed: Int = 0
+        private set
+
+    /** Iterations run (every [runOnce] call, whatever its outcome). */
+    var iterations: Int = 0
+        private set
+
+    /** The latest per-frame failure's reason, null when none has failed. */
+    var lastFailure: String? = null
+        private set
+
+    /** Why the loop stopped, null when it has not stopped (or was stopped by request). */
+    var stopReason: String? = null
+        private set
+
+    @Volatile
+    private var stopRequested: Boolean = false
+
+    /** Asks the loop to stop after the current iteration. Safe from any thread. */
+    fun requestStop() {
+        stopRequested = true
+    }
+
+    /**
+     * Runs iterations until the loop stops ([FrameLoopResult.STOPPED]),
+     * [requestStop] is called, or [maxFrames] iterations have run.
+     * Returns the last iteration's result. Never throws for a
+     * per-frame failure — those are counted, not raised; a
+     * programming error (a null the loop itself caused) still
+     * throws, because that is a bug, not a frame.
+     */
+    fun run(maxFrames: Int = Int.MAX_VALUE): FrameLoopResult {
+        require(maxFrames >= 0) { "maxFrames must be >= 0, was $maxFrames" }
+        var last: FrameLoopResult = FrameLoopResult.STOPPED
+        var ran = 0
+        while (ran < maxFrames) {
+            last = runOnce()
+            ran++
+            if (last == FrameLoopResult.STOPPED) break
+        }
+        return last
+    }
+
+    /**
+     * One iteration: poll -> wait -> begin -> locate -> render ->
+     * end. See the class doc for the failure discipline. Returns
+     * the iteration's outcome.
+     */
+    fun runOnce(): FrameLoopResult {
+        iterations++
+        if (stopRequested) {
+            return stopped(null)
+        }
+
+        // 1. Session-state events first: a STOPPING runtime stops
+        // the loop before it waits for a frame that will not come.
+        val events = frame.pollEvents()
+        if (events.kind != XrFrameKind.OK) {
+            return stopped("event poll failed: ${events.reason}")
+        }
+        if (events.stateChanged && events.state in STOPPING_STATES) {
+            return stopped("runtime session state ${events.state}")
+        }
+
+        // 2. Wait for the frame's predicted display time.
+        val wait = frame.waitFrame()
+        if (wait.kind != XrFrameKind.OK) {
+            return stopped("wait failed: ${wait.reason}")
+        }
+
+        // 3. Begin the frame — every waited frame is begun and
+        // ended, rendered or not, so the runtime keeps pacing.
+        val begun = frame.beginFrame()
+        if (!begun.ok) {
+            return stopped("begin failed: ${begun.reason}")
+        }
+
+        // 4. No render this tick: end the frame empty.
+        if (!wait.shouldRender) {
+            val ended = frame.endFrame(-1, -1, false)
+            if (!ended.ok) {
+                return stopped("end failed: ${ended.reason}")
+            }
+            framesEmpty++
+            return FrameLoopResult.EMPTY
+        }
+
+        // 5. Locate the head pose + both views for this frame.
+        val located = frame.locateViews(wait.predictedDisplayTimeNs)
+        if (located.kind != XrFrameKind.OK) {
+            lastFailure = "locate failed: ${located.reason}"
+            framesFailed++
+            return endEmpty(FrameLoopResult.FAILED)
+        }
+        if (!located.headPositionValid || !located.headOrientationValid ||
+            located.views.any { !it.positionValid || !it.orientationValid }
+        ) {
+            framesSkipped++
+            return endEmpty(FrameLoopResult.SKIPPED)
+        }
+
+        // 6. Build the driver's head pose from the located views
+        // (view 0 LEFT, view 1 RIGHT — the PRIMARY_STEREO order
+        // the parser already enforces) and let the driver build
+        // the frame. A null frame is a skip, not a failure.
+        val pose = StereoHeadPose(
+            position = located.headPosition,
+            orientation = located.headOrientation,
+            leftFov = located.views[0].fov,
+            rightFov = located.views[1].fov,
+            leftEyePose = StereoEyePose(
+                located.views[0].position, located.views[0].orientation,
+            ),
+            rightEyePose = StereoEyePose(
+                located.views[1].position, located.views[1].orientation,
+            ),
+            predictedDisplayTimeNs = wait.predictedDisplayTimeNs,
+        )
+        val stereoFrame = driver.beginFrame(pose)
+        if (stereoFrame == null) {
+            framesSkipped++
+            return endEmpty(FrameLoopResult.SKIPPED)
+        }
+
+        // 7. Render both eyes through the recording swapchain
+        // (which remembers the acquired image indices for the
+        // layer) and copy the pixels into them. A renderer or
+        // copy throw ends the frame empty; the driver has already
+        // released the images in its finally.
+        val recording = RecordingSwapchainImages(swapchain)
+        try {
+            driver.renderFrame(stereoFrame, renderer, recording, copy)
+        } catch (t: Throwable) {
+            lastFailure = "render failed: ${t.message ?: t::class.simpleName}"
+            framesFailed++
+            return endEmpty(FrameLoopResult.FAILED)
+        }
+
+        // 8. Submit the layer with the acquired image indices.
+        // Both eyes were acquired on a rendered frame; a missing
+        // index is a loop bug, not a frame to submit.
+        val leftIndex = recording.leftImageIndex
+        val rightIndex = recording.rightImageIndex
+        if (leftIndex == null || rightIndex == null) {
+            lastFailure = "rendered frame has no acquired image index"
+            framesFailed++
+            return endEmpty(FrameLoopResult.FAILED)
+        }
+        val ended = frame.endFrame(leftIndex, rightIndex, true)
+        if (!ended.ok) {
+            lastFailure = "end failed: ${ended.reason}"
+            framesFailed++
+            return stopped("end failed: ${ended.reason}")
+        }
+        framesRendered++
+        return FrameLoopResult.RENDERED
+    }
+
+    /**
+     * Ends the current frame with no layers (skipped / failed /
+     * unrendered frame) and returns [result] when the end
+     * succeeded. A failed end stops the loop — the session is gone
+     * or the runtime refused the frame — and returns STOPPED.
+     */
+    private fun endEmpty(result: FrameLoopResult): FrameLoopResult {
+        val ended = frame.endFrame(-1, -1, false)
+        if (!ended.ok) {
+            return stopped("end failed: ${ended.reason}")
+        }
+        return result
+    }
+
+    private fun stopped(reason: String?): FrameLoopResult {
+        stopReason = reason
+        return FrameLoopResult.STOPPED
+    }
+
+    /**
+     * Records the image index each eye's acquire returned, so the
+     * loop can hand them to `endFrame` after the driver releases
+     * the images. Delegates everything else to [delegate].
+     */
+    private class RecordingSwapchainImages(
+        private val delegate: SwapchainEyeImages,
+    ) : SwapchainEyeImages {
+        var leftImageIndex: Int? = null
+            private set
+        var rightImageIndex: Int? = null
+            private set
+
+        override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+            val index = delegate.acquireEye(eye)
+            when (eye) {
+                XrCameraRig.XrEye.LEFT -> leftImageIndex = index
+                XrCameraRig.XrEye.RIGHT -> rightImageIndex = index
+            }
+            return index
+        }
+
+        override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+            delegate.releaseEye(eye, imageIndex)
+        }
+    }
+}

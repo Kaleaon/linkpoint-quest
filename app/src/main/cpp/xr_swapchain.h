@@ -34,6 +34,14 @@
 #include <string>
 #include <vector>
 
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+// The XrSwapchainHandle accessor below needs the OpenXR types;
+// declared in the real build only, and any translation unit that
+// includes this header in the real build has the SDK headers on
+// its include path (see hidden_files/verify.sh / CMakeLists.txt).
+#include <openxr/openxr.h>
+#endif
+
 namespace lpquest {
 
 enum class SwapchainKind : int32_t {
@@ -140,6 +148,23 @@ struct SwapchainViewFacts {
 };
 
 SwapchainViewFacts xr_swapchain_view(uint32_t view_index);
+
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+// One view's swapchain handle, for the frame loop step's endFrame
+// layer: xrEndFrame submits the swapchain, not the VkImage (the
+// copy step uses the image handle instead). The handle is stable
+// for the swapchain's lifetime; the frame loop never destroys it
+// or hands it to anything that would take ownership — the runtime
+// owns the swapchain. !ok when no swapchains are created or the
+// view index is out of range, with a reason. Never throws.
+struct XrSwapchainHandle {
+    bool ok = false;
+    XrSwapchain handle = XR_NULL_HANDLE;
+    std::string reason;
+};
+
+XrSwapchainHandle xr_swapchain_handle(uint32_t view_index);
+#endif
 
 // Whether a swapchain set is currently created (for the host test
 // and for the JNI layer's own bookkeeping; the Kotlin side does

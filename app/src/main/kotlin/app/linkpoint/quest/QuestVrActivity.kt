@@ -30,16 +30,21 @@ import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SkyboxWorldScene
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.FrameLoop
+import app.linkpoint.quest.xr.JniXrCopyBridge
+import app.linkpoint.quest.xr.JniXrFrameBridge
 import app.linkpoint.quest.xr.JniXrLoaderBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
-import app.linkpoint.quest.xr.JniXrCopyBridge
 import app.linkpoint.quest.xr.NativeXrCopy
+import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
+import app.linkpoint.quest.xr.StereoFrameDriver
+import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSwapchainFacts
@@ -56,21 +61,17 @@ import app.linkpoint.quest.xr.XrSwapchainKind
  * stays usable — never a crash, never a fake session (the trunk
  * oracle's probe contract).
  *
- * What it does NOT do yet: the frame loop (the next M2 step) —
- * the Filament stereo renderer is created on Enter VR (one camera
- * per eye, offscreen targets, sky-only scene) and destroyed on
- * Exit VR, but nothing drives it per frame until the loop lands.
- * The copy pipeline ([EyeCopyPipeline], M2 copy step) is created
- * with the renderer — the driver's copy hook, wired and reported,
- * waiting on the loop to call it. VR panels for the login form are
- * still flat-only. The native session attach landed with M2
- * ([NativeXrSession] over the JNI bridge): the "Enter VR" button
- * attaches the OpenXR session (instance + Vulkan +
- * xrCreateSession) and begins it on PRIMARY_STEREO — and the
- * swapchains landed with M2 too ([NativeXrSwapchain]: one
- * swapchain per PRIMARY_STEREO view, created between attach and
- * begin, so the frame loop has images to render into). Until a
- * real Quest runs it, everything is still UNVERIFIED-ON-DEVICE.
+ * What it does NOT do yet: the world sync behind
+ * `FilamentWorldScene` (the trunk `WorldRenderer` sync — objects /
+ * terrain / environment — lands behind the same seam next) and
+ * the zero-copy path (Filament on the XR session's Vulkan device,
+ * replacing the host-staging copy). VR panels for the login form
+ * are still flat-only. The frame loop (this M2 step) drives the
+ * renderer per frame on its own thread: `xrWaitFrame` /
+ * `xrBeginFrame` / `xrLocateViews` / `xrEndFrame` through
+ * [FrameLoop], with the copy pipeline landing each eye's pixels
+ * into its acquired swapchain image. Until a real Quest runs it,
+ * everything is still UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -139,14 +140,25 @@ class QuestVrActivity : Activity() {
     )
 
     /**
+     * The native frame loop (M2 frame-loop step): `xrWaitFrame` /
+     * `xrBeginFrame` / `xrLocateViews` / `xrEndFrame` plus the
+     * LOCAL + VIEW reference spaces, behind the JNI bridge. If
+     * `libquest_xr.so` is absent the bridge degrades to
+     * loader-missing and the loop reports it honestly — the
+     * activity never crashes on load.
+     */
+    var nativeFrame: NativeXrFrame = NativeXrFrame(
+        JniXrFrameBridge.tryCreate(),
+    )
+
+    /**
      * The Filament stereo renderer (M2 renderer step): created on
      * Enter VR after the swapchains, destroyed on Exit VR. Null
      * outside a VR session. The renderer owns its Vulkan engine
      * and the sky-only world scene until the world sync lands
      * behind the same seam — see `render/FilamentStereoRenderer.kt`
-     * and docs/M2-FILAMENT.md. The frame loop (next M2 step) drives
-     * it; until then it is created, reported, and destroyed, and
-     * renders nothing per frame.
+     * and docs/M2-FILAMENT.md. The frame loop drives it per frame;
+     * until a real Quest runs it, everything is UNVERIFIED-ON-DEVICE.
      */
     var renderer: FilamentStereoRenderer? = null
         private set
@@ -156,10 +168,25 @@ class QuestVrActivity : Activity() {
      * VR with the renderer, destroyed (nulled) on Exit VR. Null
      * outside a VR session. It wires the renderer's read-back to
      * the native copy through the driver's copy hook — the frame
-     * loop (next M2 step) calls it; until then it is created,
-     * reported, and destroyed, and copies nothing per frame.
+     * loop calls it every rendered frame.
      */
     var copyPipeline: EyeCopyPipeline? = null
+        private set
+
+    /**
+     * The frame loop (M2 frame-loop step): created on Enter VR
+     * after the session begins, runs on its own thread until Exit
+     * VR asks it to stop. Null outside a VR session.
+     */
+    var frameLoop: FrameLoop? = null
+        private set
+
+    /** The stereo frame driver the loop drives; null outside a VR session. */
+    var frameDriver: StereoFrameDriver? = null
+        private set
+
+    /** The loop's worker thread; null outside a VR session. */
+    var frameLoopThread: Thread? = null
         private set
 
     private lateinit var session: QuestVrSession
@@ -189,7 +216,7 @@ class QuestVrActivity : Activity() {
             saveMfaHash = { saveQuestMfaHash(this, it) },
         )
 
-        session = QuestVrSession(runtimeProbe, questProbe, nativeSession, nativeSwapchain)
+        session = QuestVrSession(runtimeProbe, questProbe, nativeSession, nativeSwapchain, nativeFrame)
         session.probeRuntime()
 
         val root = LinearLayout(this).apply {
@@ -323,7 +350,7 @@ class QuestVrActivity : Activity() {
                     (attach?.systemName?.let { " on $it" } ?: "") +
                     swapchainLine(swapchain) +
                     rendererLine() +
-                    " — the frame loop lands in the next M2 step."
+                    loopLine()
             swapchain != null && swapchain.kind != XrSwapchainKind.CREATED ->
                 "VR swapchains failed: ${swapchain.reason}" +
                     (swapchain.xrResult?.let { " (XrResult $it)" } ?: "")
@@ -336,6 +363,16 @@ class QuestVrActivity : Activity() {
                 (attach.xrResult?.let { " (XrResult $it)" } ?: "") +
                 (attach.vkResult?.let { " (VkResult $it)" } ?: "")
         }
+    }
+
+    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" or "" when no loop. */
+    private fun loopLine(): String {
+        val loop = frameLoop ?: return ""
+        return " — loop ${loop.framesRendered} rendered" +
+            ", ${loop.framesSkipped} skipped" +
+            ", ${loop.framesEmpty} empty" +
+            ", ${loop.framesFailed} failed" +
+            (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
     /** " — renderer ready (Filament 1.81.0, Vulkan, sky scene)" or "" when none. */
@@ -363,27 +400,43 @@ class QuestVrActivity : Activity() {
 
     /**
      * Enter / exit VR. The attach + swapchains + renderer + copy
-     * pipeline + begin run on a worker thread (xrCreateSession can
-     * block); every failure is shown with its real reason and
-     * native code, never a fake session. A failed swapchain create
-     * detaches the session again (see QuestVrSession), so Enter VR
-     * retries cleanly — and a failed renderer create destroys the
-     * swapchains and detaches too, for the same reason. Exit VR
-     * ends the session, then drops the copy pipeline and destroys
-     * the renderer.
+     * pipeline + begin + frame spaces + loop thread run on a
+     * worker thread (xrCreateSession can block); every failure is
+     * shown with its real reason and native code, never a fake
+     * session. A failed swapchain create detaches the session
+     * again (see QuestVrSession), so Enter VR retries cleanly —
+     * and a failed renderer create destroys the swapchains and
+     * detaches too, for the same reason; a failed frame-spaces
+     * create destroys the renderer, the swapchains, and the
+     * session too. Exit VR stops the loop thread first (bounded
+     * join — a thread stuck in xrWaitFrame reports, but never
+     * blocks the exit), destroys the frame spaces, then ends the
+     * session, then drops the copy pipeline and destroys the
+     * renderer.
      */
     private fun onVrClicked() {
         vrButton.isEnabled = false
         Thread {
             val message = try {
                 if (session.state == XrSessionState.SESSION_RUNNING) {
+                    frameLoop?.requestStop()
+                    frameLoopThread?.join(5000)
+                    val loopStopped = frameLoopThread?.isAlive != true
+                    frameLoop = null
+                    frameLoopThread = null
+                    frameDriver = null
+                    val spaces = session.destroyFrameSpaces()
                     session.endSession()
                     copyPipeline = null
                     renderer?.destroy()
                     renderer = null
                     val swapchainCall = session.lastSwapchainCall
                     val call = session.lastSessionCall
-                    if (swapchainCall != null && !swapchainCall.ok) {
+                    if (!loopStopped) {
+                        "VR session ended, but the frame loop thread did not stop."
+                    } else if (!spaces.ok) {
+                        "VR session ended, but frame spaces destroy failed: ${spaces.reason}"
+                    } else if (swapchainCall != null && !swapchainCall.ok) {
                         "VR session ended, but swapchain destroy failed: ${swapchainCall.reason}"
                     } else if (call != null && !call.ok) {
                         "VR session ended, but detach failed: ${call.reason}"
@@ -430,7 +483,37 @@ class QuestVrActivity : Activity() {
                                     copy = nativeCopy,
                                 )
                                 session.beginSession()
-                                "VR session running on ${attach.systemName ?: "headset"}."
+                                val spaces = session.createFrameSpaces()
+                                if (!spaces.ok) {
+                                    copyPipeline = null
+                                    createdRenderer.destroy()
+                                    renderer = null
+                                    session.destroySwapchains()
+                                    session.detachNativeSession()
+                                    "VR frame spaces failed: ${spaces.reason}" +
+                                        (spaces.xrResult?.let { " (XrResult $it)" } ?: "")
+                                } else {
+                                    val driver = StereoFrameDriver(
+                                        { session.state },
+                                        firstView.width,
+                                        firstView.height,
+                                        SwapchainLayout.PER_EYE,
+                                    )
+                                    frameDriver = driver
+                                    val loop = FrameLoop(
+                                        nativeFrame,
+                                        driver,
+                                        createdRenderer,
+                                        SwapchainEyeImagesAdapter(nativeSwapchain),
+                                        copyPipeline,
+                                    )
+                                    frameLoop = loop
+                                    val loopThread = Thread { loop.run() }
+                                    loopThread.isDaemon = true
+                                    loopThread.start()
+                                    frameLoopThread = loopThread
+                                    "VR session running on ${attach.systemName ?: "headset"}."
+                                }
                             }
                         }
                     }

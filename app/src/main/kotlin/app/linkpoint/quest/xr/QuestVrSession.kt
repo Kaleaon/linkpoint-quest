@@ -45,6 +45,19 @@ import app.linkpoint.core.xr.XrSessionState
  * destroy failure is recorded in [lastSwapchainCall], not hidden,
  * and does not stop the end (the session did end).
  *
+ * M2 frame loop: [nativeFrame] (null when unwired) owns the
+ * per-frame `xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` /
+ * `xrEndFrame` calls plus the LOCAL + VIEW reference spaces
+ * behind the same graph. [createFrameSpaces] runs after the
+ * begin (SESSION_RUNNING); a failed create destroys the
+ * renderer, the swapchains and the session again, so the state
+ * stays READY and Enter VR retries cleanly from scratch (the
+ * activity does that cleanup). [destroyFrameSpaces] runs before
+ * the end, on the loop thread's stop — a destroy failure is
+ * recorded in [lastFrameCall], not hidden, and does not stop the
+ * end (the native session cleanup destroys any spaces still
+ * standing).
+ *
  * Pure Kotlin; the Android activity owns the platform probes.
  */
 class QuestVrSession(
@@ -52,6 +65,7 @@ class QuestVrSession(
     private val questProbe: QuestProbe,
     private val nativeSession: NativeXrSession? = null,
     private val nativeSwapchain: NativeXrSwapchain? = null,
+    private val nativeFrame: NativeXrFrame? = null,
 ) {
     private var cachedRuntime: XrProbeResult? = null
 
@@ -100,6 +114,13 @@ class QuestVrSession(
 
     /** Facts from the latest swapchain acquire / wait / release / destroy call, null before the first. */
     var lastSwapchainCall: XrSwapchainCallFacts? = null
+        private set
+
+    /** Whether the native frame spaces are created (false when unwired). */
+    val frameSpacesCreated: Boolean get() = nativeFrame?.spacesCreated == true
+
+    /** Facts from the latest frame-spaces create / destroy call, null before the first. */
+    var lastFrameCall: XrFrameCallFacts? = null
         private set
 
     /**
@@ -165,6 +186,34 @@ class QuestVrSession(
             ?: LoaderMissingXrSwapchainBridge.destroy()
         lastSwapchainCall = call
         return call
+    }
+
+    /**
+     * Creates the native frame spaces (LOCAL + VIEW reference
+     * spaces for the frame loop's locate calls). Requires
+     * SESSION_RUNNING — run after [beginSession]. With no native
+     * frame loop wired, returns the loader-missing facts.
+     */
+    fun createFrameSpaces(): XrFrameCallFacts {
+        check(state == XrSessionState.SESSION_RUNNING) {
+            "createFrameSpaces() requires SESSION_RUNNING, was $state"
+        }
+        val facts = nativeFrame?.createSpaces()
+            ?: LoaderMissingXrFrameBridge.createSpaces()
+        lastFrameCall = facts
+        return facts
+    }
+
+    /**
+     * Destroys the native frame spaces; a no-op when not created
+     * or unwired. Returns the destroy facts — a failure is
+     * recorded in [lastFrameCall], not hidden.
+     */
+    fun destroyFrameSpaces(): XrFrameCallFacts {
+        val facts = nativeFrame?.destroySpaces()
+            ?: LoaderMissingXrFrameBridge.destroySpaces()
+        lastFrameCall = facts
+        return facts
     }
 
     /**
@@ -240,5 +289,6 @@ class QuestVrSession(
         lastSessionCall = null
         lastSwapchain = null
         lastSwapchainCall = null
+        lastFrameCall = null
     }
 }

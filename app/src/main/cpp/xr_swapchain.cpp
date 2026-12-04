@@ -396,6 +396,26 @@ SwapchainImageHandle xr_swapchain_image_handle(uint32_t view_index,
     return out;
 }
 
+XrSwapchainHandle xr_swapchain_handle(uint32_t view_index) {
+    XrSwapchainHandle out;
+    if (g_swapchains.swapchains.empty()) {
+        out.reason = "No swapchains created — create first";
+        return out;
+    }
+    if (view_index >= g_swapchains.swapchains.size()) {
+        out.reason = "Swapchain view index out of range";
+        return out;
+    }
+    const XrSwapchain swapchain = g_swapchains.swapchains[view_index];
+    if (swapchain == XR_NULL_HANDLE) {
+        out.reason = "Runtime reported a null swapchain for this view";
+        return out;
+    }
+    out.ok = true;
+    out.handle = swapchain;
+    return out;
+}
+
 #else  // no OpenXR SDK at build time
 
 SwapchainResult create_xr_swapchains() {
@@ -452,7 +472,6 @@ SwapchainViewFacts xr_swapchain_view(uint32_t /* view_index */) {
         "No swapchains created — the loader stub never creates them";
     return out;
 }
-
 bool xr_swapchains_created() { return false; }
 
 #endif

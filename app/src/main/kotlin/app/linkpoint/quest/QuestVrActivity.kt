@@ -1,0 +1,207 @@
+package app.linkpoint.quest
+
+import android.app.Activity
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import app.linkpoint.core.xr.NoRuntimeXrProbe
+import app.linkpoint.core.xr.XrProbeResult
+import app.linkpoint.core.xr.XrRuntimeProbe
+import app.linkpoint.core.xr.XrSessionState
+import app.linkpoint.quest.login.CoreLogin
+import app.linkpoint.quest.login.CoreLoginResult
+import app.linkpoint.quest.login.NotLinkedCoreLogin
+import app.linkpoint.quest.login.QuestLoginRequest
+import app.linkpoint.quest.login.validateLoginRequest
+import app.linkpoint.quest.xr.AndroidQuestProbe
+import app.linkpoint.quest.xr.QuestProbe
+import app.linkpoint.quest.xr.QuestVrSession
+
+/**
+ * M1 VR activity skeleton for linkpoint-quest.
+ *
+ * What it does today: probes the headset (model + eye-tracking
+ * capability as present / absent / permission-denied) and the OpenXR
+ * runtime, shows the honest result in a flat panel, and offers the
+ * login form, which calls the shared core login flow through
+ * [CoreLogin]. With no runtime the panel says so and the flat login
+ * stays usable — never a crash, never a fake session (the trunk
+ * oracle's probe contract).
+ *
+ * What it does NOT do yet: stereo rendering and the OpenXR session
+ * attach are M2; the core login binding is the next M1 step (until
+ * then [coreLogin] is [NotLinkedCoreLogin] and every attempt honestly
+ * reports "not linked yet"). Everything is UNVERIFIED-ON-DEVICE
+ * until a real Quest runs it.
+ *
+ * No Compose here on purpose: the skeleton uses only platform views
+ * so it verifies with `kotlinc` against `android.jar` on the dev VM
+ * (Gradle does not run there).
+ */
+class QuestVrActivity : Activity() {
+
+    /** Swapped for the real linkpoint-base binding when it lands. */
+    var coreLogin: CoreLogin = NotLinkedCoreLogin
+
+    /** Swapped for the native-loader probe when the JNI loader lands. */
+    var questProbe: QuestProbe = AndroidQuestProbe()
+
+    /** Swapped for the native OpenXR runtime probe when the loader lands. */
+    var runtimeProbe: XrRuntimeProbe = NoRuntimeXrProbe
+
+    private lateinit var session: QuestVrSession
+    private lateinit var statusView: TextView
+    private lateinit var userField: EditText
+    private lateinit var passwordField: EditText
+    private lateinit var gridField: EditText
+    private lateinit var startField: EditText
+    private lateinit var tosBox: CheckBox
+    private lateinit var criticalBox: CheckBox
+    private lateinit var loginButton: Button
+    private lateinit var loginStatusView: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        session = QuestVrSession(runtimeProbe, questProbe)
+        session.probeRuntime()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 48, 48, 48)
+        }
+
+        statusView = TextView(this).apply { textSize = 18f }
+        root.addView(statusView, fullWidth())
+        root.addView(TextView(this).apply {
+            text = "Log in"
+            textSize = 22f
+            setPadding(0, 32, 0, 8)
+        }, fullWidth())
+
+        userField = EditText(this).apply { hint = "Avatar name (First Last)" }
+        root.addView(userField, fullWidth())
+        passwordField = EditText(this).apply {
+            hint = "Password"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        root.addView(passwordField, fullWidth())
+        gridField = EditText(this).apply {
+            hint = "Grid (agni, aditi, osgrid, kitely)"
+            setText("agni")
+        }
+        root.addView(gridField, fullWidth())
+        startField = EditText(this).apply {
+            hint = "Start (last, home, or uri:Region&x&y&z)"
+            setText("last")
+        }
+        root.addView(startField, fullWidth())
+        tosBox = CheckBox(this).apply { text = "I accept the Terms of Service" }
+        root.addView(tosBox, fullWidth())
+        criticalBox = CheckBox(this).apply { text = "I have read the grid's critical message" }
+        root.addView(criticalBox, fullWidth())
+
+        loginButton = Button(this).apply {
+            text = "Log in"
+            setOnClickListener { onLoginClicked() }
+        }
+        root.addView(loginButton, fullWidth())
+        loginStatusView = TextView(this).apply { setPadding(0, 16, 0, 0) }
+        root.addView(loginStatusView, fullWidth())
+
+        setContentView(root)
+        renderStatus()
+    }
+
+    private fun fullWidth() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+    )
+
+    /** The probe result, as plain lines. Unknown values show "—", never invented. */
+    private fun renderStatus() {
+        val report = session.report
+        val lines = StringBuilder()
+        lines.append("Headset: ")
+        if (report == null) {
+            lines.append("—\n")
+        } else {
+            lines.append("${report.headsetModel} (${report.manufacturer})\n")
+        }
+        lines.append("XR session: ${session.state}")
+        when (val runtime = report?.runtime) {
+            is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
+            is XrProbeResult.Absent -> lines.append(" — ${runtime.reason}\n")
+            is XrProbeResult.LoaderMissing -> lines.append(" — ${runtime.reason}\n")
+            null -> {
+                if (session.state == XrSessionState.ERROR) {
+                    lines.append(" — probe failed: ${session.lastError?.message ?: "—"}\n")
+                } else {
+                    lines.append("\n")
+                }
+            }
+        }
+        if (report == null) {
+            lines.append("Eye tracking: —\n")
+        } else {
+            lines.append("Eye tracking: ${report.eyeTracking}\n${report.eyeTrackingDetail}\n")
+        }
+        if (session.state == XrSessionState.NO_RUNTIME) {
+            lines.append("\nNo XR runtime found on this device — flat login below. " +
+                "Stereo in-world (M2) needs a runtime.")
+        }
+        statusView.text = lines.toString().trimEnd()
+        statusView.gravity = Gravity.START
+    }
+
+    private fun onLoginClicked() {
+        val request = QuestLoginRequest(
+            gridKey = gridField.text.toString().trim().ifEmpty { "agni" },
+            username = userField.text.toString(),
+            password = passwordField.text.toString(),
+            start = startField.text.toString().trim().ifEmpty { "last" },
+            agreeToTos = tosBox.isChecked,
+            readCritical = criticalBox.isChecked,
+        )
+        val problem = validateLoginRequest(request)
+        if (problem != null) {
+            loginStatusView.text = problem
+            return
+        }
+        loginButton.isEnabled = false
+        loginStatusView.text = "Logging in…"
+        Thread {
+            val result = try {
+                coreLogin.login(request)
+            } catch (t: Throwable) {
+                CoreLoginResult.Failed(t.message ?: "Login failed")
+            } finally {
+                // The password never lingers in the field after an attempt.
+                runOnUiThread { passwordField.setText("") }
+            }
+            runOnUiThread {
+                loginButton.isEnabled = true
+                loginStatusView.text = when (result) {
+                    is CoreLoginResult.LoggedIn ->
+                        "Logged in as ${result.avatarName}"
+                    is CoreLoginResult.Refused ->
+                        result.message + if (result.mfaRequired) {
+                            " Enter the code from your authenticator app."
+                        } else {
+                            ""
+                        }
+                    CoreLoginResult.NotLinked ->
+                        "Core login is not linked yet — the linkpoint-base Android " +
+                        "binding lands in the next M1 step. Nothing was sent."
+                    is CoreLoginResult.Failed -> result.message
+                }
+            }
+        }.start()
+    }
+}

@@ -1,0 +1,344 @@
+package app.linkpoint.quest.tools
+
+import app.linkpoint.core.xr.NoRuntimeXrProbe
+import app.linkpoint.core.xr.XrCameraRig
+import app.linkpoint.core.xr.XrProbeResult
+import app.linkpoint.core.xr.XrRuntimeProbe
+import app.linkpoint.core.xr.XrSessionController
+import app.linkpoint.core.xr.XrSessionState
+import app.linkpoint.quest.login.CoreLogin
+import app.linkpoint.quest.login.CoreLoginResult
+import app.linkpoint.quest.login.NotLinkedCoreLogin
+import app.linkpoint.quest.login.QuestLoginRequest
+import app.linkpoint.quest.login.validateLoginRequest
+import app.linkpoint.quest.xr.EyeTrackingCapability
+import app.linkpoint.quest.xr.QuestProbe
+import app.linkpoint.quest.xr.QuestVrSession
+import app.linkpoint.quest.xr.buildReport
+import app.linkpoint.quest.xr.hasEyeTrackingHardware
+import app.linkpoint.quest.xr.resolveEyeTracking
+import java.io.File
+import java.security.MessageDigest
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * M1 verification harness for linkpoint-quest. JVM only, no Android
+ * imports: it compiles the pure-Kotlin sources (vendored seam +
+ * probe + session + login contract) and checks the contracts the M1
+ * skeleton promises. Run via `hidden_files/verify.sh` in the goal
+ * workspace. Exits 0 only when every check passes.
+ *
+ * Usage: ProbeHarnessKt <seed-dir>
+ */
+private var passed = 0
+private var failed = 0
+private val failures = mutableListOf<String>()
+
+private fun check(name: String, block: () -> Boolean) {
+    try {
+        if (block()) {
+            passed++
+            println("PASS $name")
+        } else {
+            failed++
+            failures += name
+            println("FAIL $name")
+        }
+    } catch (t: Throwable) {
+        failed++
+        failures += "$name (threw ${t::class.simpleName}: ${t.message})"
+        println("FAIL $name (threw ${t::class.simpleName}: ${t.message})")
+    }
+}
+
+private fun approx(a: Double, b: Double, eps: Double = 1e-9) = abs(a - b) <= eps
+
+private fun approxVec(a: DoubleArray, b: DoubleArray, eps: Double = 1e-9): Boolean {
+    if (a.size != b.size) return false
+    return a.indices.all { approx(a[it], b[it], eps) }
+}
+
+/** git blob id: sha1("blob <len>\0" + bytes). */
+private fun gitBlobSha(bytes: ByteArray): String {
+    val md = MessageDigest.getInstance("SHA-1")
+    md.update("blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8))
+    md.update(bytes)
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
+
+fun main(args: Array<String>) {
+    val seed = File(if (args.isNotEmpty()) args[0] else ".")
+
+    // --- 1. Vendored seam files are byte-identical to the pinned trunk blobs.
+    check("seam XrCameraRig blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/xr/XrCameraRig.kt").readBytes()
+        gitBlobSha(bytes) == "26a37a0aba4e618f3cc382d4d1ffcb2e9cf6e7c4"
+    }
+    check("seam XrSession blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/xr/XrSession.kt").readBytes()
+        gitBlobSha(bytes) == "b8010b1ca4f4eca57c47635c830f6eabccec4f97"
+    }
+
+    // --- 2. Eye-tracking hardware table (docs/EYE-TRACKING.md).
+    check("hardware Quest Pro") { hasEyeTrackingHardware("Quest Pro") }
+    check("hardware quest pro lowercase") { hasEyeTrackingHardware("quest pro") }
+    check("hardware Quest 3 absent") { !hasEyeTrackingHardware("Quest 3") }
+    check("hardware Quest 3S absent") { !hasEyeTrackingHardware("Quest 3S") }
+    check("hardware Quest 2 absent") { !hasEyeTrackingHardware("Quest 2") }
+    check("hardware Quest 1 absent") { !hasEyeTrackingHardware("Quest 1") }
+    check("hardware unknown absent") { !hasEyeTrackingHardware("Unknown Headset") }
+    check("hardware blank absent") { !hasEyeTrackingHardware("") }
+
+    // --- 3. Capability decision table: the three states stay distinct.
+    check("capability present") {
+        val (cap, detail) = resolveEyeTracking("Quest Pro", true, true, true)
+        cap == EyeTrackingCapability.PRESENT && "XR_EXT_eye_gaze_interaction" in detail
+    }
+    check("capability absent hardware") {
+        val (cap, detail) = resolveEyeTracking("Quest 3", true, true, true)
+        cap == EyeTrackingCapability.ABSENT && "no eye-tracking cameras" in detail
+    }
+    check("capability absent extension") {
+        val (cap, detail) = resolveEyeTracking("Quest Pro", true, false, true)
+        cap == EyeTrackingCapability.ABSENT && "not enumerated" in detail
+    }
+    check("capability permission denied distinct") {
+        val (cap, detail) = resolveEyeTracking("Quest Pro", true, true, false)
+        cap == EyeTrackingCapability.PERMISSION_DENIED && "permission is off" in detail
+    }
+    check("capability permission denied beats unknown extension") {
+        // Permission known-refused is PERMISSION_DENIED even if the
+        // extension fact is unknown — the states are not conflated.
+        val (cap, _) = resolveEyeTracking("Quest Pro", true, null, false)
+        cap == EyeTrackingCapability.PERMISSION_DENIED
+    }
+    check("capability probe did not run") {
+        val (cap, detail) = resolveEyeTracking("Quest Pro", false, null, null)
+        cap == EyeTrackingCapability.ABSENT && "did not run" in detail
+    }
+    check("capability incomplete loader") {
+        val (cap, detail) = resolveEyeTracking("Quest Pro", true, null, null)
+        cap == EyeTrackingCapability.ABSENT && "not linked yet" in detail
+    }
+    check("capability unknown model") {
+        val (cap, detail) = resolveEyeTracking("", true, true, true)
+        cap == EyeTrackingCapability.ABSENT && "unknown" in detail.lowercase()
+    }
+
+    // --- 4. Report assembly.
+    check("report quest 3 head-gaze") {
+        val report = buildReport("Quest 3", "Meta", XrProbeResult.Present("Meta XR"), null, null)
+        report.headsetModel == "Quest 3" && report.eyeTracking == EyeTrackingCapability.ABSENT &&
+            "head-gaze" in report.eyeTrackingDetail
+    }
+    check("report blank model shows dash") {
+        val report = buildReport("", "", XrProbeResult.Absent("No XR runtime found on this device", null), null, null)
+        report.headsetModel == "—" && report.manufacturer == "—"
+    }
+
+    // --- 5. Trunk probe honesty: no runtime, no invented result code.
+    check("no-runtime probe honest") {
+        val result = NoRuntimeXrProbe.probe()
+        result is XrProbeResult.Absent && result.xrResult == null &&
+            "No XR runtime found" in result.reason
+    }
+
+    // --- 6. Trunk session graph: legal edges + illegal calls throw.
+    check("session legal path") {
+        val c = XrSessionController(XrRuntimeProbe { XrProbeResult.Present("Test Runtime") })
+        c.state == XrSessionState.IDLE &&
+            run { c.probeRuntime(); c.state == XrSessionState.READY && c.runtimeName == "Test Runtime" } &&
+            run { c.beginSession(); c.state == XrSessionState.SESSION_RUNNING } &&
+            run { c.endSession(); c.state == XrSessionState.SESSION_STOPPED } &&
+            run { c.reset(); c.state == XrSessionState.IDLE && c.runtimeName == null }
+    }
+    check("session no-runtime path") {
+        val c = XrSessionController(NoRuntimeXrProbe)
+        c.probeRuntime()
+        c.state == XrSessionState.NO_RUNTIME && c.runtimeName == null &&
+            run { c.reset(); c.state == XrSessionState.IDLE }
+    }
+    check("session throwing probe latches ERROR") {
+        val boom = RuntimeException("loader exploded")
+        val c = XrSessionController(XrRuntimeProbe { throw boom })
+        c.probeRuntime()
+        c.state == XrSessionState.ERROR && c.lastError === boom &&
+            run { c.reset(); c.state == XrSessionState.IDLE && c.lastError == null }
+    }
+    check("session beginSession from IDLE throws") {
+        val c = XrSessionController(NoRuntimeXrProbe)
+        try {
+            c.beginSession(); false
+        } catch (e: IllegalStateException) { true }
+    }
+    check("session probeRuntime from READY throws") {
+        val c = XrSessionController(XrRuntimeProbe { XrProbeResult.Present("T") })
+        c.probeRuntime()
+        try {
+            c.probeRuntime(); false
+        } catch (e: IllegalStateException) { true }
+    }
+    check("session reset from IDLE throws") {
+        val c = XrSessionController(NoRuntimeXrProbe)
+        try {
+            c.reset(); false
+        } catch (e: IllegalStateException) { true }
+    }
+    check("session endSession from READY throws") {
+        val c = XrSessionController(XrRuntimeProbe { XrProbeResult.Present("T") })
+        c.probeRuntime()
+        try {
+            c.endSession(); false
+        } catch (e: IllegalStateException) { true }
+    }
+
+    // --- 7. Quest session: one native probe call, shared result.
+    check("quest session probes runtime once") {
+        var calls = 0
+        val runtimeProbe = XrRuntimeProbe {
+            calls++
+            XrProbeResult.Present("Meta XR")
+        }
+        val questProbe = QuestProbe { runtime ->
+            buildReport("Quest Pro", "Meta", runtime, true, true)
+        }
+        val session = QuestVrSession(runtimeProbe, questProbe)
+        session.probeRuntime()
+        calls == 1 && session.state == XrSessionState.READY &&
+            session.runtimeName == "Meta XR" &&
+            session.report?.eyeTracking == EyeTrackingCapability.PRESENT &&
+            run {
+                session.beginSession()
+                session.endSession()
+                session.reset()
+                session.state == XrSessionState.IDLE && session.report == null
+            }
+    }
+    check("quest session no-runtime report") {
+        val questProbe = QuestProbe { runtime ->
+            buildReport("Quest 3", "Meta", runtime, null, null)
+        }
+        val session = QuestVrSession(NoRuntimeXrProbe, questProbe)
+        session.probeRuntime()
+        session.state == XrSessionState.NO_RUNTIME &&
+            session.report?.eyeTracking == EyeTrackingCapability.ABSENT &&
+            session.report?.eyeTrackingDetail?.contains("no eye-tracking cameras") == true
+    }
+    check("quest session no-runtime report on Quest Pro says probe did not run") {
+        val questProbe = QuestProbe { runtime ->
+            buildReport("Quest Pro", "Meta", runtime, null, null)
+        }
+        val session = QuestVrSession(NoRuntimeXrProbe, questProbe)
+        session.probeRuntime()
+        session.state == XrSessionState.NO_RUNTIME &&
+            session.report?.eyeTracking == EyeTrackingCapability.ABSENT &&
+            session.report?.eyeTrackingDetail?.contains("did not run") == true
+    }
+    check("quest session throwing probe has no report") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { throw RuntimeException("boom") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+        )
+        session.probeRuntime()
+        session.state == XrSessionState.ERROR && session.report == null &&
+            session.lastError?.message == "boom"
+    }
+
+    // --- 8. XrCameraRig: T1 identity eye split, T2 90-degree yaw, projection.
+    check("rig T1 identity eye split") {
+        val q = doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+        val head = doubleArrayOf(0.0, 0.0, 0.0)
+        val left = XrCameraRig.eyeView(head, q, XrCameraRig.XrEye.LEFT)
+        val right = XrCameraRig.eyeView(head, q, XrCameraRig.XrEye.RIGHT)
+        approxVec(left.eye, doubleArrayOf(0.0, -0.032, 0.0)) &&
+            approxVec(right.eye, doubleArrayOf(0.0, 0.032, 0.0)) &&
+            approxVec(left.target, doubleArrayOf(1.0, -0.032, 0.0)) &&
+            approxVec(right.target, doubleArrayOf(1.0, 0.032, 0.0)) &&
+            approxVec(left.up, doubleArrayOf(0.0, 0.0, 1.0))
+    }
+    check("rig T1 IPD zero collapses eyes") {
+        val q = doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+        val head = doubleArrayOf(1.0, 2.0, 3.0)
+        val left = XrCameraRig.eyeView(head, q, XrCameraRig.XrEye.LEFT, 0.0)
+        val right = XrCameraRig.eyeView(head, q, XrCameraRig.XrEye.RIGHT, 0.0)
+        approxVec(left.eye, head) && approxVec(right.eye, head)
+    }
+    check("rig T2 ninety-degree yaw") {
+        val s = sqrt(2.0) / 2.0
+        val q = doubleArrayOf(0.0, 0.0, s, s) // +90 deg about +Z
+        val forward = XrCameraRig.rotateVector(q, doubleArrayOf(1.0, 0.0, 0.0))
+        val left = XrCameraRig.eyeView(doubleArrayOf(0.0, 0.0, 0.0), q, XrCameraRig.XrEye.LEFT)
+        approxVec(forward, doubleArrayOf(0.0, 1.0, 0.0)) &&
+            approxVec(left.eye, doubleArrayOf(0.032, 0.0, 0.0))
+    }
+    check("rig default IPD fallback") {
+        XrCameraRig.DEFAULT_IPD_METERS == 0.064
+    }
+    check("rig symmetric projection centre") {
+        val m = XrCameraRig.symmetricProjection(PI / 2.0, 1.0, 0.1, 100.0)
+        approx(m[0], 1.0) && approx(m[5], 1.0) && approx(m[14], -1.0) &&
+            approxVec(XrCameraRig.project(m, 0.0, 0.0, -1.0), doubleArrayOf(0.0, 0.0, 80.1 / 99.9))
+    }
+    check("rig flat eye views agree") {
+        val (a, b) = XrCameraRig.flatEyeViews(
+            doubleArrayOf(1.0, 2.0, 3.0), doubleArrayOf(4.0, 5.0, 6.0), doubleArrayOf(0.0, 0.0, 1.0),
+        )
+        approxVec(a.eye, doubleArrayOf(1.0, 2.0, 3.0)) &&
+            approxVec(b.target, doubleArrayOf(4.0, 5.0, 6.0))
+    }
+    check("rig rejects non-finite pose") {
+        try {
+            XrCameraRig.eyeView(
+                doubleArrayOf(Double.NaN, 0.0, 0.0),
+                doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+                XrCameraRig.XrEye.LEFT,
+            )
+            false
+        } catch (e: IllegalArgumentException) { true }
+    }
+
+    // --- 9. Login contract: NotLinked honesty, validation, password never in results.
+    check("login not-linked") {
+        val req = QuestLoginRequest("agni", "Test Resident", "s3cret-pw-123", "last", true, true)
+        NotLinkedCoreLogin.login(req) == CoreLoginResult.NotLinked
+    }
+    check("login validation blank name") {
+        validateLoginRequest(QuestLoginRequest("agni", "  ", "pw", "last", true, true)) != null
+    }
+    check("login validation empty password") {
+        validateLoginRequest(QuestLoginRequest("agni", "Test Resident", "", "last", true, true)) != null
+    }
+    check("login validation tos required") {
+        validateLoginRequest(QuestLoginRequest("agni", "Test Resident", "pw", "last", false, true))
+            ?.contains("Terms of Service") == true
+    }
+    check("login validation critical required") {
+        validateLoginRequest(QuestLoginRequest("agni", "Test Resident", "pw", "last", true, false))
+            ?.contains("critical") == true
+    }
+    check("login validation valid passes") {
+        validateLoginRequest(QuestLoginRequest("agni", "Test Resident", "pw", "last", true, true)) == null
+    }
+    check("login password never in results") {
+        val password = "s3cret-pw-123"
+        val req = QuestLoginRequest("agni", "Test Resident", password, "last", true, true)
+        val results: List<CoreLoginResult> = listOf(
+            NotLinkedCoreLogin.login(req),
+            CoreLoginResult.LoggedIn("Test Resident", "agent-1"),
+            CoreLoginResult.Refused("bad_credentials", "The name or password is incorrect.", false),
+            CoreLoginResult.Failed("transport down"),
+        )
+        val fakeLogin = CoreLogin { CoreLoginResult.LoggedIn("Test Resident", "agent-1") }
+        results.none { password in it.toString() } && password !in fakeLogin.login(req).toString()
+    }
+
+    println()
+    println("ProbeHarness: $passed checks, $failed failures")
+    if (failed > 0) {
+        println("Failures:")
+        failures.forEach { println("  - $it") }
+        kotlin.system.exitProcess(1)
+    }
+}

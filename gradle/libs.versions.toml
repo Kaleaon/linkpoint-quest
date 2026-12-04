@@ -1,0 +1,10 @@
+[versions]
+# Matches the Linkpoint-Android trunk's verified set (android-seed,
+# gradle/libs.versions.toml) at the M1 landing. Filament / Compose /
+# coroutines versions join this file when their steps land.
+agp = "8.6.0"
+kotlin = "2.1.21"
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

@@ -1,0 +1,86 @@
+// xr_session.h — native OpenXR session attach for linkpoint-quest.
+//
+// M2 step: create the OpenXR instance (with XR_KHR_vulkan_enable2),
+// build the Vulkan instance + device through the loader's enable2
+// helpers, and xrCreateSession with an XrGraphicsBindingVulkanKHR.
+// Begin/end/destroy are here too; the swapchain and the frame loop
+// are the next M2 steps, not this one.
+//
+// Same honesty rules as the probe (xr_probe.h): a result returns a
+// kind, never crashes, and never invents a native result code.
+// has_xr_result is 1 only when a real OpenXR call produced the
+// code; has_vk_result is 1 only when a real Vulkan call produced
+// it. A failure that is this code's own check (no suitable queue
+// family, Vulkan version outside the runtime's range, a missing
+// extension) carries no code at all.
+//
+// One session at a time: the native state is a single static
+// SessionState. attach() while attached returns kError
+// ("already attached") — never a second instance, never a leak.
+// detach() ends the session first if begun, then destroys
+// session / Vulkan device / Vulkan instance / OpenXR instance in
+// reverse order and resets the state, so a failed attach leaves
+// nothing behind. All four entry points are safe to call in any
+// order; calls that make no sense in the current state (begin
+// without attach, end without begin) return kError with a reason.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace lpquest {
+
+enum class AttachKind : int32_t {
+    kAttached = 0,
+    kAbsent = 1,         // no runtime answered, or no HMD system
+    kLoaderMissing = 2,  // built without the OpenXR SDK
+    kError = 3,          // runtime answered but the attach failed
+};
+
+struct AttachResult {
+    AttachKind kind = AttachKind::kAbsent;
+    std::string runtime_name;  // set only for kAttached
+    std::string system_name;   // headset/system name, only for kAttached
+    std::string reason;        // human text for absent / missing / error
+    bool has_xr_result = false;
+    int32_t xr_result = 0;
+    bool has_vk_result = false;
+    int32_t vk_result = 0;
+};
+
+// A begin/end/detach call result: kind is kAttached on success
+// (the session is in the requested state) and kError otherwise,
+// with the same code rules as AttachResult.
+struct SessionCallResult {
+    AttachKind kind = AttachKind::kError;
+    std::string reason;
+    bool has_xr_result = false;
+    int32_t xr_result = 0;
+    bool has_vk_result = false;
+    int32_t vk_result = 0;
+};
+
+// Creates the instance + Vulkan graphics + session (PRIMARY_STEREO
+// is only bound at begin). With LINKPOINT_QUEST_HAVE_OPENXR this
+// runs the real attach; without the SDK it returns the honest
+// shipped-stub answer: kLoaderMissing, no code. Never throws.
+AttachResult attach_xr_session();
+
+// Begins the attached session (XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO).
+// Requires attach() first; a second begin without an end is an error.
+SessionCallResult begin_xr_session();
+
+// Ends a begun session. Requires begin() first.
+SessionCallResult end_xr_session();
+
+// Destroys the session and everything attach() created (ending it
+// first if begun). Safe to call when nothing is attached — that is
+// a success with an empty reason, not an error.
+SessionCallResult detach_xr_session();
+
+// Whether a session is currently attached (for the host test and
+// for the JNI layer's own bookkeeping; the Kotlin side does not
+// depend on it).
+bool xr_session_attached();
+
+}  // namespace lpquest

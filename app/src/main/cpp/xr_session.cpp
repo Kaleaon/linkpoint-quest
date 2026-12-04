@@ -1,0 +1,576 @@
+// xr_session.cpp — see xr_session.h. Two builds:
+//
+//  * LINKPOINT_QUEST_HAVE_OPENXR: real attach against the OpenXR
+//    loader (SDK 1.1.65, the pin in docs/SEAM.md). Instance with
+//    XR_KHR_vulkan_enable2, Vulkan instance + device through the
+//    loader's enable2 helpers (xrGetInstanceProcAddr — extension
+//    functions are never loader exports), xrCreateSession with an
+//    XrGraphicsBindingVulkanKHR, xrBeginSession on PRIMARY_STEREO.
+//    Written against the OpenXR 1.x spec and UNVERIFIED-ON-DEVICE
+//    until it runs on a Quest.
+//  * otherwise: the honest no-runtime stub — attach answers
+//    kLoaderMissing, begin/end answer kError, detach succeeds
+//    (nothing to destroy).
+//
+// The eye-gaze extension is deliberately NOT enabled here: this
+// instance enables only XR_KHR_vulkan_enable2. M3 extends the
+// enabled-extension list at attach time (the instance must be
+// created with the extension), see docs/M2-SESSION-ATTACH.md.
+#include "xr_session.h"
+
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+// XR_USE_GRAPHICS_API_VULKAN must be defined before
+// openxr_platform.h: the XR_KHR_vulkan_enable2 types (structs,
+// PFNs, extension name) live behind that guard. The Vulkan header
+// comes first so the Vk* types are declared.
+#define XR_USE_GRAPHICS_API_VULKAN
+#include <vulkan/vulkan.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+
+#include <cstring>
+#include <vector>
+#endif
+
+namespace lpquest {
+
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+
+namespace {
+
+// The one attached session. All handles start null; cleanup
+// destroys in reverse creation order, guarded per handle.
+struct SessionState {
+    XrInstance instance = XR_NULL_HANDLE;
+    XrSystemId system_id = XR_NULL_SYSTEM_ID;
+    std::string runtime_name;
+    std::string system_name;
+    VkInstance vk_instance = VK_NULL_HANDLE;
+    VkPhysicalDevice vk_physical_device = VK_NULL_HANDLE;
+    VkDevice vk_device = VK_NULL_HANDLE;
+    uint32_t queue_family_index = 0;
+    XrSession session = XR_NULL_HANDLE;
+    bool begun = false;
+};
+
+SessionState g_state;
+
+// Destroys everything attach() created, in reverse order, and
+// resets the state. Safe to call on a half-built state (a failed
+// attach) and on an empty one.
+void cleanup_state() {
+    if (g_state.session != XR_NULL_HANDLE) {
+        xrDestroySession(g_state.session);
+        g_state.session = XR_NULL_HANDLE;
+    }
+    if (g_state.vk_device != VK_NULL_HANDLE) {
+        vkDestroyDevice(g_state.vk_device, nullptr);
+        g_state.vk_device = VK_NULL_HANDLE;
+    }
+    if (g_state.vk_instance != VK_NULL_HANDLE) {
+        vkDestroyInstance(g_state.vk_instance, nullptr);
+        g_state.vk_instance = VK_NULL_HANDLE;
+    }
+    g_state.vk_physical_device = VK_NULL_HANDLE;
+    if (g_state.instance != XR_NULL_HANDLE) {
+        xrDestroyInstance(g_state.instance);
+        g_state.instance = XR_NULL_HANDLE;
+    }
+    g_state.system_id = XR_NULL_SYSTEM_ID;
+    g_state.runtime_name.clear();
+    g_state.system_name.clear();
+    g_state.queue_family_index = 0;
+    g_state.begun = false;
+}
+
+AttachResult error_result(const std::string& reason) {
+    AttachResult out;
+    out.kind = AttachKind::kError;
+    out.reason = reason;
+    return out;
+}
+
+AttachResult xr_error_result(const std::string& reason, XrResult rc) {
+    AttachResult out = error_result(reason);
+    out.has_xr_result = true;
+    out.xr_result = static_cast<int32_t>(rc);
+    return out;
+}
+
+SessionCallResult call_error(const std::string& reason) {
+    SessionCallResult out;
+    out.kind = AttachKind::kError;
+    out.reason = reason;
+    return out;
+}
+
+SessionCallResult call_xr_error(const std::string& reason, XrResult rc) {
+    SessionCallResult out = call_error(reason);
+    out.has_xr_result = true;
+    out.xr_result = static_cast<int32_t>(rc);
+    return out;
+}
+
+// Fetches an enable2 function through xrGetInstanceProcAddr. The
+// loader does not export extension functions directly — a missing
+// entry point is a real failure, never a null call.
+template <typename T>
+bool load_proc(XrInstance instance, const char* name, T* out) {
+    PFN_xrVoidFunction fn = nullptr;
+    if (XR_FAILED(xrGetInstanceProcAddr(instance, name, &fn)) ||
+        fn == nullptr) {
+        return false;
+    }
+    *out = reinterpret_cast<T>(fn);
+    return true;
+}
+
+// Splits the runtime's space-separated required-extension string
+// (xrGetVulkan*ExtensionsKHR) into names.
+std::vector<std::string> split_extensions(const std::string& blob) {
+    std::vector<std::string> names;
+    size_t start = 0;
+    while (start < blob.size()) {
+        const size_t space = blob.find(' ', start);
+        const std::string name =
+            blob.substr(start, space == std::string::npos
+                                   ? std::string::npos
+                                   : space - start);
+        if (!name.empty()) names.push_back(name);
+        if (space == std::string::npos) break;
+        start = space + 1;
+    }
+    return names;
+}
+
+// Queries the runtime's required Vulkan instance extensions and
+// appends them to the create info's list (the loader adds them to
+// what it creates; the app's own list stays empty — this shell
+// needs no surface or validation extensions for the headset).
+bool required_instance_extensions(
+    PFN_xrGetVulkanInstanceExtensionsKHR get_extensions, XrInstance instance,
+    XrSystemId system, std::vector<const char*>* names,
+    std::vector<std::string>* owned) {
+    uint32_t count = 0;
+    XrResult rc = get_extensions(instance, system, 0, &count, nullptr);
+    if (XR_FAILED(rc) || count == 0) return XR_SUCCEEDED(rc);
+    std::string buffer(count, '\0');
+    rc = get_extensions(instance, system, count, &count, buffer.data());
+    if (XR_FAILED(rc)) return false;
+    buffer.resize(std::strlen(buffer.c_str()));
+    for (const std::string& name : split_extensions(buffer)) {
+        owned->push_back(name);
+        names->push_back(owned->back().c_str());
+    }
+    return true;
+}
+
+bool required_device_extensions(
+    PFN_xrGetVulkanDeviceExtensionsKHR get_extensions, XrInstance instance,
+    XrSystemId system, std::vector<const char*>* names,
+    std::vector<std::string>* owned) {
+    uint32_t count = 0;
+    XrResult rc = get_extensions(instance, system, 0, &count, nullptr);
+    if (XR_FAILED(rc) || count == 0) return XR_SUCCEEDED(rc);
+    std::string buffer(count, '\0');
+    rc = get_extensions(instance, system, count, &count, buffer.data());
+    if (XR_FAILED(rc)) return false;
+    buffer.resize(std::strlen(buffer.c_str()));
+    for (const std::string& name : split_extensions(buffer)) {
+        owned->push_back(name);
+        names->push_back(owned->back().c_str());
+    }
+    return true;
+}
+
+}  // namespace
+
+AttachResult attach_xr_session() {
+    if (g_state.session != XR_NULL_HANDLE ||
+        g_state.instance != XR_NULL_HANDLE) {
+        return error_result("OpenXR session is already attached");
+    }
+
+    // 1. Instance extensions: XR_KHR_vulkan_enable2 must be there —
+    // without it there is no Vulkan graphics binding to attach.
+    uint32_t count = 0;
+    XrResult rc = xrEnumerateInstanceExtensionProperties(
+        nullptr, 0, &count, nullptr);
+    bool vulkan_enable2 = false;
+    if (XR_SUCCEEDED(rc) && count > 0) {
+        std::vector<XrExtensionProperties> props(
+            count, {XR_TYPE_EXTENSION_PROPERTIES});
+        rc = xrEnumerateInstanceExtensionProperties(
+            nullptr, count, &count, props.data());
+        if (XR_SUCCEEDED(rc)) {
+            for (uint32_t i = 0; i < count; ++i) {
+                if (std::strcmp(props[i].extensionName,
+                                XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME) == 0) {
+                    vulkan_enable2 = true;
+                }
+            }
+        }
+    }
+    if (!vulkan_enable2) {
+        return error_result(
+            "Runtime does not offer XR_KHR_vulkan_enable2 — "
+            "no Vulkan session attach possible");
+    }
+
+    // 2. Instance, with only the Vulkan extension enabled (M3
+    // extends this list with the eye-gaze extension).
+    const char* enabled_extensions[] = {
+        XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    XrInstanceCreateInfo create_info{XR_TYPE_INSTANCE_CREATE_INFO};
+    std::strncpy(create_info.applicationInfo.applicationName,
+                 "Linkpoint Quest", XR_MAX_APPLICATION_NAME_SIZE - 1);
+    create_info.applicationInfo.applicationVersion = 1;
+    std::strncpy(create_info.applicationInfo.engineName, "linkpoint-base",
+                 XR_MAX_ENGINE_NAME_SIZE - 1);
+    create_info.applicationInfo.engineVersion = 1;
+    create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
+    create_info.enabledExtensionCount = 1;
+    create_info.enabledExtensionNames = enabled_extensions;
+    XrInstance instance = XR_NULL_HANDLE;
+    rc = xrCreateInstance(&create_info, &instance);
+    if (XR_FAILED(rc)) {
+        AttachResult out;
+        out.kind = (rc == XR_ERROR_RUNTIME_UNAVAILABLE ||
+                    rc == XR_ERROR_RUNTIME_FAILURE)
+                       ? AttachKind::kAbsent
+                       : AttachKind::kError;
+        out.reason = "xrCreateInstance failed";
+        out.has_xr_result = true;
+        out.xr_result = static_cast<int32_t>(rc);
+        return out;
+    }
+    g_state.instance = instance;
+
+    // 3. The HMD system.
+    XrSystemGetInfo get_info{XR_TYPE_SYSTEM_GET_INFO};
+    get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    XrSystemId system_id = XR_NULL_SYSTEM_ID;
+    rc = xrGetSystem(instance, &get_info, &system_id);
+    if (XR_FAILED(rc)) {
+        const AttachResult out = xr_error_result(
+            "No head-mounted display system found", rc);
+        cleanup_state();
+        return out;
+    }
+    g_state.system_id = system_id;
+    {
+        XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetSystemProperties(instance, system_id, &props))) {
+            g_state.system_name = props.systemName;
+        }
+        XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetInstanceProperties(instance, &instance_props))) {
+            g_state.runtime_name = instance_props.runtimeName;
+        }
+    }
+
+    // 4. Enable2 entry points (via xrGetInstanceProcAddr — the
+    // loader does not export them).
+    PFN_xrGetVulkanGraphicsRequirementsKHR get_requirements = nullptr;
+    PFN_xrCreateVulkanInstanceKHR create_vk_instance = nullptr;
+    PFN_xrGetVulkanGraphicsDeviceKHR get_vk_device = nullptr;
+    PFN_xrCreateVulkanDeviceKHR create_vk_device = nullptr;
+    PFN_xrGetVulkanInstanceExtensionsKHR get_instance_exts = nullptr;
+    PFN_xrGetVulkanDeviceExtensionsKHR get_device_exts = nullptr;
+    if (!load_proc(instance, "xrGetVulkanGraphicsRequirementsKHR",
+                   &get_requirements) ||
+        !load_proc(instance, "xrCreateVulkanInstanceKHR",
+                   &create_vk_instance) ||
+        !load_proc(instance, "xrGetVulkanGraphicsDeviceKHR",
+                   &get_vk_device) ||
+        !load_proc(instance, "xrCreateVulkanDeviceKHR",
+                   &create_vk_device) ||
+        !load_proc(instance, "xrGetVulkanInstanceExtensionsKHR",
+                   &get_instance_exts) ||
+        !load_proc(instance, "xrGetVulkanDeviceExtensionsKHR",
+                   &get_device_exts)) {
+        const AttachResult out = error_result(
+            "Runtime lacks the XR_KHR_vulkan_enable2 entry points");
+        cleanup_state();
+        return out;
+    }
+
+    // 5. Graphics requirements: this shell speaks Vulkan 1.1.
+    XrGraphicsRequirementsVulkanKHR requirements{
+        XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR};
+    rc = get_requirements(instance, system_id, &requirements);
+    if (XR_FAILED(rc)) {
+        const AttachResult out =
+            xr_error_result("xrGetVulkanGraphicsRequirementsKHR failed", rc);
+        cleanup_state();
+        return out;
+    }
+    const XrVersion want = XR_MAKE_VERSION(1, 1, 0);
+    if (want < requirements.minApiVersionSupported ||
+        want > requirements.maxApiVersionSupported) {
+        const AttachResult out = error_result(
+            "Runtime Vulkan version range does not include 1.1");
+        cleanup_state();
+        return out;
+    }
+
+    // 6. Vulkan instance through the loader (it adds the runtime's
+    // required extensions to the create info we supply).
+    std::vector<const char*> instance_ext_names;
+    std::vector<std::string> owned_instance_exts;
+    if (!required_instance_extensions(get_instance_exts, instance,
+                                      system_id, &instance_ext_names,
+                                      &owned_instance_exts)) {
+        const AttachResult out = error_result(
+            "xrGetVulkanInstanceExtensionsKHR failed");
+        cleanup_state();
+        return out;
+    }
+    VkApplicationInfo app_info{};
+    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app_info.pApplicationName = "Linkpoint Quest";
+    app_info.applicationVersion = 1;
+    app_info.pEngineName = "linkpoint-base";
+    app_info.engineVersion = 1;
+    app_info.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo vk_instance_info{};
+    vk_instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    vk_instance_info.pApplicationInfo = &app_info;
+    vk_instance_info.enabledExtensionCount =
+        static_cast<uint32_t>(instance_ext_names.size());
+    vk_instance_info.ppEnabledExtensionNames = instance_ext_names.data();
+    XrVulkanInstanceCreateInfoKHR vk_create{
+        XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR};
+    vk_create.systemId = system_id;
+    vk_create.pfnGetInstanceProcAddr = vkGetInstanceProcAddr;
+    vk_create.vulkanCreateInfo = &vk_instance_info;
+    VkInstance vk_instance = VK_NULL_HANDLE;
+    VkResult vk_rc = VK_SUCCESS;
+    rc = create_vk_instance(instance, &vk_create, &vk_instance, &vk_rc);
+    if (XR_FAILED(rc)) {
+        AttachResult out =
+            xr_error_result("xrCreateVulkanInstanceKHR failed", rc);
+        if (vk_rc != VK_SUCCESS) {
+            out.has_vk_result = true;
+            out.vk_result = static_cast<int32_t>(vk_rc);
+        }
+        cleanup_state();
+        return out;
+    }
+    g_state.vk_instance = vk_instance;
+
+    // 7. The runtime's physical device + a graphics queue family.
+    VkPhysicalDevice vk_physical = VK_NULL_HANDLE;
+    rc = get_vk_device(instance, system_id, vk_instance, &vk_physical);
+    if (XR_FAILED(rc) || vk_physical == VK_NULL_HANDLE) {
+        const AttachResult out = XR_SUCCEEDED(rc)
+            ? error_result("xrGetVulkanGraphicsDeviceKHR returned no device")
+            : xr_error_result("xrGetVulkanGraphicsDeviceKHR failed", rc);
+        cleanup_state();
+        return out;
+    }
+    g_state.vk_physical_device = vk_physical;
+    uint32_t family_count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(vk_physical, &family_count,
+                                             nullptr);
+    uint32_t queue_family = 0;
+    bool have_graphics_queue = false;
+    if (family_count > 0) {
+        std::vector<VkQueueFamilyProperties> families(family_count);
+        vkGetPhysicalDeviceQueueFamilyProperties(
+            vk_physical, &family_count, families.data());
+        for (uint32_t i = 0; i < family_count; ++i) {
+            if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
+                queue_family = i;
+                have_graphics_queue = true;
+                break;
+            }
+        }
+    }
+    if (!have_graphics_queue) {
+        const AttachResult out =
+            error_result("Physical device offers no graphics queue family");
+        cleanup_state();
+        return out;
+    }
+    g_state.queue_family_index = queue_family;
+
+    // 8. Vulkan device through the loader (same required-extension
+    // treatment as the instance).
+    std::vector<const char*> device_ext_names;
+    std::vector<std::string> owned_device_exts;
+    if (!required_device_extensions(get_device_exts, instance, system_id,
+                                    &device_ext_names, &owned_device_exts)) {
+        const AttachResult out =
+            error_result("xrGetVulkanDeviceExtensionsKHR failed");
+        cleanup_state();
+        return out;
+    }
+    const float queue_priority = 1.0f;
+    VkDeviceQueueCreateInfo queue_info{};
+    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queue_info.queueFamilyIndex = queue_family;
+    queue_info.queueCount = 1;
+    queue_info.pQueuePriorities = &queue_priority;
+    VkDeviceCreateInfo vk_device_info{};
+    vk_device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    vk_device_info.queueCreateInfoCount = 1;
+    vk_device_info.pQueueCreateInfos = &queue_info;
+    vk_device_info.enabledExtensionCount =
+        static_cast<uint32_t>(device_ext_names.size());
+    vk_device_info.ppEnabledExtensionNames = device_ext_names.data();
+    XrVulkanDeviceCreateInfoKHR vk_device_create{
+        XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};
+    vk_device_create.systemId = system_id;
+    vk_device_create.pfnGetInstanceProcAddr = vkGetInstanceProcAddr;
+    vk_device_create.vulkanPhysicalDevice = vk_physical;
+    vk_device_create.vulkanCreateInfo = &vk_device_info;
+    VkDevice vk_device = VK_NULL_HANDLE;
+    vk_rc = VK_SUCCESS;
+    rc = create_vk_device(instance, &vk_device_create, &vk_device, &vk_rc);
+    if (XR_FAILED(rc)) {
+        AttachResult out =
+            xr_error_result("xrCreateVulkanDeviceKHR failed", rc);
+        if (vk_rc != VK_SUCCESS) {
+            out.has_vk_result = true;
+            out.vk_result = static_cast<int32_t>(vk_rc);
+        }
+        cleanup_state();
+        return out;
+    }
+    g_state.vk_device = vk_device;
+
+    // 9. The session, bound to the Vulkan device + graphics queue.
+    XrGraphicsBindingVulkanKHR binding{
+        XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR};
+    binding.instance = vk_instance;
+    binding.physicalDevice = vk_physical;
+    binding.device = vk_device;
+    binding.queueFamilyIndex = queue_family;
+    binding.queueIndex = 0;
+    XrSessionCreateInfo session_info{XR_TYPE_SESSION_CREATE_INFO};
+    session_info.next = &binding;
+    session_info.systemId = system_id;
+    XrSession session = XR_NULL_HANDLE;
+    rc = xrCreateSession(instance, &session_info, &session);
+    if (XR_FAILED(rc)) {
+        const AttachResult out =
+            xr_error_result("xrCreateSession failed", rc);
+        cleanup_state();
+        return out;
+    }
+    g_state.session = session;
+
+    AttachResult out;
+    out.kind = AttachKind::kAttached;
+    out.runtime_name = g_state.runtime_name;
+    out.system_name = g_state.system_name;
+    return out;
+}
+
+SessionCallResult begin_xr_session() {
+    if (g_state.session == XR_NULL_HANDLE) {
+        return call_error("No OpenXR session attached — attach first");
+    }
+    if (g_state.begun) {
+        return call_error("OpenXR session is already begun");
+    }
+    XrSessionBeginInfo begin_info{XR_TYPE_SESSION_BEGIN_INFO};
+    begin_info.primaryViewConfigurationType =
+        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    const XrResult rc = xrBeginSession(g_state.session, &begin_info);
+    if (XR_FAILED(rc)) {
+        return call_xr_error("xrBeginSession failed", rc);
+    }
+    g_state.begun = true;
+    SessionCallResult out;
+    out.kind = AttachKind::kAttached;
+    return out;
+}
+
+SessionCallResult end_xr_session() {
+    if (g_state.session == XR_NULL_HANDLE) {
+        return call_error("No OpenXR session attached — attach first");
+    }
+    if (!g_state.begun) {
+        return call_error("OpenXR session is not begun");
+    }
+    const XrResult rc = xrEndSession(g_state.session);
+    if (XR_FAILED(rc)) {
+        return call_xr_error("xrEndSession failed", rc);
+    }
+    g_state.begun = false;
+    SessionCallResult out;
+    out.kind = AttachKind::kAttached;
+    return out;
+}
+
+SessionCallResult detach_xr_session() {
+    if (g_state.session == XR_NULL_HANDLE &&
+        g_state.instance == XR_NULL_HANDLE) {
+        SessionCallResult out;
+        out.kind = AttachKind::kAttached;  // nothing attached: nothing to do
+        return out;
+    }
+    if (g_state.begun) {
+        const XrResult rc = xrEndSession(g_state.session);
+        if (XR_FAILED(rc)) {
+            // The session is still torn down below; the end failure
+            // is reported, not hidden.
+            SessionCallResult out = call_xr_error(
+                "xrEndSession failed during detach", rc);
+            cleanup_state();
+            return out;
+        }
+        g_state.begun = false;
+    }
+    cleanup_state();
+    SessionCallResult out;
+    out.kind = AttachKind::kAttached;
+    return out;
+}
+
+bool xr_session_attached() {
+    return g_state.session != XR_NULL_HANDLE;
+}
+
+#else  // no OpenXR SDK at build time
+
+AttachResult attach_xr_session() {
+    AttachResult out;
+    out.kind = AttachKind::kLoaderMissing;
+    out.reason =
+        "Native OpenXR loader library (quest_xr) was built without the "
+        "OpenXR SDK — no session attach on this build";
+    out.has_xr_result = false;
+    out.has_vk_result = false;
+    return out;
+}
+
+SessionCallResult begin_xr_session() {
+    SessionCallResult out;
+    out.kind = AttachKind::kError;
+    out.reason =
+        "No OpenXR session attached — the loader stub never attaches";
+    return out;
+}
+
+SessionCallResult end_xr_session() {
+    SessionCallResult out;
+    out.kind = AttachKind::kError;
+    out.reason =
+        "No OpenXR session attached — the loader stub never attaches";
+    return out;
+}
+
+SessionCallResult detach_xr_session() {
+    SessionCallResult out;
+    out.kind = AttachKind::kAttached;  // stub: nothing was ever attached
+    return out;
+}
+
+bool xr_session_attached() { return false; }
+
+#endif
+
+}  // namespace lpquest

@@ -28,9 +28,12 @@ import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrLoaderBridge
+import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.NativeXrProbe
+import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
+import app.linkpoint.quest.xr.XrSessionAttachKind
 
 /**
  * M1 VR activity skeleton for linkpoint-quest.
@@ -43,13 +46,13 @@ import app.linkpoint.quest.xr.QuestVrSession
  * stays usable — never a crash, never a fake session (the trunk
  * oracle's probe contract).
  *
- * What it does NOT do yet: stereo rendering and the OpenXR session
- * attach are M2. The native OpenXR loader probe landed with M1
- * ([NativeXrProbe] over the JNI bridge): the runtime probe now
- * enumerates instance extensions and creates an instance for the
- * runtime name, and the eye-tracking facts come from that one
- * probe call plus the Horizon OS permission check — until a real
- * Quest runs it, everything is still UNVERIFIED-ON-DEVICE.
+ * What it does NOT do yet: stereo rendering (the swapchain and the
+ * frame loop are the next M2 steps) and VR panels for the login form.
+ * The native session attach landed with M2 ([NativeXrSession] over
+ * the JNI bridge): the "Enter VR" button attaches the OpenXR session
+ * (instance + Vulkan + xrCreateSession) and begins it on
+ * PRIMARY_STEREO — until a real Quest runs it, everything is still
+ * UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -85,8 +88,20 @@ class QuestVrActivity : Activity() {
     /** The native probe is the runtime probe; [NoRuntimeXrProbe] is the fallback if it is ever unwired. */
     var runtimeProbe: XrRuntimeProbe = nativeProbe
 
+    /**
+     * The native session attach (M2 attach step): instance + Vulkan
+     * + xrCreateSession behind the JNI bridge. If `libquest_xr.so`
+     * is absent the bridge degrades to loader-missing and the attach
+     * reports it honestly — never a crash on load.
+     */
+    var nativeSession: NativeXrSession = NativeXrSession(
+        JniXrSessionBridge.tryCreate(),
+    )
+
     private lateinit var session: QuestVrSession
     private lateinit var statusView: TextView
+    private lateinit var vrButton: Button
+    private lateinit var vrStatusView: TextView
     private lateinit var userField: EditText
     private lateinit var passwordField: EditText
     private lateinit var gridField: EditText
@@ -110,7 +125,7 @@ class QuestVrActivity : Activity() {
             saveMfaHash = { saveQuestMfaHash(this, it) },
         )
 
-        session = QuestVrSession(runtimeProbe, questProbe)
+        session = QuestVrSession(runtimeProbe, questProbe, nativeSession)
         session.probeRuntime()
 
         val root = LinearLayout(this).apply {
@@ -120,6 +135,13 @@ class QuestVrActivity : Activity() {
 
         statusView = TextView(this).apply { textSize = 18f }
         root.addView(statusView, fullWidth())
+        vrButton = Button(this).apply {
+            text = "Enter VR"
+            setOnClickListener { onVrClicked() }
+        }
+        root.addView(vrButton, fullWidth())
+        vrStatusView = TextView(this).apply { setPadding(0, 8, 0, 0) }
+        root.addView(vrStatusView, fullWidth())
         root.addView(TextView(this).apply {
             text = "Log in"
             textSize = 22f
@@ -218,6 +240,68 @@ class QuestVrActivity : Activity() {
         }
         statusView.text = lines.toString().trimEnd()
         statusView.gravity = Gravity.START
+        renderVrStatus()
+    }
+
+    /** The native VR session line + the Enter/Exit VR button state. */
+    private fun renderVrStatus() {
+        vrButton.text = when (session.state) {
+            XrSessionState.SESSION_RUNNING -> "Exit VR"
+            else -> "Enter VR"
+        }
+        vrButton.isEnabled = session.state == XrSessionState.READY ||
+            session.state == XrSessionState.SESSION_RUNNING
+        val attach = session.lastAttach
+        vrStatusView.text = when {
+            session.state == XrSessionState.SESSION_RUNNING ->
+                "VR session running" +
+                    (attach?.systemName?.let { " on $it" } ?: "") +
+                    " — stereo rendering lands in the next M2 step."
+            attach == null -> "VR session not attached yet."
+            attach.kind == XrSessionAttachKind.ATTACHED ->
+                "VR session attached" +
+                    (attach.systemName?.let { " on $it" } ?: "") +
+                    " (${attach.viewConfig}) — not begun."
+            else -> "VR attach failed: ${attach.reason}" +
+                (attach.xrResult?.let { " (XrResult $it)" } ?: "") +
+                (attach.vkResult?.let { " (VkResult $it)" } ?: "")
+        }
+    }
+
+    /**
+     * Enter / exit VR. The attach + begin run on a worker thread
+     * (xrCreateSession can block); every failure is shown with its
+     * real reason and native code, never a fake session.
+     */
+    private fun onVrClicked() {
+        vrButton.isEnabled = false
+        Thread {
+            val message = try {
+                if (session.state == XrSessionState.SESSION_RUNNING) {
+                    session.endSession()
+                    val call = session.lastSessionCall
+                    if (call != null && !call.ok) {
+                        "VR session ended, but detach failed: ${call.reason}"
+                    } else {
+                        "VR session ended."
+                    }
+                } else {
+                    val attach = session.attachNativeSession()
+                    if (attach.kind != XrSessionAttachKind.ATTACHED) {
+                        "VR attach failed: ${attach.reason}"
+                    } else {
+                        session.beginSession()
+                        "VR session running on ${attach.systemName ?: "headset"}."
+                    }
+                }
+            } catch (t: Throwable) {
+                t.message ?: "VR session failed: ${t::class.simpleName}"
+            }
+            runOnUiThread {
+                vrStatusView.text = message
+                renderStatus()
+            }
+        }.start()
     }
 
     private fun onLoginClicked() {

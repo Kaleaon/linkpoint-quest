@@ -24,7 +24,9 @@ import app.linkpoint.quest.xr.resolveEyeTracking
 import app.linkpoint.quest.xr.EYE_GAZE_EXTENSION
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.LoaderMissingXrBridge
+import app.linkpoint.quest.xr.LoaderMissingXrSessionBridge
 import app.linkpoint.quest.xr.NativeXrProbe
+import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.StereoEyePose
 import app.linkpoint.quest.xr.StereoFrameContract
 import app.linkpoint.quest.xr.StereoFrameDriver
@@ -34,7 +36,13 @@ import app.linkpoint.quest.xr.SwapchainLayout
 import app.linkpoint.quest.xr.XrLoaderBridge
 import app.linkpoint.quest.xr.XrLoaderFacts
 import app.linkpoint.quest.xr.XrLoaderKind
+import app.linkpoint.quest.xr.XrSessionAttachFacts
+import app.linkpoint.quest.xr.XrSessionAttachKind
+import app.linkpoint.quest.xr.XrSessionBridge
+import app.linkpoint.quest.xr.XrSessionCallFacts
+import app.linkpoint.quest.xr.parseNativeAttach
 import app.linkpoint.quest.xr.parseNativeProbe
+import app.linkpoint.quest.xr.parseNativeSessionCall
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.PI
@@ -262,6 +270,174 @@ fun main(args: Array<String>) {
         session.probeRuntime()
         session.state == XrSessionState.ERROR && session.report == null &&
             session.lastError?.message == "boom"
+    }
+
+    // --- 7b. Native session attach: wire format, mapping, trunk ordering.
+    val attachedFacts = XrSessionAttachFacts(
+        XrSessionAttachKind.ATTACHED, "Meta XR", "Quest 3", "", 0, null, "PRIMARY_STEREO",
+    )
+    check("attach parse attached") {
+        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO"))
+        f.kind == XrSessionAttachKind.ATTACHED && f.runtimeName == "Meta XR" &&
+            f.systemName == "Quest 3" && f.reason == "" && f.xrResult == 0 &&
+            f.vkResult == null && f.viewConfig == "PRIMARY_STEREO"
+    }
+    check("attach parse absent keeps real code") {
+        val f = parseNativeAttach(arrayOf("ABSENT", "", "", "xrCreateInstance failed", "-51", "", ""))
+        f.kind == XrSessionAttachKind.ABSENT && f.xrResult == -51 &&
+            f.vkResult == null && f.reason == "xrCreateInstance failed"
+    }
+    check("attach parse error keeps vk code") {
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "xrCreateVulkanDeviceKHR failed", "-1", "-3", ""))
+        f.kind == XrSessionAttachKind.ERROR && f.xrResult == -1 && f.vkResult == -3
+    }
+    check("attach parse malformed degrades loader-missing") {
+        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR"))
+        f.kind == XrSessionAttachKind.LOADER_MISSING && f.xrResult == null && f.vkResult == null
+    }
+    check("attach parse unknown kind is error") {
+        val f = parseNativeAttach(arrayOf("BOGUS", "", "", "", "", "", ""))
+        f.kind == XrSessionAttachKind.ERROR && "BOGUS" in f.reason
+    }
+    check("attach parse garbage code is null not invented") {
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", ""))
+        f.xrResult == null && f.vkResult == null && f.kind == XrSessionAttachKind.ERROR
+    }
+    check("attach parse empty reason on error gets one") {
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "", "", "", ""))
+        f.reason.isNotEmpty()
+    }
+    check("session call parse ok") {
+        val f = parseNativeSessionCall(arrayOf("OK", "", "", ""))
+        f.ok && f.reason == "" && f.xrResult == null && f.vkResult == null
+    }
+    check("session call parse error keeps codes") {
+        val f = parseNativeSessionCall(arrayOf("ERROR", "xrBeginSession failed", "-2", ""))
+        !f.ok && f.reason == "xrBeginSession failed" && f.xrResult == -2 && f.vkResult == null
+    }
+    check("session call parse malformed fails with reason") {
+        val f = parseNativeSessionCall(arrayOf("OK"))
+        !f.ok && f.reason.isNotEmpty()
+    }
+    check("session call parse unknown kind fails") {
+        val f = parseNativeSessionCall(arrayOf("MAYBE", "", "", ""))
+        !f.ok && "MAYBE" in f.reason
+    }
+    check("native session flags follow attach begin end detach") {
+        val bridge = FakeSessionBridge(attachedFacts)
+        val native = NativeXrSession(bridge)
+        native.attach().kind == XrSessionAttachKind.ATTACHED && native.attached && !native.begun &&
+            native.begin().ok && native.begun &&
+            native.end().ok && !native.begun && native.attached &&
+            native.detach().ok && !native.attached && !native.begun &&
+            bridge.attachCalls == 1 && bridge.beginCalls == 1 &&
+            bridge.endCalls == 1 && bridge.detachCalls == 1
+    }
+    check("native session failed attach clears flags") {
+        val native = NativeXrSession(FakeSessionBridge(
+            XrSessionAttachFacts(XrSessionAttachKind.ABSENT, null, null, "no runtime", -51, null, ""),
+        ))
+        native.attach().kind == XrSessionAttachKind.ABSENT && !native.attached && !native.begun
+    }
+    check("loader-missing session bridge") {
+        val b = LoaderMissingXrSessionBridge
+        b.attach().kind == XrSessionAttachKind.LOADER_MISSING && !b.begin().ok &&
+            !b.end().ok && b.detach().ok
+    }
+    check("quest session attach requires READY") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(FakeSessionBridge(attachedFacts)),
+        )
+        try {
+            session.attachNativeSession(); false
+        } catch (e: IllegalStateException) { true }
+    }
+    check("quest session begin without attach throws") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(FakeSessionBridge(attachedFacts)),
+        )
+        session.probeRuntime()
+        try {
+            session.beginSession(); false
+        } catch (e: IllegalStateException) {
+            session.state == XrSessionState.READY
+        }
+    }
+    check("quest session attach begin end detach flow") {
+        val bridge = FakeSessionBridge(attachedFacts)
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+        )
+        session.probeRuntime()
+        session.attachNativeSession().kind == XrSessionAttachKind.ATTACHED &&
+            session.nativeAttached && session.lastAttach?.viewConfig == "PRIMARY_STEREO" &&
+            run {
+                session.beginSession()
+                session.state == XrSessionState.SESSION_RUNNING && session.nativeBegun
+            } &&
+            run {
+                session.endSession()
+                session.state == XrSessionState.SESSION_STOPPED &&
+                    !session.nativeAttached && bridge.detachCalls == 1
+            } &&
+            run {
+                session.reset()
+                session.state == XrSessionState.IDLE && session.lastAttach == null &&
+                    session.lastSessionCall == null
+            }
+    }
+    check("quest session failed native begin stays READY") {
+        val bridge = FakeSessionBridge(
+            attachedFacts,
+            beginFacts = XrSessionCallFacts(false, "xrBeginSession failed", -2, null),
+        )
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        try {
+            session.beginSession(); false
+        } catch (e: IllegalStateException) {
+            session.state == XrSessionState.READY && session.nativeAttached &&
+                session.lastSessionCall?.xrResult == -2
+        }
+    }
+    check("quest session failed attach leaves READY and retries") {
+        val bridge = FakeSessionBridge(
+            XrSessionAttachFacts(XrSessionAttachKind.ERROR, null, null, "no vulkan", null, -3, ""),
+        )
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+        )
+        session.probeRuntime()
+        val first = session.attachNativeSession()
+        first.kind == XrSessionAttachKind.ERROR && session.state == XrSessionState.READY &&
+            !session.nativeAttached && session.lastAttach?.vkResult == -3 &&
+            run {
+                bridge.attachFacts = attachedFacts
+                session.attachNativeSession().kind == XrSessionAttachKind.ATTACHED &&
+                    session.nativeAttached
+            }
+    }
+    check("quest session unwired attach is loader-missing") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+        )
+        session.probeRuntime()
+        session.attachNativeSession().kind == XrSessionAttachKind.LOADER_MISSING &&
+            !session.nativeAttached
     }
 
     // --- 8. XrCameraRig: T1 identity eye split, T2 90-degree yaw, projection.
@@ -816,6 +992,39 @@ private class FakeHttp(var next: HttpResponse) : Http {
         lastUrl = url
         lastBody = body.toString(Charsets.UTF_8)
         return next
+    }
+}
+
+/** [XrSessionBridge] fake for the session-attach checks: canned facts + call counts. */
+private class FakeSessionBridge(
+    var attachFacts: XrSessionAttachFacts,
+    var beginFacts: XrSessionCallFacts = XrSessionCallFacts(true, "", null, null),
+    var endFacts: XrSessionCallFacts = XrSessionCallFacts(true, "", null, null),
+    var detachFacts: XrSessionCallFacts = XrSessionCallFacts(true, "", null, null),
+) : XrSessionBridge {
+    var attachCalls = 0
+    var beginCalls = 0
+    var endCalls = 0
+    var detachCalls = 0
+
+    override fun attach(): XrSessionAttachFacts {
+        attachCalls++
+        return attachFacts
+    }
+
+    override fun begin(): XrSessionCallFacts {
+        beginCalls++
+        return beginFacts
+    }
+
+    override fun end(): XrSessionCallFacts {
+        endCalls++
+        return endFacts
+    }
+
+    override fun detach(): XrSessionCallFacts {
+        detachCalls++
+        return detachFacts
     }
 }
 

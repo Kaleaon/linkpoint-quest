@@ -19,7 +19,9 @@ project(linkpoint-quest-xr)
 
 add_library(quest_xr SHARED
     xr_probe.cpp
-    xr_probe_jni.cpp)
+    xr_probe_jni.cpp
+    xr_session.cpp
+    xr_session_jni.cpp)
 target_include_directories(quest_xr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(OpenXR QUIET)
@@ -34,5 +36,9 @@ endif()
 
 if(LPQUEST_HAVE_OPENXR)
     target_compile_definitions(quest_xr PRIVATE LINKPOINT_QUEST_HAVE_OPENXR)
-    target_link_libraries(quest_xr OpenXR::openxr_loader log)
+    # The session attach calls the Vulkan API directly (queue-family
+    # selection, vkDestroyDevice / vkDestroyInstance); the NDK
+    # sysroot ships libvulkan.so for the link. The stub build makes
+    # no Vulkan calls and links none.
+    target_link_libraries(quest_xr OpenXR::openxr_loader vulkan log)
 endif()

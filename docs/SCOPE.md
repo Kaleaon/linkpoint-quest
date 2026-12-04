@@ -19,7 +19,17 @@
   Finding: the trunk has NO Filament XR frame contract file to
   consume (checked at trunk main e5839404) — the driver is
   shell-owned on the two vendored seam files.
-- [ ] Native session attach (`xrCreateSession` + Vulkan binding).
+- [x] Native session attach (landed Dec 3, 2026 — docs/M2-SESSION-ATTACH.md):
+  `xrCreateSession` + Vulkan binding — instance with
+  `XR_KHR_vulkan_enable2` only, Vulkan instance/device through the
+  loader's enable2 helpers (`xrGetInstanceProcAddr`, never loader
+  exports), first graphics queue family, `xrBeginSession` on
+  `PRIMARY_STEREO`, detach destroys in reverse order. Wired behind
+  the trunk graph in `QuestVrSession` (failed attach leaves READY,
+  failed native begin never claims SESSION_RUNNING) and into the
+  activity as an "Enter VR" / "Exit VR" button. Finding: the
+  eye-gaze extension is deliberately not enabled at this instance —
+  M3 extends the enabled list at attach time.
 - [ ] Swapchain (`PRIMARY_STEREO`, acquire/release around the driver).
 - [ ] Filament renderer implementing `StereoEyeRenderer`, hooked to the flat world's scene.
 - [ ] VR panels (quad layers) for the login form.

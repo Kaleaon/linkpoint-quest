@@ -79,8 +79,14 @@ version instead.
   (extension enumeration + instance + HMD system, real/stub
   two-build pattern mirroring the oculus shell's probe),
   `xr_probe_jni.cpp` (one JNI call, `String[7]` wire format —
-  see `docs/NATIVE-LOADER.md`), `CMakeLists.txt`
-  (`libquest_xr`, Gradle `externalNativeBuild`).
+  see `docs/NATIVE-LOADER.md`), `xr_session.h` / `xr_session.cpp`
+  (instance with `XR_KHR_vulkan_enable2` + Vulkan instance/device
+  via the enable2 helpers + `xrCreateSession` + begin/end/detach,
+  same two-build pattern), `xr_session_jni.cpp` (four JNI calls,
+  `String[7]` attach / `String[4]` calls — see
+  `docs/M2-SESSION-ATTACH.md`), `CMakeLists.txt`
+  (`libquest_xr`, Gradle `externalNativeBuild`; links `vulkan`
+  only in the real build).
 - Kotlin side: `quest/xr/NativeXrProbe.kt` (`XrLoaderFacts`,
   `XrLoaderBridge`, `parseNativeProbe`, `NativeXrProbe` over the
   trunk `XrRuntimeProbe`) + `quest/xr/JniXrLoaderBridge.kt`
@@ -88,7 +94,16 @@ version instead.
   absent). The eye-tracking permission is a platform fact
   (`com.oculus.permission.EYE_TRACKING`, Meta docs — see the
   manifest + `docs/NATIVE-LOADER.md`), read by the activity at
-  probe time, not by native code.
+  probe time, not by native code. Session side:
+  `quest/xr/NativeXrSession.kt` (`XrSessionAttachFacts`,
+  `XrSessionBridge`, `parseNativeAttach` /
+  `parseNativeSessionCall`, `NativeXrSession`) +
+  `quest/xr/JniXrSessionBridge.kt` (same library, same degrade) +
+  `QuestVrSession` attach/begin/end wiring behind the trunk graph
+  (failed attach leaves READY; failed native begin never claims
+  SESSION_RUNNING). The attach instance enables only
+  `XR_KHR_vulkan_enable2` — M3 extends the enabled-extension list
+  at attach time with the eye-gaze extension.
 
 ## Rules
 

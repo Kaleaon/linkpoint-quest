@@ -27,7 +27,9 @@ add_library(quest_xr SHARED
     xr_copy.cpp
     xr_copy_jni.cpp
     xr_frame.cpp
-    xr_frame_jni.cpp)
+    xr_frame_jni.cpp
+    xr_filament.cpp
+    xr_filament_jni.cpp)
 target_include_directories(quest_xr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(OpenXR QUIET)
@@ -47,4 +49,56 @@ if(LPQUEST_HAVE_OPENXR)
     # sysroot ships libvulkan.so for the link. The stub build makes
     # no Vulkan calls and links none.
     target_link_libraries(quest_xr OpenXR::openxr_loader vulkan log)
+endif()
+
+# Filament native C++ (zero-copy platform, M2 — docs/M2-ZEROCOPY.md):
+# the filament-android AAR only ships the Java API's
+# libfilament-jni.so, NOT the C++ static libs. Those come from the
+# extracted filament-v1.81.0-android-native.tgz: point
+# FILAMENT_NATIVE_DIR at its root (it holds filament/include +
+# filament/lib/<abi>). Without it the platform builds as the honest
+# stub (kLoaderMissing) — the app still builds and VR still runs on
+# the host-staging copy path. The dev VM never runs Gradle, so this
+# link is UNVERIFIED until a real Gradle build runs it.
+set(FILAMENT_NATIVE_DIR "" CACHE PATH
+    "Filament android-native root (filament/include + filament/lib/<abi>)")
+if(FILAMENT_NATIVE_DIR
+        AND EXISTS "${FILAMENT_NATIVE_DIR}/filament/include/backend/platforms/VulkanPlatform.h"
+        AND EXISTS "${FILAMENT_NATIVE_DIR}/filament/lib/${ANDROID_ABI}/libbackend.a")
+    set(LPQUEST_HAVE_FILAMENT ON)
+    message(STATUS "linkpoint-quest: Filament native libs found at "
+                   "${FILAMENT_NATIVE_DIR} — building the real Vulkan platform")
+else()
+    set(LPQUEST_HAVE_FILAMENT OFF)
+    message(STATUS "linkpoint-quest: Filament native libs not found "
+                   "(set FILAMENT_NATIVE_DIR) — building the platform stub "
+                   "(honest LoaderMissing, copy path still live)")
+endif()
+
+if(LPQUEST_HAVE_FILAMENT)
+    target_compile_definitions(quest_xr PRIVATE LINKPOINT_QUEST_HAVE_FILAMENT)
+    # Filament's native libs are built without RTTI: libbackend.a
+    # defines VulkanPlatform's vtable but no typeinfo for it, so a
+    # TU compiled with RTTI fails at link time on "undefined
+    # symbol: typeinfo for filament::backend::VulkanPlatform"
+    # (proven by the host test link, Dec 4, 2026 — see
+    # docs/M2-ZEROCOPY.md). The platform TU matches Filament's
+    # build. UNVERIFIED by Gradle (Gradle never runs on this VM).
+    set_source_files_properties(xr_filament.cpp PROPERTIES
+        COMPILE_OPTIONS -fno-rtti)
+    # The Filament include dir first, then the shim: if a later
+    # Filament release ships bluevk/BlueVK.h, the real header wins
+    # and the shim (filament-shim/bluevk/BlueVK.h) can be deleted.
+    target_include_directories(quest_xr PRIVATE
+        "${FILAMENT_NATIVE_DIR}/filament/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/filament-shim")
+    foreach(filament_lib filament backend bluevk utils filabridge filaflat)
+        add_library(filament_${filament_lib} STATIC IMPORTED)
+        set_target_properties(filament_${filament_lib} PROPERTIES
+            IMPORTED_LOCATION
+            "${FILAMENT_NATIVE_DIR}/filament/lib/${ANDROID_ABI}/lib${filament_lib}.a")
+    endforeach()
+    target_link_libraries(quest_xr
+        filament_filament filament_backend filament_bluevk
+        filament_utils filament_filabridge filament_filaflat)
 endif()

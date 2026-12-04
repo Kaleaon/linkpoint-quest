@@ -186,6 +186,19 @@ version instead.
    the renderer's offscreen targets into the runtime-owned swapchain
    images is a native step, not a Filament one — Filament 1.81.0
    documents no Vulkan path for importing a runtime `VkImage`.
+   **Zero-copy correction (Dec 4, 2026):** the no-import finding
+   stands in its narrow form, but the zero-copy route does not
+   import: it runs the Engine on the session's Vulkan device via a
+   `VulkanPlatform` subclass + `VulkanSharedContext` and hands the
+   runtime's swapchains to Filament as a custom `SwapChain`
+   (`SwapChainBundle` + `acquire`/`present` overrides) — the
+   documented external-swapchain path (docs/M2-ZEROCOPY.md). Two
+   packaging facts the platform step established: Filament 1.81.0's
+   released native include tree does NOT ship `bluevk/BlueVK.h`
+   (the 3-line shim in `app/src/main/cpp/filament-shim/` supplies
+   the Vulkan types it needs), and the filament-android AAR ships
+   no C++ static libs — the Gradle/CMake link comes from the
+   extracted android-native tgz via `FILAMENT_NATIVE_DIR`.
 3. The gaze → LookAt core surface does NOT live in the seam yet: it
    lands in linkpoint-base commonMain first, and this shell consumes
    it (docs/EYE-TRACKING.md).

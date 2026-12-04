@@ -41,12 +41,14 @@ import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.JniXrCopyBridge
+import app.linkpoint.quest.xr.JniXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.JniXrFrameBridge
 import app.linkpoint.quest.xr.JniXrLoaderBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFrame
+import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
@@ -55,6 +57,7 @@ import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
+import app.linkpoint.quest.xr.XrFilamentPlatformKind
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSwapchainFacts
 import app.linkpoint.quest.xr.XrSwapchainKind
@@ -164,6 +167,21 @@ class QuestVrActivity : Activity() {
      */
     var nativeFrame: NativeXrFrame = NativeXrFrame(
         JniXrFrameBridge.tryCreate(),
+    )
+
+    /**
+     * The native Filament Vulkan platform (M2 zero-copy step, part
+     * 1): the platform object built on the attached session's Vulkan
+     * handles, for the Engine step to render straight into the XR
+     * swapchain images. Created best-effort on Enter VR after the
+     * swapchains — the copy path still renders if it is unavailable,
+     * so a failure never aborts Enter VR — and destroyed on Exit VR
+     * before the session ends (it borrows the session's handles).
+     * If `libquest_xr.so` is absent the bridge degrades to
+     * loader-missing and the create reports it honestly.
+     */
+    var nativeFilamentPlatform: NativeXrFilamentPlatform = NativeXrFilamentPlatform(
+        JniXrFilamentPlatformBridge.tryCreate(),
     )
 
     /**
@@ -395,6 +413,7 @@ class QuestVrActivity : Activity() {
                 "VR session running" +
                     (attach?.systemName?.let { " on $it" } ?: "") +
                     swapchainLine(swapchain) +
+                    platformLine() +
                     rendererLine() +
                     loopLine()
             swapchain != null && swapchain.kind != XrSwapchainKind.CREATED ->
@@ -421,6 +440,21 @@ class QuestVrActivity : Activity() {
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
+    /**
+     * " — Filament platform ready (zero-copy, XR Vulkan device)" when
+     * the platform was created, " — Filament platform unavailable:
+     * <reason> (copy path in use)" when the best-effort create
+     * failed, or "" before any create attempt.
+     */
+    private fun platformLine(): String {
+        val facts = nativeFilamentPlatform.lastCreate ?: return ""
+        return if (facts.kind == XrFilamentPlatformKind.READY) {
+            " — Filament platform ready (zero-copy, XR Vulkan device)"
+        } else {
+            " — Filament platform unavailable: ${facts.reason} (copy path in use)"
+        }
+    }
+
     /** " — renderer ready (Filament 1.81.0, Vulkan, sky scene)" or "" when none. */
     private fun rendererLine(): String {
         val r = renderer ?: return ""
@@ -445,8 +479,10 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Enter / exit VR. The attach + swapchains + renderer + copy
-     * pipeline + begin + frame spaces + loop thread run on a
+     * Enter / exit VR. The attach + swapchains + Filament platform
+     * (best-effort, zero-copy part 1 — a platform failure never
+     * aborts Enter VR; the copy path still renders) + renderer +
+     * copy pipeline + begin + frame spaces + loop thread run on a
      * worker thread (xrCreateSession can block); every failure is
      * shown with its real reason and native code, never a fake
      * session. A failed swapchain create detaches the session
@@ -456,9 +492,9 @@ class QuestVrActivity : Activity() {
      * create destroys the renderer, the swapchains, and the
      * session too. Exit VR stops the loop thread first (bounded
      * join — a thread stuck in xrWaitFrame reports, but never
-     * blocks the exit), destroys the frame spaces, then ends the
-     * session, then drops the copy pipeline and destroys the
-     * renderer.
+     * blocks the exit), destroys the frame spaces, then the
+     * Filament platform, then ends the session, then drops the
+     * copy pipeline and destroys the renderer.
      */
     private fun onVrClicked() {
         vrButton.isEnabled = false
@@ -472,6 +508,12 @@ class QuestVrActivity : Activity() {
                     frameLoopThread = null
                     frameDriver = null
                     val spaces = session.destroyFrameSpaces()
+                    // The Filament platform borrows the session's
+                    // Vulkan handles, so it is destroyed before the
+                    // session ends (and before the renderer, which
+                    // owns its own engine). A destroy failure is
+                    // reported below like the other teardown steps.
+                    val platformCall = nativeFilamentPlatform.destroy()
                     session.endSession()
                     copyPipeline = null
                     renderer?.destroy()
@@ -482,6 +524,8 @@ class QuestVrActivity : Activity() {
                         "VR session ended, but the frame loop thread did not stop."
                     } else if (!spaces.ok) {
                         "VR session ended, but frame spaces destroy failed: ${spaces.reason}"
+                    } else if (!platformCall.ok) {
+                        "VR session ended, but Filament platform destroy failed: ${platformCall.reason}"
                     } else if (swapchainCall != null && !swapchainCall.ok) {
                         "VR session ended, but swapchain destroy failed: ${swapchainCall.reason}"
                     } else if (call != null && !call.ok) {
@@ -499,6 +543,12 @@ class QuestVrActivity : Activity() {
                             "VR swapchains failed: ${swapchains.reason}" +
                                 (swapchains.xrResult?.let { " (XrResult $it)" } ?: "")
                         } else {
+                            // The Filament platform (zero-copy part
+                            // 1): best-effort — the copy path still
+                            // renders if it is unavailable, so a
+                            // failure never aborts Enter VR. The
+                            // status line reports it (platformLine).
+                            nativeFilamentPlatform.create()
                             val firstView = swapchains.views[0]
                             var rendererError: String? = null
                             val createdRenderer = try {

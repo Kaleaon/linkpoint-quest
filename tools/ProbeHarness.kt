@@ -84,8 +84,10 @@ import app.linkpoint.quest.xr.resolveEyeTracking
 import app.linkpoint.quest.xr.EYE_GAZE_EXTENSION
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.LoaderMissingXrBridge
+import app.linkpoint.quest.xr.LoaderMissingXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.LoaderMissingXrSessionBridge
 import app.linkpoint.quest.xr.LoaderMissingXrSwapchainBridge
+import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
@@ -103,6 +105,10 @@ import app.linkpoint.quest.xr.XrSwapchainImage
 import app.linkpoint.quest.xr.XrLoaderBridge
 import app.linkpoint.quest.xr.XrLoaderFacts
 import app.linkpoint.quest.xr.XrLoaderKind
+import app.linkpoint.quest.xr.XrFilamentPlatformBridge
+import app.linkpoint.quest.xr.XrFilamentPlatformCallFacts
+import app.linkpoint.quest.xr.XrFilamentPlatformFacts
+import app.linkpoint.quest.xr.XrFilamentPlatformKind
 import app.linkpoint.quest.xr.XrSessionAttachFacts
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSessionBridge
@@ -112,6 +118,8 @@ import app.linkpoint.quest.xr.XrSwapchainCallFacts
 import app.linkpoint.quest.xr.XrSwapchainFacts
 import app.linkpoint.quest.xr.XrSwapchainKind
 import app.linkpoint.quest.xr.XrSwapchainView
+import app.linkpoint.quest.xr.parseNativeFilamentPlatform
+import app.linkpoint.quest.xr.parseNativeFilamentPlatformCall
 import app.linkpoint.quest.xr.parseNativeAttach
 import app.linkpoint.quest.xr.parseNativeProbe
 import app.linkpoint.quest.xr.parseNativeSessionCall
@@ -3606,6 +3614,95 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 21. M2 zero-copy part 1: Filament platform JNI wire parsing
+    // + NativeXrFilamentPlatform mapping (the Engine step, which
+    // builds on the platform, is next — this only proves the
+    // create/destroy surface and its honesty).
+    check("platform parse ready") {
+        val facts = parseNativeFilamentPlatform(arrayOf("READY", "", ""))
+        facts.kind == XrFilamentPlatformKind.READY && facts.xrResult == null &&
+            facts.reason.isEmpty()
+    }
+    check("platform parse absent keeps reason") {
+        val facts = parseNativeFilamentPlatform(
+            arrayOf("ABSENT", "No XR session attached — attach first", ""),
+        )
+        facts.kind == XrFilamentPlatformKind.ABSENT &&
+            facts.reason == "No XR session attached — attach first" &&
+            facts.xrResult == null
+    }
+    check("platform parse loader-missing") {
+        val facts = parseNativeFilamentPlatform(
+            arrayOf("LOADER_MISSING", "Built without the OpenXR SDK or Filament headers (no Vulkan platform)", ""),
+        )
+        facts.kind == XrFilamentPlatformKind.LOADER_MISSING && facts.xrResult == null
+    }
+    check("platform parse error keeps reason") {
+        val facts = parseNativeFilamentPlatform(
+            arrayOf("ERROR", "Filament platform already created", ""),
+        )
+        facts.kind == XrFilamentPlatformKind.ERROR &&
+            facts.reason == "Filament platform already created"
+    }
+    check("platform parse malformed short array degrades loader-missing") {
+        val facts = parseNativeFilamentPlatform(arrayOf("READY", ""))
+        facts.kind == XrFilamentPlatformKind.LOADER_MISSING && "Malformed" in facts.reason
+    }
+    check("platform parse unknown kind is error") {
+        val facts = parseNativeFilamentPlatform(arrayOf("WEIRD", "", ""))
+        facts.kind == XrFilamentPlatformKind.ERROR && "Unknown native Filament platform kind" in facts.reason
+    }
+    check("platform parse garbage code is null not invented") {
+        val facts = parseNativeFilamentPlatform(arrayOf("ERROR", "boom", "not-a-number"))
+        facts.xrResult == null && facts.reason == "boom"
+    }
+    check("platform parse empty reason on error gets one") {
+        val facts = parseNativeFilamentPlatform(arrayOf("ERROR", "", ""))
+        facts.reason.isNotEmpty()
+    }
+    check("platform call parse ok") {
+        val call = parseNativeFilamentPlatformCall(arrayOf("OK", "", ""))
+        call.ok && call.reason.isEmpty()
+    }
+    check("platform call parse error keeps reason") {
+        val call = parseNativeFilamentPlatformCall(arrayOf("ERROR", "destroy failed", ""))
+        !call.ok && call.reason == "destroy failed"
+    }
+    check("platform call parse malformed fails with reason") {
+        val call = parseNativeFilamentPlatformCall(arrayOf("OK", ""))
+        !call.ok && "Malformed" in call.reason
+    }
+    check("platform call parse unknown kind fails") {
+        val call = parseNativeFilamentPlatformCall(arrayOf("WEIRD", "", ""))
+        !call.ok && "Unknown native Filament platform call kind" in call.reason
+    }
+    check("native platform flags follow create destroy") {
+        val bridge = FakeFilamentPlatformBridge(
+            XrFilamentPlatformFacts(XrFilamentPlatformKind.READY, "", null),
+        )
+        val platform = NativeXrFilamentPlatform(bridge)
+        val facts = platform.create()
+        facts.kind == XrFilamentPlatformKind.READY && platform.ready &&
+            bridge.createCalls == 1 &&
+            run {
+                val destroyed = platform.destroy()
+                destroyed.ok && !platform.ready && bridge.destroyCalls == 1
+            }
+    }
+    check("native platform failed create clears flags") {
+        val bridge = FakeFilamentPlatformBridge(
+            XrFilamentPlatformFacts(XrFilamentPlatformKind.ERROR, "already created", null),
+        )
+        val platform = NativeXrFilamentPlatform(bridge)
+        platform.create()
+        !platform.ready && platform.lastCreate?.kind == XrFilamentPlatformKind.ERROR
+    }
+    check("loader-missing platform bridge") {
+        val facts = LoaderMissingXrFilamentPlatformBridge.create()
+        facts.kind == XrFilamentPlatformKind.LOADER_MISSING && facts.xrResult == null &&
+            LoaderMissingXrFilamentPlatformBridge.destroy().ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -3758,6 +3855,26 @@ private class FakeSwapchainBridge(
     }
 
     override fun imageHandle(viewIndex: Int, imageIndex: Int): Long = imageHandleValue
+}
+
+/** [XrFilamentPlatformBridge] fake for the platform checks: canned facts + call counts. */
+private class FakeFilamentPlatformBridge(
+    var createFacts: XrFilamentPlatformFacts,
+    var destroyFacts: XrFilamentPlatformCallFacts =
+        XrFilamentPlatformCallFacts(true, ""),
+) : XrFilamentPlatformBridge {
+    var createCalls = 0
+    var destroyCalls = 0
+
+    override fun create(): XrFilamentPlatformFacts {
+        createCalls++
+        return createFacts
+    }
+
+    override fun destroy(): XrFilamentPlatformCallFacts {
+        destroyCalls++
+        return destroyFacts
+    }
 }
 
 /** Recording fake for the native copy bridge. */

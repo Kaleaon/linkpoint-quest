@@ -127,6 +127,20 @@ struct SwapchainImageHandle {
 SwapchainImageHandle xr_swapchain_image_handle(uint32_t view_index,
                                                uint32_t image_index);
 
+// One view's swapchain facts (recommended size + chosen format +
+// image count), for the copy step's validation: the copy checks the
+// request against these, never against a number the caller
+// invented. !ok when no swapchains are created or the view index
+// is out of range, with a reason. Never throws. The stub build
+// answers !ok with the loader-missing reason.
+struct SwapchainViewFacts {
+    bool ok = false;
+    SwapchainView view;
+    std::string reason;
+};
+
+SwapchainViewFacts xr_swapchain_view(uint32_t view_index);
+
 // Whether a swapchain set is currently created (for the host test
 // and for the JNI layer's own bookkeeping; the Kotlin side does
 // not depend on it).

@@ -77,22 +77,24 @@ per-eye viewports, 1px floor, width validation) + android.jar
 compile clean + NDK compile + host probe tests unchanged.
 
 **Update (Dec 3, 2026):** the native session attach, the swapchain,
-and the Filament renderer have since landed in that order — see
-`docs/M2-FILAMENT.md` for the renderer's contract, verification
-(harness 158/158, host probe 5/5 + 4/4, session 12/12 + 14/14,
-swapchain 17/17 + 18/18, android compile clean, NDK compile clean),
-and the no-Vulkan-import finding. The driver still has no frame
+the Filament renderer, and the native copy have since landed in
+that order — see `docs/M2-FILAMENT.md` for the renderer's contract
+and `docs/M2-COPY.md` for the copy contract (host-staging
+read-back via `readPixels` + Fence, native upload on the XR
+session's Vulkan device; the driver's `renderFrameWithCopy`
+acquires LEFT → renders LEFT → acquires RIGHT → renders RIGHT →
+copies → releases RIGHT then LEFT). The driver still has no frame
 loop to drive it (next M2 item).
 
 ## Still M2 (next steps, in order)
 
-1. Native copy from the renderer's offscreen targets into the
-   acquired swapchain images (device sharing + layout transition +
-   BGRA conversion) — the headset shows nothing until this lands.
+1. Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` /
+   `xrEndFrame`) driving the renderer through the driver — the
+   headset shows nothing until this lands.
 2. World sync behind `FilamentWorldScene` (vendored trunk
    `WorldRenderer` sync: objects / terrain / environment).
-3. Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` /
-   `xrEndFrame`) driving the renderer through the driver.
+3. Zero-copy path: Filament on the XR session's Vulkan device
+   (replaces the host-staging copy; see docs/M2-COPY.md).
 4. VR panels (quad layers) for the login form — the flat form
    stays usable until then.
 5. First run on a Quest.

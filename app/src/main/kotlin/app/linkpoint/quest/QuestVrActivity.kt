@@ -25,6 +25,7 @@ import app.linkpoint.quest.login.loadQuestMfaHash
 import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.login.validateLoginRequest
+import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SkyboxWorldScene
 import app.linkpoint.quest.xr.AndroidQuestProbe
@@ -32,6 +33,8 @@ import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrLoaderBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
+import app.linkpoint.quest.xr.JniXrCopyBridge
+import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
@@ -57,15 +60,17 @@ import app.linkpoint.quest.xr.XrSwapchainKind
  * the Filament stereo renderer is created on Enter VR (one camera
  * per eye, offscreen targets, sky-only scene) and destroyed on
  * Exit VR, but nothing drives it per frame until the loop lands.
- * VR panels for the login form are still flat-only. The native
- * session attach landed with M2 ([NativeXrSession] over the JNI
- * bridge): the "Enter VR" button attaches the OpenXR session
- * (instance + Vulkan + xrCreateSession) and begins it on
- * PRIMARY_STEREO — and the swapchains landed with M2 too
- * ([NativeXrSwapchain]: one swapchain per PRIMARY_STEREO view,
- * created between attach and begin, so the frame loop has images
- * to render into). Until a real Quest runs it, everything is still
- * UNVERIFIED-ON-DEVICE.
+ * The copy pipeline ([EyeCopyPipeline], M2 copy step) is created
+ * with the renderer — the driver's copy hook, wired and reported,
+ * waiting on the loop to call it. VR panels for the login form are
+ * still flat-only. The native session attach landed with M2
+ * ([NativeXrSession] over the JNI bridge): the "Enter VR" button
+ * attaches the OpenXR session (instance + Vulkan +
+ * xrCreateSession) and begins it on PRIMARY_STEREO — and the
+ * swapchains landed with M2 too ([NativeXrSwapchain]: one
+ * swapchain per PRIMARY_STEREO view, created between attach and
+ * begin, so the frame loop has images to render into). Until a
+ * real Quest runs it, everything is still UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -123,6 +128,17 @@ class QuestVrActivity : Activity() {
     )
 
     /**
+     * The native copy (M2 copy step): the Filament read-back bytes
+     * into the acquired swapchain images, behind the JNI bridge.
+     * If `libquest_xr.so` is absent the bridge degrades to
+     * loader-missing and the copy reports it honestly — the
+     * activity never crashes on load.
+     */
+    var nativeCopy: NativeXrCopy = NativeXrCopy(
+        JniXrCopyBridge.tryCreate(),
+    )
+
+    /**
      * The Filament stereo renderer (M2 renderer step): created on
      * Enter VR after the swapchains, destroyed on Exit VR. Null
      * outside a VR session. The renderer owns its Vulkan engine
@@ -133,6 +149,17 @@ class QuestVrActivity : Activity() {
      * renders nothing per frame.
      */
     var renderer: FilamentStereoRenderer? = null
+        private set
+
+    /**
+     * The per-frame copy pipeline (M2 copy step): created on Enter
+     * VR with the renderer, destroyed (nulled) on Exit VR. Null
+     * outside a VR session. It wires the renderer's read-back to
+     * the native copy through the driver's copy hook — the frame
+     * loop (next M2 step) calls it; until then it is created,
+     * reported, and destroyed, and copies nothing per frame.
+     */
+    var copyPipeline: EyeCopyPipeline? = null
         private set
 
     private lateinit var session: QuestVrSession
@@ -315,7 +342,15 @@ class QuestVrActivity : Activity() {
     private fun rendererLine(): String {
         val r = renderer ?: return ""
         return " — renderer ready (Filament 1.81.0, Vulkan, sky scene" +
-            ", ${r.eyesRendered} eyes rendered)"
+            ", ${r.eyesRendered} eyes rendered)" +
+            copyLine()
+    }
+
+    /** " — copy ready (N copied, M failed)" or "" when no pipeline. */
+    private fun copyLine(): String {
+        val p = copyPipeline ?: return ""
+        return " — copy ready (${p.copiesSucceeded} copied" +
+            ", ${p.copiesFailed} failed, ${p.copiesSkipped} skipped)"
     }
 
     /** " — swapchains 2× 2064×2208 (format 100)" or "" when none were created. */
@@ -327,14 +362,15 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Enter / exit VR. The attach + swapchains + renderer + begin
-     * run on a worker thread (xrCreateSession can block); every
-     * failure is shown with its real reason and native code, never
-     * a fake session. A failed swapchain create detaches the
-     * session again (see QuestVrSession), so Enter VR retries
-     * cleanly — and a failed renderer create destroys the
+     * Enter / exit VR. The attach + swapchains + renderer + copy
+     * pipeline + begin run on a worker thread (xrCreateSession can
+     * block); every failure is shown with its real reason and
+     * native code, never a fake session. A failed swapchain create
+     * detaches the session again (see QuestVrSession), so Enter VR
+     * retries cleanly — and a failed renderer create destroys the
      * swapchains and detaches too, for the same reason. Exit VR
-     * ends the session, then destroys the renderer.
+     * ends the session, then drops the copy pipeline and destroys
+     * the renderer.
      */
     private fun onVrClicked() {
         vrButton.isEnabled = false
@@ -342,6 +378,7 @@ class QuestVrActivity : Activity() {
             val message = try {
                 if (session.state == XrSessionState.SESSION_RUNNING) {
                     session.endSession()
+                    copyPipeline = null
                     renderer?.destroy()
                     renderer = null
                     val swapchainCall = session.lastSwapchainCall
@@ -371,6 +408,10 @@ class QuestVrActivity : Activity() {
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
+                                    // The copy pipeline reads the
+                                    // targets back — the renderer
+                                    // must issue readPixels per eye.
+                                    readbackEnabled = true,
                                 )
                             } catch (t: Throwable) {
                                 rendererError = t.message
@@ -383,6 +424,11 @@ class QuestVrActivity : Activity() {
                                 "VR renderer failed: $rendererError"
                             } else {
                                 renderer = createdRenderer
+                                copyPipeline = EyeCopyPipeline(
+                                    readback = createdRenderer,
+                                    swapchain = nativeSwapchain,
+                                    copy = nativeCopy,
+                                )
                                 session.beginSession()
                                 "VR session running on ${attach.systemName ?: "headset"}."
                             }

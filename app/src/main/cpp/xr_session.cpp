@@ -18,6 +18,7 @@
 // created with the extension), see docs/M2-SESSION-ATTACH.md.
 #include "xr_session.h"
 
+#include "xr_copy.h"
 #include "xr_swapchain.h"
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
@@ -51,6 +52,7 @@ struct SessionState {
     VkPhysicalDevice vk_physical_device = VK_NULL_HANDLE;
     VkDevice vk_device = VK_NULL_HANDLE;
     uint32_t queue_family_index = 0;
+    VkQueue queue = VK_NULL_HANDLE;
     XrSession session = XR_NULL_HANDLE;
     bool begun = false;
 };
@@ -61,9 +63,13 @@ SessionState g_state;
 // resets the state. Safe to call on a half-built state (a failed
 // attach) and on an empty one. The swapchains go first: a live
 // swapchain must never outlive the session it was created
-// against (destroy_xr_swapchains() is a no-op when none exist).
+// against (destroy_xr_swapchains() is a no-op when none exist) —
+// and the copy state goes with them, before the Vulkan device it
+// was created on is destroyed (destroy_xr_copy() is a no-op when
+// no copy ever ran).
 void cleanup_state() {
     destroy_xr_swapchains();
+    destroy_xr_copy();
     if (g_state.session != XR_NULL_HANDLE) {
         xrDestroySession(g_state.session);
         g_state.session = XR_NULL_HANDLE;
@@ -85,6 +91,7 @@ void cleanup_state() {
     g_state.runtime_name.clear();
     g_state.system_name.clear();
     g_state.queue_family_index = 0;
+    g_state.queue = VK_NULL_HANDLE;
     g_state.begun = false;
 }
 
@@ -445,6 +452,11 @@ AttachResult attach_xr_session() {
     }
     g_state.vk_device = vk_device;
 
+    // The session's graphics queue (index 0 of the family the
+    // binding used) — cached here so the copy step submits on it
+    // without re-querying the device every frame.
+    vkGetDeviceQueue(vk_device, queue_family, 0, &g_state.queue);
+
     // 9. The session, bound to the Vulkan device + graphics queue.
     XrGraphicsBindingVulkanKHR binding{
         XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR};
@@ -544,6 +556,16 @@ XrSessionHandles xr_session_handles() {
     out.instance = g_state.instance;
     out.system_id = g_state.system_id;
     out.session = g_state.session;
+    return out;
+}
+
+XrVulkanHandles xr_session_vulkan_handles() {
+    XrVulkanHandles out;
+    out.instance = g_state.vk_instance;
+    out.physical_device = g_state.vk_physical_device;
+    out.device = g_state.vk_device;
+    out.queue_family_index = g_state.queue_family_index;
+    out.queue = g_state.queue;
     return out;
 }
 

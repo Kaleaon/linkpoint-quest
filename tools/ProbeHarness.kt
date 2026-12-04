@@ -15,7 +15,15 @@ import app.linkpoint.quest.login.NotLinkedCoreLogin
 import app.linkpoint.quest.login.QuestLoginRequest
 import app.linkpoint.quest.login.TrunkCoreLogin
 import app.linkpoint.quest.login.validateLoginRequest
+import app.linkpoint.quest.render.EyeCopyPipeline
+import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.EyeTrackingCapability
+import app.linkpoint.quest.xr.LoaderMissingXrCopyBridge
+import app.linkpoint.quest.xr.NativeXrCopy
+import app.linkpoint.quest.xr.XrCopyBridge
+import app.linkpoint.quest.xr.XrCopyFacts
+import app.linkpoint.quest.xr.XrCopyKind
+import app.linkpoint.quest.xr.parseNativeCopy
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.buildReport
@@ -31,6 +39,7 @@ import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.StereoEyePose
 import app.linkpoint.quest.xr.StereoFrameContract
+import app.linkpoint.quest.xr.StereoFrameCopy
 import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.StereoFrustum
 import app.linkpoint.quest.xr.StereoHeadPose
@@ -38,6 +47,7 @@ import app.linkpoint.quest.xr.StereoEyeRenderer
 import app.linkpoint.quest.xr.SwapchainEyeImages
 import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
+import app.linkpoint.quest.xr.XrSwapchainImage
 import app.linkpoint.quest.xr.XrLoaderBridge
 import app.linkpoint.quest.xr.XrLoaderFacts
 import app.linkpoint.quest.xr.XrLoaderKind
@@ -56,6 +66,7 @@ import app.linkpoint.quest.xr.parseNativeSessionCall
 import app.linkpoint.quest.xr.parseNativeSwapchainCall
 import app.linkpoint.quest.xr.parseNativeSwapchains
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.abs
@@ -1366,6 +1377,321 @@ fun main(args: Array<String>) {
         LoaderMissingXrSwapchainBridge.imageHandle(0, 0) == 0L
     }
 
+    // --- 15. M2 copy: JNI wire parsing + NativeXrCopy guards +
+    // driver copy hook + eye copy pipeline. The native upload
+    // itself (staging buffer + barriers + vkCmdCopyBufferToImage)
+    // needs a live session + swapchains, so it is covered by the
+    // host C++ test's pure helpers and first-run-on-hardware — the
+    // harness checks the Kotlin side of the contract: the wire
+    // format, the caller-bug guards, the acquire/render/copy/
+    // release order, and the pipeline's per-eye format + failure
+    // discipline.
+    check("copy parse copied") {
+        val facts = parseNativeCopy(arrayOf("COPIED", "", ""))
+        facts.ok && facts.kind == XrCopyKind.COPIED && facts.vkResult == null &&
+            facts.reason.isEmpty()
+    }
+    check("copy parse absent keeps reason") {
+        val facts = parseNativeCopy(arrayOf("ABSENT", "no session attached", ""))
+        !facts.ok && facts.kind == XrCopyKind.ABSENT &&
+            facts.reason == "no session attached" && facts.vkResult == null
+    }
+    check("copy parse error keeps vk code") {
+        val facts = parseNativeCopy(arrayOf("ERROR", "vkQueueSubmit failed", "-4"))
+        !facts.ok && facts.kind == XrCopyKind.ERROR && facts.vkResult == -4
+    }
+    check("copy parse malformed short array degrades loader-missing") {
+        val facts = parseNativeCopy(arrayOf("COPIED", ""))
+        facts.kind == XrCopyKind.LOADER_MISSING && "Malformed" in facts.reason
+    }
+    check("copy parse unknown kind is error") {
+        val facts = parseNativeCopy(arrayOf("WEIRD", "", ""))
+        facts.kind == XrCopyKind.ERROR && "Unknown native copy kind" in facts.reason
+    }
+    check("copy parse garbage vk code is null not invented") {
+        val facts = parseNativeCopy(arrayOf("ERROR", "boom", "not-a-number"))
+        facts.vkResult == null && facts.reason == "boom"
+    }
+    check("loader-missing copy bridge") {
+        val facts = LoaderMissingXrCopyBridge.copy(
+            0, 0, ByteBuffer.allocateDirect(16), 2, 2, 43L,
+        )
+        !facts.ok && facts.kind == XrCopyKind.LOADER_MISSING && facts.vkResult == null
+    }
+    check("native copy guards reject caller bugs without a native call") {
+        val bridge = FakeCopyBridge()
+        val copy = NativeXrCopy(bridge)
+        val direct = ByteBuffer.allocateDirect(16)
+        val heap = ByteBuffer.allocate(16)
+        !copy.copy(-1, 0, direct, 2, 2, 43L).ok &&
+            !copy.copy(0, -1, direct, 2, 2, 43L).ok &&
+            !copy.copy(0, 0, direct, 0, 2, 43L).ok &&
+            !copy.copy(0, 0, heap, 2, 2, 43L).ok &&
+            !copy.copy(0, 0, direct, 3, 3, 43L).ok &&
+            bridge.calls.isEmpty() && copy.lastCopy != null
+    }
+    check("native copy success keeps last facts and passes the format through") {
+        val bridge = FakeCopyBridge()
+        val copy = NativeXrCopy(bridge)
+        val facts = copy.copy(0, 1, ByteBuffer.allocateDirect(16), 2, 2, 43L)
+        facts.ok && copy.lastCopy === facts && bridge.calls.size == 1 &&
+            bridge.calls[0].viewIndex == 0 && bridge.calls[0].imageIndex == 1 &&
+            bridge.calls[0].width == 2 && bridge.calls[0].height == 2 &&
+            bridge.calls[0].dstFormat == 43L
+    }
+    check("driver copy hook acquires renders copies releases in order") {
+        val events = mutableListOf<String>()
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                events += "acquire-$eye"
+                return if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+            }
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                events += "release-$eye-$imageIndex"
+            }
+        }
+        var copied: Map<XrCameraRig.XrEye, XrSwapchainImage>? = null
+        val copy = StereoFrameCopy { _, imgs ->
+            events += "copy"
+            copied = imgs
+        }
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        driver.renderFrame(
+            frame,
+            StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+            images, copy,
+        )
+        events == listOf(
+            "acquire-LEFT", "render-LEFT",
+            "acquire-RIGHT", "render-RIGHT",
+            "copy", "release-RIGHT-9", "release-LEFT-7",
+        ) && copied == mapOf(
+            XrCameraRig.XrEye.LEFT to XrSwapchainImage(0, 7),
+            XrCameraRig.XrEye.RIGHT to XrSwapchainImage(1, 9),
+        ) && driver.framesRendered == 1
+    }
+    check("driver copy hook releases both images when the copy throws") {
+        val events = mutableListOf<String>()
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int =
+                if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                events += "release-$eye"
+            }
+        }
+        val copy = StereoFrameCopy { _, _ -> throw RuntimeException("upload down") }
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        var threw = false
+        try {
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ -> }, images, copy)
+        } catch (_: RuntimeException) {
+            threw = true
+        }
+        threw && events == listOf("release-RIGHT", "release-LEFT") &&
+            driver.framesFailed == 1 && driver.framesRendered == 0
+    }
+    check("driver copy hook releases the left image when the right acquire fails") {
+        val events = mutableListOf<String>()
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                if (eye == XrCameraRig.XrEye.RIGHT) throw IllegalStateException("no image")
+                events += "acquire-LEFT"
+                return 7
+            }
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                events += "release-$eye"
+            }
+        }
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        var threw = false
+        try {
+            driver.renderFrame(
+                frame, StereoEyeRenderer { _, _ -> }, images,
+                StereoFrameCopy { _, _ -> events += "copy" },
+            )
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        threw && events == listOf("acquire-LEFT", "release-LEFT") &&
+            "copy" !in events && driver.framesFailed == 1
+    }
+    check("driver copy without a swapchain is a caller bug") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        var threw = false
+        try {
+            driver.renderFrame(
+                frame, StereoEyeRenderer { _, _ -> }, null,
+                StereoFrameCopy { _, _ -> },
+            )
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        threw
+    }
+    check("pipeline copies both eyes with their views formats") {
+        val leftBuf = ByteBuffer.allocateDirect(4 * 4 * 4)
+        val rightBuf = ByteBuffer.allocateDirect(4 * 4 * 4)
+        val source = EyeReadbackSource { onEyePixels ->
+            onEyePixels(XrCameraRig.XrEye.LEFT, leftBuf, 4, 4)
+            onEyePixels(XrCameraRig.XrEye.RIGHT, rightBuf, 4, 4)
+            true
+        }
+        val bridge = FakeSwapchainBridge(
+            XrSwapchainFacts(
+                XrSwapchainKind.CREATED,
+                listOf(XrSwapchainView(4, 4, 43L, 3), XrSwapchainView(4, 4, 50L, 3)),
+                "", null,
+            ),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        val copyBridge = FakeCopyBridge()
+        val pipeline = EyeCopyPipeline(source, swapchain, NativeXrCopy(copyBridge))
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 4, 4, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        pipeline.copyFrame(
+            frame,
+            mapOf(
+                XrCameraRig.XrEye.LEFT to XrSwapchainImage(0, 7),
+                XrCameraRig.XrEye.RIGHT to XrSwapchainImage(1, 9),
+            ),
+        )
+        copyBridge.calls.size == 2 &&
+            copyBridge.calls[0].viewIndex == 0 &&
+            copyBridge.calls[0].imageIndex == 7 &&
+            copyBridge.calls[0].dstFormat == 43L &&
+            copyBridge.calls[0].pixels === leftBuf &&
+            copyBridge.calls[1].viewIndex == 1 &&
+            copyBridge.calls[1].imageIndex == 9 &&
+            copyBridge.calls[1].dstFormat == 50L &&
+            copyBridge.calls[1].pixels === rightBuf &&
+            pipeline.copiesSucceeded == 2 && pipeline.copiesFailed == 0
+    }
+    check("pipeline copies the other eye when one copy fails") {
+        val leftBuf = ByteBuffer.allocateDirect(4 * 4 * 4)
+        val rightBuf = ByteBuffer.allocateDirect(4 * 4 * 4)
+        val source = EyeReadbackSource { onEyePixels ->
+            onEyePixels(XrCameraRig.XrEye.LEFT, leftBuf, 4, 4)
+            onEyePixels(XrCameraRig.XrEye.RIGHT, rightBuf, 4, 4)
+            true
+        }
+        val bridge = FakeSwapchainBridge(
+            XrSwapchainFacts(
+                XrSwapchainKind.CREATED,
+                listOf(XrSwapchainView(4, 4, 43L, 3), XrSwapchainView(4, 4, 50L, 3)),
+                "", null,
+            ),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        val copyBridge = FakeCopyBridge(
+            failView = 0,
+            failFacts = XrCopyFacts(false, XrCopyKind.ERROR, "vkQueueSubmit failed", -4),
+        )
+        val pipeline = EyeCopyPipeline(source, swapchain, NativeXrCopy(copyBridge))
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 4, 4, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        var threw = false
+        try {
+            pipeline.copyFrame(
+                frame,
+                mapOf(
+                    XrCameraRig.XrEye.LEFT to XrSwapchainImage(0, 7),
+                    XrCameraRig.XrEye.RIGHT to XrSwapchainImage(1, 9),
+                ),
+            )
+        } catch (t: IllegalStateException) {
+            threw = true
+            require("LEFT" in (t.message ?: ""))
+        }
+        threw && copyBridge.calls.size == 2 &&
+            pipeline.copiesSucceeded == 1 && pipeline.copiesFailed == 1 &&
+            pipeline.lastFailure?.contains("VkResult -4") == true
+    }
+    check("pipeline skips when no read-back pixels arrive") {
+        val source = EyeReadbackSource { _ -> false }
+        val bridge = FakeSwapchainBridge(
+            XrSwapchainFacts(
+                XrSwapchainKind.CREATED,
+                listOf(XrSwapchainView(4, 4, 43L, 3), XrSwapchainView(4, 4, 50L, 3)),
+                "", null,
+            ),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        val copyBridge = FakeCopyBridge()
+        val pipeline = EyeCopyPipeline(source, swapchain, NativeXrCopy(copyBridge))
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 4, 4, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        pipeline.copyFrame(
+            frame,
+            mapOf(
+                XrCameraRig.XrEye.LEFT to XrSwapchainImage(0, 7),
+                XrCameraRig.XrEye.RIGHT to XrSwapchainImage(1, 9),
+            ),
+        )
+        copyBridge.calls.isEmpty() && pipeline.copiesSkipped == 1 &&
+            pipeline.copiesSucceeded == 0 && pipeline.copiesFailed == 0
+    }
+    check("pipeline missing image for an eye fails that eye only") {
+        val leftBuf = ByteBuffer.allocateDirect(4 * 4 * 4)
+        val rightBuf = ByteBuffer.allocateDirect(4 * 4 * 4)
+        val source = EyeReadbackSource { onEyePixels ->
+            onEyePixels(XrCameraRig.XrEye.LEFT, leftBuf, 4, 4)
+            onEyePixels(XrCameraRig.XrEye.RIGHT, rightBuf, 4, 4)
+            true
+        }
+        val bridge = FakeSwapchainBridge(
+            XrSwapchainFacts(
+                XrSwapchainKind.CREATED,
+                listOf(XrSwapchainView(4, 4, 43L, 3), XrSwapchainView(4, 4, 50L, 3)),
+                "", null,
+            ),
+        )
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        val copyBridge = FakeCopyBridge()
+        val pipeline = EyeCopyPipeline(source, swapchain, NativeXrCopy(copyBridge))
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 4, 4, SwapchainLayout.PER_EYE,
+        )
+        val frame = driver.beginFrame(identityPose)!!
+        var threw = false
+        try {
+            pipeline.copyFrame(
+                frame,
+                mapOf(XrCameraRig.XrEye.RIGHT to XrSwapchainImage(1, 9)),
+            )
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        threw && copyBridge.calls.size == 1 &&
+            copyBridge.calls[0].viewIndex == 1 &&
+            pipeline.copiesSucceeded == 1 && pipeline.copiesFailed == 1 &&
+            pipeline.lastFailure?.contains("LEFT") == true
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -1478,6 +1804,36 @@ private class FakeSwapchainBridge(
     }
 
     override fun imageHandle(viewIndex: Int, imageIndex: Int): Long = imageHandleValue
+}
+
+/** Recording fake for the native copy bridge. */
+private class FakeCopyBridge(
+    var facts: XrCopyFacts = XrCopyFacts(true, XrCopyKind.COPIED, "", null),
+    var failView: Int? = null,
+    var failFacts: XrCopyFacts = XrCopyFacts(false, XrCopyKind.ERROR, "copy failed", null),
+) : XrCopyBridge {
+    data class Call(
+        val viewIndex: Int,
+        val imageIndex: Int,
+        val pixels: ByteBuffer,
+        val width: Int,
+        val height: Int,
+        val dstFormat: Long,
+    )
+
+    val calls = mutableListOf<Call>()
+
+    override fun copy(
+        viewIndex: Int,
+        imageIndex: Int,
+        pixels: ByteBuffer,
+        width: Int,
+        height: Int,
+        dstFormat: Long,
+    ): XrCopyFacts {
+        calls += Call(viewIndex, imageIndex, pixels, width, height, dstFormat)
+        return if (viewIndex == failView) failFacts else facts
+    }
 }
 
 /** Minimal successful login response, same shape as the trunk MockGrid's `loginResponse()`. */

@@ -137,6 +137,21 @@ fun interface StereoEyeRenderer {
 }
 
 /**
+ * The copy plug point: after both eyes of a frame render, copies
+ * each eye's pixels into its acquired swapchain image. The
+ * implementation gets the frame and the per-eye acquired images
+ * ([XrSwapchainImage]: the view index is the `PRIMARY_STEREO` view
+ * order — view 0 is the left eye, view 1 the right — and the image
+ * index is the one `acquireEye` returned). It must not retain the
+ * frame or the images past the call. It throws when a copy fails,
+ * so the driver counts the frame failed instead of releasing an
+ * image the headset never got; the images are still released.
+ */
+fun interface StereoFrameCopy {
+    fun copyFrame(frame: StereoFrame, images: Map<XrCameraRig.XrEye, XrSwapchainImage>)
+}
+
+/**
  * The swapchain acquire / wait / release around one eye's render.
  * The implementation acquires the eye's swapchain image (and waits
  * for it to be available) and returns its index; the driver renders
@@ -172,7 +187,12 @@ interface SwapchainEyeImages {
  * a separate `endFrame`. With a [SwapchainEyeImages] passed, each
  * eye is acquired before its render and released after (in a
  * `finally`, so a renderer throw still releases); an acquire
- * failure fails the frame the same way a renderer throw does.
+ * failure fails the frame the same way a renderer throw does. With
+ * a [StereoFrameCopy] passed (which requires a [SwapchainEyeImages]
+ * too), the releases are deferred until after the copy: both eyes
+ * render first, then the copy lands both eyes' pixels into their
+ * acquired images, then both images release — so a copy failure
+ * still releases, and a copy never runs against a released image.
  */
 class StereoFrameDriver(
     private val sessionState: () -> XrSessionState,
@@ -263,17 +283,27 @@ class StereoFrameDriver(
      * [swapchain], each eye's image is acquired before its render
      * and released after; an acquire failure counts the frame
      * failed and rethrows, and a renderer throw still releases the
-     * image it acquired.
+     * image it acquired. With a [copy] (which requires a
+     * [swapchain]), the copy runs after both eyes render and
+     * before either image releases — see [renderFrameWithCopy].
      */
     fun renderFrame(
         frame: StereoFrame,
         renderer: StereoEyeRenderer,
         swapchain: SwapchainEyeImages? = null,
+        copy: StereoFrameCopy? = null,
     ) {
         check(frameInFlight === frame) { "renderFrame() requires the frame in flight" }
         try {
-            renderEye(frame, frame.left, renderer, swapchain)
-            renderEye(frame, frame.right, renderer, swapchain)
+            if (copy != null) {
+                requireNotNull(swapchain) {
+                    "a frame copy needs a swapchain — pass both or neither"
+                }
+                renderFrameWithCopy(frame, renderer, swapchain, copy)
+            } else {
+                renderEye(frame, frame.left, renderer, swapchain)
+                renderEye(frame, frame.right, renderer, swapchain)
+            }
             framesRendered++
         } catch (t: Throwable) {
             framesFailed++
@@ -282,6 +312,53 @@ class StereoFrameDriver(
             updateScale(clockNs() - frameStartNs)
             frameInFlight = null
         }
+    }
+
+    /**
+     * The copy path: acquire the LEFT image, render LEFT, acquire
+     * the RIGHT image, render RIGHT, copy both eyes' pixels into
+     * their images, then release RIGHT and LEFT (in `finally`, so
+     * a render throw, a copy throw, or an acquire failure still
+     * releases every image that is out). The copy runs after both
+     * renders because the Filament read-back (`readPixels`) only
+     * completes once the frame ends — an image released before the
+     * copy would be an image the headset never got.
+     */
+    private fun renderFrameWithCopy(
+        frame: StereoFrame,
+        renderer: StereoEyeRenderer,
+        swapchain: SwapchainEyeImages,
+        copy: StereoFrameCopy,
+    ) {
+        val leftImage = swapchain.acquireEye(XrCameraRig.XrEye.LEFT)
+        try {
+            renderer.renderEye(frame, frame.left)
+            val rightImage = swapchain.acquireEye(XrCameraRig.XrEye.RIGHT)
+            try {
+                renderer.renderEye(frame, frame.right)
+                copy.copyFrame(
+                    frame,
+                    mapOf(
+                        XrCameraRig.XrEye.LEFT to XrSwapchainImage(
+                            viewIndexFor(XrCameraRig.XrEye.LEFT), leftImage,
+                        ),
+                        XrCameraRig.XrEye.RIGHT to XrSwapchainImage(
+                            viewIndexFor(XrCameraRig.XrEye.RIGHT), rightImage,
+                        ),
+                    ),
+                )
+            } finally {
+                swapchain.releaseEye(XrCameraRig.XrEye.RIGHT, rightImage)
+            }
+        } finally {
+            swapchain.releaseEye(XrCameraRig.XrEye.LEFT, leftImage)
+        }
+    }
+
+    /** The `PRIMARY_STEREO` view order: view 0 is the left eye, view 1 the right. */
+    private fun viewIndexFor(eye: XrCameraRig.XrEye): Int = when (eye) {
+        XrCameraRig.XrEye.LEFT -> 0
+        XrCameraRig.XrEye.RIGHT -> 1
     }
 
     private fun renderEye(

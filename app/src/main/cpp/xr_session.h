@@ -29,10 +29,15 @@
 #include <string>
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
-// The session-handle accessor below needs the OpenXR types; it is
-// only declared in the real build, and any translation unit that
+// The session-handle accessor below needs the OpenXR types, and
+// the Vulkan-handles accessor needs the Vk* types; both are only
+// declared in the real build, and any translation unit that
 // includes this header in the real build has the SDK headers on
 // its include path (see hidden_files/verify.sh / CMakeLists.txt).
+// The Vulkan header comes first so the Vk* types are declared
+// before the struct that uses them — no includer has to remember
+// to include it first.
+#include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
 #endif
 
@@ -104,6 +109,23 @@ struct XrSessionHandles {
 };
 
 XrSessionHandles xr_session_handles();
+
+// The attached session's Vulkan handles, for the module that copies
+// into the swapchain images (xr_copy.cpp): the copy runs on this
+// device + queue — the same device the swapchain images belong to,
+// which is the whole point (two devices never share a VkImage).
+// All handles are null/zero when nothing is attached. The session
+// module keeps owning the lifetime — borrowers never destroy these
+// handles, and never submit work after detach.
+struct XrVulkanHandles {
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice physical_device = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    uint32_t queue_family_index = 0;
+    VkQueue queue = VK_NULL_HANDLE;
+};
+
+XrVulkanHandles xr_session_vulkan_handles();
 #endif
 
 }  // namespace lpquest

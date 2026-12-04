@@ -9,6 +9,8 @@ import app.linkpoint.quest.xr.StereoFrustum
 import app.linkpoint.quest.xr.SwapchainLayout
 import com.google.android.filament.Camera
 import com.google.android.filament.Engine
+import com.google.android.filament.Fence
+import com.google.android.filament.PixelBufferDescriptor
 import com.google.android.filament.RenderTarget
 import com.google.android.filament.Renderer
 import com.google.android.filament.Scene
@@ -16,6 +18,7 @@ import com.google.android.filament.SwapChain
 import com.google.android.filament.Texture
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
+import java.nio.ByteBuffer
 
 /**
  * The world scene the renderer draws, behind a seam.
@@ -72,11 +75,28 @@ interface FilamentWorldScene {
  * `VkImage` — `Texture.Builder.importTexture` documents OpenGL
  * and Metal only, and `Texture.setExternalImage` takes a platform
  * external image (`AHardwareBuffer` on Android), not a raw
- * `VkImage` — so the renderer draws into its own targets and a
- * native copy step (the next M2 item, using the image handles the
- * swapchain module now exposes) lands the pixels in the acquired
- * swapchain image. The renderer never claims the headset shows
- * anything until that copy lands and a Quest runs it.
+ * `VkImage` — so the renderer draws into its own targets and the
+ * copy step ([EyeCopyPipeline]) lands the pixels in the acquired
+ * swapchain images: each eye's target is read back with
+ * `Renderer.readPixels` (which is why the colour textures carry
+ * `BLIT_SRC` usage) and the copy uploads the bytes natively. The
+ * headset still shows nothing until the frame loop drives this
+ * renderer per frame — the loop is the next M2 step.
+ *
+ * Read-back discipline: with [readbackEnabled] each eye's render
+ * is followed (inside the Filament frame, after `render()` and
+ * before `endFrame()`) by a `readPixels` into that eye's direct
+ * ByteBuffer — the no-callback descriptor, because a [Fence]
+ * waits for the read-back instead (the `readPixels` javadoc
+ * blesses exactly that). [finishFrame] ends the wait and hands
+ * the pixels to the copy pipeline, LEFT then RIGHT. A read-back
+ * left pending by a failed frame is drained before the next
+ * `readPixels` into the same buffer, so a buffer is never
+ * re-read while the previous read-back still owns it.
+ * `readPixels` is documented for debugging and testing and "will
+ * impact performance significantly" — this copy path is the
+ * interim one; the zero-copy replacement (Filament on the XR
+ * session's Vulkan device) is the follow-up (docs/M2-COPY.md).
  *
  * Frame discipline: the driver renders LEFT then RIGHT, every
  * frame. The LEFT eye opens the Filament frame (`beginFrame` on
@@ -105,7 +125,8 @@ class FilamentStereoRenderer(
     swapchainWidth: Int,
     swapchainHeight: Int,
     private val layout: SwapchainLayout = SwapchainLayout.PER_EYE,
-) : StereoEyeRenderer {
+    private val readbackEnabled: Boolean = false,
+) : StereoEyeRenderer, EyeReadbackSource {
 
     // Validated first: every field below assumes non-empty sizes,
     // and the per-eye target size (half the width for
@@ -148,6 +169,21 @@ class FilamentStereoRenderer(
     // render inside the target when the render scale drops.
     private val leftTarget = EyeTarget(engine, eyeTargetSize.first, eyeTargetSize.second)
     private val rightTarget = EyeTarget(engine, eyeTargetSize.first, eyeTargetSize.second)
+
+    // Per-eye read-back buffers, one direct ByteBuffer each (RGBA8,
+    // width * height * 4 bytes), allocated once and reused across
+    // frames — only when the copy step is wired in. A buffer is
+    // handed to the copy pipeline by finishFrame after the Fence
+    // wait, so it is free again by the next frame's readPixels.
+    private val leftPixels: ByteBuffer? =
+        if (readbackEnabled) ByteBuffer.allocateDirect(eyeTargetSize.first * eyeTargetSize.second * 4) else null
+    private val rightPixels: ByteBuffer? =
+        if (readbackEnabled) ByteBuffer.allocateDirect(eyeTargetSize.first * eyeTargetSize.second * 4) else null
+
+    // Whether a read-back is still in flight for the eye (issued
+    // by renderEye, cleared by the Fence wait in finishFrame).
+    private var leftReadbackPending: Boolean = false
+    private var rightReadbackPending: Boolean = false
 
     init {
         for ((view, camera) in listOf(leftView to leftCamera, rightView to rightCamera)) {
@@ -221,6 +257,9 @@ class FilamentStereoRenderer(
                 worldScene.update(dt, nowNanos)
             }
             renderer.render(view)
+            if (readbackEnabled) {
+                issueReadback(isLeft, target)
+            }
             eyesRendered++
         } catch (t: Throwable) {
             eyesFailed++
@@ -263,6 +302,98 @@ class FilamentStereoRenderer(
         )
     }
 
+    /**
+     * Issues one eye's read-back, inside the Filament frame (after
+     * `render()`, before `endFrame()` — the `readPixels` contract).
+     * The no-callback descriptor: the Fence in [finishFrame] waits
+     * for the read-back instead of a main-thread callback (the
+     * javadoc blesses exactly that). A read-back left pending by a
+     * failed frame is drained first, so this eye's buffer is never
+     * re-read while the previous read-back still owns it.
+     */
+    private fun issueReadback(isLeft: Boolean, target: EyeTarget) {
+        if (if (isLeft) leftReadbackPending else rightReadbackPending) {
+            waitForReadbacks()
+        }
+        val buffer = if (isLeft) leftPixels!! else rightPixels!!
+        buffer.rewind()
+        renderer.readPixels(
+            target.renderTarget, 0, 0,
+            eyeTargetSize.first, eyeTargetSize.second,
+            // The top-level PixelBufferDescriptor, not the nested
+            // Texture.PixelBufferDescriptor — the nested class is
+            // deprecated in Filament 1.81.0 ("use
+            // com.google.android.filament.PixelBufferDescriptor").
+            PixelBufferDescriptor(buffer, Texture.Format.RGBA, Texture.Type.UBYTE),
+        )
+        if (isLeft) leftReadbackPending = true else rightReadbackPending = true
+    }
+
+    /**
+     * Waits for every pending read-back (Fence, FLUSH, bounded at
+     * [READBACK_WAIT_NS]). No-op when nothing is pending. Throws
+     * on a fence timeout or error: the pixels are not ready, so
+     * there is nothing honest to copy — and the pending flags stay
+     * set, so the next frame drains the stale read-back before
+     * issuing a new one.
+     */
+    private fun waitForReadbacks() {
+        if (!leftReadbackPending && !rightReadbackPending) return
+        val fence = engine.createFence()
+        try {
+            when (val status = fence.wait(Fence.Mode.FLUSH, READBACK_WAIT_NS)) {
+                Fence.FenceStatus.CONDITION_SATISFIED -> Unit
+                Fence.FenceStatus.TIMEOUT_EXPIRED -> throw IllegalStateException(
+                    "Filament read-back fence timed out after ${READBACK_WAIT_NS / 1_000_000} ms",
+                )
+                Fence.FenceStatus.ERROR -> throw IllegalStateException(
+                    "Filament read-back fence errored",
+                )
+            }
+        } finally {
+            engine.destroyFence(fence)
+        }
+        leftReadbackPending = false
+        rightReadbackPending = false
+    }
+
+    /**
+     * Ends the frame's read-backs and hands each eye's pixels to
+     * the copy pipeline (LEFT then RIGHT). Returns true when at
+     * least one eye's pixels were delivered, false when the frame
+     * rendered nothing to copy. Requires [readbackEnabled].
+     */
+    override fun finishFrame(
+        onEyePixels: (XrCameraRig.XrEye, ByteBuffer, Int, Int) -> Unit,
+    ): Boolean {
+        check(!destroyed) { "FilamentStereoRenderer is destroyed — create a new one" }
+        check(readbackEnabled) {
+            "read-back is not enabled on this renderer — construct it with readbackEnabled = true"
+        }
+        val leftPending = leftReadbackPending
+        val rightPending = rightReadbackPending
+        if (!leftPending && !rightPending) return false
+        waitForReadbacks()
+        var delivered = false
+        if (leftPending) {
+            leftPixels!!.rewind()
+            onEyePixels(
+                XrCameraRig.XrEye.LEFT, leftPixels,
+                eyeTargetSize.first, eyeTargetSize.second,
+            )
+            delivered = true
+        }
+        if (rightPending) {
+            rightPixels!!.rewind()
+            onEyePixels(
+                XrCameraRig.XrEye.RIGHT, rightPixels,
+                eyeTargetSize.first, eyeTargetSize.second,
+            )
+            delivered = true
+        }
+        return delivered
+    }
+
     /** Tears everything down, in reverse creation order. Idempotent. */
     fun destroy() {
         if (destroyed) return
@@ -274,6 +405,14 @@ class FilamentStereoRenderer(
                 // Ending a half-built frame must not hide the teardown.
             }
             filamentFrameOpen = false
+        }
+        // A read-back still in flight owns its target's texture —
+        // drain it before the targets are destroyed, so teardown
+        // never pulls a texture out from under a pending read-back.
+        // A wait failure here must not hide the teardown either.
+        try {
+            waitForReadbacks()
+        } catch (_: Throwable) {
         }
         leftTarget.destroy(engine)
         rightTarget.destroy(engine)
@@ -300,14 +439,17 @@ class FilamentStereoRenderer(
      * as a render target. The runtime's second-choice format
      * (`VK_FORMAT_B8G8R8A8_SRGB` = 50) has no Filament
      * `InternalFormat` — the native copy step converts on the way
-     * into the runtime's image (docs/M2-FILAMENT.md).
+     * into the runtime's image (docs/M2-FILAMENT.md). The colour
+     * texture also carries `BLIT_SRC`: `Renderer.readPixels`
+     * requires it on the texture backing a render target's colour
+     * attachment (Filament 1.81.0 `Renderer.java`).
      */
     private class EyeTarget(engine: Engine, width: Int, height: Int) {
         private val color: Texture = Texture.Builder()
             .width(width).height(height).levels(1)
             .sampler(Texture.Sampler.SAMPLER_2D)
             .format(Texture.InternalFormat.SRGB8_A8)
-            .usage(Texture.Usage.COLOR_ATTACHMENT)
+            .usage(Texture.Usage.COLOR_ATTACHMENT or Texture.Usage.BLIT_SRC)
             .build(engine)
         private val depth: Texture = Texture.Builder()
             .width(width).height(height).levels(1)
@@ -325,5 +467,10 @@ class FilamentStereoRenderer(
             engine.destroyTexture(color)
             engine.destroyTexture(depth)
         }
+    }
+
+    companion object {
+        /** The bounded Fence wait for a frame's read-backs (100 ms). */
+        private const val READBACK_WAIT_NS: Long = 100_000_000L
     }
 }

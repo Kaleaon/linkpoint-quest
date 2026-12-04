@@ -353,6 +353,21 @@ bool xr_swapchains_created() {
     return !g_swapchains.swapchains.empty();
 }
 
+SwapchainViewFacts xr_swapchain_view(uint32_t view_index) {
+    SwapchainViewFacts out;
+    if (g_swapchains.swapchains.empty()) {
+        out.reason = "No swapchains created — create first";
+        return out;
+    }
+    if (view_index >= g_swapchains.views.size()) {
+        out.reason = "Swapchain view index out of range";
+        return out;
+    }
+    out.ok = true;
+    out.view = g_swapchains.views[view_index];
+    return out;
+}
+
 SwapchainImageHandle xr_swapchain_image_handle(uint32_t view_index,
                                                uint32_t image_index) {
     SwapchainImageHandle out;
@@ -426,6 +441,13 @@ SwapchainCallResult destroy_xr_swapchains() {
 SwapchainImageHandle xr_swapchain_image_handle(uint32_t /* view_index */,
                                                uint32_t /* image_index */) {
     SwapchainImageHandle out;
+    out.reason =
+        "No swapchains created — the loader stub never creates them";
+    return out;
+}
+
+SwapchainViewFacts xr_swapchain_view(uint32_t /* view_index */) {
+    SwapchainViewFacts out;
     out.reason =
         "No swapchains created — the loader stub never creates them";
     return out;

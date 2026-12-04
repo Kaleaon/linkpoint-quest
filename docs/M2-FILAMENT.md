@@ -1,13 +1,16 @@
 # M2 Filament renderer — stereo render core (Dec 3, 2026)
 
-Status: renderer core landed. The stereo frame driver's
-`StereoEyeRenderer` plug point now has a real Filament
-implementation (Vulkan backend, one camera per eye, offscreen
-render targets, sky-only world scene behind a seam). What has NOT
-landed: pixels in the headset — the native copy from the
-offscreen targets into the runtime's swapchain images is the next
-M2 item, and nothing has run on a Quest. Everything is
-UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Status: renderer core landed, and the native copy from the
+offscreen targets into the swapchain images has since landed
+too (docs/M2-COPY.md) — the renderer now issues per-eye
+`readPixels` into direct `ByteBuffer`s when built with
+`readbackEnabled = true` (colour texture usage
+`COLOR_ATTACHMENT or BLIT_SRC`), and the driver copies those
+pixels through `EyeCopyPipeline` after both eyes render. What
+has NOT landed: pixels in the headset — the frame loop that
+drives this path is the next M2 item, and nothing has run on a
+Quest. Everything is UNVERIFIED-ON-DEVICE until a real Quest
+runs it.
 
 ## What landed
 
@@ -155,13 +158,13 @@ it, fixed, re-verified clean.
 
 ## Still M2 (next steps, in order)
 
-1. Native copy from the offscreen targets into the acquired
-   swapchain images (device sharing + layout transition +
-   format conversion for the BGRA runtime choice).
+1. Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews`
+   / `xrEndFrame`) driving the renderer through the driver —
+   the headset shows nothing until this lands.
 2. World sync behind `FilamentWorldScene` (vendored trunk
    `WorldRenderer` sync: objects / terrain / environment).
-3. Frame loop (`xrWaitFrame` / `xrBeginFrame` / `xrLocateViews`
-   / `xrEndFrame`) driving the renderer through the driver.
+3. Zero-copy path: Filament on the XR session's Vulkan device
+   (replaces the host-staging copy; see docs/M2-COPY.md).
 4. VR panels (quad layers) for the login form.
 5. First run on a Quest.
 

@@ -93,7 +93,20 @@ version instead.
   create / `String[4]` calls — see `docs/M2-SWAPCHAIN.md`),
   `CMakeLists.txt`
   (`libquest_xr`, Gradle `externalNativeBuild`; links `vulkan`
-  only in the real build).
+  only in the real build). Copy side: `app/src/main/cpp/xr_copy.h`
+  / `xr_copy.cpp` (pure format/swizzle/validation helpers + the
+  real staging-buffer copy on the session's Vulkan device, cached
+  command pool + staging buffer + fence; `destroy_xr_copy()`),
+  `xr_copy_jni.cpp` (one JNI call, `String[3]` wire: kind /
+  reason / vkResult — see `docs/M2-COPY.md`),
+  `xr_session.h` gains `XrVulkanHandles` +
+  `xr_session_vulkan_handles()` (session instance / physical
+  device / device / queue, cached queue via `vkGetDeviceQueue`;
+  session cleanup calls `destroy_xr_copy()` after destroying
+  the swapchains, before `vkDestroyDevice`) and
+  `xr_swapchain.h/.cpp` gain `SwapchainViewFacts` +
+  `xr_swapchain_view()` (the view's extent + format for the
+  copy's validation).
 - Kotlin side: `quest/xr/NativeXrProbe.kt` (`XrLoaderFacts`,
   `XrLoaderBridge`, `parseNativeProbe`, `NativeXrProbe` over the
   trunk `XrRuntimeProbe`) + `quest/xr/JniXrLoaderBridge.kt`
@@ -124,7 +137,26 @@ version instead.
   The swapchain image handle for the native copy step is
   `xr_swapchain_image_handle` (`xr_swapchain.h/.cpp`, JNI
   `nativeImageHandleRaw`, `NativeXrSwapchain.imageHandle` — 0 when
-  none, never a fake handle).
+  none, never a fake handle). Copy side:
+  `quest/xr/NativeXrCopy.kt` (`XrCopyFacts` / `XrCopyBridge`,
+  `parseNativeCopy`, `NativeXrCopy`) +
+  `quest/xr/JniXrCopyBridge.kt` (same library, same degrade) +
+  `quest/render/EyeCopyPipeline.kt` (`EyeReadbackSource`,
+  `EyeCopyPipeline` — copies both eyes, one failure never hides
+  the other) + the driver's `StereoFrameCopy` /
+  `renderFrameWithCopy` + the renderer's `readbackEnabled` /
+  `issueReadback` / `waitForReadbacks` / `finishFrame` (see
+  `docs/M2-COPY.md`). Filament 1.81.0 `readPixels` facts the copy
+  relies on: called within a frame (after `beginFrame`, before
+  `endFrame`), typically after `render()`; callback fires on the
+  main thread, typically after multiple frames — this step waits
+  on a `Fence` instead (FLUSH, 100 ms); the colour texture needs
+  `TextureUsage::BLIT_SRC`; "intended for debugging and testing.
+  It will impact performance significantly" — the copy is an
+  interim host-staging path, not the final one. The nested
+  `Texture.PixelBufferDescriptor` is `@Deprecated` in 1.81.0 —
+  the top-level `com.google.android.filament.PixelBufferDescriptor`
+  is used instead.
 
 ## Rules
 

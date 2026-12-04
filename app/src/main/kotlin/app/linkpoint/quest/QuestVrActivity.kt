@@ -10,6 +10,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrProbeResult
 import app.linkpoint.core.xr.XrRuntimeProbe
@@ -18,6 +19,10 @@ import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.NotLinkedCoreLogin
 import app.linkpoint.quest.login.QuestLoginRequest
+import app.linkpoint.quest.login.TrunkCoreLogin
+import app.linkpoint.quest.login.loadQuestMfaHash
+import app.linkpoint.quest.login.questDeviceId
+import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.QuestProbe
@@ -35,10 +40,16 @@ import app.linkpoint.quest.xr.QuestVrSession
  * oracle's probe contract).
  *
  * What it does NOT do yet: stereo rendering and the OpenXR session
- * attach are M2; the core login binding is the next M1 step (until
- * then [coreLogin] is [NotLinkedCoreLogin] and every attempt honestly
- * reports "not linked yet"). Everything is UNVERIFIED-ON-DEVICE
+ * attach are M2; the native OpenXR loader probe is the remaining M1
+ * step (until then `runtimeProbe` is [NoRuntimeXrProbe] and the
+ * eye-tracking `extensionPresent` / `permissionGranted` facts stay
+ * unknown). Everything is UNVERIFIED-ON-DEVICE
  * until a real Quest runs it.
+ *
+ * The login form calls the real grid login through [TrunkCoreLogin]
+ * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
+ * worker thread, with the per-install device id and the shell's own
+ * version — see `login/TrunkCoreLogin.kt`.
  *
  * No Compose here on purpose: the skeleton uses only platform views
  * so it verifies with `kotlinc` against `android.jar` on the dev VM
@@ -46,7 +57,7 @@ import app.linkpoint.quest.xr.QuestVrSession
  */
 class QuestVrActivity : Activity() {
 
-    /** Swapped for the real linkpoint-base binding when it lands. */
+    /** The real binding (M1 login step); [NotLinkedCoreLogin] is the stand-in if it is ever unwired. */
     var coreLogin: CoreLogin = NotLinkedCoreLogin
 
     /** Swapped for the native-loader probe when the JNI loader lands. */
@@ -61,6 +72,7 @@ class QuestVrActivity : Activity() {
     private lateinit var passwordField: EditText
     private lateinit var gridField: EditText
     private lateinit var startField: EditText
+    private lateinit var mfaField: EditText
     private lateinit var tosBox: CheckBox
     private lateinit var criticalBox: CheckBox
     private lateinit var loginButton: Button
@@ -68,6 +80,16 @@ class QuestVrActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // The real M1 login binding: trunk LoginClient over plain
+        // java.net HTTP, per-install device id, this shell's version.
+        coreLogin = TrunkCoreLogin(
+            http = UrlConnectionHttp(),
+            deviceId = questDeviceId(this),
+            viewerVersion = QuestBuildInfo.VERSION_NAME,
+            loadMfaHash = { loadQuestMfaHash(this) },
+            saveMfaHash = { saveQuestMfaHash(this, it) },
+        )
 
         session = QuestVrSession(runtimeProbe, questProbe)
         session.probeRuntime()
@@ -102,6 +124,11 @@ class QuestVrActivity : Activity() {
             setText("last")
         }
         root.addView(startField, fullWidth())
+        mfaField = EditText(this).apply {
+            hint = "MFA code (only if the grid asks for one)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        root.addView(mfaField, fullWidth())
         tosBox = CheckBox(this).apply { text = "I accept the Terms of Service" }
         root.addView(tosBox, fullWidth())
         criticalBox = CheckBox(this).apply { text = "I have read the grid's critical message" }
@@ -168,6 +195,7 @@ class QuestVrActivity : Activity() {
             start = startField.text.toString().trim().ifEmpty { "last" },
             agreeToTos = tosBox.isChecked,
             readCritical = criticalBox.isChecked,
+            mfaToken = mfaField.text.toString().trim(),
         )
         val problem = validateLoginRequest(request)
         if (problem != null) {
@@ -182,8 +210,12 @@ class QuestVrActivity : Activity() {
             } catch (t: Throwable) {
                 CoreLoginResult.Failed(t.message ?: "Login failed")
             } finally {
-                // The password never lingers in the field after an attempt.
-                runOnUiThread { passwordField.setText("") }
+                // The password and the single-use MFA code never linger
+                // in the fields after an attempt.
+                runOnUiThread {
+                    passwordField.setText("")
+                    mfaField.setText("")
+                }
             }
             runOnUiThread {
                 loginButton.isEnabled = true

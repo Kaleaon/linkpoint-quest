@@ -3,23 +3,27 @@ package app.linkpoint.quest.login
 /**
  * The shell-side login contract for linkpoint-quest (M1).
  *
- * The concrete implementation binds to the shared core login flow
- * (`LoginClient.login` in the Linkpoint-Android trunk:
+ * The concrete implementation is [TrunkCoreLogin], which binds to
+ * the shared core login flow (`LoginClient.login` in the
+ * Linkpoint-Android trunk, vendored byte-identical in
+ * `app/linkpoint/core/login/Login.kt`, trunk head 11b5e5d2):
  * `LoginRequest(grid, username, password, start, mfaToken, mfaHash,
- * deviceId)`); that binding is the next M1 step. Until it lands, the
- * shell ships [NotLinkedCoreLogin], which answers every attempt with
- * [CoreLoginResult.NotLinked] — the login form reports "not linked
- * yet" and nothing is sent anywhere.
+ * deviceId, viewerVersion, tosAccepted, criticalRead)`. Until the
+ * binding landed, the shell shipped [NotLinkedCoreLogin], which
+ * answers every attempt with [CoreLoginResult.NotLinked] — kept
+ * as the honest stand-in if the binding is ever unwired.
  *
- * Two rules the binding must keep:
+ * Two rules the binding keeps:
  * - The password is never logged, never put in a diagnostic report,
  *   never embedded in any result string. The activity clears the
  *   password field after every attempt.
  * - `agreeToTos` / `readCritical` come from the user's own checkboxes
- *   in the form. They are never hardcoded true: the trunk's
- *   `LoginClient.buildParams` hardcodes both to true, and this shell
- *   does not copy that — the binding maps the real choices (TPV rule:
- *   ToS / critical-read are only ever set from real in-app action).
+ *   in the form. They are never hardcoded true: the trunk's current
+ *   `LoginRequest` carries them as `tosAccepted` / `criticalRead`
+ *   (the old hardcoded-true `buildParams` default was fixed in the
+ *   trunk at the pinned head) and the binding maps the real choices
+ *   (TPV rule: ToS / critical-read are only ever set from real
+ *   in-app action).
  */
 data class QuestLoginRequest(
     /** Grid key as the trunk's `Grid.byKey` reads it ("agni", "osgrid", …). */

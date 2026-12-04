@@ -22,6 +22,45 @@ against the pins below, so drift is caught, not silently absorbed.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/xr/`
 
+## Login sources (M1 binding)
+
+The login binding vendors the trunk's login flow the same way —
+byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
+
+- Repo / head: same trunk head `11b5e5d2` as above.
+- `core/src/main/kotlin/app/linkpoint/core/ViewerIdentity.kt`
+  — blob `051836206cc913c776c92a7ba587a36d45517e06`
+  (channel `Linkpoint Viewer`, fallback version — the shell sends
+  its own stamped version instead, see `QuestBuildInfo`)
+- `core/src/main/kotlin/app/linkpoint/core/login/Login.kt`
+  — blob `f67e80a9fb31fd93127107239c43232bd55149b7`
+  (`LoginClient.login`, `Grid` with custom-grid support,
+  `LoginRequest` with `viewerVersion` + `tosAccepted` +
+  `criticalRead`)
+- `core/src/main/kotlin/app/linkpoint/core/login/XmlRpc.kt`
+  — blob `551cc90597eecde8b3994de32e268116a4f06a32`
+  (the small XML-RPC slice the login service speaks)
+- `core/src/main/kotlin/app/linkpoint/core/model/Models.kt`
+  — blob `c11d76ecbfc150eb44932aa8506a227955d1287f`
+  (inventory / chat models; the login path needs `InventoryFolder`)
+- `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
+  — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
+  (`Http` interface + `UrlConnectionHttp` over `java.net`)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
+paths as the trunk). The harness asserts all five blob SHAs.
+
+**Correction (Dec 3, 2026):** an earlier version of this doc said
+the trunk's `buildParams` hardcodes `agree_to_tos` /
+`read_critical` to true. That was true of the older trunk the
+first M1 run read locally, but at the pinned head `11b5e5d2` the
+trunk's `LoginRequest` carries `tosAccepted` / `criticalRead` and
+`buildParams` asserts them from the request — the hardcoded
+default is gone. This shell's binding maps the user's real
+checkboxes into those fields; the rule "never hardcoded true"
+still holds on the shell side, and the harness checks the wire
+(`agree_to_tos` 0/1 follows the checkboxes).
+
 ## Rules
 
 1. These two files are copied byte-identical from the trunk. Do not
@@ -33,13 +72,14 @@ Vendored at: `app/src/main/kotlin/app/linkpoint/core/xr/`
 3. The gaze → LookAt core surface does NOT live in the seam yet: it
    lands in linkpoint-base commonMain first, and this shell consumes
    it (docs/EYE-TRACKING.md).
-4. The trunk login flow consumed by the next M1 step is
+4. The trunk login flow consumed by the M1 binding is
    `LoginClient.login` (`core/login/Login.kt` in the trunk):
    `LoginRequest(grid, username, password, start, mfaToken, mfaHash,
-   deviceId)`. One deliberate difference: the trunk's `buildParams`
-   hardcodes `agree_to_tos` / `read_critical` to true; this shell's
-   `CoreLogin` carries the user's real checkbox choices and the
-   binding must map them, never the trunk default.
+   deviceId, viewerVersion, tosAccepted, criticalRead)`. The
+   binding (`quest/login/TrunkCoreLogin.kt`) maps the shell's real
+   checkbox choices and stamped version into it, never the trunk
+   fallback version. The same byte-identical rule as (1) covers
+   the five login files above.
 
 ## Re-sync
 

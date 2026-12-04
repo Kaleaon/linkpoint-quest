@@ -1,0 +1,1215 @@
+package app.linkpoint.core.model
+
+import java.util.UUID
+
+enum class ChatKind { LOCAL, IM, OBJECT_IM, SYSTEM }
+
+/** One line of conversation. Everything here came from the grid or the resident; nothing is invented. */
+data class ChatEntry(
+    val id: Long,
+    val kind: ChatKind,
+    val fromId: UUID?,
+    val fromName: String,
+    val text: String,
+    /** Local chat: 0 whisper, 1 say, 2 shout. */
+    val chatType: Int = 1,
+    /** IM conversation key (the IM session id); null for local chat. */
+    val sessionId: UUID? = null,
+    val outgoing: Boolean = false,
+    val timestampMs: Long,
+)
+
+data class Friend(val id: UUID, val name: String?, val online: Boolean?, val rightsGiven: Int, val rightsHas: Int)
+
+/** A nearby avatar from the simulator's coarse location list. Positions are region metres; z is quantised to 4 m. */
+data class NearbyAvatar(val id: UUID, val name: String?, val x: Int, val y: Int, val z: Int, val distance: Double?)
+
+data class RegionInfo(
+    val name: String?,
+    val access: Int?,
+    val handle: Long,
+    val position: FloatArray?,
+    /** Region water level in metres, from the region handshake. */
+    val waterHeight: Float? = null,
+    val terrain: TerrainInfo? = null,
+) {
+    /** Region grid coordinates (region index, not metres) from the region handle. */
+    val gridX: Int get() = ((handle ushr 32) / 256).toInt()
+    val gridY: Int get() = ((handle and 0xFFFFFFFFL) / 256).toInt()
+}
+
+/** Terrain texturing parameters from the region handshake. */
+class TerrainInfo(val detailTextureIds: List<UUID>, val startHeights: FloatArray, val heightRanges: FloatArray)
+
+enum class ConnectionState { DISCONNECTED, CONNECTING, CONNECTED, LOGGING_OUT }
+
+sealed class ViewerNotice {
+    data class Teleport(val text: String) : ViewerNotice()
+    data class Disconnected(val reason: String) : ViewerNotice()
+    data class Error(val text: String) : ViewerNotice()
+}
+
+data class InventoryFolder(
+    val id: UUID,
+    val parentId: UUID?,
+    val name: String,
+    val typeDefault: Int,
+    val version: Int,
+) {
+    /** System root and default-typed folders (`typeDefault != -1`) cannot be renamed, moved, or deleted. */
+    val isProtectedDefault: Boolean get() = typeDefault != -1
+}
+
+data class InventoryItem(
+    val id: UUID, val parentId: UUID, val name: String,
+    /** Asset type: 0 texture, 1 sound, 3 landmark, 5 clothing, 6 object, 7 notecard, 10 script, 13 body part, 20 animation, 21 gesture, 49 mesh. */
+    val assetType: Int, val invType: Int, val description: String, val assetId: UUID?,
+    val flags: Int = 0,
+) {
+    /** Classic/BoM wearable slot index (`flags and 0xFF`) when [assetType] is Clothing (5) or Bodypart (13). */
+    val wearableType: WearableType?
+        get() = if (assetType == 5 || assetType == 13) WearableType.fromCode(flags and 0xFF) else null
+}
+
+/** Standard Second Life / OpenSim wearable slots (including Bakes on Mesh Tattoo, Alpha, Physics, Universal). */
+enum class WearableType(val code: Int, val label: String, val isBodyPart: Boolean = false) {
+    SHAPE(0, "Shape", isBodyPart = true),
+    SKIN(1, "Skin", isBodyPart = true),
+    HAIR(2, "Hair", isBodyPart = true),
+    EYES(3, "Eyes", isBodyPart = true),
+    SHIRT(4, "Shirt"),
+    PANTS(5, "Pants"),
+    SHOES(6, "Shoes"),
+    SOCKS(7, "Socks"),
+    JACKET(8, "Jacket"),
+    GLOVES(9, "Gloves"),
+    UNDERSHIRT(10, "Undershirt"),
+    UNDERPANTS(11, "Underpants"),
+    SKIRT(12, "Skirt"),
+    ALPHA(13, "Alpha Mask"),
+    TATTOO(14, "Tattoo"),
+    PHYSICS(15, "Physics"),
+    UNIVERSAL(16, "Universal BoM");
+
+    val isBomLayer: Boolean get() = this == ALPHA || this == TATTOO || this == UNIVERSAL
+
+    companion object {
+        fun fromCode(code: Int): WearableType? = entries.firstOrNull { it.code == code }
+    }
+}
+
+/** The resident's inventory as far as it has been fetched: the folder tree from login plus folder contents on demand. */
+data class InventoryState(
+    val rootId: UUID? = null,
+    val folders: Map<UUID, InventoryFolder> = emptyMap(),
+    val items: Map<UUID, List<InventoryItem>> = emptyMap(),
+    /** Folders whose contents have been fetched. */
+    val loaded: Set<UUID> = emptySet(),
+) {
+    fun children(folder: UUID): List<InventoryFolder> =
+        folders.values.filter { it.parentId == folder }.sortedBy { it.name.lowercase() }
+
+    /** Returns the Trash system folder (`FT_TRASH = 14`), if present in the folder skeleton. */
+    fun trashFolderId(): UUID? = folders.values.firstOrNull { it.typeDefault == 14 }?.id
+
+    /** True when [folderId] is the root folder or carries a protected system `typeDefault != -1`. */
+    fun isProtectedFolder(folderId: UUID): Boolean {
+        if (folderId == rootId) return true
+        val folder = folders[folderId] ?: return false
+        return folder.isProtectedDefault
+    }
+
+    /**
+     * Cycle-safe check returning true when [folderOrAncestorId] equals [ancestorId] or lies inside
+     * [ancestorId]'s subtree.
+     */
+    fun isInSubtree(folderOrAncestorId: UUID, ancestorId: UUID): Boolean {
+        var cur: UUID? = folderOrAncestorId
+        val visited = HashSet<UUID>()
+        while (cur != null && visited.add(cur)) {
+            if (cur == ancestorId) return true
+            cur = folders[cur]?.parentId
+        }
+        return false
+    }
+
+    /** True when [item] resides directly in Trash or inside a subfolder under Trash. */
+    fun isItemInTrash(item: InventoryItem): Boolean {
+        val trash = trashFolderId() ?: return false
+        return isInSubtree(item.parentId, trash)
+    }
+
+    /** True when [folderId] is inside Trash (strictly below the Trash root itself). */
+    fun isFolderInTrash(folderId: UUID): Boolean {
+        val trash = trashFolderId() ?: return false
+        return folderId != trash && isInSubtree(folderId, trash)
+    }
+
+    /** Collects [folderId] and all loaded/known descendant folder UUIDs recursively. */
+    fun subtreeFolderIds(folderId: UUID): Set<UUID> {
+        val result = LinkedHashSet<UUID>()
+        val queue = ArrayDeque<UUID>()
+        queue.add(folderId)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (!result.add(current)) continue
+            for (f in folders.values) {
+                if (f.parentId == current && f.id !in result) {
+                    queue.add(f.id)
+                }
+            }
+        }
+        return result
+    }
+
+    /** Human-readable `/` path for [folderId] (e.g. `My Inventory / Notecards`). */
+    fun folderBreadcrumb(folderId: UUID): String {
+        val segments = ArrayList<String>()
+        var cur: UUID? = folderId
+        val visited = HashSet<UUID>()
+        while (cur != null && visited.add(cur)) {
+            val f = folders[cur] ?: break
+            segments.add(f.name.ifBlank { "Folder" })
+            if (cur == rootId) break
+            cur = f.parentId
+        }
+        if (segments.isEmpty()) return "—"
+        return segments.asReversed().joinToString(" / ")
+    }
+
+    /** Navigation path from immediately below [rootId] down to [folderId], suitable for UI `path` state. */
+    fun navigationPathTo(folderId: UUID): List<UUID> {
+        if (folderId == rootId) return emptyList()
+        val chain = ArrayList<UUID>()
+        var cur: UUID? = folderId
+        val visited = HashSet<UUID>()
+        while (cur != null && cur != rootId && visited.add(cur)) {
+            val f = folders[cur] ?: break
+            chain.add(f.id)
+            cur = f.parentId
+        }
+        return chain.asReversed()
+    }
+
+    /** Searches across all known folders (excluding [rootId] itself) matching [query] case-insensitively. */
+    fun searchFolders(query: String): List<InventoryFolder> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return folders.values
+            .filter { it.id != rootId && it.name.contains(q, ignoreCase = true) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    /** Searches across all loaded items in all loaded folders matching [query] by name or description. */
+    fun searchItems(query: String): List<InventoryItem> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val seen = HashSet<UUID>()
+        val matches = ArrayList<InventoryItem>()
+        for (folderItems in items.values) {
+            for (item in folderItems) {
+                if ((item.name.contains(q, ignoreCase = true) || item.description.contains(q, ignoreCase = true)) && seen.add(item.id)) {
+                    matches.add(item)
+                }
+            }
+        }
+        return matches.sortedBy { it.name.lowercase() }
+    }
+
+    /**
+     * Eligible destination folders when moving an item or folder:
+     * excludes Trash and its descendants (use "Move to Trash" explicitly for trashing), and when
+     * moving [movingFolderId], excludes that folder and its descendants to prevent cycles.
+     */
+    fun eligibleMoveTargets(movingFolderId: UUID? = null): List<InventoryFolder> {
+        val trash = trashFolderId()
+        return folders.values
+            .filter { candidate ->
+                val notTrash = trash == null || !isInSubtree(candidate.id, trash)
+                val notSelfOrDescendant = movingFolderId == null || !isInSubtree(candidate.id, movingFolderId)
+                notTrash && notSelfOrDescendant
+            }
+            .sortedWith(
+                compareBy<InventoryFolder> { if (it.id == rootId) 0 else 1 }
+                    .thenBy { folderBreadcrumb(it.id).lowercase() },
+            )
+    }
+}
+
+data class GroupInfo(val id: UUID, val name: String, val acceptNotices: Boolean)
+
+data class ParcelInfo(
+    val localId: Int, val name: String, val description: String, val areaSqm: Int, val ownerId: UUID?,
+    val maxPrims: Int?, val totalPrims: Int?, val musicUrl: String, val mediaUrl: String,
+    /** The parcel's media settings, or null when it has no media. */
+    val media: ParcelMedia? = null,
+    /** Standard SL ParcelFlags bitmask (fly, scripts, build, push, voice, access/ban lists). */
+    val parcelFlags: Long = 0L,
+    val groupId: UUID? = null,
+    val salePrice: Int = 0,
+    val passPrice: Int = 0,
+    val passHours: Float = 0f,
+    val landingType: Int = 0,
+)
+
+/** Official Second Life ParcelFlags bits (llparcel.h). */
+object ParcelFlags {
+    const val ALLOW_FLY = 0x00000001L
+    const val ALLOW_OTHER_SCRIPTS = 0x00000002L
+    const val FOR_SALE = 0x00000008L
+    const val ALLOW_LANDMARK = 0x00000010L
+    const val ALLOW_TERRAFORM = 0x00000020L
+    const val ALLOW_DAMAGE = 0x00000040L
+    const val CREATE_OBJECTS = 0x00000080L
+    const val USE_ACCESS_GROUP = 0x00000100L
+    const val USE_ACCESS_LIST = 0x00000200L
+    const val USE_BAN_LIST = 0x00000400L
+    const val SHOW_DIRECTORY = 0x00002000L
+    const val ALLOW_DEED_TO_GROUP = 0x00008000L
+    const val RESTRICT_PUSHOBJECT = 0x00200000L
+    const val ALLOW_ALL_OBJECT_ENTRY = 0x00800000L
+    const val ALLOW_GROUP_OBJECT_ENTRY = 0x01000000L
+    const val ALLOW_GROUP_SCRIPTS = 0x02000000L
+    const val CREATE_GROUP_OBJECTS = 0x04000000L
+    const val ALLOW_VOICE_CHAT = 0x08000000L
+    const val USE_ESTATE_VOICE_CHAN = 0x10000000L
+}
+
+/** One entry in a parcel's Allowed Residents (flags=1) or Banned Residents (flags=2) list. */
+data class ParcelAccessEntry(
+    val agentId: UUID,
+    val time: Int = 0,
+    val flags: Long = 0L,
+    val name: String = "",
+)
+
+/** Official Second Life `ModifyLand` (Low 124) terrain brush operations. */
+enum class TerraformAction(val code: Int, val label: String) {
+    FLATTEN(0, "Flatten"),
+    RAISE(1, "Raise"),
+    LOWER(2, "Lower"),
+    SMOOTH(3, "Smooth"),
+    NOISE(4, "Roughen"),
+    REVERT(5, "Revert"),
+}
+
+/** A parcel's media: [url] is a stream or page, [mediaId] is the texture the media replaces on objects that use it. */
+data class ParcelMedia(
+    val url: String, val mediaId: UUID?, val autoScale: Boolean, val type: String, val description: String,
+    val width: Int, val height: Int, val loop: Boolean,
+) {
+    /** True when the type or address says this is sound only (an Internet radio stream) rather than video or a page. */
+    val isAudioOnly: Boolean get() = type.startsWith("audio/", true) || url.substringBefore('?').lowercase().let { u -> listOf(".mp3", ".ogg", ".aac", ".m3u", ".pls").any { u.endsWith(it) } }
+}
+
+enum class MediaState { STOPPED, PLAYING, PAUSED }
+
+/** What the simulator has told us about playback of the parcel media (ParcelMediaCommandMessage). */
+data class MediaPlayback(val state: MediaState = MediaState.STOPPED, val timeSeconds: Float = 0f, val loop: Boolean = false)
+
+data class AvatarProfile(
+    val id: UUID,
+    val about: String,
+    val bornOn: String,
+    val partnerId: UUID?,
+    val profileUrl: String,
+    val flags: Long,
+    val imageId: UUID? = null,
+)
+
+data class AvatarPickSummary(
+    val pickId: UUID,
+    val name: String,
+)
+
+data class AvatarPickDetail(
+    val pickId: UUID,
+    val creatorId: UUID,
+    val topPick: Boolean,
+    val parcelId: UUID,
+    val name: String,
+    val description: String,
+    val snapshotId: UUID,
+    val userName: String,
+    val originalName: String,
+    val simName: String,
+    val posGlobalX: Double,
+    val posGlobalY: Double,
+    val posGlobalZ: Double,
+    val sortOrder: Int,
+    val enabled: Boolean,
+)
+
+data class AvatarClassifiedSummary(
+    val classifiedId: UUID,
+    val name: String,
+)
+
+data class AvatarClassifiedDetail(
+    val classifiedId: UUID,
+    val creatorId: UUID,
+    val creationDate: Long,
+    val expirationDate: Long,
+    val category: Int,
+    val name: String,
+    val description: String,
+    val parcelId: UUID,
+    val parentEstate: Long,
+    val snapshotId: UUID,
+    val simName: String,
+    val posGlobalX: Double,
+    val posGlobalY: Double,
+    val posGlobalZ: Double,
+    val parcelName: String,
+    val flags: Int,
+    val priceForListing: Int,
+)
+
+data class EstateCovenantInfo(
+    val covenantId: UUID,
+    val timestamp: Long,
+    val estateName: String,
+    val estateOwnerId: UUID,
+)
+
+/** Something another resident or scripted object asked of us that needs an explicit answer. */
+sealed class PendingOffer {
+    abstract val id: UUID
+    abstract val fromName: String
+    abstract val text: String
+    abstract val fromAgentId: UUID?
+
+    data class Lure(
+        override val id: UUID,
+        override val fromName: String,
+        override val text: String,
+        override val fromAgentId: UUID? = null,
+    ) : PendingOffer()
+
+    data class Friend(
+        override val id: UUID,
+        override val fromName: String,
+        override val text: String,
+        override val fromAgentId: UUID? = null,
+    ) : PendingOffer()
+
+    /**
+     * An incoming inventory offer from another resident (`dialog = 4`, [isTaskOffer] = false)
+     * or a scripted in-world object (`dialog = 9`, [isTaskOffer] = true).
+     */
+    data class InventoryOffer(
+        override val id: UUID,
+        override val fromName: String,
+        override val text: String,
+        val fromId: UUID,
+        val assetType: Int = -1,
+        val objectId: UUID? = null,
+        val isTaskOffer: Boolean = false,
+        val fromGroup: Boolean = false,
+    ) : PendingOffer() {
+        override val fromAgentId: UUID get() = fromId
+        val assetTypeLabel: String get() = assetTypeLabelFor(assetType)
+    }
+
+    /**
+     * An incoming group invitation (`dialog = 3`). [membershipFee] is the enrollment fee in `L$`
+     * decoded from the binary bucket (`0` when free to join).
+     */
+    data class GroupInvitation(
+        override val id: UUID,
+        override val fromName: String,
+        override val text: String,
+        val groupId: UUID,
+        val groupName: String,
+        val membershipFee: Int = 0,
+        val roleId: UUID? = null,
+        val useOfflineCap: Boolean = false,
+    ) : PendingOffer() {
+        override val fromAgentId: UUID get() = groupId
+    }
+
+    companion object {
+        fun assetTypeLabelFor(assetType: Int): String = when (assetType) {
+            0 -> "Texture"
+            1 -> "Sound"
+            2 -> "Calling Card"
+            3 -> "Landmark"
+            5 -> "Clothing"
+            6 -> "Object"
+            7 -> "Notecard"
+            8 -> "Folder"
+            10 -> "Script"
+            13 -> "Body Part"
+            20 -> "Animation"
+            21 -> "Gesture"
+            49 -> "Mesh"
+            56 -> "Settings"
+            57 -> "Material"
+            else -> "Item"
+        }
+    }
+}
+
+/** One line in a group chat session (`IM_SESSION_SEND` / `ChatterBox`), kept separate from 1-to-1 resident IMs. */
+data class GroupChatEntry(
+    val id: Long,
+    val groupId: UUID,
+    val fromId: UUID?,
+    val fromName: String,
+    val text: String,
+    val outgoing: Boolean = false,
+    val timestampMs: Long,
+)
+
+enum class NoticeAttachmentState { AVAILABLE, ACCEPTED, DECLINED }
+
+/** A received group notice (`IM_GROUP_NOTICE`, dialog = 32) with optional inventory attachment metadata. */
+data class GroupNotice(
+    val id: UUID,
+    val groupId: UUID,
+    val groupName: String,
+    val senderName: String,
+    val subject: String,
+    val body: String,
+    val timestampMs: Long,
+    val hasAttachment: Boolean = false,
+    val attachmentAssetType: Int? = null,
+    val attachmentName: String? = null,
+    val attachmentState: NoticeAttachmentState = NoticeAttachmentState.AVAILABLE,
+) {
+    val attachmentTypeLabel: String?
+        get() = if (hasAttachment) PendingOffer.assetTypeLabelFor(attachmentAssetType ?: -1) else null
+}
+
+/**
+ * A script dialog an object is showing us (llDialog), or a text box (llTextBox) when one of
+ * the button labels is [TEXT_BOX_MARKER] — the behaviour follows the official viewer's
+ * dialog handling, as in React-Linkpoint's interactions layer: the typed text is sent back
+ * as the label of the marker button. Nothing here is invented: an instance exists only
+ * because the simulator sent the ScriptDialog message.
+ */
+data class ScriptDialog(
+    val objectId: UUID,
+    val objectName: String,
+    /** The object owner's name, first and last joined as the simulator sent them. */
+    val ownerName: String,
+    val message: String,
+    /** The chat channel the script listens on; the reply is addressed to it. */
+    val channel: Int,
+    val imageId: UUID,
+    /** Button labels in wire order, including the text-box marker when present. */
+    val buttons: List<String>,
+    /** The owner's agent id when the simulator sent the OwnerData block, else null. */
+    val ownerId: UUID? = null,
+    val receivedAt: Long = 0,
+) {
+    /** Index of the text-box marker button, or -1 for an ordinary button dialog. */
+    val textBoxIndex: Int get() = buttons.indexOf(TEXT_BOX_MARKER)
+    val isTextBox: Boolean get() = textBoxIndex >= 0
+    /** Labels offered as buttons; the text-box marker is a prompt for typed text, not a choice. */
+    val visibleButtons: List<String> get() =
+        if (isTextBox) buttons.filterIndexed { i, _ -> i != textBoxIndex } else buttons
+
+    companion object {
+        /** The button label a script uses (llTextBox) to ask for typed text instead of a choice. */
+        const val TEXT_BOX_MARKER = "!!llTextBox!!"
+        /**
+         * Longest reply label in UTF-8 bytes: a ScriptDialogReply label is a Variable 1
+         * field, and the wire writer adds a NUL terminator inside the same 255-byte budget.
+         */
+        const val MAX_REPLY_BYTES = 254
+    }
+}
+
+enum class TeleportPhase {
+    INITIATING,
+    CONTACTING,
+    PREPARING,
+    ARRIVING,
+    COMPLETED,
+    FAILED,
+    CANCELLED;
+
+    val wireName: String get() = name.lowercase()
+}
+
+/** Active teleport session state for mobile modal overlay and visual progress indicators. */
+data class TeleportSessionState(
+    val active: Boolean = true,
+    val destination: String,
+    val regionName: String? = null,
+    val phase: TeleportPhase = TeleportPhase.INITIATING,
+    val stepPercent: Int = 10,
+    val statusText: String = "",
+    val error: String? = null,
+    val startedAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null,
+    /**
+     * Monotonic id of the teleport attempt this state belongs to, stamped by
+     * [ViewerSession.startTeleportSession] (session 236, all-effects audit).
+     * Async failures carry the attempt id they belong to and only mark the
+     * session FAILED when it still matches — a stale attempt's failure can
+     * no longer clobber a newer retry's session. 0 = unstamped (legacy).
+     */
+    val attemptId: Long = 0,
+)
+
+/** A script runtime permission request (llRequestPermissions / ScriptQuestion Low 188). */
+data class ScriptPermissionPrompt(
+    val taskId: UUID,
+    val itemId: UUID,
+    val objectName: String,
+    val objectOwner: String,
+    val questions: Int,
+    val receivedAt: Long = 0L,
+) {
+    /** Human-readable list of requested LSL permission flags. */
+    val permissionLabels: List<String> get() {
+        val out = ArrayList<String>()
+        if (questions and 0x0002 != 0) out += "Debit L$"
+        if (questions and 0x0004 != 0) out += "Take Controls"
+        if (questions and 0x0010 != 0) out += "Animate Avatar"
+        if (questions and 0x0020 != 0) out += "Attach to Avatar"
+        if (questions and 0x0100 != 0) out += "Change Links"
+        if (questions and 0x0400 != 0) out += "Track Camera"
+        if (questions and 0x0800 != 0) out += "Control Camera"
+        if (questions and 0x1000 != 0) out += "Teleport"
+        if (questions and 0x4000 != 0) out += "Override Animations"
+        if (questions and 0x8000 != 0) out += "Return Objects"
+        if (out.isEmpty()) out += "Script Permission (0x${questions.toString(16)})"
+        return out
+    }
+}
+
+/** Standard Second Life attachment point IDs (0 = Default/Last worn, 1..55). */
+object AttachmentPoints {
+    val ALL: List<Pair<Int, String>> = listOf(
+        0 to "Default",
+        1 to "Chest",
+        2 to "Skull",
+        3 to "Left Shoulder",
+        4 to "Right Shoulder",
+        5 to "Left Hand",
+        6 to "Right Hand",
+        7 to "Left Foot",
+        8 to "Right Foot",
+        9 to "Spine",
+        10 to "Pelvis",
+        11 to "Mouth",
+        12 to "Chin",
+        13 to "Left Ear",
+        14 to "Right Ear",
+        15 to "Left Eyeball",
+        16 to "Right Eyeball",
+        17 to "Nose",
+        18 to "Right Upper Arm",
+        19 to "Right Forearm",
+        20 to "Left Upper Arm",
+        21 to "Left Forearm",
+        22 to "Right Hip",
+        23 to "Right Upper Leg",
+        24 to "Right Lower Leg",
+        25 to "Left Hip",
+        26 to "Left Upper Leg",
+        27 to "Left Lower Leg",
+        28 to "Stomach",
+        29 to "Left Pec",
+        30 to "Right Pec",
+        31 to "HUD Center 2",
+        32 to "HUD Top Right",
+        33 to "HUD Top",
+        34 to "HUD Top Left",
+        35 to "HUD Center",
+        36 to "HUD Bottom Left",
+        37 to "HUD Bottom",
+        38 to "HUD Bottom Right",
+        39 to "Neck",
+        40 to "Avatar Center",
+        41 to "Left Ring Finger",
+        42 to "Right Ring Finger",
+        43 to "Tail Base",
+        44 to "Tail Tip",
+        45 to "Left Wing",
+        46 to "Right Wing",
+        47 to "Jaw",
+        48 to "Alt Left Ear",
+        49 to "Alt Right Ear",
+        50 to "Alt Left Eye",
+        51 to "Alt Right Eye",
+        52 to "Tongue",
+        53 to "Groin",
+        54 to "Left Hind Foot",
+        55 to "Right Hind Foot",
+    )
+
+    fun nameOf(point: Int): String = ALL.firstOrNull { it.first == point }?.second ?: "Point $point"
+}
+
+/** Category tabs for Grid Directory Search (Dir*Query / Dir*Reply). */
+enum class GridSearchTab(val label: String) {
+    PLACES("Places"),
+    EVENTS("Events"),
+    GROUPS("Groups"),
+    PEOPLE("People"),
+    CLASSIFIEDS("Classifieds"),
+}
+
+data class DirPlaceResult(
+    val parcelId: UUID,
+    val name: String,
+    val forSale: Boolean,
+    val auction: Boolean,
+    val dwell: Float,
+)
+
+data class DirEventResult(
+    val ownerId: UUID,
+    val name: String,
+    val eventId: Long,
+    val date: String,
+    val unixTime: Long,
+    val eventFlags: Long,
+)
+
+data class DirGroupResult(
+    val groupId: UUID,
+    val groupName: String,
+    val members: Int,
+    val searchOrder: Float,
+)
+
+data class DirPeopleResult(
+    val agentId: UUID,
+    val firstName: String,
+    val lastName: String,
+    val online: Boolean,
+) {
+    val fullName: String get() = "$firstName $lastName".trim()
+}
+
+data class DirClassifiedResult(
+    val classifiedId: UUID,
+    val name: String,
+    val creationDate: Long,
+    val expirationDate: Long,
+    val priceForListing: Int,
+)
+
+data class GridSearchState(
+    val queryId: UUID? = null,
+    val tab: GridSearchTab = GridSearchTab.PLACES,
+    val query: String = "",
+    val searching: Boolean = false,
+    val places: List<DirPlaceResult> = emptyList(),
+    val events: List<DirEventResult> = emptyList(),
+    val groups: List<DirGroupResult> = emptyList(),
+    val people: List<DirPeopleResult> = emptyList(),
+    val classifieds: List<DirClassifiedResult> = emptyList(),
+)
+
+/**
+ * Scripted object pay-price configuration from `PayPriceReply` (Low 162, `llSetPayPrice`),
+ * matching Official Viewer `llfloaterpay.cpp` / `llpayinfo.h`.
+ */
+data class ObjectPayPrice(
+    val objectId: UUID,
+    val defaultPayPrice: Int,
+    val rawButtons: List<Int>,
+) {
+    /** True unless `DefaultPayPrice == PAY_HIDE` (-1). */
+    val allowCustomAmount: Boolean get() = defaultPayPrice != PAY_HIDE
+
+    /** Pre-filled positive custom amount when `DefaultPayPrice > 0`, else null. */
+    val suggestedCustomAmount: Int? get() = defaultPayPrice.takeIf { it > 0 }
+
+    /**
+     * Resolved quick-pay preset amounts in wire order (`llfloaterpay.cpp` `processPayPriceReply`):
+     * slots marked [PAY_HIDE] (-1) or non-positive are omitted; slots marked [PAY_DEFAULT] (-2)
+     * resolve to [DEFAULT_BUTTONS] at the same index.
+     */
+    val visiblePresetButtons: List<Int>
+        get() = rawButtons.take(MAX_PAY_BUTTONS).mapIndexedNotNull { index, raw ->
+            when {
+                raw == PAY_HIDE -> null
+                raw == PAY_DEFAULT -> DEFAULT_BUTTONS.getOrNull(index)
+                raw > 0 -> raw
+                else -> null
+            }
+        }
+
+    /** True when at least one preset button or custom amount entry is available. */
+    val isPayable: Boolean get() = allowCustomAmount || visiblePresetButtons.isNotEmpty()
+
+    companion object {
+        const val PAY_HIDE = -1
+        const val PAY_DEFAULT = -2
+        const val MAX_PAY_BUTTONS = 4
+        val DEFAULT_BUTTONS: List<Int> = listOf(1, 5, 10, 20)
+    }
+}
+
+/** Local pre-flight validation result for an L$ transfer before enabling confirmation or sending packets. */
+sealed class PaymentValidationResult {
+    data class Valid(val amount: Int) : PaymentValidationResult()
+    data object EmptyAmount : PaymentValidationResult()
+    data object InvalidAmount : PaymentValidationResult()
+    data object BalanceUnavailable : PaymentValidationResult()
+    data class InsufficientBalance(val available: Int, val requested: Int) : PaymentValidationResult()
+    data object SelfTransferNotAllowed : PaymentValidationResult()
+    data object CustomAmountHidden : PaymentValidationResult()
+    data object ObjectNotPayable : PaymentValidationResult()
+}
+
+object PaymentValidator {
+    /** Official Viewer `MoneyTransferRequest` transaction types (`lltransactiontypes.h`). */
+    const val TRANS_GIFT = 5001
+    const val TRANS_PAY_OBJECT = 5008
+
+    /** Variable 1 UTF-8 budget excluding the trailing NUL byte written by `WireWriter.str1`. */
+    const val MAX_DESCRIPTION_BYTES = 254
+
+    /** Parse a strictly positive integer L$ amount (`>= 1`), rejecting zero, negatives, decimals, and overflow. */
+    fun parsePositiveAmount(raw: String): Int? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || !trimmed.all(Char::isDigit)) return null
+        val value = trimmed.toIntOrNull() ?: return null
+        return value.takeIf { it >= 1 }
+    }
+
+    /** Validate a proposed L$ payment against the current session balance and optional `PayPriceReply` rules. */
+    fun validate(
+        amount: Int?,
+        rawInputEmpty: Boolean = amount == null,
+        currentBalance: Int?,
+        isResident: Boolean,
+        targetId: UUID,
+        selfId: UUID?,
+        payPrice: ObjectPayPrice? = null,
+        usingCustomInput: Boolean = false,
+    ): PaymentValidationResult {
+        if (isResident && selfId != null && targetId == selfId) {
+            return PaymentValidationResult.SelfTransferNotAllowed
+        }
+        if (!isResident && payPrice != null) {
+            if (!payPrice.isPayable) return PaymentValidationResult.ObjectNotPayable
+            if (usingCustomInput && !payPrice.allowCustomAmount) return PaymentValidationResult.CustomAmountHidden
+        }
+        if (amount == null) {
+            return if (rawInputEmpty) PaymentValidationResult.EmptyAmount else PaymentValidationResult.InvalidAmount
+        }
+        if (amount < 1) return PaymentValidationResult.InvalidAmount
+        if (currentBalance == null) return PaymentValidationResult.BalanceUnavailable
+        if (amount > currentBalance) return PaymentValidationResult.InsufficientBalance(currentBalance, amount)
+        return PaymentValidationResult.Valid(amount)
+    }
+
+    /** Truncate a UTF-8 description cleanly on code-point/character boundaries within [maxBytes]. */
+    fun sanitizeDescription(description: String, maxBytes: Int = MAX_DESCRIPTION_BYTES): String {
+        val trimmed = description.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.toByteArray(Charsets.UTF_8).size <= maxBytes) return trimmed
+        val sb = StringBuilder()
+        var used = 0
+        var i = 0
+        while (i < trimmed.length) {
+            val cp = trimmed.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val chunk = trimmed.substring(i, i + charCount)
+            val chunkBytes = chunk.toByteArray(Charsets.UTF_8).size
+            if (used + chunkBytes > maxBytes) break
+            sb.append(chunk)
+            used += chunkBytes
+            i += charCount
+        }
+        return sb.toString()
+    }
+}
+
+enum class PaymentDirection { OUTGOING, INCOMING, SYSTEM }
+
+enum class PaymentStatus { SENT, CONFIRMED, RECEIVED, FAILED }
+
+/** Session-scoped record of an L$ transfer or simulator `MoneyBalanceReply` payment notice. */
+data class PaymentNotice(
+    val id: Long,
+    val direction: PaymentDirection,
+    val status: PaymentStatus,
+    val targetId: UUID?,
+    val targetName: String,
+    val isResident: Boolean,
+    val ownerName: String? = null,
+    val amount: Int,
+    val description: String = "",
+    val simulatorMessage: String = "",
+    val balanceAfter: Int? = null,
+    val timestampMs: Long,
+)
+
+/** Outcome of `ViewerSession.submitConfirmedPayment`. */
+sealed class PaymentSubmissionResult {
+    data class Sent(val notice: PaymentNotice) : PaymentSubmissionResult()
+    data class Rejected(val reason: PaymentValidationResult) : PaymentSubmissionResult()
+    data object Disconnected : PaymentSubmissionResult()
+}
+
+/** Official Second Life mute entry types (`LLMute::EType` in `llmutelist.h`). */
+enum class MuteType(val code: Int, val label: String) {
+    BY_NAME(0, "By name"),
+    AGENT(1, "Resident"),
+    OBJECT(2, "Object"),
+    GROUP(3, "Group"),
+    EXTERNAL(4, "External");
+
+    companion object {
+        fun fromCode(code: Int): MuteType = entries.firstOrNull { it.code == code } ?: BY_NAME
+    }
+}
+
+/**
+ * Official Second Life mute property bitmask (`LLMute::EFlags` in `llmutelist.h`).
+ * For backwards compatibility with pre-flags viewers, `0` means *all* properties are muted;
+ * setting a flag bit *allows* (does NOT mute) that specific property.
+ */
+object MuteFlags {
+    const val DEFAULT = 0L
+    const val TEXT_CHAT = 0x1L
+    const val VOICE_CHAT = 0x2L
+    const val PARTICLES = 0x4L
+    const val OBJECT_SOUNDS = 0x8L
+    const val ALL = 0xFL
+}
+
+/** One entry in the resident's grid-synchronised mute / block list. */
+data class MuteEntry(
+    val id: UUID,
+    val name: String,
+    val type: MuteType = MuteType.AGENT,
+    val flags: Long = MuteFlags.DEFAULT,
+) {
+    /**
+     * Returns true when this entry blocks [propertyFlag] (`llmutelist.cpp:L798-L804`).
+     * Passing `0L` checks whether the entry is muted as a whole.
+     */
+    fun blocksProperty(propertyFlag: Long = 0L): Boolean =
+        if (propertyFlag == 0L) true else (flags and propertyFlag) == 0L
+}
+
+/** Cached mute list text and its `LLCRC` (CRC-32) for `MuteListRequest` / `UseCachedMuteList`. */
+data class CachedMuteList(
+    val rawText: String,
+    val crc: Long,
+    val entries: List<MuteEntry> = MuteListCodec.parse(rawText),
+)
+
+/** Persistence hook for per-agent cached mute list files and CRCs. */
+interface MuteCacheStore {
+    fun load(agentId: UUID): CachedMuteList?
+    fun save(agentId: UUID, rawText: String, crc: Long)
+}
+
+/** Default in-memory [MuteCacheStore] so standalone [app.linkpoint.core.ViewerSession] instances work without Android Prefs. */
+class InMemoryMuteCacheStore : MuteCacheStore {
+    private val map = java.util.concurrent.ConcurrentHashMap<UUID, CachedMuteList>()
+    override fun load(agentId: UUID): CachedMuteList? = map[agentId]
+    override fun save(agentId: UUID, rawText: String, crc: Long) {
+        map[agentId] = CachedMuteList(rawText, crc and 0xFFFFFFFFL)
+    }
+}
+
+/**
+ * Codec for Second Life pipe-delimited mute xfer files and `LLCRC` checksums
+ * (`LLMuteList::loadFromFile`, `LLMuteList::saveToFile`, `LLCRC`).
+ */
+object MuteListCodec {
+    val NULL_UUID: UUID = UUID(0L, 0L)
+
+    /**
+     * Parse a pipe-delimited mute file (`"%d %s %s|%u\n"`, or legacy `"0 <null-uuid> Name|\n"`).
+     * Malformed lines are skipped rather than failing the whole list.
+     */
+    fun parse(text: String): List<MuteEntry> {
+        if (text.isBlank()) return emptyList()
+        val ordered = LinkedHashMap<String, MuteEntry>()
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trimEnd('\r').trimStart()
+            if (line.isEmpty()) continue
+            val sp1 = line.indexOfFirst { it == ' ' || it == '\t' }
+            if (sp1 <= 0) continue
+            val typeCode = line.substring(0, sp1).toIntOrNull() ?: continue
+            val afterType = line.substring(sp1 + 1).trimStart(' ', '\t')
+            val sp2 = afterType.indexOfFirst { it == ' ' || it == '\t' }
+            if (sp2 <= 0) continue
+            val uuid = runCatching { UUID.fromString(afterType.substring(0, sp2)) }.getOrNull() ?: continue
+            val afterId = afterType.substring(sp2 + 1).trimStart(' ', '\t')
+            val pipeIdx = afterId.indexOf('|')
+            if (pipeIdx < 0) continue
+            val name = afterId.substring(0, pipeIdx)
+            val flagsToken = afterId.substring(pipeIdx + 1).trim()
+            val flags = if (flagsToken.isEmpty()) 0L else (flagsToken.toLongOrNull()?.and(0xFFFFFFFFL) ?: 0L)
+            if (uuid == NULL_UUID || typeCode == MuteType.BY_NAME.code) {
+                if (name.isNotEmpty()) {
+                    val key = "name:${name.lowercase()}"
+                    ordered.remove(key)
+                    ordered[key] = MuteEntry(NULL_UUID, name, MuteType.BY_NAME, 0L)
+                }
+            } else {
+                val key = "id:$uuid"
+                ordered.remove(key)
+                ordered[key] = MuteEntry(uuid, name, MuteType.fromCode(typeCode), flags)
+            }
+        }
+        return ArrayList(ordered.values)
+    }
+
+    /** Format mute entries in canonical `LLMuteList::saveToFile` pipe-delimited syntax. */
+    fun format(entries: List<MuteEntry>): String {
+        if (entries.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (e in entries) {
+            when {
+                e.type == MuteType.EXTERNAL -> Unit
+                e.type == MuteType.BY_NAME || e.id == NULL_UUID -> {
+                    if (e.name.isNotEmpty()) {
+                        sb.append(MuteType.BY_NAME.code).append(' ').append(NULL_UUID).append(' ').append(e.name).append("|\n")
+                    }
+                }
+                else -> {
+                    sb.append(e.type.code).append(' ').append(e.id).append(' ').append(e.name)
+                        .append('|').append(e.flags and 0xFFFFFFFFL).append('\n')
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Compute `LLCRC` (standard IEEE 802.3 CRC-32, unsigned 32-bit `0..0xFFFFFFFF`). Empty input yields `0L`. */
+    fun crc32(bytes: ByteArray): Long {
+        if (bytes.isEmpty()) return 0L
+        return java.util.zip.CRC32().apply { update(bytes) }.value and 0xFFFFFFFFL
+    }
+
+    fun crc32(text: String): Long = crc32(text.toByteArray(Charsets.UTF_8))
+
+    /** Official Viewer `LLMuteList::isLinden` check: residents with last name `"Linden"` cannot be text-muted. */
+    fun isLinden(name: String): Boolean {
+        val tokens = name.replace('.', ' ').trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return tokens.size >= 2 && tokens[1].equals("linden", ignoreCase = true)
+    }
+}
+
+/**
+ * Simulator-reported metadata, permissions, and sale details for an in-world object
+ * (`ObjectProperties` Medium 9 / `ObjectPropertiesFamily` Medium 10).
+ * Nothing here is invented; fields absent in `ObjectPropertiesFamily` stay empty or null
+ * until full `ObjectProperties` arrives.
+ */
+data class ObjectInspectInfo(
+    val objectId: UUID,
+    val creatorId: UUID? = null,
+    val ownerId: UUID? = null,
+    val groupId: UUID? = null,
+    val lastOwnerId: UUID? = null,
+    val baseMask: Long = 0L,
+    val ownerMask: Long = 0L,
+    val groupMask: Long = 0L,
+    val everyoneMask: Long = 0L,
+    val nextOwnerMask: Long = 0L,
+    val saleType: Int = 0,
+    val salePrice: Int = 0,
+    val name: String = "",
+    val description: String = "",
+    val touchName: String = "",
+    val sitName: String = "",
+) {
+    val isForSale: Boolean get() = saleType in 1..3 && salePrice >= 0
+    val saleTypeLabel: String get() = when (saleType) {
+        1 -> "Original"
+        2 -> "Copy"
+        3 -> "Contents"
+        else -> "Not for sale"
+    }
+}
+
+typealias ObjectPropertiesInfo = ObjectInspectInfo
+
+/** Detailed group metadata returned by `GroupProfileReply` (Low 352). */
+data class GroupProfile(
+    val groupId: UUID,
+    val name: String,
+    val charter: String,
+    val memberTitle: String,
+    val founderId: UUID,
+    val insigniaId: UUID,
+    val membershipFee: Int,
+    val openEnrollment: Boolean,
+    val memberCount: Int,
+    val roleCount: Int,
+)
+
+/** One summary row returned by `GroupNoticesListReply` (Low 59). */
+data class GroupNoticeSummary(
+    val groupId: UUID,
+    val noticeId: UUID,
+    val timestamp: Long,
+    val fromName: String,
+    val subject: String,
+    val hasAttachment: Boolean,
+    val assetType: Int,
+)
+
+/** Full notice body received via `ImprovedInstantMessage` dialog 37/38 after `GroupNoticeRequest`. */
+data class GroupNoticeMessage(
+    val groupId: UUID,
+    val subject: String,
+    val message: String,
+    val fromName: String,
+    val receivedAt: Long,
+)
+
+/** Standard SL prim presets for the Build Studio rezzer and shape converter. */
+enum class PrimPreset(
+    val label: String,
+    val pathCurve: Int,
+    val profileCurve: Int,
+    val pathScaleX: Int = 100,
+    val pathScaleY: Int = 100,
+) {
+    BOX("Box", pathCurve = 16, profileCurve = 1),
+    CYLINDER("Cylinder", pathCurve = 16, profileCurve = 0),
+    PRISM("Prism", pathCurve = 16, profileCurve = 2),
+    SPHERE("Sphere", pathCurve = 32, profileCurve = 5),
+    TORUS("Torus", pathCurve = 32, profileCurve = 0, pathScaleX = 100, pathScaleY = 175),
+    TUBE("Tube", pathCurve = 32, profileCurve = 1, pathScaleX = 100, pathScaleY = 175),
+    RING("Ring", pathCurve = 32, profileCurve = 2, pathScaleX = 100, pathScaleY = 175),
+}
+
+/** One item inside an in-world object's contents (Task Inventory). */
+data class TaskInventoryItem(
+    val itemId: UUID,
+    val parentId: UUID,
+    val assetId: UUID?,
+    val name: String,
+    val description: String,
+    val assetType: Int,
+    val invType: Int,
+    val flags: Long = 0L,
+    val ownerMask: Long = 0L,
+    val nextOwnerMask: Long = 0L,
+) {
+    val isScript: Boolean get() = assetType == 10
+    val isNotecard: Boolean get() = assetType == 7
+    val typeLabel: String get() = when (assetType) {
+        0 -> "Texture"
+        1 -> "Sound"
+        3 -> "Landmark"
+        5 -> "Clothing"
+        6 -> "Object"
+        7 -> "Notecard"
+        10 -> "LSL Script"
+        13 -> "Body Part"
+        20 -> "Animation"
+        21 -> "Gesture"
+        49 -> "Mesh"
+        56 -> "Settings"
+        else -> "Asset ($assetType)"
+    }
+}
+
+/** Runtime status of an LSL script inside an object (`ScriptRunningReply`). */
+data class ScriptRunStatus(
+    val objectId: UUID,
+    val itemId: UUID,
+    val running: Boolean,
+    val mono: Boolean,
+)
+
+/** Outcome of compiling/saving an LSL script via `UpdateScriptTask` capability. */
+data class ScriptCompileResult(
+    val success: Boolean,
+    val compiled: Boolean,
+    val running: Boolean,
+    val errors: List<String> = emptyList(),
+    val newAssetId: UUID? = null,
+)
+
+/**
+ * Parser for Second Life's ASCII `taskinventory` Xfer file (`inv_item\t0 { ... }` blocks)
+ * produced by `ReplyTaskInventory`.
+ */
+object TaskInventoryParser {
+    private val assetTypeMap = mapOf(
+        "texture" to 0, "sound" to 1, "callcard" to 2, "landmark" to 3,
+        "clothing" to 5, "object" to 6, "notecard" to 7, "lsltext" to 10,
+        "lslbyte" to 11, "bodypart" to 13, "animation" to 20, "gesture" to 21,
+        "mesh" to 49, "settings" to 56,
+    )
+
+    fun parse(rawText: String): List<TaskInventoryItem> {
+        if (rawText.isBlank()) return emptyList()
+        val items = ArrayList<TaskInventoryItem>()
+        var inItem = false
+        var itemId: UUID? = null
+        var parentId = UUID(0, 0)
+        var assetId: UUID? = null
+        var name = ""
+        var desc = ""
+        var assetType = -1
+        var invType = -1
+        var flags = 0L
+        var ownerMask = 0L
+        var nextMask = 0L
+
+        fun flush() {
+            val id = itemId ?: return
+            items += TaskInventoryItem(
+                itemId = id,
+                parentId = parentId,
+                assetId = assetId?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L },
+                name = name.ifBlank { "Unnamed Item" },
+                description = desc,
+                assetType = assetType,
+                invType = invType,
+                flags = flags,
+                ownerMask = ownerMask,
+                nextOwnerMask = nextMask,
+            )
+            itemId = null; assetId = null; name = ""; desc = ""; assetType = -1; invType = -1
+            flags = 0L; ownerMask = 0L; nextMask = 0L
+        }
+
+        for (raw in rawText.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            when {
+                line.startsWith("inv_item") -> {
+                    flush()
+                    inItem = true
+                }
+                line == "}" && inItem -> {
+                    flush()
+                    inItem = false
+                }
+                inItem -> {
+                    val sep = line.indexOfFirst { it == ' ' || it == '\t' }
+                    if (sep <= 0) continue
+                    val key = line.substring(0, sep).trim()
+                    val value = line.substring(sep + 1).trim()
+                    when (key) {
+                        "item_id" -> itemId = runCatching { UUID.fromString(value) }.getOrNull()
+                        "parent_id" -> parentId = runCatching { UUID.fromString(value) }.getOrDefault(UUID(0, 0))
+                        "asset_id" -> assetId = runCatching { UUID.fromString(value) }.getOrNull()
+                        "name" -> name = value.removeSuffix("|")
+                        "desc" -> desc = value.removeSuffix("|")
+                        "type" -> assetType = value.toIntOrNull() ?: (assetTypeMap[value.lowercase()] ?: -1)
+                        "inv_type" -> invType = value.toIntOrNull() ?: -1
+                        "flags" -> flags = value.toLongOrNull(16) ?: value.toLongOrNull() ?: 0L
+                        "owner_mask" -> ownerMask = value.toLongOrNull(16) ?: value.toLongOrNull() ?: 0L
+                        "next_mask" -> nextMask = value.toLongOrNull(16) ?: value.toLongOrNull() ?: 0L
+                    }
+                }
+            }
+        }
+        if (inItem) flush()
+        return items.sortedWith(compareByDescending<TaskInventoryItem> { it.isScript }.thenBy { it.name.lowercase() })
+    }
+}

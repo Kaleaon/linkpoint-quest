@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -35,8 +36,11 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
-// No dependencies yet: the linkpoint-base Android binding and the
-// Filament stereo renderer land in the next M1 / M2 steps. Until then
-// the shell is self-contained Kotlin + platform views.
+// M1 core-login binding: coroutines for the trunk Http transport
+// (Dispatchers.IO) and serialization-json for the vendored trunk
+// Login.kt (Grid custom-list encode/decode). Versions in
+// gradle/libs.versions.toml match the trunk's verified set.
 dependencies {
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
 }

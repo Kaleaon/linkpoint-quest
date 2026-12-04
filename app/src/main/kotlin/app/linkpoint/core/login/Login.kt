@@ -1,0 +1,509 @@
+package app.linkpoint.core.login
+
+import app.linkpoint.core.ViewerIdentity
+import app.linkpoint.core.model.InventoryFolder
+import app.linkpoint.core.net.Http
+import java.io.ByteArrayInputStream
+import java.net.URI
+import java.security.MessageDigest
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+
+/** Parsed fields returned by an OpenSim `/get_grid_info` XML endpoint. */
+data class ProbedGridInfo(
+    val gridNick: String = "",
+    val gridName: String = "",
+    val loginUrl: String = "",
+    val splashUrl: String = "",
+    val destinationsUrl: String = "",
+)
+
+/** A grid a resident can log in to, including its official splash, destinations, and info endpoints. */
+@Serializable
+data class Grid(
+    val key: String,
+    val label: String,
+    val loginUrl: String,
+    val splashUrl: String = "",
+    val destinationsUrl: String = "",
+    val gridInfoUrl: String = "",
+    val statusApiUrl: String = "",
+    /** Where this grid's Terms of Service can be read, shown on the login screen before acceptance. */
+    val termsUrl: String = "",
+) {
+    val isCustom: Boolean get() = key !in PRESET_KEYS
+
+    companion object {
+        private const val MAX_CUSTOM_GRIDS = 100
+        private const val MAX_LABEL_LENGTH = 120
+        private val customJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        val AGNI = Grid(
+            key = "agni",
+            label = "Second Life (Main Grid - Agni)",
+            loginUrl = "https://login.agni.lindenlab.com/cgi-bin/login.cgi",
+            splashUrl = "https://viewer-splash.secondlife.com/",
+            destinationsUrl = "https://secondlife.com/destinations",
+            statusApiUrl = "https://status.secondlifegrid.net/api/v2/summary.json",
+            termsUrl = "https://lindenlab.com/legal/second-life-terms-and-conditions",
+        )
+        val ADITI = Grid(
+            key = "aditi",
+            label = "Second Life Beta (Aditi)",
+            loginUrl = "https://login.aditi.lindenlab.com/cgi-bin/login.cgi",
+            splashUrl = "https://viewer-splash.secondlife.com/",
+            destinationsUrl = "https://secondlife.com/destinations",
+            statusApiUrl = "https://status.secondlifegrid.net/api/v2/summary.json",
+            termsUrl = "https://lindenlab.com/legal/second-life-terms-and-conditions",
+        )
+        val OSGRID = Grid(
+            key = "osgrid",
+            label = "OSgrid (OpenSim)",
+            loginUrl = "http://login.osgrid.org/",
+            splashUrl = "http://www.osgrid.org/index.php/welcome",
+            destinationsUrl = "https://www.osgrid.org/index.php/destinations",
+            gridInfoUrl = "http://login.osgrid.org/get_grid_info",
+        )
+        val KITELY = Grid(
+            key = "kitely",
+            label = "Kitely (OpenSim)",
+            loginUrl = "http://login.kitely.com/",
+            splashUrl = "https://www.kitely.com/virtual-world-news",
+            destinationsUrl = "https://www.kitely.com/search",
+            gridInfoUrl = "http://login.kitely.com/get_grid_info",
+        )
+        /** A fake grid for development: run `./gradlew :mockgrid:run --args=10.0.2.2` and point an emulator at it. */
+        val MOCK = Grid("mock", "Mock grid (development)", "http://10.0.2.2:9000/login")
+        val ALL = listOf(AGNI, ADITI, OSGRID, KITELY)
+        val PRESET_KEYS = setOf(AGNI.key, ADITI.key, OSGRID.key, KITELY.key, MOCK.key)
+
+        fun byKey(key: String, customGrids: Iterable<Grid> = emptyList()): Grid =
+            (ALL + MOCK).firstOrNull { it.key == key }
+                ?: customGrids.firstOrNull { it.key == key }
+                ?: AGNI
+
+        fun encodeCustomList(grids: Collection<Grid>): String =
+            customJson.encodeToString(ListSerializer(serializer()), grids.filter { it.isCustom })
+
+        /** Stored data is untrusted: validate schemes, keys, and lengths before exposing saved custom grids. */
+        fun decodeCustomList(raw: String?): List<Grid> {
+            if (raw.isNullOrBlank()) return emptyList()
+            val parsed = try {
+                customJson.decodeFromString(ListSerializer(serializer()), raw)
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            val seenKeys = HashSet<String>()
+            val seenUrls = HashSet<String>()
+            return parsed.mapNotNull { g ->
+                val cleanKey = g.key.trim().lowercase()
+                if (cleanKey.isEmpty() || cleanKey in PRESET_KEYS) return@mapNotNull null
+                val normalizedLogin = runCatching { LoginClient.normalizeLoginUri(g.loginUrl) }.getOrNull() ?: return@mapNotNull null
+                if (!seenKeys.add(cleanKey) || !seenUrls.add(normalizedLogin)) return@mapNotNull null
+                val label = g.label.trim().ifEmpty { LoginClient.defaultGridLabel(normalizedLogin) }.take(MAX_LABEL_LENGTH)
+                Grid(
+                    key = cleanKey,
+                    label = label,
+                    loginUrl = normalizedLogin,
+                    splashUrl = LoginClient.sanitizeOptionalHttpUrl(g.splashUrl),
+                    destinationsUrl = LoginClient.sanitizeOptionalHttpUrl(g.destinationsUrl),
+                    gridInfoUrl = LoginClient.sanitizeOptionalHttpUrl(g.gridInfoUrl),
+                    statusApiUrl = LoginClient.sanitizeOptionalHttpUrl(g.statusApiUrl),
+                    termsUrl = LoginClient.sanitizeOptionalHttpUrl(g.termsUrl),
+                )
+            }.take(MAX_CUSTOM_GRIDS)
+        }
+    }
+}
+
+/** What a grid refused a login for. The UI uses [code] and [mfaRequired] to respond. */
+class LoginFailure(
+    val reason: String,
+    val code: String,
+    val mfaRequired: Boolean,
+    override val message: String,
+    val gridMessage: String? = null,
+) : Exception(message)
+
+data class LoginRequest(
+    val grid: Grid,
+    /** "First Last", "first.last" or a single name (last name becomes "Resident"). */
+    val username: String,
+    val password: String,
+    val start: String = "last",
+    val mfaToken: String = "",
+    val mfaHash: String = "",
+    /** A random id kept on this install; hashed into the id0 / mac fields, never sent raw. */
+    val deviceId: String,
+    val platformVersion: String = "Android",
+    /**
+     * The actual build version of the running shell (Android: `BuildConfig.VERSION_NAME`,
+     * CI-stamped `2.0.0.<run>`). Sent as the login `version` so the grid sees the real build,
+     * not a source constant. Defaults to [ViewerIdentity.VERSION] as a fallback.
+     */
+    val viewerVersion: String = ViewerIdentity.VERSION,
+    /**
+     * True only when the user has actually been shown this grid's Terms of Service in the
+     * shell and explicitly accepted them. Login asserts `agree_to_tos` from this flag and
+     * nothing else — it is never hardcoded.
+     */
+    val tosAccepted: Boolean = false,
+    /**
+     * True only after the grid's critical message has actually been displayed to the user
+     * (a `critical` login refusal surfaces it; the next attempt may then assert this).
+     */
+    val criticalRead: Boolean = false,
+)
+
+data class Buddy(val id: String, val rightsGiven: Int, val rightsHas: Int)
+
+data class LoginResult(
+    val agentId: String,
+    val sessionId: String,
+    val secureSessionId: String,
+    val circuitCode: Int,
+    val simIp: String,
+    val simPort: Int,
+    val seedCapability: String,
+    val firstName: String,
+    val lastName: String,
+    val regionX: Int,
+    val regionY: Int,
+    val message: String,
+    val buddies: List<Buddy>,
+    val inventoryRootId: String?,
+    val inventorySkeleton: List<InventoryFolder> = emptyList(),
+    /** Active gesture (itemId to assetId) pairs sent by the grid at login. */
+    val activeGestures: List<Pair<java.util.UUID, java.util.UUID>> = emptyList(),
+    /** Returned after an MFA login so this device is not challenged again. */
+    val mfaHash: String?,
+    val raw: Map<String, Any?>,
+) {
+    val fullName: String get() = "$firstName $lastName"
+}
+
+object LoginClient {
+    private val REASONS = mapOf(
+        "mfa_challenge" to ("mfa_required" to "This account uses multi-factor authentication. Enter the code from your authenticator app."),
+        "key" to ("bad_credentials" to "The name or password is incorrect."),
+        "presence" to ("already_logged_in" to "This account is already logged in. Wait a minute and try again, or log out of the other session."),
+        "tos" to ("terms" to "The grid requires you to accept its Terms of Service before logging in."),
+        "update" to ("update_required" to "The grid requires a newer viewer version."),
+        "critical" to ("critical_message" to "The grid has a critical message that must be read before logging in:"),
+        "disabled" to ("account_disabled" to "This account has been disabled."),
+        "mfa_failure" to ("mfa_failed" to "The multi-factor code was not accepted. Try the next code."),
+    )
+
+    private val OPTIONS = listOf(
+        "inventory-root", "inventory-skeleton", "inventory-lib-root", "inventory-lib-owner", "inventory-skel-lib",
+        "gestures", "display_names", "event_categories", "event_notifications", "classified_categories",
+        "adult_compliant", "buddy-list", "newuser-config", "ui-config", "advanced-mode", "max-agent-groups",
+        "map-server-url", "voice-config", "tutorial_setting", "login-flags", "global-textures",
+    )
+
+    fun md5Hex(text: String): String =
+        MessageDigest.getInstance("MD5").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    /** The grid hashes only the first 16 characters of the password. */
+    fun hashPassword(password: String): String = "$1$" + md5Hex(password.take(16))
+
+    /** Split a typed name into first and last. Separators are space, dot or underscore. */
+    fun parseName(username: String): Pair<String, String> {
+        val name = username.trim()
+        var split = name.length
+        for (sep in " ._") {
+            val at = name.indexOf(sep)
+            if (at != -1 && at < split) split = at
+        }
+        val first = name.substring(0, split).trim()
+        val last = (if (split < name.length) name.substring(split + 1) else "").trim().ifEmpty { "Resident" }
+        require(first.isNotEmpty()) { "Enter your avatar name" }
+        require((first + last).none { it.code < 0x20 || it in "<>&\"'" }) { "The avatar name contains characters that are not allowed" }
+        return first to last
+    }
+
+    /**
+     * "home" and "last" are accepted directly. A "uri:Region&x&y&z" start must name a region and may
+     * carry only three numeric coordinates, so a caller cannot smuggle other login fields.
+     */
+    fun normalizeStart(start: String): String {
+        val value = start.trim().ifEmpty { "last" }
+        if (value == "first" || value == "home") return "home"
+        if (!value.startsWith("uri:", ignoreCase = true)) return "last"
+        val parts = value.substring(4).split('&')
+        val region = parts[0]
+        val coords = parts.drop(1)
+        require(Regex("""[\w .'-]{1,64}""").matches(region) && (coords.isEmpty() || coords.size == 3) &&
+            coords.all { Regex("""-?\d{1,4}""").matches(it) }) { "The start location is not a valid region and position" }
+        return "uri:" + (listOf(region) + (if (coords.size == 3) coords else listOf("128", "128", "30"))).joinToString("&")
+    }
+
+    fun buildParams(req: LoginRequest): Map<String, Any?> {
+        val (first, last) = parseName(req.username)
+        require(req.password.isNotEmpty()) { "Enter your password" }
+        val params = LinkedHashMap<String, Any?>()
+        params["first"] = first
+        params["last"] = last
+        params["passwd"] = hashPassword(req.password)
+        params["start"] = normalizeStart(req.start)
+        params["channel"] = ViewerIdentity.CHANNEL
+        val buildVersion = req.viewerVersion.trim().take(32).ifEmpty { ViewerIdentity.VERSION }
+        params["version"] = buildVersion
+        params["platform"] = "Android"
+        params["platform_version"] = req.platformVersion
+        params["mac"] = md5Hex(req.deviceId + ":mac")
+        params["id0"] = md5Hex(req.deviceId)
+        params["viewer_digest"] = md5Hex("${ViewerIdentity.CHANNEL} $buildVersion")
+        // Asserted only from the user's actual in-app acceptance / reading — never hardcoded.
+        params["agree_to_tos"] = req.tosAccepted
+        params["read_critical"] = req.criticalRead
+        params["options"] = OPTIONS
+        if (req.mfaToken.isNotBlank()) params["token"] = req.mfaToken.replace(Regex("\\s+"), "").take(32)
+        if (req.mfaHash.isNotBlank()) params["mfa_hash"] = req.mfaHash.take(256)
+        return params
+    }
+
+    fun describeFailure(response: Map<String, Any?>): LoginFailure {
+        val reason = response["reason"]?.toString() ?: ""
+        val known = REASONS[reason]
+        val gridMessage = response["message"]?.toString()
+        return LoginFailure(
+            reason = reason,
+            code = known?.first ?: "login_failed",
+            mfaRequired = reason == "mfa_challenge" || reason == "mfa_failure",
+            // For a critical-message refusal the grid's own text IS the message the user must
+            // read before a retry may assert read_critical, so surface it verbatim after the label.
+            message = if (reason == "critical" && known != null && !gridMessage.isNullOrBlank()) {
+                "${known.second} $gridMessage"
+            } else {
+                known?.second ?: (gridMessage?.takeIf { it.isNotBlank() } ?: "Login failed")
+            },
+            gridMessage = gridMessage,
+        )
+    }
+
+    /** Log in. Throws [LoginFailure] when the grid refuses, or another exception for transport problems. */
+    suspend fun login(http: Http, req: LoginRequest): LoginResult {
+        var url = req.grid.loginUrl
+        var params = buildParams(req)
+        repeat(4) {
+            val body = XmlRpc.methodCall("login_to_simulator", params).toByteArray(Charsets.UTF_8)
+            val response = http.post(url, body, "text/xml", mapOf("Accept" to "text/xml, application/xml"), 60_000)
+            if (!response.ok) throw java.io.IOException("The login server answered HTTP ${response.status}")
+            val value = try {
+                XmlRpc.parseResponse(response.text)
+            } catch (e: XmlRpc.Fault) {
+                throw LoginFailure("", "login_failed", false, "Login failed: ${e.text}", e.text)
+            }
+            @Suppress("UNCHECKED_CAST")
+            val map = value as? Map<String, Any?> ?: throw IllegalArgumentException("Unexpected login response")
+            when (map["login"]?.toString()) {
+                "true" -> return parseResult(map)
+                "indeterminate" -> {
+                    // The grid redirects the login to another service, with extra options to request.
+                    val next = map["next_url"]?.toString() ?: throw describeFailure(map)
+                    url = next
+                    val extra = (map["next_options"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                    params = params + ("options" to extra.ifEmpty { OPTIONS })
+                }
+                else -> throw describeFailure(map)
+            }
+        }
+        throw LoginFailure("", "login_failed", false, "The grid kept redirecting the login.")
+    }
+
+    fun parseResult(m: Map<String, Any?>): LoginResult {
+        fun str(k: String) = m[k]?.toString() ?: ""
+        fun int(k: String) = (m[k] as? Number)?.toInt() ?: str(k).toIntOrNull() ?: 0
+        val buddies = (m["buddy-list"] as? List<*>).orEmpty().mapNotNull { b ->
+            val bm = b as? Map<*, *> ?: return@mapNotNull null
+            val id = bm["buddy_id"]?.toString() ?: return@mapNotNull null
+            Buddy(id, (bm["buddy_rights_given"] as? Number)?.toInt() ?: 0, (bm["buddy_rights_has"] as? Number)?.toInt() ?: 0)
+        }
+        val root = ((m["inventory-root"] as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("folder_id")?.toString()
+        val skeleton = (m["inventory-skeleton"] as? List<*>).orEmpty().mapNotNull { f ->
+            val fm = f as? Map<*, *> ?: return@mapNotNull null
+            val id = runCatching { java.util.UUID.fromString(fm["folder_id"]?.toString()) }.getOrNull() ?: return@mapNotNull null
+            val parent = runCatching { java.util.UUID.fromString(fm["parent_id"]?.toString()) }.getOrNull()?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L }
+            InventoryFolder(id, parent, fm["name"]?.toString() ?: "", (fm["type_default"] as? Number)?.toInt() ?: -1, (fm["version"] as? Number)?.toInt() ?: 0)
+        }
+        val gestures = (m["gestures"] as? List<*>).orEmpty().mapNotNull { g ->
+            val gm = g as? Map<*, *> ?: return@mapNotNull null
+            val itemId = runCatching { java.util.UUID.fromString(gm["item_id"]?.toString()) }.getOrNull() ?: return@mapNotNull null
+            val assetId = runCatching { java.util.UUID.fromString(gm["asset_id"]?.toString()) }.getOrNull() ?: return@mapNotNull null
+            itemId to assetId
+        }
+        require(str("agent_id").isNotEmpty() && str("session_id").isNotEmpty()) { "The login response is missing the agent or session id" }
+        return LoginResult(
+            agentId = str("agent_id"), sessionId = str("session_id"), secureSessionId = str("secure_session_id"),
+            circuitCode = int("circuit_code"), simIp = str("sim_ip"), simPort = int("sim_port"),
+            seedCapability = str("seed_capability"),
+            firstName = str("first_name").trim('"'), lastName = str("last_name").trim('"'),
+            regionX = int("region_x"), regionY = int("region_y"),
+            message = str("message"), buddies = buddies, inventoryRootId = root, inventorySkeleton = skeleton,
+            activeGestures = gestures,
+            mfaHash = m["mfa_hash"]?.toString()?.takeIf { it.isNotEmpty() }, raw = m,
+        )
+    }
+
+    /**
+     * Validate and normalize a user-supplied or `/get_grid_info` login URI.
+     * Bare `host` / `host:port` inputs default to `http://` unless [requireExplicitScheme] is set.
+     * Rejects non-HTTP(S) schemes (`ftp://`, `secondlife://`, `file://`, `javascript:`, etc.).
+     */
+    fun normalizeLoginUri(rawUri: String, requireExplicitScheme: Boolean = false): String {
+        val trimmed = rawUri.trim()
+        require(trimmed.isNotEmpty()) { "Enter a grid login URI" }
+        require(trimmed.none { it.isWhitespace() || it.code < 0x20 }) { "The grid login URI contains invalid characters" }
+
+        val candidate = if ("://" in trimmed) {
+            val scheme = trimmed.substringBefore("://").lowercase()
+            require(scheme == "http" || scheme == "https") { "Only http:// and https:// grid URIs are supported" }
+            "$scheme://${trimmed.substringAfter("://")}"
+        } else {
+            require(!requireExplicitScheme) { "Only http:// and https:// grid URIs are supported" }
+            if (!trimmed.startsWith("[")) {
+                val authority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
+                if (':' in authority) {
+                    val port = authority.substringAfter(':').toIntOrNull()
+                    require(port != null && port in 1..65535) { "Only http:// and https:// grid URIs are supported" }
+                }
+            }
+            "http://$trimmed"
+        }
+
+        val uri = try {
+            URI(candidate)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Enter a valid grid login URI", e)
+        }
+        require(uri.userInfo == null) { "Grid URIs must not include a username or password" }
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Enter a valid grid host")
+        require(uri.port == -1 || uri.port in 1..65535) { "Enter a valid port number" }
+
+        val path = uri.path.orEmpty()
+        val strippedPath = when {
+            path.endsWith("/get_grid_info/", ignoreCase = true) -> path.dropLast("get_grid_info/".length)
+            path.endsWith("/get_grid_info", ignoreCase = true) -> path.dropLast("get_grid_info".length)
+            else -> path
+        }
+        val finalPath = strippedPath.ifEmpty { "/" }
+        return URI(uri.scheme.lowercase(), null, host.lowercase(), uri.port, finalPath, uri.query, null).toASCIIString()
+    }
+
+    /** Derive the OpenSim `/get_grid_info` probe URL for a login URI. */
+    fun gridInfoUrlFor(loginUri: String): String {
+        val normalized = normalizeLoginUri(loginUri)
+        val uri = URI(normalized)
+        val path = uri.path.orEmpty()
+        val infoPath = when {
+            path.isEmpty() || path == "/" -> "/get_grid_info"
+            path.endsWith("/") -> "${path}get_grid_info"
+            else -> "/get_grid_info"
+        }
+        return URI(uri.scheme, null, uri.host, uri.port, infoPath, null, null).toASCIIString()
+    }
+
+    internal fun sanitizeOptionalHttpUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return ""
+        val scheme = uri.scheme?.lowercase() ?: return ""
+        if ((scheme != "http" && scheme != "https") || uri.userInfo != null || uri.host.isNullOrBlank()) return ""
+        return trimmed
+    }
+
+    internal fun defaultGridLabel(normalizedLoginUri: String): String {
+        val uri = runCatching { URI(normalizedLoginUri) }.getOrNull() ?: return normalizedLoginUri
+        val host = uri.host ?: return normalizedLoginUri
+        return if (uri.port != -1) "$host:${uri.port}" else host
+    }
+
+    /** Deterministic, DNS-safe custom grid key that cannot collide with built-in preset keys. */
+    fun customGridKey(loginUrl: String, gridNick: String = ""): String {
+        val canonical = normalizeLoginUri(loginUrl)
+        val base = gridNick.trim().ifEmpty { runCatching { URI(canonical).host }.getOrNull().orEmpty() }
+        val slug = base.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(24).ifEmpty { "grid" }
+        val digest = md5Hex(canonical).take(8)
+        return "custom-$slug-$digest"
+    }
+
+    /** Parse an OpenSim `/get_grid_info` XML response, returning null if malformed or not `<gridinfo>`. */
+    fun parseGridInfoXml(xml: String): ProbedGridInfo? {
+        val trimmed = xml.trim()
+        if (trimmed.isEmpty()) return null
+        val factory = DocumentBuilderFactory.newInstance()
+        for ((feature, value) in listOf(
+            "http://apache.org/xml/features/disallow-doctype-decl" to true,
+            "http://xml.org/sax/features/external-general-entities" to false,
+            "http://xml.org/sax/features/external-parameter-entities" to false,
+        )) {
+            try { factory.setFeature(feature, value) } catch (_: Exception) { /* parser does not support it */ }
+        }
+        factory.isExpandEntityReferences = false
+        val doc = try {
+            factory.newDocumentBuilder().parse(ByteArrayInputStream(trimmed.toByteArray(Charsets.UTF_8)))
+        } catch (_: Exception) {
+            return null
+        }
+        val root = doc.documentElement ?: return null
+        if (!root.tagName.equals("gridinfo", ignoreCase = true)) return null
+        val fields = LinkedHashMap<String, String>()
+        var child: Node? = root.firstChild
+        while (child != null) {
+            if (child is Element) {
+                fields[child.tagName.lowercase()] = (child.textContent ?: "").trim()
+            }
+            child = child.nextSibling
+        }
+        val rawLogin = fields["login"].orEmpty()
+        val validLogin = if (rawLogin.isNotEmpty()) {
+            runCatching { normalizeLoginUri(rawLogin, requireExplicitScheme = true) }.getOrDefault("")
+        } else {
+            ""
+        }
+        val welcome = sanitizeOptionalHttpUrl(fields["welcome"].orEmpty())
+        val destinations = sanitizeOptionalHttpUrl(
+            fields["destination"]?.takeIf { it.isNotBlank() } ?: fields["destinations"].orEmpty(),
+        )
+        return ProbedGridInfo(
+            gridNick = fields["gridnick"].orEmpty(),
+            gridName = fields["gridname"].orEmpty(),
+            loginUrl = validLogin,
+            splashUrl = welcome,
+            destinationsUrl = destinations,
+        )
+    }
+
+    /**
+     * Normalize [rawUri], probe `/get_grid_info` for `gridnick`, `gridname`, and `login`, and
+     * fall back to the normalized [rawUri] as `loginUrl` when `/get_grid_info` returns 404 or fails.
+     */
+    suspend fun resolveCustomGrid(http: Http, rawUri: String, customLabel: String = ""): Grid {
+        val fallbackLoginUrl = normalizeLoginUri(rawUri)
+        val probeUrl = gridInfoUrlFor(fallbackLoginUrl)
+        val probed = runCatching {
+            val response = http.get(probeUrl, mapOf("Accept" to "application/xml, text/xml"), 10_000)
+            if (response.ok) parseGridInfoXml(response.text) else null
+        }.getOrNull()
+        val resolvedLoginUrl = probed?.loginUrl?.takeIf { it.isNotEmpty() } ?: fallbackLoginUrl
+        val label = customLabel.trim()
+            .ifEmpty { probed?.gridName.orEmpty() }
+            .ifEmpty { probed?.gridNick.orEmpty() }
+            .ifEmpty { defaultGridLabel(resolvedLoginUrl) }
+            .take(120)
+        val key = customGridKey(resolvedLoginUrl, probed?.gridNick.orEmpty())
+        return Grid(
+            key = key,
+            label = label,
+            loginUrl = resolvedLoginUrl,
+            splashUrl = probed?.splashUrl.orEmpty(),
+            destinationsUrl = probed?.destinationsUrl.orEmpty(),
+            gridInfoUrl = if (probed != null) probeUrl else "",
+        )
+    }
+}

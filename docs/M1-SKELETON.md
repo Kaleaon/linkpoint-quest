@@ -14,14 +14,24 @@ app/src/main/AndroidManifest.xml
 app/src/main/kotlin/app/linkpoint/core/xr/
     XrCameraRig.kt          vendored byte-identical from the trunk (see docs/SEAM.md)
     XrSession.kt            vendored byte-identical from the trunk (see docs/SEAM.md)
+app/src/main/kotlin/app/linkpoint/core/
+    ViewerIdentity.kt       vendored byte-identical from the trunk (login binding)
+    login/Login.kt          vendored byte-identical from the trunk (login binding)
+    login/XmlRpc.kt         vendored byte-identical from the trunk (login binding)
+    model/Models.kt         vendored byte-identical from the trunk (login binding)
+    net/Http.kt             vendored byte-identical from the trunk (login binding)
 app/src/main/kotlin/app/linkpoint/quest/xr/
     QuestProbe.kt           headset model + eye-tracking capability (pure Kotlin)
     AndroidQuestProbe.kt    platform half (Build.MODEL; loader facts null until JNI lands)
     QuestVrSession.kt       trunk session graph + probe report, one native probe call
 app/src/main/kotlin/app/linkpoint/quest/login/
     CoreLogin.kt            shell-side login contract + NotLinked stand-in + validation
+    TrunkCoreLogin.kt       real binding: LoginClient.login over UrlConnectionHttp
+    DeviceId.kt             per-install device id + MFA-hash store (SharedPreferences)
 app/src/main/kotlin/app/linkpoint/quest/
     QuestVrActivity.kt      probe panel + flat login form (platform views, no Compose)
+    QuestBuildInfo.kt       shell's stamped version (login `version`), kept in sync
+                            with app/build.gradle.kts versionName by a harness check
 tools/
     ProbeHarness.kt         JVM verification harness (see Verification)
 docs/
@@ -48,10 +58,26 @@ docs/
   "unknown", never a silent yes or no.
 - **Login is a bridge with an honest NotLinked state.** `CoreLogin`
   is the shell-side contract for the trunk's `LoginClient.login`;
-  until the binding lands, `NotLinkedCoreLogin` answers every attempt
-  with `NotLinked` and the form says so — nothing is sent. ToS and
-  critical-read come from the user's own checkboxes, never hardcoded
-  true (the trunk hardcodes them; this shell does not copy that).
+  until the binding landed, `NotLinkedCoreLogin` answered every
+  attempt with `NotLinked` and the form said so — nothing was sent.
+  ToS and critical-read come from the user's own checkboxes, never
+  hardcoded true (the trunk's current `LoginRequest` carries them as
+  `tosAccepted` / `criticalRead`; the old hardcoded-true default was
+  fixed in the trunk at the pinned head).
+- **The login binding is real, and it is verified without a grid.**
+  `TrunkCoreLogin` calls the vendored trunk `LoginClient.login`
+  over `UrlConnectionHttp` on the activity's worker thread, with a
+  per-install random device id (not the Android ID), the shell's own
+  stamped version (`QuestBuildInfo`, kept in sync with
+  `versionName` by a harness check), an MFA field on the form, and
+  the returned `mfa_hash` stored per-install so the next login is
+  not challenged again. The harness drives the binding against a
+  fake HTTP transport with canned XML-RPC responses (same shape as
+  the trunk MockGrid's): success maps to `LoggedIn`, an
+  `mfa_challenge` maps to `Refused(mfa_required)`, bad credentials
+  map to `Refused(bad_credentials)`, HTTP 500 and garbage XML map
+  to `Failed`, and the cleartext password appears nowhere — not in
+  any result, not in the request body (only the `$1$`-md5 hash).
 - **Absence is reported, never papered over.** No runtime -> the
   activity shows "No XR runtime found on this device" with the flat
   login below it. No loader -> the eye-tracking detail says the probe
@@ -62,29 +88,34 @@ docs/
 
 ## Verification (Dec 3, 2026, Linux development VM)
 
-- `tools/ProbeHarness.kt`: **46 checks, 0 failures** — vendored blob
-  SHAs, the eye-tracking hardware table and decision table (all
+- `tools/ProbeHarness.kt`: **61 checks, 0 failures** — vendored blob
+  SHAs (XR seam + login files), the eye-tracking hardware table and decision table (all
   branches, including permission-denied distinct from absent),
   single-probe-call counting, the full trunk session graph including
   illegal calls, the rig's identity eye split (T1) and 90° yaw (T2),
   the symmetric projection centre, the NotLinked login contract, and
-  the password-never-in-results rule. Run via
+  the password-never-in-results rule — plus the login binding over a
+  fake transport: success / MFA challenge / bad credentials / HTTP
+  500 / garbage XML mapping, ToS + critical mapping from the real
+  checkboxes, unknown-grid fallback to Agni, stored `mfa_hash`
+  sent on the next login, and the build-version sync check. Run via
   `hidden_files/verify.sh` in the goal workspace.
-- `QuestVrActivity.kt` + `AndroidQuestProbe.kt` compile clean with
-  `kotlinc` 2.4.21 against `android-34/android.jar` (same verify
-  script). They have never run — no Quest, no emulator here.
+- `QuestVrActivity.kt` + `AndroidQuestProbe.kt` + `DeviceId.kt`
+  compile clean with `kotlinc` 2.4.21 against
+  `android-34/android.jar` (same verify script). They have never run
+  — no Quest, no emulator here.
 - Gradle files are written, not built: the Gradle daemon does not run
   on this VM, and the disk floor forbids downloading a toolchain.
+  The login binding adds coroutines 1.10.2 + serialization-json
+  1.8.1 (the trunk's versions) and the kotlin-serialization plugin.
 - **UNVERIFIED-ON-DEVICE:** nothing here has run on a Quest. The
   probe panel, the eye-tracking states and the login form are all
-  first-run-on-hardware items.
+  first-run-on-hardware items. No real grid login has been attempted
+  from this shell — the binding is verified against canned responses
+  only.
 
 ## Still M1, not yet done
 
-- The core login binding: a real `CoreLogin` implementation over the
-  trunk's `LoginClient.login` (deviceId, HTTP transport, MFA flow),
-  called from the activity's worker thread. The contract, the form
-  and the NotLinked honesty are done; the wire is not.
 - The native OpenXR loader (JNI): a real `XrRuntimeProbe` and the
   `XR_EXT_eye_gaze_interaction` enumeration that turn
   `extensionPresent` / `permissionGranted` from null into facts.

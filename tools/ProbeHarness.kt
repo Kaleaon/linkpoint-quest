@@ -6,10 +6,14 @@ import app.linkpoint.core.xr.XrProbeResult
 import app.linkpoint.core.xr.XrRuntimeProbe
 import app.linkpoint.core.xr.XrSessionController
 import app.linkpoint.core.xr.XrSessionState
+import app.linkpoint.core.net.Http
+import app.linkpoint.core.net.HttpResponse
+import app.linkpoint.quest.QuestBuildInfo
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.NotLinkedCoreLogin
 import app.linkpoint.quest.login.QuestLoginRequest
+import app.linkpoint.quest.login.TrunkCoreLogin
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.xr.EyeTrackingCapability
 import app.linkpoint.quest.xr.QuestProbe
@@ -334,6 +338,103 @@ fun main(args: Array<String>) {
         results.none { password in it.toString() } && password !in fakeLogin.login(req).toString()
     }
 
+    // --- 10. M1 core-login binding: vendored trunk login files + TrunkCoreLogin over a fake transport.
+    check("login vendored ViewerIdentity blob sha") {
+        gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/ViewerIdentity.kt").readBytes()) ==
+            "051836206cc913c776c92a7ba587a36d45517e06"
+    }
+    check("login vendored Login blob sha") {
+        gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/login/Login.kt").readBytes()) ==
+            "f67e80a9fb31fd93127107239c43232bd55149b7"
+    }
+    check("login vendored XmlRpc blob sha") {
+        gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/login/XmlRpc.kt").readBytes()) ==
+            "551cc90597eecde8b3994de32e268116a4f06a32"
+    }
+    check("login vendored Http blob sha") {
+        gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Http.kt").readBytes()) ==
+            "1104f5703c909e42c16ec937ec4814e5867d17f3"
+    }
+    check("login vendored Models blob sha") {
+        gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==
+            "c11d76ecbfc150eb44932aa8506a227955d1287f"
+    }
+    check("build version in sync") {
+        QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
+            File(seed, "app/build.gradle.kts").readText().contains("versionName = \"0.1.0-M1\"")
+    }
+    check("login success maps to LoggedIn") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        var savedHash: String? = null
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1", { "" }, { savedHash = it })
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        result == CoreLoginResult.LoggedIn("Test Resident", "11111111-1111-1111-1111-111111111111") &&
+            http.lastUrl == "https://login.agni.lindenlab.com/cgi-bin/login.cgi" &&
+            savedHash == "mfa-hash-abc" &&
+            http.lastBody?.contains("<name>version</name><value><string>0.1.0-M1</string></value>") == true
+    }
+    check("login tos and critical map from real checkboxes") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        val agreed = http.lastBody ?: ""
+        val agreedOk = "<name>agree_to_tos</name><value><boolean>1</boolean></value>" in agreed &&
+            "<name>read_critical</name><value><boolean>1</boolean></value>" in agreed
+        binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", false, false))
+        val refused = http.lastBody ?: ""
+        agreedOk &&
+            "<name>agree_to_tos</name><value><boolean>0</boolean></value>" in refused &&
+            "<name>read_critical</name><value><boolean>0</boolean></value>" in refused
+    }
+    check("login unknown grid falls back to Agni") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        binding.login(QuestLoginRequest("nope", "Test Resident", "pw-9", "last", true, true))
+        http.lastUrl == "https://login.agni.lindenlab.com/cgi-bin/login.cgi"
+    }
+    check("login mfa challenge maps to Refused mfa_required") {
+        val http = FakeHttp(HttpResponse(200, MFA_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        result is CoreLoginResult.Refused && result.code == "mfa_required" && result.mfaRequired
+    }
+    check("login bad credentials maps to Refused") {
+        val http = FakeHttp(HttpResponse(200, BAD_CREDS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        result is CoreLoginResult.Refused && result.code == "bad_credentials" && !result.mfaRequired
+    }
+    check("login stored mfa hash is sent") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1", { "stored-hash" }, {})
+        binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true, "123456"))
+        (http.lastBody ?: "").contains("<name>mfa_hash</name><value><string>stored-hash</string></value>") &&
+            (http.lastBody ?: "").contains("<name>token</name><value><string>123456</string></value>")
+    }
+    check("login http 500 maps to Failed") {
+        val http = FakeHttp(HttpResponse(500, "boom".toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        result is CoreLoginResult.Failed && "HTTP 500" in result.message
+    }
+    check("login garbage xml maps to Failed") {
+        val http = FakeHttp(HttpResponse(200, "not xml at all".toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true)) is CoreLoginResult.Failed
+    }
+    check("login binding never leaks the password") {
+        val password = "s3cret-pw-123"
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val ok = binding.login(QuestLoginRequest("agni", "Test Resident", password, "last", true, true))
+        val bad = FakeHttp(HttpResponse(200, BAD_CREDS_XML.toByteArray(Charsets.UTF_8)))
+        val refused = TrunkCoreLogin(bad, "device-1", "0.1.0-M1")
+            .login(QuestLoginRequest("agni", "Test Resident", password, "last", true, true))
+        // The request body carries only the $1$-md5 hash, never the cleartext password.
+        password !in ok.toString() && password !in refused.toString() &&
+            password !in (http.lastBody ?: "") && password !in (bad.lastBody ?: "")
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -342,3 +443,63 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(1)
     }
 }
+
+/** [Http] fake for the login-binding checks: returns one canned response and records the request. */
+private class FakeHttp(var next: HttpResponse) : Http {
+    var lastUrl: String? = null
+    var lastBody: String? = null
+    var calls = 0
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse =
+        throw UnsupportedOperationException("FakeHttp only speaks POST (login)")
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse {
+        calls++
+        lastUrl = url
+        lastBody = body.toString(Charsets.UTF_8)
+        return next
+    }
+}
+
+/** Minimal successful login response, same shape as the trunk MockGrid's `loginResponse()`. */
+private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params><param><value><struct>
+<member><name>login</name><value><string>true</string></value></member>
+<member><name>agent_id</name><value><string>11111111-1111-1111-1111-111111111111</string></value></member>
+<member><name>session_id</name><value><string>22222222-2222-2222-2222-222222222222</string></value></member>
+<member><name>secure_session_id</name><value><string>33333333-3333-3333-3333-333333333333</string></value></member>
+<member><name>circuit_code</name><value><i4>12345</i4></value></member>
+<member><name>sim_ip</name><value><string>127.0.0.1</string></value></member>
+<member><name>sim_port</name><value><i4>9000</i4></value></member>
+<member><name>seed_capability</name><value><string>http://127.0.0.1:9000/seed</string></value></member>
+<member><name>first_name</name><value><string>Test</string></value></member>
+<member><name>last_name</name><value><string>Resident</string></value></member>
+<member><name>region_x</name><value><i4>256000</i4></value></member>
+<member><name>region_y</name><value><i4>256256</i4></value></member>
+<member><name>message</name><value><string>Welcome to the mock grid</string></value></member>
+<member><name>inventory-root</name><value><array><data><value><struct>
+<member><name>folder_id</name><value><string>44444444-4444-4444-4444-444444444444</string></value></member>
+</struct></value></data></array></value></member>
+<member><name>inventory-skeleton</name><value><array><data></data></array></value></member>
+<member><name>buddy-list</name><value><array><data></data></array></value></member>
+<member><name>mfa_hash</name><value><string>mfa-hash-abc</string></value></member>
+</struct></value></param></params></methodResponse>"""
+
+/** Grid refusal: MFA challenge. */
+private const val MFA_XML = """<?xml version="1.0"?><methodResponse><params><param><value><struct>
+<member><name>login</name><value><string>false</string></value></member>
+<member><name>reason</name><value><string>mfa_challenge</string></value></member>
+<member><name>message</name><value><string>Multi-factor authentication required</string></value></member>
+</struct></value></param></params></methodResponse>"""
+
+/** Grid refusal: bad credentials. */
+private const val BAD_CREDS_XML = """<?xml version="1.0"?><methodResponse><params><param><value><struct>
+<member><name>login</name><value><string>false</string></value></member>
+<member><name>reason</name><value><string>key</string></value></member>
+<member><name>message</name><value><string>Invalid username or password</string></value></member>
+</struct></value></param></params></methodResponse>"""

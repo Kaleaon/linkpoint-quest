@@ -1,6 +1,7 @@
 package app.linkpoint.quest.session
 
 import app.linkpoint.core.net.Circuit
+import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
@@ -173,10 +174,21 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * activity owns the session and decides whether the last-known
  * world stays drawn.
  *
- * What is NOT here yet: the caps environment fetch (the seed
- * capability is carried in [RegionFacts] for it), the
- * CrossedRegion auto re-enter, and terrain. Until a real Quest
- * runs it, everything is UNVERIFIED-ON-DEVICE.
+ * Once CONNECTED, the region's environment is fetched on the
+ * same scope ([EnvironmentFetch]: the seed capability →
+ * ExtEnvironment → `ViewerSession.applyEnvironment`) — the
+ * trunk's `startCaps` after `enterSimulator`. The fetch is
+ * fire-and-forget: [connect] returns as soon as movement
+ * completes, and a failed fetch leaves the session's sky
+ * alone. [disconnect] cancels the in-flight fetch, so a stale
+ * environment never lands after the region is gone. A null
+ * [http] means no fetch at all (the harness default — the
+ * activity passes the real client, so on-device the fetch
+ * always runs).
+ *
+ * What is NOT here yet: the CrossedRegion auto re-enter and
+ * terrain. Until a real Quest runs it, everything is
+ * UNVERIFIED-ON-DEVICE.
  */
 class RegionConnect(
     private val session: ViewerSession,
@@ -187,6 +199,10 @@ class RegionConnect(
     private val agentUpdateIntervalMs: Long = 1_000,
     private val watchdogIntervalMs: Long = 5_000,
     private val silenceTimeoutMs: Long = 60_000,
+    /** The HTTP client the environment fetch uses; null means no fetch (the harness default — the activity passes `UrlConnectionHttp`). */
+    private val http: Http? = null,
+    /** The clock the environment fetch samples the day cycle at (injected for the harness). */
+    private val environmentClock: () -> Double = { System.currentTimeMillis() / 1000.0 },
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -209,6 +225,7 @@ class RegionConnect(
     private var lostJob: Job? = null
     private var updateJob: Job? = null
     private var watchdogJob: Job? = null
+    private var environmentJob: Job? = null
     private var movementDone: CompletableDeferred<RegionConnectResult>? = null
     private var handshake: Incoming.RegionHandshake? = null
     private var facts: RegionFacts? = null
@@ -286,6 +303,7 @@ class RegionConnect(
                 movementDone = null
                 updateJob = scope.launch { agentUpdateLoop() }
                 watchdogJob = scope.launch { watchdog() }
+                environmentJob = scope.launch { fetchEnvironment() }
                 result
             }
             is RegionConnectResult.Failed -> {
@@ -316,12 +334,32 @@ class RegionConnect(
         lostJob?.cancel()
         updateJob?.cancel()
         watchdogJob?.cancel()
+        environmentJob?.cancel()
         collectJob = null
         lostJob = null
         updateJob = null
         watchdogJob = null
+        environmentJob = null
         circuit?.close()
         circuit = null
+    }
+
+    /**
+     * The caps environment fetch after the connect (the trunk's
+     * `startCaps`): seed capability → environment sample →
+     * `ViewerSession.applyEnvironment`, with the water height
+     * from the RegionHandshake. A null fetch (no ExtEnvironment,
+     * a failed fetch, no day cycle) leaves the session's sky
+     * alone; the fetch never applies after a disconnect — the
+     * job is cancelled with the circuit, and the state check
+     * here is the second guard.
+     */
+    private suspend fun fetchEnvironment() {
+        val h = http ?: return
+        val f = facts ?: return
+        val water = region?.waterHeight ?: 20f
+        val env = EnvironmentFetch.fetch(h, f.seedCapability, environmentClock(), water) ?: return
+        if (state == RegionConnectState.CONNECTED) session.applyEnvironment(env)
     }
 
     /**

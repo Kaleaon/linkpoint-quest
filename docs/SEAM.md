@@ -388,6 +388,81 @@ carries.
 `CoreLoginResult.LoggedIn` (the login reply's region facts,
 mapped by `TrunkCoreLogin` from the vendored `LoginResult`).
 
+## Environment-fetch sources (M2 caps environment fetch)
+
+The environment fetch vendors the trunk's env types and caps
+client the same way — byte-identical, SHA-pinned, re-sync by
+re-fetch + harness check. **Trunk head: `6d1e7a7f`**
+("fix(water): disable post-processing on the refraction
+pass", Dec 4, 2026) — the trunk MOVED since the `e5839404`
+pin the other vendored files carry. These five are pinned at
+the new head; the rest stay at `e5839404` (their pins still
+verify — those files were not re-vendored).
+
+- `core/src/main/kotlin/app/linkpoint/core/env/Environment.kt`
+  — blob `3eddda3d9114328c94260e8bb8478e73d472c10b`
+  (`Sky` / `Water` / `SkyState` / `EnvSample` — the sky and
+  water settings and the derived light)
+- `core/src/main/kotlin/app/linkpoint/core/env/RegionEnvironment.kt`
+  — blob `e2a265515160152ebe529202038339b3958f94f1`
+  (`RegionEnvironment.fromLlsd` / `FALLBACK` / `sample` — the
+  LLSD day cycle → sample at a time)
+- `core/src/main/kotlin/app/linkpoint/core/env/Amblit.kt`
+  — blob `a190fd6c5eaf68e0aca779234d05385c211f685c`
+  (the ambient-light helper `Environment` references as a
+  default parameter)
+- `core/src/main/kotlin/app/linkpoint/core/env/DynamicSH.kt`
+  — blob `43ecb2523e5d44e2cb40c78637702a406e08d62d`
+  (spherical-harmonics irradiance — `EnvSample.shIrradiance`)
+- `core/src/main/kotlin/app/linkpoint/core/net/Caps.kt`
+  — blob `3372a4717cafe27cee008f208bb3f9c21e3b7383`
+  (`Caps.fetch` — the wanted-capability LLSD POST to the seed
+  — plus `EventQueue`; the WANTED list grew at this head:
+  InventoryAPIv3, voice signalling, ObjectMedia,
+  ChatSessionRequest, …)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
+paths as the trunk). The harness asserts all five blob SHAs.
+
+**Trunk drift at this head (Dec 4, 2026 — read before
+re-vendoring):** the env package grew (Amblit, CloudBind,
+DynamicCubemap, DynamicSH, EnvironmentMapBind,
+FixedEnvironment, ParcelEnvironment, StarBind, WaterFog, …).
+`Environment.kt`: Sky/Water gained cloud/texture/rainbow/
+halo/probe fields; `SkyState` gained `lightDiffuse`;
+`EnvSample.ambientColor` is now the RAW sky ambient by day,
+not the cloud-shadow-raised `sunAmbient`; `EnvSample` gained
+`shIrradiance` (DynamicSH), `waterNext`/`skyNext` blends.
+`RegionEnvironment.kt`: fixed-environment support (W-5); the
+no-cycle sample is now the viewer's built-in default (W-6) —
+the WindLight wall-clock estimate is GONE; the default
+`day_offset` in `fromLlsd` is now 57600.0. `Windlight.kt`:
+the presets are no longer the pre-first-environment fallback
+— they remain only for the legacy preset-conversion path.
+`Caps.kt`: only the WANTED list grew; `fetch` and
+`EventQueue` are otherwise unchanged.
+
+**NOT vendored, deliberately:** `Windlight.kt` and the eight
+windlight XML presets — nothing in the closure references
+them at the new head, and
+`RegionEnvironment.FALLBACK.sample()` returns the built-in
+default with no resource load. A future run must not "fix"
+their absence. The closure the fetch needs is exactly the
+five files above: `Environment.kt` references `Amblit`
+(default param), `RegionEnvironment.kt` references
+`DynamicSH` (default param); both are pure-Kotlin math, no
+Android/Filament imports; everything else they use is the
+already-vendored `Llsd`/`Http`.
+
+**Shell-owned, not vendored:** `quest/session/EnvironmentFetch.kt`
+(seed → `Caps.fetch` → `ExtEnvironment` GET `?parcelid=-1`
+with `Accept: application/llsd+xml` → `RegionEnvironment.fromLlsd`
+→ sample → `WorldEnvironment.fromSample`; any failure returns
+null, cancellation rethrown) and the `WorldEnvironment.fromSample`
+companion in `quest/render/WorldSync.kt` (the trunk's
+`EnvironmentRenderer.update` mapping at the new head — see
+docs/M2-ENVIRONMENT.md).
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

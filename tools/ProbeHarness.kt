@@ -1,5 +1,9 @@
 package app.linkpoint.quest.tools
 
+import app.linkpoint.core.env.Env
+import app.linkpoint.core.env.RegionEnvironment
+import app.linkpoint.core.llsd.Llsd
+import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimParams
@@ -25,6 +29,7 @@ import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
+import app.linkpoint.quest.session.EnvironmentFetch
 import app.linkpoint.quest.session.RegionCircuit
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
@@ -116,6 +121,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -163,6 +169,11 @@ private fun approx(a: Double, b: Double, eps: Double = 1e-9) = abs(a - b) <= eps
 private fun approxVec(a: DoubleArray, b: DoubleArray, eps: Double = 1e-9): Boolean {
     if (a.size != b.size) return false
     return a.indices.all { approx(a[it], b[it], eps) }
+}
+
+private fun approxF(a: FloatArray, b: FloatArray, eps: Float = 1e-3f): Boolean {
+    if (a.size != b.size) return false
+    return a.indices.all { abs(a[it] - b[it]) <= eps }
 }
 
 /** git blob id: sha1("blob <len>\0" + bytes). */
@@ -3101,6 +3112,287 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 20. M2 caps environment fetch: seed capability -> ExtEnvironment -> ViewerSession.applyEnvironment.
+    check("env Caps blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Caps.kt").readBytes()
+        gitBlobSha(bytes) == "3372a4717cafe27cee008f208bb3f9c21e3b7383"
+    }
+    check("env Environment blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/env/Environment.kt").readBytes()
+        gitBlobSha(bytes) == "3eddda3d9114328c94260e8bb8478e73d472c10b"
+    }
+    check("env RegionEnvironment blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/env/RegionEnvironment.kt").readBytes()
+        gitBlobSha(bytes) == "e2a265515160152ebe529202038339b3958f94f1"
+    }
+    check("env Amblit blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/env/Amblit.kt").readBytes()
+        gitBlobSha(bytes) == "a190fd6c5eaf68e0aca779234d05385c211f685c"
+    }
+    check("env DynamicSH blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/env/DynamicSH.kt").readBytes()
+        gitBlobSha(bytes) == "43ecb2523e5d44e2cb40c78637702a406e08d62d"
+    }
+    // One ExtEnvironment reply: a day cycle with a single noon
+    // keyframe (sun overhead), built with the vendored Llsd so
+    // the wire format is the real one.
+    fun envNoonXml(): String = Llsd.toXml(
+        mapOf(
+            "environment" to mapOf(
+                "day_cycle" to mapOf(
+                    "tracks" to listOf(
+                        listOf(mapOf("keyKeyframe" to 0.0, "keyName" to "water")),
+                        listOf(mapOf("keyKeyframe" to 0.0, "keyName" to "noon")),
+                        emptyList<Map<String, Any?>>(),
+                        emptyList<Map<String, Any?>>(),
+                        emptyList<Map<String, Any?>>(),
+                    ),
+                    "frames" to mapOf(
+                        "water" to mapOf(
+                            "type" to "water",
+                            "water_fog_color" to listOf(0.0156, 0.149, 0.2509),
+                        ),
+                        "noon" to mapOf(
+                            "type" to "sky",
+                            "sunlight_color" to listOf(0.7342, 0.7815, 0.8999),
+                            "ambient" to listOf(0.25, 0.25, 0.25),
+                            "sun_rotation" to listOf(0.0, -0.7071, 0.0, 0.7071),
+                            "moon_rotation" to listOf(0.0, 0.7071, 0.0, 0.7071),
+                        ),
+                    ),
+                ),
+                "day_length" to 14400.0,
+                "day_offset" to 0.0,
+            ),
+        ),
+    )
+    // Two sky keyframes: the sun on the eastern horizon at 0.0,
+    // overhead at 0.25 — the day cycle moves between them.
+    fun envTwoKeyXml(): String = Llsd.toXml(
+        mapOf(
+            "environment" to mapOf(
+                "day_cycle" to mapOf(
+                    "tracks" to listOf(
+                        listOf(mapOf("keyKeyframe" to 0.0, "keyName" to "water")),
+                        listOf(
+                            mapOf("keyKeyframe" to 0.0, "keyName" to "east"),
+                            mapOf("keyKeyframe" to 0.25, "keyName" to "noon"),
+                        ),
+                        emptyList<Map<String, Any?>>(),
+                        emptyList<Map<String, Any?>>(),
+                        emptyList<Map<String, Any?>>(),
+                    ),
+                    "frames" to mapOf(
+                        "water" to mapOf(
+                            "type" to "water",
+                            "water_fog_color" to listOf(0.0156, 0.149, 0.2509),
+                        ),
+                        "east" to mapOf(
+                            "type" to "sky",
+                            "sunlight_color" to listOf(0.7342, 0.7815, 0.8999),
+                            "ambient" to listOf(0.25, 0.25, 0.25),
+                            "sun_rotation" to listOf(0.0, 0.0, 0.0, 1.0),
+                            "moon_rotation" to listOf(0.0, 0.7071, 0.0, 0.7071),
+                        ),
+                        "noon" to mapOf(
+                            "type" to "sky",
+                            "sunlight_color" to listOf(0.7342, 0.7815, 0.8999),
+                            "ambient" to listOf(0.25, 0.25, 0.25),
+                            "sun_rotation" to listOf(0.0, -0.7071, 0.0, 0.7071),
+                            "moon_rotation" to listOf(0.0, 0.7071, 0.0, 0.7071),
+                        ),
+                    ),
+                ),
+                "day_length" to 14400.0,
+                "day_offset" to 0.0,
+            ),
+        ),
+    )
+    fun capsHttp(envXml: String, seedCaps: Map<String, String> = mapOf(
+        "ExtEnvironment" to "http://127.0.0.1:9000/env",
+        "EventQueueGet" to "http://127.0.0.1:9000/eq",
+    )) = FakeCapsHttp(
+        HttpResponse(200, Llsd.toXml(seedCaps).toByteArray(Charsets.UTF_8)),
+        HttpResponse(200, envXml.toByteArray(Charsets.UTF_8)),
+    )
+    check("env fetch posts the wanted caps as LLSD to the seed") {
+        val http = capsHttp(envNoonXml())
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        val wanted = Llsd.parseXml(http.lastSeedBody ?: "") as? List<*>
+        env != null &&
+            http.seedCalls == 1 && http.lastSeedUrl == "http://127.0.0.1:9000/seed" &&
+            wanted != null && "ExtEnvironment" in wanted && "EventQueueGet" in wanted &&
+            http.envCalls == 1 && http.lastEnvUrl == "http://127.0.0.1:9000/env?parcelid=-1" &&
+            http.lastEnvHeaders?.get("Accept") == "application/llsd+xml"
+    }
+    check("env fetch samples the noon sun overhead") {
+        val http = capsHttp(envNoonXml())
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        env != null &&
+            approxF(env.lightDir, floatArrayOf(0f, 0f, 1f)) &&
+            // The raw sky ambient by day (the trunk's new
+            // semantics) — the cloud-shadow-raised sunAmbient
+            // would be ~0.35, not 0.25.
+            env.ambient.contentEquals(floatArrayOf(0.25f, 0.25f, 0.25f)) &&
+            // Real attenuated sunlight, not a constant and not a
+            // copy of the ambient: ~0.59-0.61 per channel.
+            env.lightColor.all { it > 0.5f && it < 0.7f } &&
+            !env.lightColor.contentEquals(env.ambient) &&
+            env.sky.all { it in 0f..1f } && env.sky[2] > env.sky[0] &&
+            env.waterHeight == 20f
+    }
+    check("env fetch follows the day cycle") {
+        val http = capsHttp(envTwoKeyXml())
+        val east = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        val mid = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 1800.0, 20f)
+        }
+        east != null && mid != null &&
+            approxF(east.lightDir, floatArrayOf(1f, 0f, 0f)) &&
+            approxF(mid.lightDir, floatArrayOf(0.7071f, 0f, 0.7071f)) &&
+            !east.lightDir.contentEquals(mid.lightDir)
+    }
+    check("env fetch blank seed never calls http") {
+        val http = capsHttp(envNoonXml())
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "   ", 0.0, 20f)
+        }
+        env == null && http.seedCalls == 0 && http.envCalls == 0
+    }
+    check("env fetch seed error returns null") {
+        val http = FakeCapsHttp(
+            HttpResponse(500, byteArrayOf()),
+            HttpResponse(200, envNoonXml().toByteArray(Charsets.UTF_8)),
+        )
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        env == null && http.envCalls == 0
+    }
+    check("env fetch without ExtEnvironment returns null") {
+        val http = capsHttp(
+            envNoonXml(),
+            mapOf("EventQueueGet" to "http://127.0.0.1:9000/eq"),
+        )
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        env == null && http.envCalls == 0
+    }
+    check("env fetch environment 404 returns null") {
+        val http = FakeCapsHttp(
+            HttpResponse(200, Llsd.toXml(mapOf("ExtEnvironment" to "http://127.0.0.1:9000/env")).toByteArray(Charsets.UTF_8)),
+            HttpResponse(404, byteArrayOf()),
+        )
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        env == null
+    }
+    check("env fetch without a day cycle returns null") {
+        val http = FakeCapsHttp(
+            HttpResponse(200, Llsd.toXml(mapOf("ExtEnvironment" to "http://127.0.0.1:9000/env")).toByteArray(Charsets.UTF_8)),
+            HttpResponse(200, Llsd.toXml(mapOf("environment" to mapOf("day_length" to 14400.0))).toByteArray(Charsets.UTF_8)),
+        )
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        env == null
+    }
+    check("env fetch bad LLSD returns null") {
+        val http = FakeCapsHttp(
+            HttpResponse(200, Llsd.toXml(mapOf("ExtEnvironment" to "http://127.0.0.1:9000/env")).toByteArray(Charsets.UTF_8)),
+            HttpResponse(200, "not xml at all".toByteArray(Charsets.UTF_8)),
+        )
+        val env = runBlocking {
+            EnvironmentFetch.fetch(http, "http://127.0.0.1:9000/seed", 0.0, 20f)
+        }
+        env == null
+    }
+    check("env fallback sample is the built-in default") {
+        val a = RegionEnvironment.FALLBACK.sample(0.0)
+        val b = RegionEnvironment.FALLBACK.sample(99999.0)
+        // No cycle installed yet (estimated), but the sample
+        // itself is the viewer's built-in default (W-6) — the
+        // pre-W-6 WindLight wall-clock estimate is gone.
+        RegionEnvironment.FALLBACK.estimated &&
+            !a.estimated && !b.estimated &&
+            a.sky === Env.DEFAULT_SKY && b.sky === Env.DEFAULT_SKY &&
+            a.sky.sunlightColor.contentEquals(b.sky.sunlightColor) &&
+            a.lightDirection.contentEquals(b.lightDirection)
+    }
+    check("connect fetches the environment after movement completes") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val http = capsHttp(envTwoKeyXml())
+        val rc = RegionConnect(
+            s, scope, connectFactory(created), http = http,
+            environmentClock = { 0.0 },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // The fetch runs on another thread after the connect
+        // returns: poll until the sample lands (bounded, so a
+        // stuck fetch still fails the check).
+        var env: WorldEnvironment? = null
+        runBlocking {
+            for (i in 0 until 40) {
+                env = s.environment
+                if (env != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected &&
+            env != null && env.waterHeight == 20f &&
+            approxF(env.lightDir, floatArrayOf(1f, 0f, 0f))
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without ExtEnvironment leaves the sky alone") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val http = capsHttp(
+            envNoonXml(),
+            mapOf("EventQueueGet" to "http://127.0.0.1:9000/eq"),
+        )
+        val rc = RegionConnect(s, scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val ok = result is RegionConnectResult.Connected && s.environment == null
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect disconnect cancels the in-flight environment fetch") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val gate = CompletableDeferred<Unit>()
+        val http = capsHttp(envNoonXml()).also { it.gateEnv = gate }
+        val rc = RegionConnect(s, scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // Wait until the fetch has started (seed posted), then
+        // disconnect while the environment GET is still gated.
+        runBlocking {
+            for (i in 0 until 40) {
+                if (http.seedCalls > 0) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        rc.disconnect()
+        gate.complete(Unit)
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val ok = result is RegionConnectResult.Connected && s.environment == null
+        scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -3130,6 +3422,46 @@ private class FakeHttp(var next: HttpResponse) : Http {
         lastUrl = url
         lastBody = body.toString(Charsets.UTF_8)
         return next
+    }
+}
+
+/**
+ * [Http] fake for the caps environment checks: one canned seed
+ * response (the caps map) and one canned environment response,
+ * with the requests recorded. [gateEnv] holds the environment
+ * GET open until completed, so a test can disconnect mid-fetch.
+ */
+private class FakeCapsHttp(
+    var seedResponse: HttpResponse,
+    var envResponse: HttpResponse,
+    var gateEnv: CompletableDeferred<Unit>? = null,
+) : Http {
+    var seedCalls = 0
+    var envCalls = 0
+    var lastSeedUrl: String? = null
+    var lastSeedBody: String? = null
+    var lastEnvUrl: String? = null
+    var lastEnvHeaders: Map<String, String>? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        envCalls++
+        lastEnvUrl = url
+        lastEnvHeaders = headers
+        gateEnv?.await()
+        return envResponse
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse {
+        seedCalls++
+        lastSeedUrl = url
+        lastSeedBody = body.toString(Charsets.UTF_8)
+        return seedResponse
     }
 }
 
@@ -3354,7 +3686,12 @@ private class FakeRegionCircuit(
 ) : RegionCircuit {
     enum class ReplyMode { NORMAL, SILENT, HANDSHAKE_ONLY }
 
-    val sent = java.util.Collections.synchronizedList(mutableListOf<Outgoing>())
+    // Copy-on-write: the agent-update loop appends on its own
+    // thread while the checks iterate — a synchronized list
+    // throws ConcurrentModificationException there (flaky
+    // failures in the full verify run, Dec 4, 2026); the
+    // snapshot iterator of a copy-on-write list cannot.
+    val sent = java.util.concurrent.CopyOnWriteArrayList<Outgoing>()
     private val _messages = MutableSharedFlow<Received>(extraBufferCapacity = 64)
     override val messages: SharedFlow<Received> = _messages
     private val _lost = MutableSharedFlow<Int>(extraBufferCapacity = 16)

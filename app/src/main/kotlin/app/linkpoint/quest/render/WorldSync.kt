@@ -1,5 +1,7 @@
 package app.linkpoint.quest.render
 
+import app.linkpoint.core.env.Env
+import app.linkpoint.core.env.EnvSample
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimMesh
@@ -26,7 +28,40 @@ data class WorldEnvironment(
     val lightColor: FloatArray,
     val ambient: FloatArray,
     val waterHeight: Float,
-)
+) {
+    companion object {
+        /**
+         * The trunk `Lighting` values for one environment sample —
+         * the flat world's `EnvironmentRenderer.update` mapping
+         * (trunk head 6d1e7a7f): the light direction is the sun /
+         * moon direction, the light colour is `state.lightDiffuse`
+         * (sun / moon / black when neither body is up — NOT the
+         * sample's `lightColor`, which stays moon-diffuse when the
+         * moon is down), the ambient is the sample's raw sky
+         * ambient by day (`EnvSample.ambientColor` — NOT the
+         * cloud-shadow-raised `sunAmbient`, which the trunk keeps
+         * only as the water-ambient input), and the sky is the
+         * tone-mapped horizon colour. [waterHeight] is the
+         * region's water level from the RegionHandshake, not the
+         * sample — the trunk's `syncEnvironment` takes it from
+         * `session.region` the same way.
+         */
+        fun fromSample(sample: EnvSample, waterHeight: Float): WorldEnvironment {
+            val sky = sample.sky
+            val state = sample.state
+            val horizon = Env.toneMapSky(
+                Env.atmosphereColor(sky, state, doubleArrayOf(1.0, 0.0, 0.05)),
+            )
+            return WorldEnvironment(
+                sky = FloatArray(3) { horizon[it].toFloat() },
+                lightDir = FloatArray(3) { state.lightDirection[it].toFloat() },
+                lightColor = FloatArray(3) { state.lightDiffuse[it].toFloat() },
+                ambient = FloatArray(3) { sample.ambientColor[it].toFloat() },
+                waterHeight = waterHeight,
+            )
+        }
+    }
+}
 
 /** Supplies the latest world snapshot, or null when no region is known yet. */
 fun interface WorldSnapshotProvider {

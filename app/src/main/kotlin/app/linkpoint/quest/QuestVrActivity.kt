@@ -626,7 +626,7 @@ class QuestVrActivity : Activity() {
                             "Logged in as ${result.avatarName} — world feed ready " +
                                 "(no region connected yet; objects arrive with the sim circuit)."
                         } else {
-                            val rc = RegionConnect(viewerSession!!, regionScope)
+                            val rc = RegionConnect(viewerSession!!, regionScope, http = UrlConnectionHttp())
                             regionConnect = rc
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {

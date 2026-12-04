@@ -28,7 +28,15 @@ import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
+import app.linkpoint.quest.session.RegionConnect
+import app.linkpoint.quest.session.RegionConnectResult
+import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.ViewerSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FrameLoop
@@ -72,8 +80,13 @@ import app.linkpoint.quest.xr.XrSwapchainKind
  * The session feed (M2) wires a [ViewerSession] from a
  * successful login into the renderer: the scene draws the
  * region's objects from the session's snapshots, and the sky
- * until a snapshot arrives. Until a real Quest runs it,
- * everything is still UNVERIFIED-ON-DEVICE.
+ * until a snapshot arrives. The region connect (M2) opens the
+ * simulator circuit from the login reply's region facts right
+ * after login, so the session's store fills with live objects —
+ * the handshake (UseCircuitCode → CompleteAgentMovement →
+ * AgentMovementComplete) and the heartbeat + watchdog run on the
+ * activity's IO scope. Until a real Quest runs it, everything is
+ * still UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
  * (vendored trunk `LoginClient.login` over `UrlConnectionHttp`) on a
@@ -162,6 +175,19 @@ class QuestVrActivity : Activity() {
      */
     var viewerSession: ViewerSession? = null
         private set
+
+    /**
+     * The region connection (M2 region-connect step): opened from
+     * the login reply's region facts, feeding live simulator
+     * messages into [viewerSession]. Null before login; the
+     * renderer keeps drawing from the session's snapshots either
+     * way (sky until the circuit delivers objects).
+     */
+    var regionConnect: RegionConnect? = null
+        private set
+
+    /** The scope the region connect runs on (IO: sockets + handshake waits). */
+    private val regionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * The Filament stereo renderer (M2 renderer step): created on
@@ -288,6 +314,14 @@ class QuestVrActivity : Activity() {
 
         setContentView(root)
         renderStatus()
+    }
+
+    override fun onDestroy() {
+        // The circuit must not outlive the activity: stop the
+        // loops, close the socket, drop the scope.
+        regionConnect?.disconnect()
+        regionScope.cancel()
+        super.onDestroy()
     }
 
     private fun fullWidth() = LinearLayout.LayoutParams(
@@ -581,10 +615,39 @@ class QuestVrActivity : Activity() {
                     is CoreLoginResult.LoggedIn -> {
                         // The session feed starts here: the login
                         // facts become the grid session whose
-                        // snapshots the renderer draws.
+                        // snapshots the renderer draws — and the
+                        // region connect opens the simulator
+                        // circuit from the reply's region facts, so
+                        // live objects start flowing into it.
+                        regionConnect?.disconnect()
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
-                        "Logged in as ${result.avatarName} — world feed ready " +
-                            "(no region connected yet; objects arrive with the sim circuit)."
+                        val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
+                        if (facts == null) {
+                            "Logged in as ${result.avatarName} — world feed ready " +
+                                "(no region connected yet; objects arrive with the sim circuit)."
+                        } else {
+                            val rc = RegionConnect(viewerSession!!, regionScope)
+                            regionConnect = rc
+                            regionScope.launch {
+                                when (val connected = rc.connect(facts)) {
+                                    is RegionConnectResult.Connected ->
+                                        runOnUiThread {
+                                            loginStatusView.text =
+                                                "Logged in as ${result.avatarName} — connected to " +
+                                                    connected.region.name +
+                                                    " (region ${connected.region.regionHandle})."
+                                        }
+                                    is RegionConnectResult.Failed ->
+                                        runOnUiThread {
+                                            loginStatusView.text =
+                                                "Logged in as ${result.avatarName} — region connect failed: " +
+                                                    connected.reason +
+                                                    " (the world feed stays empty; try logging in again)."
+                                        }
+                                }
+                            }
+                            "Logged in as ${result.avatarName} — connecting to the region…"
+                        }
                     }
                     is CoreLoginResult.Refused ->
                         result.message + if (result.mfaRequired) {

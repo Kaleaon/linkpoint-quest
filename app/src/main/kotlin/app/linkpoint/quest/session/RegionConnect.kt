@@ -1,0 +1,422 @@
+package app.linkpoint.quest.session
+
+import app.linkpoint.core.net.Circuit
+import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.net.Messages
+import app.linkpoint.core.net.Msg
+import app.linkpoint.core.net.Outgoing
+import app.linkpoint.core.net.Received
+import app.linkpoint.core.scene.ObjectDecoder
+import app.linkpoint.quest.login.LoginRegionFacts
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The region facts a login reply carries: where the simulator
+ * listens and the token that proves we belong there. The circuit
+ * code and session id are session tokens, not credentials — they
+ * are never logged, never put in a status string, and only ever
+ * sent to the simulator they came from.
+ */
+data class RegionFacts(
+    /** Simulator host from the login reply (`sim_ip`). */
+    val simIp: String,
+    /** Simulator UDP port from the login reply (`sim_port`). */
+    val simPort: Int,
+    /** Circuit code from the login reply (`circuit_code`). */
+    val circuitCode: Int,
+    /** Seed capability URL from the login reply (`seed_capability`). */
+    val seedCapability: String,
+    /** Session id from the login reply (`session_id`). */
+    val sessionId: UUID,
+    /** Agent id from the login reply (`agent_id`). */
+    val agentId: UUID,
+) {
+    companion object {
+        /**
+         * Build connect facts from the login binding's region
+         * facts, or null when either UUID does not parse — the
+         * caller then reports "no region" instead of connecting
+         * with a made-up id.
+         */
+        fun fromLogin(region: LoginRegionFacts, agentId: String): RegionFacts? {
+            val session = runCatching { UUID.fromString(region.sessionId) }.getOrNull() ?: return null
+            val agent = runCatching { UUID.fromString(agentId) }.getOrNull() ?: return null
+            return RegionFacts(
+                simIp = region.simIp,
+                simPort = region.simPort,
+                circuitCode = region.circuitCode,
+                seedCapability = region.seedCapability,
+                sessionId = session,
+                agentId = agent,
+            )
+        }
+    }
+}
+
+/** The region we are in, once the handshake completes. */
+data class RegionInfo(
+    /** Region name from the RegionHandshake ("" when no handshake arrived). */
+    val name: String,
+    /** Simulator access level from the RegionHandshake (0 when none arrived). */
+    val simAccess: Int,
+    /**
+     * Water height from the RegionHandshake; 20 m when no
+     * handshake arrived — the Second Life default, not a
+     * measurement.
+     */
+    val waterHeight: Float,
+    /** Region handle from AgentMovementComplete. */
+    val regionHandle: Long,
+    /** Our position from AgentMovementComplete. */
+    val position: FloatArray,
+    /** Our look direction from AgentMovementComplete. */
+    val lookAt: FloatArray,
+)
+
+/** A region crossing the simulator announced (CrossedRegion). */
+data class CrossedRegionFacts(
+    val ip: String,
+    val port: Int,
+    val regionHandle: Long,
+    val seedCapability: String,
+    val position: FloatArray,
+    val lookAt: FloatArray,
+)
+
+/** Lifecycle of the region connection behind the world feed. */
+enum class RegionConnectState {
+    /** Never connected (or failed and not retried). */
+    IDLE,
+    /** Handshake in flight: UseCircuitCode sent, movement not complete. */
+    CONNECTING,
+    /** AgentMovementComplete received; the live flow runs. */
+    CONNECTED,
+    /** The handshake failed (timeout / no answer). Retry with a fresh [connect]. */
+    FAILED,
+    /** Disconnected: the circuit is closed, the store keeps its last world. */
+    DISCONNECTED,
+}
+
+/** What a [RegionConnect.connect] call came back with. Carries no token. */
+sealed interface RegionConnectResult {
+    data class Connected(val region: RegionInfo) : RegionConnectResult
+    data class Failed(val reason: String) : RegionConnectResult
+}
+
+/**
+ * The circuit surface [RegionConnect] needs. The real circuit is
+ * the vendored trunk [Circuit] (see [CircuitRegionAdapter]); the
+ * harness drives a fake behind the same interface, so the
+ * handshake is testable without a simulator or a socket.
+ */
+interface RegionCircuit {
+    fun start()
+    fun send(msg: Outgoing)
+    val messages: SharedFlow<Received>
+    val lost: SharedFlow<Int>
+    val lastReceivedAt: Long
+    fun close()
+}
+
+/** The vendored trunk [Circuit] behind the [RegionCircuit] seam. */
+class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
+    override fun start() = circuit.start()
+    override fun send(msg: Outgoing) = circuit.send(msg)
+    override val messages: SharedFlow<Received> get() = circuit.messages
+    override val lost: SharedFlow<Int> get() = circuit.lost
+    override val lastReceivedAt: Long get() = circuit.lastReceivedAt
+    override fun close() = circuit.close()
+}
+
+/**
+ * The region connect (M2 step): login reply → region handshake →
+ * [Circuit] → live [Received] flow into the [ViewerSession].
+ *
+ * The discipline is the trunk's `enterSimulator`
+ * (`Linkpoint-Android`, `core/.../ViewerSession.kt`, head
+ * `e5839404` — read-only reference, not vendored; see
+ * docs/SEAM.md): subscribe to the circuit's messages UNDISPATCHED
+ * before sending anything, then `UseCircuitCode` →
+ * `CompleteAgentMovement` → idle `AgentUpdate`, and wait for
+ * `AgentMovementComplete` (30 s, the trunk's
+ * `handshakeTimeoutMs`). A `RegionHandshake` is answered with
+ * `RegionHandshakeReply` + `AgentThrottle`; on movement complete
+ * the connect sends another `AgentUpdate` plus
+ * `AgentWearablesRequest` and starts the heartbeat loop (idle
+ * `AgentUpdate` every second, the trunk's `agentUpdateLoop`) and
+ * the watchdog (5 s checks, 60 s of silence ends the session,
+ * the trunk's `watchdog`).
+ *
+ * Object messages go straight to the session (the trunk's
+ * `onMessage`): the store's `process` answer is honoured —
+ * objects announced by id only are requested in full
+ * (`RequestMultipleObjects`, chunked at 255). Everything else is
+ * decoded with the vendored `Messages.parse`: `CrossedRegion` is
+ * recorded as [pendingCrossing] (the auto re-enter is a later
+ * step — this one never teleports on its own), anything else is
+ * not this step's concern and is ignored.
+ *
+ * The circuit is opened on the calling scope's dispatcher; the
+ * activity passes its IO scope. [connect] is suspending and
+ * single-caller: a second call while CONNECTING or CONNECTED
+ * returns Failed. [disconnect] closes the circuit and is
+ * idempotent; it does not clear the session's store — the
+ * activity owns the session and decides whether the last-known
+ * world stays drawn.
+ *
+ * What is NOT here yet: the caps environment fetch (the seed
+ * capability is carried in [RegionFacts] for it), the
+ * CrossedRegion auto re-enter, and terrain. Until a real Quest
+ * runs it, everything is UNVERIFIED-ON-DEVICE.
+ */
+class RegionConnect(
+    private val session: ViewerSession,
+    private val scope: CoroutineScope,
+    private val circuitFactory: (CoroutineScope, String, Int) -> RegionCircuit =
+        { s, h, p -> CircuitRegionAdapter(Circuit.to(s, h, p)) },
+    private val handshakeTimeoutMs: Long = 30_000,
+    private val agentUpdateIntervalMs: Long = 1_000,
+    private val watchdogIntervalMs: Long = 5_000,
+    private val silenceTimeoutMs: Long = 60_000,
+) {
+    /** The connection state; CONNECTED only after movement completes. */
+    var state: RegionConnectState = RegionConnectState.IDLE
+        private set
+
+    /** The region, once the handshake completes. */
+    var region: RegionInfo? = null
+        private set
+
+    /** The last region crossing the simulator announced, if any. */
+    var pendingCrossing: CrossedRegionFacts? = null
+        private set
+
+    /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog. */
+    var lastError: String? = null
+        private set
+
+    private var circuit: RegionCircuit? = null
+    private var collectJob: Job? = null
+    private var lostJob: Job? = null
+    private var updateJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var movementDone: CompletableDeferred<RegionConnectResult>? = null
+    private var handshake: Incoming.RegionHandshake? = null
+    private var facts: RegionFacts? = null
+    private var cameraPosition = floatArrayOf(128f, 128f, 30f)
+
+    private fun agentId(): UUID = facts!!.agentId
+    private fun sessionId(): UUID = facts!!.sessionId
+    private fun circuitCode(): Int = facts!!.circuitCode
+
+    /**
+     * Connect to the region in [facts]: open the circuit, run the
+     * handshake, and start the live flow. Returns Connected with
+     * the region once AgentMovementComplete arrives, or Failed
+     * with the trunk's wording when the simulator does not answer
+     * in time. A Failed connect leaves no circuit behind — retry
+     * with a fresh call.
+     */
+    suspend fun connect(facts: RegionFacts): RegionConnectResult {
+        if (state == RegionConnectState.CONNECTING || state == RegionConnectState.CONNECTED) {
+            return RegionConnectResult.Failed("Already connected to a region")
+        }
+        this.facts = facts
+        state = RegionConnectState.CONNECTING
+        lastError = null
+        pendingCrossing = null
+        region = null
+        handshake = null
+        cameraPosition = floatArrayOf(128f, 128f, 30f)
+
+        val c = circuitFactory(scope, facts.simIp, facts.simPort)
+        circuit = c
+        c.start()
+        val done = CompletableDeferred<RegionConnectResult>()
+        movementDone = done
+        // UNDISPATCHED: the flows do not replay, so subscribe
+        // before the first packet can arrive (the trunk's rule).
+        collectJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            c.messages.collect { onMessage(it) }
+        }
+        lostJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            c.lost.collect {
+                if (it == Msg.UseCircuitCode) {
+                    done.complete(
+                        RegionConnectResult.Failed("The simulator did not answer the circuit request"),
+                    )
+                }
+            }
+        }
+        c.send(Messages.useCircuitCode(facts.circuitCode, facts.sessionId, facts.agentId))
+        c.send(Messages.completeAgentMovement(facts.agentId, facts.sessionId, facts.circuitCode))
+        sendAgentUpdate()
+
+        val result = withTimeoutOrNull(handshakeTimeoutMs) { done.await() }
+        if (result == null) {
+            val reason = "The simulator did not complete the handshake in " +
+                "${handshakeTimeoutMs / 1000.0} seconds".replace(".0 ", " ")
+            closeCircuit()
+            if (state == RegionConnectState.CONNECTING) {
+                state = RegionConnectState.FAILED
+                lastError = reason
+            }
+            movementDone = null
+            return RegionConnectResult.Failed(reason)
+        }
+        if (state != RegionConnectState.CONNECTING) {
+            // Disconnected while the handshake was in flight.
+            closeCircuit()
+            movementDone = null
+            return RegionConnectResult.Failed(lastError ?: "Disconnected while connecting")
+        }
+        return when (result) {
+            is RegionConnectResult.Connected -> {
+                state = RegionConnectState.CONNECTED
+                region = result.region
+                movementDone = null
+                updateJob = scope.launch { agentUpdateLoop() }
+                watchdogJob = scope.launch { watchdog() }
+                result
+            }
+            is RegionConnectResult.Failed -> {
+                closeCircuit()
+                state = RegionConnectState.FAILED
+                lastError = result.reason
+                movementDone = null
+                result
+            }
+        }
+    }
+
+    /**
+     * Disconnect: stop the loops, close the circuit, forget the
+     * region. Idempotent; safe to call from the watchdog itself.
+     * A connect still awaiting its handshake is left to time out
+     * on its own (bounded by [handshakeTimeoutMs]) — it finds the
+     * circuit already closed and reports Failed, never CONNECTED.
+     */
+    fun disconnect() {
+        if (state == RegionConnectState.DISCONNECTED && circuit == null) return
+        closeCircuit()
+        state = RegionConnectState.DISCONNECTED
+    }
+
+    private fun closeCircuit() {
+        collectJob?.cancel()
+        lostJob?.cancel()
+        updateJob?.cancel()
+        watchdogJob?.cancel()
+        collectJob = null
+        lostJob = null
+        updateJob = null
+        watchdogJob = null
+        circuit?.close()
+        circuit = null
+    }
+
+    /**
+     * One raw simulator message, as the circuit emits it. Object
+     * messages feed the session (unknown ids are requested in
+     * full); the handshake messages drive the connect; a region
+     * crossing is recorded for the re-enter step; anything else
+     * is ignored — the connect step never chats, teleports, or
+     * answers dialogs on its own.
+     */
+    private fun onMessage(rx: Received) {
+        if (rx.id in ObjectDecoder.MESSAGE_IDS) {
+            val need = session.process(rx)
+            for (chunk in need.chunked(255)) {
+                circuit?.send(Messages.requestMultipleObjects(agentId(), sessionId(), chunk))
+            }
+            return
+        }
+        when (val m = Messages.parse(rx.id, rx.body)) {
+            is Incoming.RegionHandshake -> {
+                handshake = m
+                circuit?.send(Messages.regionHandshakeReply(agentId(), sessionId()))
+                circuit?.send(Messages.agentThrottle(agentId(), sessionId(), circuitCode()))
+            }
+            is Incoming.AgentMovementComplete -> {
+                if (state != RegionConnectState.CONNECTING) return
+                val h = handshake
+                val info = RegionInfo(
+                    name = h?.regionName ?: "",
+                    simAccess = h?.simAccess ?: 0,
+                    waterHeight = h?.waterHeight ?: 20f,
+                    regionHandle = m.regionHandle,
+                    position = m.position,
+                    lookAt = m.lookAt,
+                )
+                cameraPosition = m.position.copyOf()
+                // Complete once: a duplicate movement-complete
+                // (teleport echo) must not re-send the wearables.
+                if (movementDone?.complete(RegionConnectResult.Connected(info)) == true) {
+                    sendAgentUpdate()
+                    circuit?.send(Messages.agentWearablesRequest(agentId(), sessionId()))
+                }
+            }
+            is Incoming.CrossedRegion -> {
+                pendingCrossing = CrossedRegionFacts(
+                    ip = m.ip,
+                    port = m.port,
+                    regionHandle = m.regionHandle,
+                    seedCapability = m.seedCap,
+                    position = m.position,
+                    lookAt = m.lookAt,
+                )
+            }
+            else -> { /* not the connect step's concern */ }
+        }
+    }
+
+    /** Keep the camera at our avatar so the simulator streams the objects around us. */
+    private fun followOwnAvatar() {
+        val me = session.ownAvatar() ?: return
+        cameraPosition = floatArrayOf(me.position.x, me.position.y, me.position.z)
+    }
+
+    /** The idle AgentUpdate the simulator needs to keep us alive in the region. */
+    private fun sendAgentUpdate() {
+        val c = circuit ?: return
+        c.send(
+            Messages.agentUpdate(
+                agentId(), sessionId(),
+                cameraPosition[0], cameraPosition[1], cameraPosition[2],
+            ),
+        )
+    }
+
+    /** The trunk's agentUpdateLoop: an idle update every second while connected. */
+    private suspend fun agentUpdateLoop() {
+        while (scope.isActive) {
+            followOwnAvatar()
+            sendAgentUpdate()
+            delay(agentUpdateIntervalMs)
+        }
+    }
+
+    /** The trunk's watchdog: silence past the timeout ends the session. */
+    private suspend fun watchdog() {
+        while (scope.isActive) {
+            delay(watchdogIntervalMs)
+            val c = circuit ?: continue
+            if (state == RegionConnectState.CONNECTED &&
+                System.currentTimeMillis() - c.lastReceivedAt > silenceTimeoutMs
+            ) {
+                lastError = "The simulator stopped responding"
+                disconnect()
+                return
+            }
+        }
+    }
+}

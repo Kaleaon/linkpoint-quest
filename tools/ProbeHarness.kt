@@ -18,15 +18,23 @@ import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
 import app.linkpoint.core.net.Msg
+import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.net.WireReader
 import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
+import app.linkpoint.quest.session.RegionCircuit
+import app.linkpoint.quest.session.RegionConnect
+import app.linkpoint.quest.session.RegionConnectResult
+import app.linkpoint.quest.session.RegionConnectState
+import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
+import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.login.NotLinkedCoreLogin
 import app.linkpoint.quest.login.QuestLoginRequest
 import app.linkpoint.quest.login.TrunkCoreLogin
@@ -108,6 +116,13 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.runBlocking
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -622,7 +637,11 @@ fun main(args: Array<String>) {
         var savedHash: String? = null
         val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1", { "" }, { savedHash = it })
         val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
-        result == CoreLoginResult.LoggedIn("Test Resident", "11111111-1111-1111-1111-111111111111") &&
+        result == CoreLoginResult.LoggedIn(
+            "Test Resident",
+            "11111111-1111-1111-1111-111111111111",
+            LoginRegionFacts("127.0.0.1", 9000, 12345, "http://127.0.0.1:9000/seed", "22222222-2222-2222-2222-222222222222"),
+        ) &&
             http.lastUrl == "https://login.agni.lindenlab.com/cgi-bin/login.cgi" &&
             savedHash == "mfa-hash-abc" &&
             http.lastBody?.contains("<name>version</name><value><string>0.1.0-M1</string></value>") == true
@@ -2731,6 +2750,357 @@ fun main(args: Array<String>) {
             plan.creates[0].transform[12] == 10f && plan.stats.drawn == 1
     }
 
+    // --- 19. M2 region connect: login reply -> handshake -> Circuit -> live flow into the session.
+    fun connectFacts() = RegionFacts(
+        "127.0.0.1", 9000, 12345, "http://127.0.0.1:9000/seed",
+        UUID.fromString("22222222-2222-2222-2222-222222222222"),
+        UUID.fromString("11111111-1111-1111-1111-111111111111"),
+    )
+    fun connectScope() = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    fun connectFactory(
+        created: MutableList<FakeRegionCircuit>,
+        mode: FakeRegionCircuit.ReplyMode = FakeRegionCircuit.ReplyMode.NORMAL,
+    ): (CoroutineScope, String, Int) -> RegionCircuit =
+        { _, _, _ -> FakeRegionCircuit(mode).also { created += it } }
+
+    check("connect login region facts map to RegionFacts") {
+        val facts = RegionFacts.fromLogin(
+            LoginRegionFacts("127.0.0.1", 9000, 12345, "http://127.0.0.1:9000/seed", "22222222-2222-2222-2222-222222222222"),
+            "11111111-1111-1111-1111-111111111111",
+        )
+        facts == connectFacts() &&
+            RegionFacts.fromLogin(
+                LoginRegionFacts("127.0.0.1", 9000, 12345, "", "not-a-uuid"),
+                "11111111-1111-1111-1111-111111111111",
+            ) == null &&
+            RegionFacts.fromLogin(
+                LoginRegionFacts("127.0.0.1", 9000, 12345, "", "22222222-2222-2222-2222-222222222222"),
+                "not-a-uuid",
+            ) == null
+    }
+    check("connect sends UseCircuitCode first with the login token") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val first = created[0].sent.firstOrNull()
+        val r = first?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected &&
+            first?.id == Msg.UseCircuitCode && first.reliable &&
+            r?.u32() == 12345L &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111")
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect sends CompleteAgentMovement with the login token") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = created[0].sent
+        val movement = sent.firstOrNull { it.id == Msg.CompleteAgentMovement }
+        val wearables = sent.indexOfFirst { it.id == Msg.AgentWearablesRequest }
+        val r = movement?.let { WireReader(it.body) }
+        // The handshake reply can interleave with the movement
+        // send (the fake answers on another thread), so the
+        // contract is presence + body + order before wearables,
+        // not an exact index.
+        val ok = result is RegionConnectResult.Connected &&
+            movement != null && movement.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 12345L &&
+            wearables > sent.indexOfFirst { it.id == Msg.CompleteAgentMovement }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect sends an idle AgentUpdate") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val ok = result is RegionConnectResult.Connected &&
+            created[0].sent.any { it.id == Msg.AgentUpdate && !it.reliable }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect answers RegionHandshake with reply + throttle") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = created[0].sent
+        val reply = sent.firstOrNull { it.id == Msg.RegionHandshakeReply }
+        val throttle = sent.firstOrNull { it.id == Msg.AgentThrottle }
+        val rr = reply?.let { WireReader(it.body) }
+        val tr = throttle?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected &&
+            reply != null && reply.reliable &&
+            rr?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            rr?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            rr?.u32() == 0L &&
+            throttle != null && throttle.reliable &&
+            tr?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            tr?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            tr?.u32() == 12345L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect completes on AgentMovementComplete with region facts") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val ok = result is RegionConnectResult.Connected &&
+            result.region.name == "Test Region" &&
+            result.region.simAccess == 0 &&
+            result.region.waterHeight == 20f &&
+            result.region.regionHandle == 987654321L &&
+            result.region.position.contentEquals(floatArrayOf(128f, 128f, 30f)) &&
+            result.region.lookAt.contentEquals(floatArrayOf(1f, 0f, 0f)) &&
+            rc.state == RegionConnectState.CONNECTED && rc.region == result.region
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect sends AgentWearablesRequest after movement complete") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = created[0].sent
+        val wearables = sent.indexOfFirst { it.id == Msg.AgentWearablesRequest }
+        val movement = sent.indexOfFirst { it.id == Msg.CompleteAgentMovement }
+        val ok = result is RegionConnectResult.Connected &&
+            wearables > movement && sent[wearables].reliable
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect live ObjectUpdate lands in the session") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val rc = RegionConnect(s, scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        created[0].emitReceived(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            s.store.size == 1 && s.store.get(1)?.position == Vec3(10f, 20f, 30f) &&
+            s.snapshot()?.objects?.size == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect cached announcement requests the object in full") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val body = WireWriter().u64(0L).u16(0).u8(2)
+            .u32(5L).u32(0L).u32(0L).u32(6L).u32(0L).u32(0L).toByteArray()
+        created[0].emitReceived(Msg.ObjectUpdateCached, body)
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val req = created[0].sent.firstOrNull { it.id == Msg.RequestMultipleObjects }
+        val r = req?.let { WireReader(it.body) }
+        r?.uuid(); r?.uuid()
+        val count = r?.u8()
+        val ids = (0 until (count ?: 0)).map { r?.u8(); r?.u32() }
+        val ok = result is RegionConnectResult.Connected &&
+            req != null && req.reliable && count == 2 && ids == listOf(5L, 6L)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect terse motion for unknown object asks for full") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.ImprovedTerseObjectUpdate, terseUpdate(9, 11f, 20f, 30f))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val req = created[0].sent.firstOrNull { it.id == Msg.RequestMultipleObjects }
+        val r = req?.let { WireReader(it.body) }
+        r?.uuid(); r?.uuid()
+        val count = r?.u8()
+        val ids = (0 until (count ?: 0)).map { r?.u8(); r?.u32() }
+        val ok = result is RegionConnectResult.Connected &&
+            req != null && count == 1 && ids == listOf(9L)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect records a region crossing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val body = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+            .bytes(byteArrayOf(10, 0, 0, 2)).bytes(byteArrayOf(0x23, 0x29))
+            .u64(555L).str2("http://10.0.0.2:9000/seed")
+            .vec3(200f, 200f, 30f).vec3(0f, 1f, 0f).toByteArray()
+        created[0].emitReceived(Msg.CrossedRegion, body)
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val c = rc.pendingCrossing
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED &&
+            c != null && c.ip == "10.0.0.2" && c.port == 9001 && c.regionHandle == 555L &&
+            c.seedCapability == "http://10.0.0.2:9000/seed" &&
+            c.position.contentEquals(floatArrayOf(200f, 200f, 30f))
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect timeout fails with the trunk wording") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created, FakeRegionCircuit.ReplyMode.SILENT),
+            handshakeTimeoutMs = 200,
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val reason = "The simulator did not complete the handshake in 0.2 seconds"
+        val ok = result is RegionConnectResult.Failed && result.reason == reason &&
+            rc.state == RegionConnectState.FAILED && rc.lastError == reason &&
+            created[0].closed && rc.region == null
+        scope.cancel()
+        ok
+    }
+    check("connect handshake without movement does not complete") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(
+            feedSession(), scope,
+            connectFactory(created, FakeRegionCircuit.ReplyMode.HANDSHAKE_ONLY),
+            handshakeTimeoutMs = 200,
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = created[0].sent
+        val ok = result is RegionConnectResult.Failed &&
+            result.reason == "The simulator did not complete the handshake in 0.2 seconds" &&
+            rc.state == RegionConnectState.FAILED &&
+            sent.any { it.id == Msg.RegionHandshakeReply } &&
+            sent.any { it.id == Msg.AgentThrottle }
+        scope.cancel()
+        ok
+    }
+    check("connect disconnect closes the circuit and is idempotent") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        rc.disconnect()
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.DISCONNECTED && created[0].closed
+        scope.cancel()
+        ok
+    }
+    check("connect reconnects after disconnect on a fresh circuit") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val first = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val second = runBlocking { rc.connect(connectFacts()) }
+        val ok = first is RegionConnectResult.Connected &&
+            second is RegionConnectResult.Connected &&
+            created.size == 2 && created[0].closed && !created[1].closed &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect double connect while connected fails") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val first = runBlocking { rc.connect(connectFacts()) }
+        val second = runBlocking { rc.connect(connectFacts()) }
+        val ok = first is RegionConnectResult.Connected &&
+            second is RegionConnectResult.Failed &&
+            second.reason == "Already connected to a region" &&
+            rc.state == RegionConnectState.CONNECTED && !created[0].closed
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect watchdog ends a silent session") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            agentUpdateIntervalMs = 50, watchdogIntervalMs = 50, silenceTimeoutMs = 250,
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking { kotlinx.coroutines.delay(700) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.DISCONNECTED &&
+            rc.lastError == "The simulator stopped responding" && created[0].closed
+        scope.cancel()
+        ok
+    }
+    check("connect agent update loop ticks while connected") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created), agentUpdateIntervalMs = 50,
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val updates = created[0].sent.count { it.id == Msg.AgentUpdate }
+        val ok = result is RegionConnectResult.Connected && updates >= 4
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect unknown messages are ignored") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val rc = RegionConnect(s, scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val version = s.store.version
+        created[0].emitReceived(999999, byteArrayOf(1, 2, 3))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED && s.store.version == version
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect follows our avatar for the camera") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val rc = RegionConnect(
+            s, scope, connectFactory(created), agentUpdateIntervalMs = 50,
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // The session's own agent id (feedSession's), not the
+        // login reply's — the avatar is ours only when its full
+        // id matches the session.
+        val agent = UUID.fromString("11111111-2222-3333-4444-555555555555")
+        created[0].emitReceived(
+            Msg.ObjectUpdate,
+            objectUpdateFull(7, agent, 200f, 100f, 25f, pcode = PCode.AVATAR),
+        )
+        // The loop ticks on another thread: poll until an update
+        // after the avatar lands carries its position (bounded,
+        // so a stuck loop still fails the check).
+        var camera: FloatArray? = null
+        runBlocking {
+            for (i in 0 until 40) {
+                val last = created[0].sent.lastOrNull { it.id == Msg.AgentUpdate }
+                val r = last?.let { WireReader(it.body) }
+                r?.uuid(); r?.uuid()
+                repeat(3) { r?.f32() }; repeat(3) { r?.f32() }; r?.u8()
+                camera = r?.vec3()
+                if (camera?.contentEquals(floatArrayOf(200f, 100f, 25f)) == true) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected &&
+            s.ownAvatar()?.localId == 7L &&
+            camera?.contentEquals(floatArrayOf(200f, 100f, 25f)) == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -2977,6 +3347,75 @@ private fun goodFrameViewsFacts(): XrFrameViewsFacts = XrFrameViewsFacts(
     reason = "",
     xrResult = null,
 )
+
+/** [RegionCircuit] fake for the region-connect checks: scripted simulator replies + call recording. */
+private class FakeRegionCircuit(
+    var mode: ReplyMode = ReplyMode.NORMAL,
+) : RegionCircuit {
+    enum class ReplyMode { NORMAL, SILENT, HANDSHAKE_ONLY }
+
+    val sent = java.util.Collections.synchronizedList(mutableListOf<Outgoing>())
+    private val _messages = MutableSharedFlow<Received>(extraBufferCapacity = 64)
+    override val messages: SharedFlow<Received> = _messages
+    private val _lost = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    override val lost: SharedFlow<Int> = _lost
+    @Volatile override var lastReceivedAt: Long = System.currentTimeMillis()
+    var closed = false
+    var startCalls = 0
+
+    override fun start() {
+        startCalls++
+    }
+
+    override fun send(msg: Outgoing) {
+        sent += msg
+        when (mode) {
+            ReplyMode.NORMAL -> when (msg.id) {
+                Msg.UseCircuitCode ->
+                    emitReceived(Msg.RegionHandshake, regionHandshakeBody("Test Region", 0, 0L, 20f))
+                Msg.CompleteAgentMovement ->
+                    emitReceived(
+                        Msg.AgentMovementComplete,
+                        agentMovementCompleteBody(
+                            floatArrayOf(128f, 128f, 30f), floatArrayOf(1f, 0f, 0f), 987654321L,
+                        ),
+                    )
+                else -> {}
+            }
+            ReplyMode.HANDSHAKE_ONLY -> when (msg.id) {
+                Msg.UseCircuitCode ->
+                    emitReceived(Msg.RegionHandshake, regionHandshakeBody("Test Region", 0, 0L, 20f))
+                else -> {}
+            }
+            ReplyMode.SILENT -> {}
+        }
+    }
+
+    /** Deliver a simulator message into the connect (also refreshes the watchdog clock). */
+    fun emitReceived(id: Int, body: ByteArray) {
+        lastReceivedAt = System.currentTimeMillis()
+        _messages.tryEmit(Received(id, body))
+    }
+
+    override fun close() {
+        closed = true
+    }
+}
+
+/** A minimal RegionHandshake body (short form: no terrain block). */
+private fun regionHandshakeBody(name: String, access: Int, flags: Long, water: Float): ByteArray =
+    WireWriter().u32(flags).u8(access).str1(name)
+        .uuid(UUID.fromString("33333333-3333-3333-3333-333333333333")).bool(false)
+        .f32(water).toByteArray()
+
+/** A minimal AgentMovementComplete body. */
+private fun agentMovementCompleteBody(position: FloatArray, lookAt: FloatArray, handle: Long): ByteArray =
+    WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+        .vec3(position[0], position[1], position[2])
+        .vec3(lookAt[0], lookAt[1], lookAt[2])
+        .u64(handle).toByteArray()
 
 /** Minimal successful login response, same shape as the trunk MockGrid's `loginResponse()`. */
 private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params><param><value><struct>

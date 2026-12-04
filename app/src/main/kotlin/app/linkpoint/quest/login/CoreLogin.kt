@@ -41,11 +41,37 @@ data class QuestLoginRequest(
 
 /** What a login attempt came back with. Carries no credential. */
 sealed interface CoreLoginResult {
-    data class LoggedIn(val avatarName: String, val agentId: String) : CoreLoginResult
+    data class LoggedIn(
+        val avatarName: String,
+        val agentId: String,
+        /**
+         * The region facts from the login reply (sim host/port,
+         * circuit code, seed capability, session id) — the
+         * region connect's input. Null when the reply carried
+         * none (never on a real grid login); the activity then
+         * reports "no region" instead of connecting blind.
+         */
+        val region: LoginRegionFacts? = null,
+    ) : CoreLoginResult
     data class Refused(val code: String, val message: String, val mfaRequired: Boolean) : CoreLoginResult
     data object NotLinked : CoreLoginResult
     data class Failed(val message: String) : CoreLoginResult
 }
+
+/**
+ * The region half of a login reply: where the simulator listens
+ * and the token that proves we belong there. Strings only — the
+ * connect step parses the UUIDs ([RegionFacts.fromLogin]).
+ * The circuit code and session id are session tokens, not
+ * credentials: never logged, never in a status string.
+ */
+data class LoginRegionFacts(
+    val simIp: String,
+    val simPort: Int,
+    val circuitCode: Int,
+    val seedCapability: String,
+    val sessionId: String,
+)
 
 /** Synchronous contract — the activity calls it on a worker thread. */
 fun interface CoreLogin {

@@ -56,7 +56,19 @@ class TrunkCoreLogin(
         return try {
             val result = runBlocking { LoginClient.login(http, req) }
             result.mfaHash?.takeIf { it.isNotBlank() }?.let(saveMfaHash)
-            CoreLoginResult.LoggedIn(result.fullName, result.agentId)
+            CoreLoginResult.LoggedIn(
+                result.fullName,
+                result.agentId,
+                // The region connect's input, straight from the
+                // login reply — never invented, never defaulted.
+                LoginRegionFacts(
+                    simIp = result.simIp,
+                    simPort = result.simPort,
+                    circuitCode = result.circuitCode,
+                    seedCapability = result.seedCapability,
+                    sessionId = result.sessionId,
+                ),
+            )
         } catch (e: LoginFailure) {
             CoreLoginResult.Refused(e.code, e.message, e.mfaRequired)
         } catch (e: Exception) {

@@ -353,6 +353,41 @@ interface itself, which moved from `SyncedWorldScene.kt`
 (Android sources) into pure `WorldSync.kt` so the harness can
 compile the session.
 
+## Region-connect sources (M2 region connect)
+
+The connect step vendors NOTHING new — it drives the
+already-vendored `Circuit` + `Messages` + `Wire` + `SceneStore`
+closure from the session-feed step. The discipline it follows
+is the trunk's `enterSimulator` + `onMessage` + `agentUpdateLoop`
++ `watchdog` in `core/src/main/kotlin/app/linkpoint/core/ViewerSession.kt`
+(trunk head `e5839404`, blob `7c1d7396f2cdecd9fe1791f5a8e842c07971839f`,
+241,083 bytes) — a READ-ONLY reference, not a vendored file:
+the shell's `quest/session/RegionConnect.kt` is shell-owned and
+implements the same order (subscribe UNDISPATCHED →
+`UseCircuitCode` → `CompleteAgentMovement` → idle `AgentUpdate`
+→ 30 s wait for `AgentMovementComplete`; `RegionHandshake` →
+`RegionHandshakeReply` + `AgentThrottle`; movement complete →
+`AgentUpdate` + `AgentWearablesRequest`; object messages →
+`store.process` + `RequestMultipleObjects` for announced ids;
+1 s idle update loop following our avatar; 5 s / 60 s
+watchdog). The trunk file is too large for `fetch_trunk.py`
+(`gh.py` truncates printed JSON to `GH_LIMIT`, 100000 chars —
+the base64 of a 241 KB file exceeds it, so the fetch fails);
+it was fetched from `raw.githubusercontent.com` (no auth) with
+its SHA verified against the tree by `git hash-object` — the
+same fallback the session-feed run established. Do not vendor
+the trunk's `ViewerSession.kt`: it is the flat app's 241 KB
+session (chat, inventory, voice, gestures, …); the Quest shell
+needs only the connect discipline, which `RegionConnect.kt`
+carries.
+
+**Shell-owned, not vendored:** `quest/session/RegionConnect.kt`
+(`RegionFacts` / `RegionInfo` / `RegionConnectState` /
+`RegionConnectResult` / the `RegionCircuit` seam +
+`CircuitRegionAdapter`) and the `LoginRegionFacts` on
+`CoreLoginResult.LoggedIn` (the login reply's region facts,
+mapped by `TrunkCoreLogin` from the vendored `LoginResult`).
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

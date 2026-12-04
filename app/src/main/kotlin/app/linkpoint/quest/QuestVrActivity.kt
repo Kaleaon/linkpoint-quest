@@ -27,7 +27,7 @@ import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentStereoRenderer
-import app.linkpoint.quest.render.SkyboxWorldScene
+import app.linkpoint.quest.render.SyncedWorldScene
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FrameLoop
@@ -457,7 +457,10 @@ class QuestVrActivity : Activity() {
                             var rendererError: String? = null
                             val createdRenderer = try {
                                 FilamentStereoRenderer(
-                                    worldSceneFactory = { engine -> SkyboxWorldScene(engine) },
+                                    // No session feed yet: the scene
+                                    // draws the sky until a snapshot
+                                    // provider lands (docs/M2-WORLD-SYNC.md).
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,

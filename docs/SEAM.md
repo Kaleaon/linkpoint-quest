@@ -198,10 +198,101 @@ version instead.
    fallback version. The same byte-identical rule as (1) covers
    the five login files above.
 
+## World-sync sources (M2 world sync)
+
+The world sync vendors the trunk's scene data types and geometry
+upload the same way — byte-identical, SHA-pinned, re-sync by
+re-fetch + harness check. Trunk head: `e5839404`
+("feat(water): per-eye refraction pass for the stereoscopic
+preview").
+
+- `core/src/main/kotlin/app/linkpoint/core/scene/PrimVolume.kt`
+  — blob `60d059b526da129074bb780cd05edb3e4c96f55c`
+  (`MeshFace` / `PrimMesh` / `PrimVolume.build`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/Objects.kt`
+  — blob `7f95056699605ea908e1331066f071f32b0370a5`
+  (`PrimParams` / `SimObject` / `ObjectChange`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/Math.kt`
+  — blob `db1c125cd75eb940db82198c8d18eac5b29a13a5`
+  (`Vec3` / `Quat`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/TextureEntry.kt`
+  — blob `831bfba9840021e5aea13454370851a84f6bac84`
+  (`FaceAppearance` / `TextureEntry`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/LightParams.kt`
+  — blob `906aa1181e1267bf2b0758c8792250770f1390a3`
+  (`LightParams` / `LightImageParams`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/Particles.kt`
+  — blob `90a7e20aa8767bbad8331c7f4bc224c9df8e1d61`
+  (`ParticleParams` / `ParticleEmitter`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/ObjectMedia.kt`
+  — blob `acbbb16a3a750dcb1ef5876d27ea0f41b50b0f1d`
+  (`MediaEntry` / `ObjectMedia`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/MediaPlayback.kt`
+  — blob `bfef08417058aa745ac563d7295fba73fa9c69e4`
+  (`ObjectMediaPlayback` — the permission constants
+  `ObjectMedia` references)
+- `core/src/main/kotlin/app/linkpoint/core/scene/DynamicPrimEffects.kt`
+  — blob `cb724ac35073b6cdabc5d88d2f798ef1e339eb9f`
+  (`FlexibleParams` / `TextureAnimParams`)
+- `core/src/main/kotlin/app/linkpoint/core/llsd/Llsd.kt`
+  — blob `7742de48e54c515a163b1c8963024716f6051f13`
+  (`ObjectMedia`'s LLSD helpers)
+- `core/src/main/kotlin/app/linkpoint/core/llsd/LlsdBinary.kt`
+  — blob `cb5b896043111ac82df657755f9b3c7445767588`
+- `app/src/main/kotlin/app/linkpoint/viewer/world/Geometry.kt`
+  — blob `e96b87999da865739381895fbbaf09c2721b27fd`
+  (`GpuFace` / `Geometry.upload` / `Geometry.transform`; the
+  head version also carries mirror/rigged upload helpers the
+  sync does not call — `mirrorFace` is unused by the trunk's
+  `WorldRenderer` too)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/` and
+`app/src/main/kotlin/app/linkpoint/viewer/world/` (same paths as
+the trunk). The harness asserts all eleven blob SHAs.
+
+Assets (same trunk head, compiled `.filamat` — the trunk's
+matc 1.81.0 build):
+
+- `app/src/main/assets/materials/prim.filamat`
+  — blob `b68fee75b349caa13cbc380e63c6bfa26382f4ec`
+- `app/src/main/assets/materials/prim_blend.filamat`
+  — blob `b3307cf69ab35fa1627c1c4a289c53c0d192c310`
+
+**Materials NOT vendored (Dec 4, 2026):** the trunk's
+`viewer/world/Materials.kt` at head e5839404 is the full PBR /
+water / lit / terrain / sky / particle system (571 lines,
+12+ materials, `ResolvedPbr` / `SpotProjector` / `TextureSlot` /
+`TextureTransform` / `WaterPrimRender` /
+`MobileMaterialCompiler`) — its closure is a vendor project of
+its own. The sync needs only the unlit prim path, so the shell
+owns a minimal loader (`quest/render/WorldMaterials.kt`) with
+the trunk's `face()` parameter contract verbatim and the
+trunk's `Lighting` defaults. The full Materials vendor lands
+with the terrain / water / lit-material steps that need those
+materials.
+
+**Sync discipline pins (trunk head e5839404):** draw distance
+128 m and 1000 objects max (`WorldRenderOptimization`
+`DEFAULT_DRAW_DISTANCE_METERS` /
+`DEFAULT_DRAWN_OBJECTS`); 40 builds per sync
+(`WorldRenderer.MAX_CREATE_PER_SYNC`); 500 ms re-sync
+interval; the signature field order in `WorldSync.signature`;
+the avatar constant `0x41564154`. The sync itself
+(`quest/render/WorldSync.kt`) is shell-owned pure Kotlin over
+the vendored types — the trunk's `syncObjects` also runs the
+avatar renderer, frustum culler, mesh LOD, water prims, and
+HUDs, none of which the shell has yet; see
+docs/M2-WORLD-SYNC.md for the follow-up list.
+
 ## Re-sync
 
-Re-fetch the two blobs from the trunk head, replace the vendored
+Re-fetch the blobs from the trunk head, replace the vendored
 files, update the pins above, and run `tools/ProbeHarness.kt`
 (`hidden_files/verify.sh` in the goal workspace). If the harness's
 blob-SHA check fails, the vendoring drifted — do not "fix" the pins
-to match; find what changed in the trunk first.
+to match; find what changed in the trunk first. Fetch blobs by SHA
+(`gh.py GET /repos/Kaleaon/Linkpoint-Android/git/blobs/<sha>`);
+`gh.py`'s decode path appends a newline — strip exactly one
+trailing newline and re-check the SHA before copying the file in.
+Binary blobs (`.filamat`) must be fetched without the text decode
+and written as bytes.

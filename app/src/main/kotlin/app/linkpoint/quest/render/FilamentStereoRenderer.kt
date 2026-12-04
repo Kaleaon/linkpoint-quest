@@ -28,11 +28,9 @@ import java.nio.ByteBuffer
  * the scene store, materials, terrain, and environment sync. This
  * seam is the hook it plugs into: the renderer owns the Filament
  * engine, cameras, views, and offscreen targets, and the scene
- * implementation owns the [Scene] and its per-frame update. When
- * the world sync is vendored, it lands behind this interface and
- * the renderer does not change. Until then
- * [SkyboxWorldScene] supplies the flat world's sky and nothing
- * else — an honest placeholder, never a fake world.
+ * implementation owns the [Scene] and its per-frame update. The
+ * world sync lands behind this interface ([SyncedWorldScene] —
+ * docs/M2-WORLD-SYNC.md) and the renderer does not change.
  */
 interface FilamentWorldScene {
     /** The Filament scene the renderer's views draw. */
@@ -42,9 +40,13 @@ interface FilamentWorldScene {
      * Per-frame world update, before the eye's render: sync
      * objects, terrain, and environment from the session. [dtSeconds]
      * is the clamped frame delta (as the flat world computes it);
-     * [nowNanos] is the frame time.
+     * [nowNanos] is the frame time; [headPosition] is the LEFT eye
+     * position — the camera the sync culls from, as the trunk
+     * culls from its camera position. It is a `DoubleArray`
+     * because the rig's lookAt triples are doubles; the sync
+     * itself works in the scene types' floats.
      */
-    fun update(dtSeconds: Float, nowNanos: Long)
+    fun update(dtSeconds: Float, nowNanos: Long, headPosition: DoubleArray)
 
     /** Tears the scene's own resources down (not the engine). */
     fun destroy()
@@ -248,13 +250,14 @@ class FilamentStereoRenderer(
             view.renderTarget = target.renderTarget
             // The world sync is per-frame work, so it runs once —
             // on the LEFT eye, the first eye of the frame — not
-            // once per eye.
+            // once per eye. The head position is the LEFT eye's:
+            // the camera the sync culls from.
             if (isLeft) {
                 val nowNanos = frame.predictedDisplayTimeNs
                 val dt = if (nowNanos == 0L || lastFrameNanos == 0L) 0.016f
                 else ((nowNanos - lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
                 if (nowNanos != 0L) lastFrameNanos = nowNanos
-                worldScene.update(dt, nowNanos)
+                worldScene.update(dt, nowNanos, eyeFrame.view.eye)
             }
             renderer.render(view)
             if (readbackEnabled) {

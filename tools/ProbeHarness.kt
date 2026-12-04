@@ -1,5 +1,14 @@
 package app.linkpoint.quest.tools
 
+import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.PCode
+import app.linkpoint.core.scene.PrimParams
+import app.linkpoint.core.scene.PrimVolume
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.SculptInfo
+import app.linkpoint.core.scene.SimObject
+import app.linkpoint.core.scene.TextureEntry
+import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrCameraRig
 import app.linkpoint.core.xr.XrProbeResult
@@ -15,6 +24,13 @@ import app.linkpoint.quest.login.NotLinkedCoreLogin
 import app.linkpoint.quest.login.QuestLoginRequest
 import app.linkpoint.quest.login.TrunkCoreLogin
 import app.linkpoint.quest.login.validateLoginRequest
+import app.linkpoint.quest.render.AVATAR_APPEARANCE
+import app.linkpoint.quest.render.WHITE_APPEARANCE
+import app.linkpoint.quest.render.WorldEnvironment
+import app.linkpoint.quest.render.WorldSnapshot
+import app.linkpoint.quest.render.WorldSync
+import app.linkpoint.quest.render.faceAppearance
+import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.EyeTrackingCapability
@@ -84,6 +100,7 @@ import app.linkpoint.quest.xr.parseNativeSwapchains
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -2156,6 +2173,303 @@ fun main(args: Array<String>) {
         val result = loop.run()
         result == FrameLoopResult.STOPPED && loop.iterations == 1 &&
             loop.framesRendered == 0 && bridge.waitCalls == 0
+    }
+
+    // --- 17. M2 world sync: vendored world files + the pure sync engine.
+    check("world PrimVolume blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/PrimVolume.kt").readBytes()
+        gitBlobSha(bytes) == "60d059b526da129074bb780cd05edb3e4c96f55c"
+    }
+    check("world Objects blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/Objects.kt").readBytes()
+        gitBlobSha(bytes) == "7f95056699605ea908e1331066f071f32b0370a5"
+    }
+    check("world Math blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/Math.kt").readBytes()
+        gitBlobSha(bytes) == "db1c125cd75eb940db82198c8d18eac5b29a13a5"
+    }
+    check("world TextureEntry blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/TextureEntry.kt").readBytes()
+        gitBlobSha(bytes) == "831bfba9840021e5aea13454370851a84f6bac84"
+    }
+    check("world LightParams blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/LightParams.kt").readBytes()
+        gitBlobSha(bytes) == "906aa1181e1267bf2b0758c8792250770f1390a3"
+    }
+    check("world Particles blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/Particles.kt").readBytes()
+        gitBlobSha(bytes) == "90a7e20aa8767bbad8331c7f4bc224c9df8e1d61"
+    }
+    check("world ObjectMedia blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/ObjectMedia.kt").readBytes()
+        gitBlobSha(bytes) == "acbbb16a3a750dcb1ef5876d27ea0f41b50b0f1d"
+    }
+    check("world MediaPlayback blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/MediaPlayback.kt").readBytes()
+        gitBlobSha(bytes) == "bfef08417058aa745ac563d7295fba73fa9c69e4"
+    }
+    check("world DynamicPrimEffects blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/DynamicPrimEffects.kt").readBytes()
+        gitBlobSha(bytes) == "cb724ac35073b6cdabc5d88d2f798ef1e339eb9f"
+    }
+    check("world Llsd blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/llsd/Llsd.kt").readBytes()
+        gitBlobSha(bytes) == "7742de48e54c515a163b1c8963024716f6051f13"
+    }
+    check("world LlsdBinary blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/llsd/LlsdBinary.kt").readBytes()
+        gitBlobSha(bytes) == "cb5b896043111ac82df657755f9b3c7445767588"
+    }
+    check("world Geometry blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/viewer/world/Geometry.kt").readBytes()
+        gitBlobSha(bytes) == "e96b87999da865739381895fbbaf09c2721b27fd"
+    }
+    check("world prim.filamat blob sha") {
+        val bytes = File(seed, "app/src/main/assets/materials/prim.filamat").readBytes()
+        gitBlobSha(bytes) == "b68fee75b349caa13cbc380e63c6bfa26382f4ec"
+    }
+    check("world prim_blend.filamat blob sha") {
+        val bytes = File(seed, "app/src/main/assets/materials/prim_blend.filamat").readBytes()
+        gitBlobSha(bytes) == "b3307cf69ab35fa1627c1c4a289c53c0d192c310"
+    }
+
+    // World-sync helpers: fake snapshots over the vendored scene types.
+    fun primObj(
+        localId: Long, x: Float, y: Float, z: Float,
+        params: PrimParams = PrimParams(), scale: Vec3 = Vec3(0.5f, 0.5f, 0.5f),
+        parentId: Long = 0, pcode: Int = PCode.PRIM,
+        sculpt: SculptInfo? = null, textures: TextureEntry? = null,
+    ) = SimObject(
+        localId = localId, position = Vec3(x, y, z), rotation = Quat.IDENTITY,
+        params = params, scale = scale, parentId = parentId, pcode = pcode,
+        sculpt = sculpt, textures = textures,
+    )
+    fun avatarObj(localId: Long, x: Float, y: Float, z: Float) = SimObject(
+        localId = localId, position = Vec3(x, y, z), rotation = Quat.IDENTITY,
+        pcode = PCode.AVATAR, scale = Vec3(0.5f, 0.5f, 0.5f),
+    )
+    fun trunkEnv(waterHeight: Float = 20f) = WorldEnvironment(
+        sky = floatArrayOf(0.36f, 0.56f, 0.86f),
+        lightDir = floatArrayOf(0.4f, 0.3f, 0.85f),
+        lightColor = floatArrayOf(0.8f, 0.78f, 0.72f),
+        ambient = floatArrayOf(0.35f, 0.38f, 0.45f),
+        waterHeight = waterHeight,
+    )
+    fun snap(objects: List<SimObject>, version: Long, env: WorldEnvironment? = null) =
+        WorldSnapshot(objects, env, version)
+    val head = floatArrayOf(0f, 0f, 30f)
+    val t0 = 1_000_000_000L
+
+    check("world prim volume builds faces") {
+        val mesh = PrimVolume.build(PrimParams())
+        mesh.faces.isNotEmpty() && mesh.faces.all { it.vertexCount > 0 && it.indices.isNotEmpty() } &&
+            mesh.faces.all { it.positions.size == it.vertexCount * 3 && it.normals.size == it.vertexCount * 3 }
+    }
+    check("world avatar shape builds faces") {
+        PrimVolume.build(WorldSync.AVATAR_SHAPE).faces.isNotEmpty()
+    }
+    check("world geometry transform identity") {
+        val m = Geometry.transform(0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f)
+        m[0] == 1f && m[5] == 1f && m[10] == 1f && m[15] == 1f &&
+            m[1] == 0f && m[4] == 0f && m[12] == 0f && m[13] == 0f && m[14] == 0f
+    }
+    check("world geometry transform translation and scale") {
+        val m = Geometry.transform(10f, 20f, 30f, 0f, 0f, 0f, 1f, 0.5f, 2f, 3f)
+        m[12] == 10f && m[13] == 20f && m[14] == 30f &&
+            m[0] == 0.5f && m[5] == 2f && m[10] == 3f && m[15] == 1f
+    }
+    check("world geometry transform 90-degree yaw") {
+        val s = sqrt(0.5f)
+        val m = Geometry.transform(0f, 0f, 0f, 0f, 0f, s, s, 1f, 1f, 1f)
+        abs(m[0]) < 1e-5f && abs(m[1] - 1f) < 1e-5f &&
+            abs(m[4] + 1f) < 1e-5f && abs(m[5]) < 1e-5f && m[10] == 1f
+    }
+    check("world sync empty snapshot") {
+        val sync = WorldSync()
+        val plan = sync.sync(snap(emptyList(), 1), head, t0)
+        plan.synced && plan.creates.isEmpty() && plan.updates.isEmpty() && plan.destroys.isEmpty() &&
+            plan.stats.objectsInRegion == 0 && plan.stats.drawn == 0
+    }
+    check("world sync one prim creates with its faces") {
+        val sync = WorldSync()
+        val obj = primObj(1, 10f, 20f, 30f)
+        val plan = sync.sync(snap(listOf(obj), 1), head, t0)
+        plan.synced && plan.creates.size == 1 &&
+            plan.creates[0].faces.faces.size == PrimVolume.build(PrimParams()).faces.size &&
+            plan.creates[0].transform[12] == 10f && plan.creates[0].transform[13] == 20f &&
+            plan.creates[0].transform[14] == 30f && plan.creates[0].transform[0] == 0.5f &&
+            plan.stats.drawn == 1 && plan.stats.objectsInRegion == 1
+    }
+    check("world sync throttles same version inside interval") {
+        val sync = WorldSync()
+        val obj = primObj(1, 10f, 20f, 30f)
+        sync.sync(snap(listOf(obj), 1), head, t0)
+        val plan = sync.sync(snap(listOf(obj), 1), head, t0 + 100_000_000L)
+        !plan.synced && plan.creates.isEmpty() && plan.updates.isEmpty() && plan.destroys.isEmpty()
+    }
+    check("world sync same version after interval re-syncs without rebuilding") {
+        val sync = WorldSync()
+        val obj = primObj(1, 10f, 20f, 30f)
+        sync.sync(snap(listOf(obj), 1), head, t0)
+        val plan = sync.sync(snap(listOf(obj), 1), head, t0 + 600_000_000L)
+        plan.synced && plan.creates.isEmpty() && plan.updates.isEmpty() && plan.destroys.isEmpty() &&
+            plan.stats.drawn == 1
+    }
+    check("world sync version bump unchanged rebuilds nothing") {
+        val sync = WorldSync()
+        val obj = primObj(1, 10f, 20f, 30f)
+        sync.sync(snap(listOf(obj), 1), head, t0)
+        val plan = sync.sync(snap(listOf(obj), 2), head, t0)
+        plan.synced && plan.creates.isEmpty() && plan.updates.isEmpty() && plan.destroys.isEmpty()
+    }
+    check("world sync motion only moves") {
+        val sync = WorldSync()
+        sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 1), head, t0)
+        val plan = sync.sync(snap(listOf(primObj(1, 11f, 20f, 30f)), 2), head, t0)
+        plan.creates.isEmpty() && plan.destroys.isEmpty() && plan.updates.size == 1 &&
+            plan.updates[0].localId == 1L && plan.updates[0].transform[12] == 11f
+    }
+    check("world sync param change rebuilds") {
+        val sync = WorldSync()
+        sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 1), head, t0)
+        val changed = primObj(1, 10f, 20f, 30f, params = PrimParams(profileCurve = 0))
+        val plan = sync.sync(snap(listOf(changed), 2), head, t0)
+        plan.destroys == listOf(1L) && plan.creates.size == 1 && plan.updates.isEmpty() &&
+            plan.stats.drawn == 1
+    }
+    check("world sync removed object destroys") {
+        val sync = WorldSync()
+        sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f), primObj(2, 12f, 20f, 30f)), 1), head, t0)
+        val plan = sync.sync(snap(listOf(primObj(2, 12f, 20f, 30f)), 2), head, t0)
+        plan.destroys == listOf(1L) && plan.creates.isEmpty() && plan.stats.drawn == 1
+    }
+    check("world sync distance cull") {
+        val sync = WorldSync()
+        val far = primObj(1, 200f, 0f, 30f)
+        val plan = sync.sync(snap(listOf(far), 1), head, t0)
+        plan.creates.isEmpty() && plan.stats.culled == 1 && plan.stats.drawn == 0
+    }
+    check("world sync draw distance edge") {
+        val sync = WorldSync()
+        val atEdge = primObj(1, 128f, 0f, 30f)
+        val justPast = primObj(2, 129f, 0f, 30f)
+        val plan = sync.sync(snap(listOf(atEdge, justPast), 1), head, t0)
+        plan.creates.size == 1 && plan.creates[0].obj.localId == 1L && plan.stats.culled == 1
+    }
+    check("world sync create cap defers rest to next sync") {
+        val sync = WorldSync()
+        val objs = (1..50).map { primObj(it.toLong(), (it % 10).toFloat() * 3f, (it / 10).toFloat() * 3f, 30f) }
+        val first = sync.sync(snap(objs, 1), head, t0)
+        val second = sync.sync(snap(objs, 2), head, t0)
+        val third = sync.sync(snap(objs, 3), head, t0)
+        first.creates.size == 40 && second.creates.size == 10 && third.creates.isEmpty() &&
+            first.destroys.isEmpty() && second.destroys.isEmpty() && sync.drawnCount == 50
+    }
+    check("world sync max objects cap") {
+        val sync = WorldSync()
+        val objs = (1..1005).map {
+            primObj(it.toLong(), (it % 32).toFloat() * 3f, (it / 32).toFloat() * 3f, 30f)
+        }
+        var version = 1L
+        var plan = sync.sync(snap(objs, version), head, t0)
+        while (plan.creates.isNotEmpty()) {
+            version++
+            plan = sync.sync(snap(objs, version), head, t0)
+        }
+        sync.drawnCount == 1000 && plan.stats.drawn == 1000 && plan.stats.objectsInRegion == 1005
+    }
+    check("world sync avatar placeholder") {
+        val sync = WorldSync()
+        val av = avatarObj(7, 5f, 5f, 30f)
+        val plan = sync.sync(snap(listOf(av), 1), head, t0)
+        plan.creates.size == 1 &&
+            plan.creates[0].faces.faces.size == PrimVolume.build(WorldSync.AVATAR_SHAPE).faces.size &&
+            plan.creates[0].transform[0] == 0.55f && plan.creates[0].transform[5] == 0.55f &&
+            plan.creates[0].transform[10] == 1.8f && plan.stats.avatars == 1 &&
+            sync.signature(av) == 0x41564154
+    }
+    check("world sync mesh sculpt pending not drawn") {
+        val sync = WorldSync()
+        val mesh = primObj(1, 10f, 20f, 30f, sculpt = SculptInfo(UUID.randomUUID(), 5))
+        val plan = sync.sync(snap(listOf(mesh), 1), head, t0)
+        plan.creates.isEmpty() && plan.stats.meshesPending == 1 && plan.stats.meshesFailed == 0
+    }
+    check("world sync sculpt map skipped") {
+        val sync = WorldSync()
+        val sculpt = primObj(1, 10f, 20f, 30f, sculpt = SculptInfo(UUID.randomUUID(), 1))
+        val plan = sync.sync(snap(listOf(sculpt), 1), head, t0)
+        plan.creates.isEmpty() && plan.stats.sculptsSkipped == 1
+    }
+    check("world sync non-prim without sculpt skipped silently") {
+        val sync = WorldSync()
+        val tree = primObj(1, 10f, 20f, 30f, pcode = PCode.TREE)
+        val plan = sync.sync(snap(listOf(tree), 1), head, t0)
+        plan.creates.isEmpty() && plan.stats.meshesPending == 0 && plan.stats.sculptsSkipped == 0
+    }
+    check("world sync parented object skipped as attachment") {
+        val sync = WorldSync()
+        val attached = primObj(1, 10f, 20f, 30f, parentId = 9)
+        val plan = sync.sync(snap(listOf(attached), 1), head, t0)
+        plan.creates.isEmpty() && plan.stats.attachmentsSkipped == 1
+    }
+    check("world sync environment change flag") {
+        val sync = WorldSync()
+        val first = sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 1, trunkEnv()), head, t0)
+        val same = sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 2, trunkEnv()), head, t0)
+        val changedEnv = trunkEnv().copy(sky = floatArrayOf(0.1f, 0.1f, 0.2f))
+        val changed = sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 3, changedEnv), head, t0)
+        first.environmentChanged && first.environment != null &&
+            !same.environmentChanged && changed.environmentChanged
+    }
+    check("world sync signature follows texture change") {
+        val sync = WorldSync()
+        val plain = primObj(1, 10f, 20f, 30f)
+        val red = FaceAppearance(UUID(0, 0), floatArrayOf(1f, 0f, 0f, 1f), 1f, 1f, 0f)
+        val textured = primObj(
+            1, 10f, 20f, 30f,
+            textures = TextureEntry(red, emptyMap()),
+        )
+        sync.signature(plain) == sync.signature(plain) &&
+            sync.signature(plain) != sync.signature(textured)
+    }
+    check("world sync face appearance rules") {
+        val red = FaceAppearance(UUID(0, 0), floatArrayOf(1f, 0f, 0f, 1f), 1f, 1f, 0f)
+        val textured = primObj(1, 10f, 20f, 30f, textures = TextureEntry(red, emptyMap()))
+        faceAppearance(textured, 0) == red &&
+            faceAppearance(avatarObj(2, 0f, 0f, 30f), 0) == null &&
+            faceAppearance(primObj(3, 0f, 0f, 30f), 0) == null &&
+            WHITE_APPEARANCE.color[0] == 1f && AVATAR_APPEARANCE.color[0] == 0.85f
+    }
+    check("world sync negative scale passes through") {
+        val sync = WorldSync()
+        val flipped = primObj(1, 10f, 20f, 30f, scale = Vec3(-2f, 0.5f, 0.5f))
+        val plan = sync.sync(snap(listOf(flipped), 1), head, t0)
+        plan.creates.size == 1 && plan.creates[0].transform[0] == -2f
+    }
+    check("world sync head position must be 3 components") {
+        val sync = WorldSync()
+        try {
+            sync.sync(snap(emptyList(), 1), floatArrayOf(0f, 0f), t0)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+    }
+    check("world sync re-add after destroy creates again") {
+        val sync = WorldSync()
+        sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 1), head, t0)
+        sync.sync(snap(emptyList(), 2), head, t0)
+        val plan = sync.sync(snap(listOf(primObj(1, 10f, 20f, 30f)), 3), head, t0)
+        plan.creates.size == 1 && plan.destroys.isEmpty() && plan.stats.drawn == 1
+    }
+    check("world sync two identical prims share cached faces") {
+        val sync = WorldSync()
+        val a = primObj(1, 10f, 20f, 30f)
+        val b = primObj(2, 14f, 20f, 30f)
+        val plan = sync.sync(snap(listOf(a, b), 1), head, t0)
+        plan.creates.size == 2 &&
+            plan.creates[0].faces.faces.size == plan.creates[1].faces.faces.size &&
+            sync.signature(a) == sync.signature(b)
     }
 
     println()

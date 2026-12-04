@@ -1,0 +1,346 @@
+package app.linkpoint.quest.render
+
+import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.PCode
+import app.linkpoint.core.scene.PrimMesh
+import app.linkpoint.core.scene.PrimParams
+import app.linkpoint.core.scene.PrimVolume
+import app.linkpoint.core.scene.SculptKind
+import app.linkpoint.core.scene.SimObject
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.viewer.world.Geometry
+
+/**
+ * The world's light + sky + water state for one sync, from the
+ * region's environment sample and water height. The fields are the
+ * trunk `Lighting` values the flat world's `syncEnvironment`
+ * applies (trunk `WorldRenderer`, head e5839404): the sky colour
+ * paints the skybox, the light values relight the cached face
+ * instances, and the water height is recorded for the water step.
+ * The session feed builds this from the environment sample; the
+ * harness builds it by hand.
+ */
+data class WorldEnvironment(
+    val sky: FloatArray,
+    val lightDir: FloatArray,
+    val lightColor: FloatArray,
+    val ambient: FloatArray,
+    val waterHeight: Float,
+)
+
+/**
+ * One world snapshot for the sync: the region's objects as the
+ * simulator last described them, plus the environment. Positions
+ * MUST be world positions — the feed resolves each object's world
+ * transform (as the trunk's `syncObjects` does through
+ * `session.scene.worldTransform`) before handing the snapshot over;
+ * a parent-relative position would place the object wrong, and the
+ * sync has no scene store to resolve it with. Parented objects
+ * (attachments) ride along in the list and are counted, not drawn —
+ * the avatar/attachment step owns them.
+ */
+data class WorldSnapshot(
+    val objects: List<SimObject>,
+    val environment: WorldEnvironment?,
+    /** The scene-store version; a bump means the world changed. */
+    val version: Long,
+)
+
+/** What the world sync reports, mirroring the trunk's `WorldStats`. */
+data class WorldStats(
+    val objectsInRegion: Int = 0,
+    val drawn: Int = 0,
+    val meshesPending: Int = 0,
+    val meshesFailed: Int = 0,
+    val sculptsSkipped: Int = 0,
+    val texturesPending: Int = 0,
+    val avatars: Int = 0,
+    val particles: Int = 0,
+    val fps: Int = 0,
+    /** Objects skipped because they are parented (attachments). */
+    val attachmentsSkipped: Int = 0,
+    /** Objects skipped because they are past the draw distance. */
+    val culled: Int = 0,
+)
+
+/** One object the sync wants built: its faces plus its transform. */
+data class SyncCreate(
+    val obj: SimObject,
+    val faces: PrimMesh,
+    val transform: FloatArray,
+    val signature: Int,
+)
+
+/** One object whose transform changed without a rebuild. */
+data class SyncUpdate(val localId: Long, val transform: FloatArray)
+
+/**
+ * The result of one [WorldSync.sync]: what to build, what moved,
+ * what to destroy, and the stats. [synced] is false when the call
+ * was throttled away (same version, inside the interval) — nothing
+ * in the lists is meaningful then.
+ */
+data class SyncPlan(
+    val creates: List<SyncCreate>,
+    val updates: List<SyncUpdate>,
+    val destroys: List<Long>,
+    val stats: WorldStats,
+    val environment: WorldEnvironment?,
+    val environmentChanged: Boolean,
+    val synced: Boolean,
+)
+
+/** The trunk's white fallback appearance (no texture, opaque white). */
+val WHITE_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f)
+
+/** The trunk's avatar placeholder appearance (skin tone, opaque). */
+val AVATAR_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.85f, 0.65f, 0.45f, 1f), 1f, 1f, 0f)
+
+/**
+ * The face appearance for one face of an object, or null when the
+ * object carries no appearance for it (avatars, and objects with
+ * no TextureEntry) — the caller substitutes [AVATAR_APPEARANCE]
+ * for avatars and [WHITE_APPEARANCE] otherwise, exactly as the
+ * trunk's `faceApp` / `instanceFor` pair does.
+ */
+fun faceAppearance(obj: SimObject, faceIndex: Int): FaceAppearance? =
+    if (obj.isAvatar) null else obj.textures?.face(faceIndex)
+
+/**
+ * The pure world-sync engine behind [FilamentWorldScene]: the
+ * trunk `WorldRenderer.syncObjects` discipline, without the
+ * Filament calls — those live in [SyncedWorldScene], which applies
+ * the plan this returns. Pure Kotlin over the vendored scene
+ * types, so the harness drives it with fake snapshots and asserts
+ * every decision: throttle, cull, caps, signature rebuilds, and
+ * the pending counts.
+ *
+ * What it mirrors from the trunk (head e5839404):
+ * - sync when the version changes, or every 500 ms;
+ * - candidates sorted by distance, nearest first;
+ * - draw distance 128 m and 1000 objects max
+ *   (`WorldRenderOptimization` defaults);
+ * - at most 40 new builds per sync — a create-capped object stays
+ *   kept (never destroyed for being unbuilt) and is built on a
+ *   later sync;
+ * - a changed signature rebuilds the object (destroy + create);
+ *   motion alone only moves it;
+ * - mesh/sculpt objects have no asset fetcher in this shell yet,
+ *   so they count as pending / skipped, never as drawn — nothing
+ *   is faked, and `meshesFailed` stays 0 because no failure
+ *   information exists to report.
+ *
+ * What it does NOT mirror (follow-ups, recorded in
+ * docs/M2-WORLD-SYNC.md): the avatar body renderer (avatars draw
+ * as the trunk's placeholder prim), attachments (parented objects
+ * are counted and skipped), frustum culling, mesh LOD, flexi /
+ * texture-animation tracking, water prims, particles, and the
+ * texture refresh (faces start untextured; the texture feed lands
+ * with the session feed).
+ */
+class WorldSync {
+
+    private class DrawnState(val signature: Int, var transform: FloatArray)
+
+    private val drawn = HashMap<Long, DrawnState>()
+    private val primCache = HashMap<PrimParams, PrimMesh>()
+    private var lastVersion: Long = -1L
+    private var lastSync: Long = 0L
+    private var lastEnvironment: WorldEnvironment? = null
+    private var lastStats: WorldStats = WorldStats()
+
+    /** Objects currently drawn (by localId). */
+    val drawnCount: Int get() = drawn.size
+
+    /**
+     * Runs one sync against [snapshot] from [headPosition] (the
+     * LEFT eye position — the camera the trunk culls from). The
+     * caller applies the returned plan; a throttled call returns
+     * [SyncPlan.synced] false and empty lists.
+     */
+    fun sync(snapshot: WorldSnapshot, headPosition: FloatArray, nowNanos: Long): SyncPlan {
+        require(headPosition.size == 3) {
+            "head position must have 3 components, was ${headPosition.size}"
+        }
+        if (snapshot.version == lastVersion && lastSync != 0L &&
+            nowNanos - lastSync <= SYNC_INTERVAL_NS
+        ) {
+            return SyncPlan(emptyList(), emptyList(), emptyList(), lastStats, null, false, synced = false)
+        }
+        lastVersion = snapshot.version
+        lastSync = nowNanos
+
+        // FloatArray fields compare by reference in a data class,
+        // so the change check compares contents field by field.
+        val prevEnv = lastEnvironment
+        val env = snapshot.environment
+        val environmentChanged = when {
+            env == null && prevEnv == null -> false
+            env == null || prevEnv == null -> true
+            else -> !env.sky.contentEquals(prevEnv.sky) ||
+                !env.lightDir.contentEquals(prevEnv.lightDir) ||
+                !env.lightColor.contentEquals(prevEnv.lightColor) ||
+                !env.ambient.contentEquals(prevEnv.ambient) ||
+                env.waterHeight != prevEnv.waterHeight
+        }
+        lastEnvironment = env
+
+        val keep = HashSet<Long>()
+        val creates = ArrayList<SyncCreate>()
+        val updates = ArrayList<SyncUpdate>()
+        val destroys = ArrayList<Long>()
+        var avatars = 0
+        var pending = 0
+        var skippedSculpts = 0
+        var attachmentsSkipped = 0
+        var culled = 0
+        var created = 0
+        var drawnCount = 0
+
+        val drawDistSq = DRAW_DISTANCE_METERS * DRAW_DISTANCE_METERS
+        val candidates = ArrayList<Pair<SimObject, Float>>()
+        for (o in snapshot.objects) {
+            if (o.isAvatar) avatars++
+            if (o.parentId != 0L) {
+                attachmentsSkipped++
+                continue
+            }
+            val dx = o.position.x - headPosition[0]
+            val dy = o.position.y - headPosition[1]
+            val dz = o.position.z - headPosition[2]
+            val d2 = dx * dx + dy * dy + dz * dz
+            if (d2 > drawDistSq) {
+                culled++
+                continue
+            }
+            val s = o.sculpt
+            if (s != null) {
+                // No mesh/sculpt fetcher in this shell yet: the
+                // object cannot be drawn, so it counts the way the
+                // trunk counts an unready fetch — pending for a
+                // mesh, skipped for a sculpt map.
+                if (s.kind == SculptKind.MESH) pending++ else skippedSculpts++
+                continue
+            }
+            if (!o.isAvatar && o.pcode != PCode.PRIM) continue
+            candidates += o to d2
+        }
+        candidates.sortBy { it.second }
+
+        for ((o, _) in candidates) {
+            if (drawnCount >= MAX_DRAWN_OBJECTS) break
+            val sig = signature(o)
+            var d = drawn[o.localId]
+            if (d != null && d.signature != sig) {
+                // Rebuild: the old entity is destroyed by the
+                // caller before the new one is built.
+                destroys += o.localId
+                drawn.remove(o.localId)
+                d = null
+            }
+            if (d == null) {
+                if (created >= MAX_CREATE_PER_SYNC) {
+                    // Kept, not destroyed: built on a later sync.
+                    keep += o.localId
+                    continue
+                }
+                val mesh = facesFor(o)
+                val transform = transformFor(o)
+                creates += SyncCreate(o, mesh, transform, sig)
+                drawn[o.localId] = DrawnState(sig, transform)
+                created++
+            } else {
+                val transform = transformFor(o)
+                if (!transform.contentEquals(d.transform)) {
+                    updates += SyncUpdate(o.localId, transform)
+                    d.transform = transform
+                }
+            }
+            keep += o.localId
+            drawnCount++
+        }
+
+        val it = drawn.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key !in keep) {
+                destroys += e.key
+                it.remove()
+            }
+        }
+
+        lastStats = WorldStats(
+            objectsInRegion = snapshot.objects.size,
+            drawn = drawn.size,
+            meshesPending = pending,
+            meshesFailed = 0,
+            sculptsSkipped = skippedSculpts,
+            texturesPending = 0,
+            avatars = avatars,
+            particles = 0,
+            fps = 0,
+            attachmentsSkipped = attachmentsSkipped,
+            culled = culled,
+        )
+        return SyncPlan(creates, updates, destroys, lastStats, snapshot.environment, environmentChanged, synced = true)
+    }
+
+    /**
+     * The trunk's signature (head e5839404), minus the parts that
+     * need the live session: scene overrides, mesh LOD, and the GPU
+     * skinning flags. Avatars keep the trunk's constant signature —
+     * appearance changes update in place, never reallocating.
+     */
+    fun signature(o: SimObject): Int {
+        if (o.isAvatar) return 0x41564154
+        var h = o.params.hashCode()
+        h = h * 31 + 0L.hashCode()
+        h = h * 31 + (o.sculpt?.assetId?.hashCode() ?: 0)
+        h = h * 31 + 0
+        val te = o.textures
+        if (te != null) {
+            h = h * 31 + te.default.hashCode()
+            for (f in te.explicitFaces.sorted()) h = h * 31 + f * 7 + te.face(f).hashCode()
+        }
+        h = h * 31 + o.materialIds.hashCode()
+        return h
+    }
+
+    /** Geometry for an object: the avatar placeholder, or its prim. */
+    fun facesFor(o: SimObject): PrimMesh {
+        val params = if (o.isAvatar) AVATAR_SHAPE else o.params
+        return primCache.getOrPut(params) { PrimVolume.build(params) }
+    }
+
+    /** The entity transform: the object's world pose and scale. */
+    fun transformFor(o: SimObject): FloatArray {
+        val scale = if (o.isAvatar) AVATAR_SCALE else o.scale
+        return Geometry.transform(
+            o.position.x, o.position.y, o.position.z,
+            o.rotation.x, o.rotation.y, o.rotation.z, o.rotation.w,
+            scale.x, scale.y, scale.z,
+        )
+    }
+
+    companion object {
+        /** `WorldRenderOptimization.DEFAULT_DRAW_DISTANCE_METERS`. */
+        const val DRAW_DISTANCE_METERS: Float = 128f
+
+        /** `WorldRenderOptimization.DEFAULT_DRAWN_OBJECTS`. */
+        const val MAX_DRAWN_OBJECTS: Int = 1000
+
+        /** The trunk's per-sync build cap (`WorldRenderer`). */
+        const val MAX_CREATE_PER_SYNC: Int = 40
+
+        /** The trunk's re-sync interval when the version is unchanged. */
+        const val SYNC_INTERVAL_NS: Long = 500_000_000L
+
+        /** The trunk's placeholder avatar shape (pre-avatar-renderer). */
+        val AVATAR_SHAPE: PrimParams = PrimParams(profileCurve = 0)
+
+        /** The trunk's placeholder avatar size (0.55 wide, 1.8 tall). */
+        val AVATAR_SCALE: Vec3 = Vec3(0.55f, 0.55f, 1.8f)
+    }
+}

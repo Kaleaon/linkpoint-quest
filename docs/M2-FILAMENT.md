@@ -31,6 +31,9 @@ runs it.
   0.86)`, not invented) and nothing else. The world sync (the
   trunk `WorldRenderer`'s object/terrain/environment sync) lands
   behind the same seam next; the renderer does not change.
+  (Superseded Dec 4, 2026: the world sync landed as
+  `SyncedWorldScene` — docs/M2-WORLD-SYNC.md — and this file
+  was deleted; the seam gained the head position.)
 - `app/src/main/kotlin/app/linkpoint/quest/xr/StereoFrustum.kt`
   — pure-Kotlin recovery of the asymmetric frustum planes behind
   the rig's projection matrix (exact inversion of the rig's own

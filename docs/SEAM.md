@@ -284,6 +284,75 @@ avatar renderer, frustum culler, mesh LOD, water prims, and
 HUDs, none of which the shell has yet; see
 docs/M2-WORLD-SYNC.md for the follow-up list.
 
+## Session-feed sources (M2 session feed)
+
+The session feed vendors the trunk's scene store and the wire
+layer its `process(Received)` path needs — byte-identical,
+SHA-pinned, re-sync by re-fetch + harness check. Trunk head:
+`e5839404` (same head as the world sync; verified unchanged
+Dec 4, 2026 — the remote main head read this run).
+
+- `core/src/main/kotlin/app/linkpoint/core/scene/SceneStore.kt`
+  — blob `9017d9e3d0b75cbd6e458b51d4a6a8036eef6ace`
+  (the region's objects as the simulator described them:
+  `process(Received)` → `ObjectChange`s, `worldTransform` /
+  `root` / `members` / `relativeTransform` /
+  `attachmentRoot`, avatar appearance / animation state,
+  pending media, material overrides)
+- `core/src/main/kotlin/app/linkpoint/core/scene/ObjectDecoder.kt`
+  — blob `ef9ccce0834bbaab14ecead4fa71c44907681285`
+  (ObjectUpdate / Compressed / Cached / Terse / Kill decoding
+  into `ObjectChange`s; layouts follow the official message
+  template and libopenmetaverse)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AvatarAppearance.kt`
+  — blob `9746945b82370875f47ddd3f899432c56cf2e272`
+  (`AvatarAppearanceState` / `AvatarAppearanceResolver` —
+  the per-avatar texture-entry merge the store applies)
+- `core/src/main/kotlin/app/linkpoint/core/scene/GltfMaterial.kt`
+  — blob `45df5f9fc70fed27612d398df44b4b1860507849`
+  (the glTF material types the store's overrides need:
+  `MaterialOverride` / `OverridePayload` / `MAX_TES`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AttachmentPoint.kt`
+  — blob `4a679771f4e21a49789ca330b52ad2da8726e7af`
+  (`AttachmentPoint.fromState` — the state-byte → point map
+  the decoder applies)
+- `core/src/main/kotlin/app/linkpoint/core/net/Wire.kt`
+  — blob `ba88bf43431c0c0da45017d366ccbf10d4dcfd32`
+  (`Msg` ids, `Packet` / `PacketCodec` / `PacketFlags`,
+  `WireReader` / `WireWriter`, `AgentControl`)
+- `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
+  — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
+  (`Received` — the one-line raw-message type the store
+  consumes — plus the UDP circuit itself: sequence numbers,
+  reliable delivery, ping replies, duplicate suppression)
+- `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
+  — blob `089b730a083c6c2ba34d8400d969e66d304333ef`
+  (message builders incl. `Outgoing` and
+  `Messages.completePingCheck`, which the circuit calls;
+  its model imports resolve against the already-vendored
+  `Models.kt` — the trunk's `Models.kt` blob at this head is
+  unchanged, `c11d76ec…`)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
+paths as the trunk). The harness asserts all eight blob SHAs.
+
+**Closure note:** the store's `process` path is the whole
+reason these eight land together — `SceneStore` needs
+`Received` (Circuit) + `ObjectDecoder` (Wire) +
+`AvatarAppearance` + the override types (GltfMaterial) +
+`AttachmentPoint`; the circuit needs `Messages` (for
+`Outgoing` / `completePingCheck`). None of the eight imports
+any Android type; all compile in the harness. The shell does
+NOT open a circuit yet — `Circuit` is vendored so the
+region-connect step has it, not so this step uses it.
+
+**Shell-owned, not vendored:** `quest/session/ViewerSession.kt`
+(login facts → store → `WorldSnapshotProvider`, world-transform
+resolution, disconnect) and the `WorldSnapshotProvider` fun
+interface itself, which moved from `SyncedWorldScene.kt`
+(Android sources) into pure `WorldSync.kt` so the harness can
+compile the session.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored
@@ -296,3 +365,13 @@ to match; find what changed in the trunk first. Fetch blobs by SHA
 trailing newline and re-check the SHA before copying the file in.
 Binary blobs (`.filamat`) must be fetched without the text decode
 and written as bytes.
+
+**Transport note (Dec 4, 2026):** `gh.py` (PAT surrogate) flaps
+intermittently — an SSL handshake timeout, then a 401 "Bad
+credentials", then 200s again on identical calls. For this public
+repo the equivalent route is `raw.githubusercontent.com` (no
+auth) through the egress proxy, with the SHA verified against
+the tree by `git hash-object` before the file is copied in —
+that is how the session-feed eight were fetched this run. A
+failed fetch is a transport failure, not evidence the file
+changed; retry, do not re-pin.

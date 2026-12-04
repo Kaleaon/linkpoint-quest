@@ -28,6 +28,7 @@ import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
+import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FrameLoop
@@ -61,16 +62,17 @@ import app.linkpoint.quest.xr.XrSwapchainKind
  * stays usable — never a crash, never a fake session (the trunk
  * oracle's probe contract).
  *
- * What it does NOT do yet: the world sync behind
- * `FilamentWorldScene` (the trunk `WorldRenderer` sync — objects /
- * terrain / environment — lands behind the same seam next) and
- * the zero-copy path (Filament on the XR session's Vulkan device,
- * replacing the host-staging copy). VR panels for the login form
- * are still flat-only. The frame loop (this M2 step) drives the
- * renderer per frame on its own thread: `xrWaitFrame` /
- * `xrBeginFrame` / `xrLocateViews` / `xrEndFrame` through
- * [FrameLoop], with the copy pipeline landing each eye's pixels
- * into its acquired swapchain image. Until a real Quest runs it,
+ * What it does NOT do yet: the zero-copy path (Filament on the
+ * XR session's Vulkan device, replacing the host-staging copy).
+ * VR panels for the login form are still flat-only. The frame
+ * loop (this M2 step) drives the renderer per frame on its own
+ * thread: `xrWaitFrame` / `xrBeginFrame` / `xrLocateViews` /
+ * `xrEndFrame` through [FrameLoop], with the copy pipeline
+ * landing each eye's pixels into its acquired swapchain image.
+ * The session feed (M2) wires a [ViewerSession] from a
+ * successful login into the renderer: the scene draws the
+ * region's objects from the session's snapshots, and the sky
+ * until a snapshot arrives. Until a real Quest runs it,
  * everything is still UNVERIFIED-ON-DEVICE.
  *
  * The login form calls the real grid login through [TrunkCoreLogin]
@@ -152,13 +154,23 @@ class QuestVrActivity : Activity() {
     )
 
     /**
+     * The grid session behind the world feed (M2 session-feed
+     * step): created from a successful login, owns the scene
+     * store, and hands the renderer its snapshot provider.
+     * Null before login; the renderer gets a null provider
+     * then and draws the sky.
+     */
+    var viewerSession: ViewerSession? = null
+        private set
+
+    /**
      * The Filament stereo renderer (M2 renderer step): created on
      * Enter VR after the swapchains, destroyed on Exit VR. Null
      * outside a VR session. The renderer owns its Vulkan engine
-     * and the sky-only world scene until the world sync lands
-     * behind the same seam — see `render/FilamentStereoRenderer.kt`
-     * and docs/M2-FILAMENT.md. The frame loop drives it per frame;
-     * until a real Quest runs it, everything is UNVERIFIED-ON-DEVICE.
+     * and the synced world scene — see
+     * `render/FilamentStereoRenderer.kt` and docs/M2-FILAMENT.md.
+     * The frame loop drives it per frame; until a real Quest
+     * runs it, everything is UNVERIFIED-ON-DEVICE.
      */
     var renderer: FilamentStereoRenderer? = null
         private set
@@ -457,10 +469,12 @@ class QuestVrActivity : Activity() {
                             var rendererError: String? = null
                             val createdRenderer = try {
                                 FilamentStereoRenderer(
-                                    // No session feed yet: the scene
-                                    // draws the sky until a snapshot
-                                    // provider lands (docs/M2-WORLD-SYNC.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext) },
+                                    // The session feed's provider
+                                    // when logged in; null before
+                                    // login, and the scene draws
+                                    // the sky until a snapshot
+                                    // arrives (docs/M2-SESSION-FEED.md).
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -564,8 +578,14 @@ class QuestVrActivity : Activity() {
             runOnUiThread {
                 loginButton.isEnabled = true
                 loginStatusView.text = when (result) {
-                    is CoreLoginResult.LoggedIn ->
-                        "Logged in as ${result.avatarName}"
+                    is CoreLoginResult.LoggedIn -> {
+                        // The session feed starts here: the login
+                        // facts become the grid session whose
+                        // snapshots the renderer draws.
+                        viewerSession = ViewerSession(result.avatarName, result.agentId)
+                        "Logged in as ${result.avatarName} — world feed ready " +
+                            "(no region connected yet; objects arrive with the sim circuit)."
+                    }
                     is CoreLoginResult.Refused ->
                         result.message + if (result.mfaRequired) {
                             " Enter the code from your authenticator app."

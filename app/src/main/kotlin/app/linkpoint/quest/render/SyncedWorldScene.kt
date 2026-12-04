@@ -11,11 +11,6 @@ import com.google.android.filament.RenderableManager
 import com.google.android.filament.Scene
 import com.google.android.filament.Skybox
 
-/** Supplies the latest world snapshot, or null when no region is known yet. */
-fun interface WorldSnapshotProvider {
-    fun snapshot(): WorldSnapshot?
-}
-
 /**
  * The world scene behind [FilamentWorldScene]: the trunk
  * `WorldRenderer`'s object + environment sync, as far as this
@@ -29,16 +24,16 @@ fun interface WorldSnapshotProvider {
  * the trunk's face appearances ([WorldMaterials.face]), moved
  * objects get a new transform, and gone objects are destroyed.
  * The environment (sky colour + light) applies when it changes.
- * With no snapshot — no session feed yet — the scene is exactly
- * the sky the placeholder painted: the trunk `Lighting` sky
- * (0.36, 0.56, 0.86), nothing else, and no fake world.
- *
- * The session feed (a `ViewerSession` → scene snapshot provider)
- * is the next M2 chunk; until it lands the provider is null and
- * this scene draws the sky. Terrain, the water plane, the sky
- * dome, textures, mesh/sculpt fetching, and the avatar body are
- * follow-ups (docs/M2-WORLD-SYNC.md) — the sync counts them as
- * pending / skipped rather than inventing them.
+ * With no snapshot — no session yet, or the session feed has
+ * nothing from the simulator — the scene is exactly the sky the
+ * placeholder painted: the trunk `Lighting` sky (0.36, 0.56,
+ * 0.86), nothing else, and no fake world. The session feed (a
+ * `ViewerSession` → scene snapshot provider, docs/M2-SESSION-FEED.md)
+ * supplies the provider; until a session exists the provider is
+ * null. Terrain, the water plane, the sky dome, textures,
+ * mesh/sculpt fetching, and the avatar body are follow-ups
+ * (docs/M2-WORLD-SYNC.md) — the sync counts them as pending /
+ * skipped rather than inventing them.
  */
 class SyncedWorldScene(
     private val engine: Engine,

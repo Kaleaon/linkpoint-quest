@@ -28,6 +28,11 @@ data class WorldEnvironment(
     val waterHeight: Float,
 )
 
+/** Supplies the latest world snapshot, or null when no region is known yet. */
+fun interface WorldSnapshotProvider {
+    fun snapshot(): WorldSnapshot?
+}
+
 /**
  * One world snapshot for the sync: the region's objects as the
  * simulator last described them, plus the environment. Positions

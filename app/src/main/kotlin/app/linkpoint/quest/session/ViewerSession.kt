@@ -1,0 +1,135 @@
+package app.linkpoint.quest.session
+
+import app.linkpoint.core.net.Received
+import app.linkpoint.core.scene.SceneStore
+import app.linkpoint.core.scene.SimObject
+import app.linkpoint.quest.render.WorldEnvironment
+import app.linkpoint.quest.render.WorldSnapshot
+import app.linkpoint.quest.render.WorldSnapshotProvider
+import java.util.UUID
+
+/** Lifecycle of the grid session behind the world feed. */
+enum class ViewerSessionState {
+    /** Logged in; the store accepts simulator messages. */
+    CONNECTED,
+    /** Disconnected; the store is cleared and the provider is null. */
+    DISCONNECTED,
+}
+
+/**
+ * The grid session behind the world feed (M2 session-feed step).
+ *
+ * Created from a successful core login ([avatarName] / [agentId]
+ * from `CoreLoginResult.LoggedIn`), owns the trunk [SceneStore]
+ * (the region's objects as the simulator described them), and
+ * exposes the [WorldSnapshotProvider] the renderer pulls once
+ * per frame on the LEFT eye.
+ *
+ * The feed path today: [process] takes raw simulator messages
+ * ([Received], as the trunk's `Circuit.messages` flow emits
+ * them) and applies them to the store through the trunk's
+ * [ObjectDecoder]; the provider resolves each object's world
+ * transform through the store (linkset parents composed, per
+ * the trunk's `syncObjects` discipline — see [WorldSnapshot]'s
+ * contract) and hands the renderer a [WorldSnapshot] at the
+ * store's version.
+ *
+ * What is NOT here yet: the sim circuit itself (no UDP socket
+ * is opened — `Circuit` is vendored, the region connect /
+ * handshake that drives it lands with the region-connect step),
+ * the region environment sample (applied via [applyEnvironment]
+ * when the environment fetch lands), and the texture / mesh
+ * fetchers (the sync counts those as pending, per
+ * docs/M2-WORLD-SYNC.md). Until the circuit lands, the store
+ * only changes when the harness or a future feed calls
+ * [process] — the scene draws the sky, never a faked world.
+ *
+ * No credentials live here: the session id / circuit code from
+ * the login reply are the region-connect step's, not this
+ * session's; the agent id is a UUID string, not a secret.
+ */
+class ViewerSession(
+    /** Avatar name from the login reply ("First Last"). */
+    val avatarName: String,
+    /** Agent UUID string from the login reply. */
+    val agentId: String,
+) {
+    /** The region's objects, as the trunk's store holds them. */
+    val store = SceneStore()
+
+    /** The session state; CONNECTED from creation until [disconnect]. */
+    var state: ViewerSessionState = ViewerSessionState.CONNECTED
+        private set
+
+    /** The agent id as a UUID, or null when the login reply's id does not parse. */
+    val agentUuid: UUID? = runCatching { UUID.fromString(agentId) }.getOrNull()
+
+    /** The region environment sample, when one has been applied. */
+    var environment: WorldEnvironment? = null
+        private set
+
+    /**
+     * The snapshot provider the renderer pulls: a snapshot while
+     * CONNECTED, null after [disconnect] (the activity passes a
+     * null provider before login, so the scene draws the sky).
+     */
+    val snapshotProvider: WorldSnapshotProvider = WorldSnapshotProvider { snapshot() }
+
+    /** Apply the region's environment sample (sky / light / water). */
+    fun applyEnvironment(env: WorldEnvironment) {
+        if (state != ViewerSessionState.CONNECTED) return
+        environment = env
+    }
+
+    /**
+     * Feed one raw simulator message into the store. Returns the
+     * local ids the viewer should request in full (the store's
+     * answer — motion for an unknown object, cached ids never
+     * seen). Ignored after [disconnect]: a dead session takes no
+     * more world.
+     */
+    fun process(rx: Received): List<Long> {
+        if (state != ViewerSessionState.CONNECTED) return emptyList()
+        return store.process(rx)
+    }
+
+    /**
+     * The latest snapshot for the renderer, or null when
+     * disconnected. Objects are listed with their WORLD
+     * transforms resolved (linkset parents composed); an object
+     * whose parent chain is broken (parent not yet seen) is left
+     * out until its parent arrives — it has no placeable
+     * position, and the sync must never draw it parent-relative.
+     * The snapshot carries the store's version, so the sync
+     * re-runs when the world changes.
+     */
+    fun snapshot(): WorldSnapshot? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val objects = ArrayList<SimObject>()
+        for (o in store.snapshot()) {
+            if (o.parentId == 0L) {
+                objects += o
+                continue
+            }
+            val (pos, rot) = store.worldTransform(o) ?: continue
+            objects += o.copy(position = pos, rotation = rot)
+        }
+        return WorldSnapshot(objects, environment, store.version)
+    }
+
+    /** Our own avatar object, when the simulator has described it. */
+    fun ownAvatar(): SimObject? =
+        agentUuid?.let { store.findByFullId(it) }
+
+    /**
+     * Disconnect: the store is cleared, the environment dropped,
+     * and the provider goes null. The session cannot be
+     * re-connected — log in again for a new one.
+     */
+    fun disconnect() {
+        if (state == ViewerSessionState.DISCONNECTED) return
+        state = ViewerSessionState.DISCONNECTED
+        store.clear()
+        environment = null
+    }
+}

@@ -17,7 +17,14 @@ import app.linkpoint.core.xr.XrSessionController
 import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
+import app.linkpoint.core.net.Msg
+import app.linkpoint.core.net.Received
+import app.linkpoint.core.net.WireWriter
+import app.linkpoint.core.scene.MaterialOverride
+import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
+import app.linkpoint.quest.session.ViewerSession
+import app.linkpoint.quest.session.ViewerSessionState
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.NotLinkedCoreLogin
@@ -2470,6 +2477,258 @@ fun main(args: Array<String>) {
         plan.creates.size == 2 &&
             plan.creates[0].faces.faces.size == plan.creates[1].faces.faces.size &&
             sync.signature(a) == sync.signature(b)
+    }
+
+    // --- 18. M2 session feed: vendored wire/scene files + ViewerSession.
+    check("feed SceneStore blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/SceneStore.kt").readBytes()
+        gitBlobSha(bytes) == "9017d9e3d0b75cbd6e458b51d4a6a8036eef6ace"
+    }
+    check("feed ObjectDecoder blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/ObjectDecoder.kt").readBytes()
+        gitBlobSha(bytes) == "ef9ccce0834bbaab14ecead4fa71c44907681285"
+    }
+    check("feed AvatarAppearance blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarAppearance.kt").readBytes()
+        gitBlobSha(bytes) == "9746945b82370875f47ddd3f899432c56cf2e272"
+    }
+    check("feed GltfMaterial blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/GltfMaterial.kt").readBytes()
+        gitBlobSha(bytes) == "45df5f9fc70fed27612d398df44b4b1860507849"
+    }
+    check("feed AttachmentPoint blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AttachmentPoint.kt").readBytes()
+        gitBlobSha(bytes) == "4a679771f4e21a49789ca330b52ad2da8726e7af"
+    }
+    check("feed Wire blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
+        gitBlobSha(bytes) == "ba88bf43431c0c0da45017d366ccbf10d4dcfd32"
+    }
+    check("feed Circuit blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
+        gitBlobSha(bytes) == "ea11bc736314ca2d48af995d051414dc0f5b449b"
+    }
+    check("feed Messages blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
+        gitBlobSha(bytes) == "089b730a083c6c2ba34d8400d969e66d304333ef"
+    }
+    check("feed message ids distinct") {
+        val ids = listOf(
+            Msg.ObjectUpdate, Msg.ObjectUpdateCompressed, Msg.ObjectUpdateCached,
+            Msg.ImprovedTerseObjectUpdate, Msg.KillObject,
+        )
+        ids.toSet().size == ids.size
+    }
+    check("feed wire round trip") {
+        val id = UUID.fromString("11111111-2222-3333-4444-555555555555")
+        val bytes = WireWriter()
+            .u8(7).u16(513).u32(70000L).f32(1.5f).uuid(id)
+            .vec3(1f, 2f, 3f).str1("hi").bin2(byteArrayOf(9, 8, 7))
+            .toByteArray()
+        val r = app.linkpoint.core.net.WireReader(bytes)
+        r.u8() == 7 && r.u16() == 513 && r.u32() == 70000L && r.f32() == 1.5f &&
+            r.uuid() == id && r.vec3().contentEquals(floatArrayOf(1f, 2f, 3f)) &&
+            r.str1() == "hi" && r.bin2().contentEquals(byteArrayOf(9, 8, 7))
+    }
+    check("feed override payload constructs") {
+        val payload = OverridePayload(1, listOf(0 to MaterialOverride(baseColor = floatArrayOf(1f, 0f, 0f, 1f))))
+        payload.localId == 1 && payload.faces.size == 1 &&
+            payload.faces[0].second.baseColor?.contentEquals(floatArrayOf(1f, 0f, 0f, 1f)) == true
+    }
+
+    // Session-feed helpers: real simulator bytes via the vendored wire writer.
+    /** A minimal 60-byte motion block: position + identity rotation. */
+    fun motionBlock60(x: Float, y: Float, z: Float): ByteArray {
+        val w = WireWriter().vec3(x, y, z)
+        repeat(24) { w.u8(0) } // velocity + acceleration (skipped by the decoder)
+        w.f32(0f); w.f32(0f); w.f32(0f) // packed quat (0,0,0) -> identity
+        repeat(12) { w.u8(0) } // angular velocity (unread by the decoder)
+        return w.toByteArray()
+    }
+    /** A minimal ObjectUpdate (Full) body for one object, per ObjectDecoder.full. */
+    fun objectUpdateFull(
+        localId: Long, fullId: UUID, x: Float, y: Float, z: Float,
+        parentId: Long = 0, pcode: Int = PCode.PRIM,
+    ): ByteArray {
+        val w = WireWriter()
+        w.u64(0L); w.u16(0); w.u8(1)
+        w.u32(localId); w.u8(0) // state: not attached
+        w.uuid(fullId); w.u32(0L) // crc (ignored by the decoder)
+        w.u8(pcode); w.u8(0); w.u8(0) // pcode + two ignored bytes
+        w.vec3(0.5f, 0.5f, 0.5f) // scale
+        w.bin1(motionBlock60(x, y, z)) // motion
+        w.u32(parentId); w.u32(0L) // parent, update flags
+        w.u8(0); w.u8(0) // pathCurve, profileCurve
+        w.u16(0); w.u16(50000) // pathBegin, pathEnd
+        w.u8(100); w.u8(100) // pathScaleX/Y -> 1.0
+        w.u8(0); w.u8(0) // shearX/Y
+        w.u8(0); w.u8(0); w.u8(0) // twist, twistBegin, radius
+        w.u8(0); w.u8(0) // taperX/Y
+        w.u8(0); w.u8(0) // revolutions, skew
+        w.u16(0); w.u16(50000); w.u16(0) // profileBegin, profileEnd, hollow
+        w.bin2(ByteArray(0)) // texture entry (empty -> null)
+        w.bin1(ByteArray(0)) // texture anim
+        w.bin2(ByteArray(0)); w.bin2(ByteArray(0)) // name values, data
+        w.str1(""); w.bytes(ByteArray(4)) // text, text colour
+        w.str1("") // media url
+        w.bin1(ByteArray(0)) // particle system
+        w.bin1(ByteArray(0)) // extra params
+        w.uuid(UUID(0, 0)); w.uuid(UUID(0, 0)) // sound id, sound owner
+        w.f32(0f); w.u8(0); w.f32(0f) // sound gain, flags, radius
+        w.u8(0); w.vec3(0f, 0f, 0f); w.vec3(0f, 0f, 0f) // joint
+        return w.toByteArray()
+    }
+    /** A minimal ImprovedTerseObjectUpdate body moving one object. */
+    fun terseUpdate(localId: Long, x: Float, y: Float, z: Float): ByteArray {
+        val d = WireWriter()
+        d.u32(localId); d.u8(0); d.u8(0) // state, not an avatar
+        d.vec3(x, y, z)
+        repeat(6) { d.u8(0) } // velocity (compressed, skipped)
+        d.u16(32768); d.u16(32768); d.u16(32768); d.u16(65535) // quat ~= identity
+        val w = WireWriter()
+        w.u64(0L); w.u16(0); w.u8(1)
+        w.bin1(d.toByteArray()); w.bin2(ByteArray(0))
+        return w.toByteArray()
+    }
+    fun feedSession() = ViewerSession(
+        "Test Resident",
+        "11111111-2222-3333-4444-555555555555",
+    )
+
+    check("feed session starts connected with login facts") {
+        val s = feedSession()
+        s.state == ViewerSessionState.CONNECTED &&
+            s.avatarName == "Test Resident" &&
+            s.agentId == "11111111-2222-3333-4444-555555555555" &&
+            s.agentUuid == UUID.fromString("11111111-2222-3333-4444-555555555555") &&
+            s.store.size == 0 && s.store.version == 0L
+    }
+    check("feed session unparseable agent id is null uuid") {
+        ViewerSession("Test Resident", "not-a-uuid").agentUuid == null
+    }
+    check("feed session empty snapshot") {
+        val s = feedSession()
+        val snap = s.snapshotProvider.snapshot()
+        snap != null && snap.objects.isEmpty() && snap.version == 0L && snap.environment == null
+    }
+    check("feed full ObjectUpdate ingests a prim") {
+        val s = feedSession()
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        val need = s.process(Received(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f)))
+        need.isEmpty() && s.store.size == 1 && s.store.version == 1L &&
+            s.store.get(1)?.let { it.position == Vec3(10f, 20f, 30f) && it.pcode == PCode.PRIM } == true &&
+            s.snapshot()?.let { it.objects.size == 1 && it.objects[0].localId == 1L && it.version == 1L } == true
+    }
+    check("feed full ObjectUpdate avatar is found as own avatar") {
+        val s = feedSession()
+        val agent = UUID.fromString("11111111-2222-3333-4444-555555555555")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(7, agent, 5f, 5f, 30f, pcode = PCode.AVATAR)))
+        val av = s.ownAvatar()
+        av != null && av.localId == 7L && av.isAvatar &&
+            s.snapshot()?.objects?.any { it.localId == 7L } == true
+    }
+    check("feed linkset child resolves to world transform") {
+        val s = feedSession()
+        val parentId = UUID.fromString("33333333-4444-5555-6666-777777777777")
+        val childId = UUID.fromString("44444444-5555-6666-7777-888888888888")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(10, parentId, 10f, 0f, 20f)))
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(11, childId, 1f, 0f, 0f, parentId = 10)))
+        val snap = s.snapshot()
+        // The store keeps the parent-relative position; the snapshot resolves it.
+        s.store.get(11)?.position == Vec3(1f, 0f, 0f) &&
+            snap?.objects?.firstOrNull { it.localId == 11L }?.position == Vec3(11f, 0f, 20f) &&
+            snap.objects.firstOrNull { it.localId == 10L }?.position == Vec3(10f, 0f, 20f)
+    }
+    check("feed broken chain dropped until parent arrives") {
+        val s = feedSession()
+        val parentId = UUID.fromString("33333333-4444-5555-6666-777777777777")
+        val childId = UUID.fromString("44444444-5555-6666-7777-888888888888")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(11, childId, 1f, 0f, 0f, parentId = 10)))
+        val before = s.snapshot()
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(10, parentId, 10f, 0f, 20f)))
+        val after = s.snapshot()
+        s.store.size == 2 &&
+            before?.objects?.none { it.localId == 11L } == true &&
+            after?.objects?.firstOrNull { it.localId == 11L }?.position == Vec3(11f, 0f, 20f)
+    }
+    check("feed terse motion moves an object") {
+        val s = feedSession()
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f)))
+        val need = s.process(Received(Msg.ImprovedTerseObjectUpdate, terseUpdate(1, 11f, 20f, 30f)))
+        need.isEmpty() && s.store.get(1)?.position == Vec3(11f, 20f, 30f)
+    }
+    check("feed terse motion for unknown object asks for full") {
+        val s = feedSession()
+        val need = s.process(Received(Msg.ImprovedTerseObjectUpdate, terseUpdate(9, 11f, 20f, 30f)))
+        need == listOf(9L) && s.store.size == 0
+    }
+    check("feed kill removes an object") {
+        val s = feedSession()
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f)))
+        val body = WireWriter().u8(1).u32(1L).toByteArray()
+        val need = s.process(Received(Msg.KillObject, body))
+        need.isEmpty() && s.store.size == 0 && s.store.get(1) == null &&
+            s.snapshot()?.objects?.isEmpty() == true
+    }
+    check("feed cached asks for full ids") {
+        val s = feedSession()
+        val body = WireWriter().u64(0L).u16(0).u8(2)
+            .u32(5L).u32(0L).u32(0L).u32(6L).u32(0L).u32(0L).toByteArray()
+        s.process(Received(Msg.ObjectUpdateCached, body)) == listOf(5L, 6L)
+    }
+    check("feed unknown message id ignored") {
+        val s = feedSession()
+        val before = s.store.version
+        s.process(Received(999999, byteArrayOf(1, 2, 3))).isEmpty() && s.store.version == before
+    }
+    check("feed truncated body dropped") {
+        val s = feedSession()
+        val before = s.store.version
+        // The decoder drops the malformed body (empty need, no
+        // object), but the store still bumps its version on every
+        // message in the object set — the trunk's `process`
+        // increments after the decode loop, dropped or not — so
+        // the next snapshot re-syncs with unchanged objects.
+        s.process(Received(Msg.ObjectUpdate, byteArrayOf(1, 2))).isEmpty() &&
+            s.store.version == before + 1 && s.store.size == 0
+    }
+    check("feed environment applies to snapshot") {
+        val s = feedSession()
+        val env = trunkEnv(waterHeight = 21f)
+        s.applyEnvironment(env)
+        val snap = s.snapshot()
+        snap?.environment == env && s.store.version == 0L
+    }
+    check("feed disconnect clears and nulls") {
+        val s = feedSession()
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f)))
+        s.applyEnvironment(trunkEnv())
+        s.disconnect()
+        s.state == ViewerSessionState.DISCONNECTED &&
+            s.snapshot() == null && s.snapshotProvider.snapshot() == null &&
+            s.store.size == 0 && s.environment == null &&
+            s.process(Received(Msg.ObjectUpdate, objectUpdateFull(2, id, 1f, 1f, 1f))).isEmpty() &&
+            s.store.size == 0
+    }
+    check("feed disconnect is idempotent and ignores environment") {
+        val s = feedSession()
+        s.disconnect()
+        s.disconnect()
+        s.applyEnvironment(trunkEnv())
+        s.state == ViewerSessionState.DISCONNECTED && s.environment == null && s.snapshot() == null
+    }
+    check("feed snapshot drives world sync") {
+        val s = feedSession()
+        val id = UUID.fromString("22222222-3333-4444-5555-666666666666")
+        s.process(Received(Msg.ObjectUpdate, objectUpdateFull(1, id, 10f, 20f, 30f)))
+        val snap = s.snapshot()!!
+        val sync = WorldSync()
+        val plan = sync.sync(snap, head, t0)
+        plan.synced && plan.creates.size == 1 && plan.creates[0].obj.localId == 1L &&
+            plan.creates[0].transform[12] == 10f && plan.stats.drawn == 1
     }
 
     println()

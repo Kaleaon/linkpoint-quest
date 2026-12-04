@@ -98,6 +98,15 @@ version instead.
    re-vendored here with the pins above updated.
 2. The Filament XR frame contract comes from the same trunk work and
    is consumed the same way when M2 lands it.
+   **Correction (Dec 3, 2026):** checked at trunk main head
+   `e5839404` — the trunk's `core/xr` still contains only the two
+   files above (blob SHAs unchanged), and there is NO Filament XR
+   frame contract file in the trunk. The trunk's stereo work is the
+   flat world's stereoscopic preview. The M2 frame driver
+   (`quest/xr/StereoFrame.kt`, docs/M2-STEREO.md) is therefore
+   shell-owned code built on the two vendored seam files, not a
+   vendored contract; if the trunk later lands a frame contract,
+   this driver is re-checked against it before being replaced.
 3. The gaze → LookAt core surface does NOT live in the seam yet: it
    lands in linkpoint-base commonMain first, and this shell consumes
    it (docs/EYE-TRACKING.md).

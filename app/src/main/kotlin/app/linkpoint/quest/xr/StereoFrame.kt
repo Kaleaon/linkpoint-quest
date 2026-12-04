@@ -1,0 +1,322 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.xr.XrCameraRig
+import app.linkpoint.core.xr.XrSessionState
+import kotlin.math.max
+
+/**
+ * M2 stereo frame driver — pure Kotlin, no Android imports, no native
+ * code, no Filament imports.
+ *
+ * What it is: the frame contract between the OpenXR session and the
+ * stereo renderer. The runtime hands us a head pose (plus per-eye
+ * poses and FOVs from `xrLocateViews`); this driver turns them into
+ * one [StereoFrame] — a per-eye `lookAt` triple + asymmetric
+ * projection + viewport — and drives the renderer through it, one
+ * frame at a time, gated on the trunk session state machine.
+ *
+ * What it is NOT: the session attach, the swapchain, or the
+ * renderer. The native session (`xrCreateSession` + Vulkan binding)
+ * and the swapchain acquire/release land in the next M2 step; the
+ * Filament renderer implements [StereoEyeRenderer] and plugs in
+ * here. Until then the driver is verified against a recording fake
+ * in `tools/ProbeHarness.kt`.
+ *
+ * Rules (from docs/ARCHITECTURE.md, pinned here so the renderer
+ * and the flat world agree instead of inventing a second set):
+ * - Every view/projection number comes from the vendored
+ *   [XrCameraRig] — this file never re-derives its constants.
+ *   The live path uses the runtime's per-eye poses VERBATIM (the
+ *   runtime already applies the wearer's IPD); the rig's IPD split
+ *   is the fallback only, when the runtime supplies no per-eye
+ *   poses. A pose with only one eye's runtime pose is malformed
+ *   and the frame is skipped, never half-built.
+ * - Frames render only while the session is SESSION_RUNNING. A
+ *   frame that cannot be built (not running, non-finite pose, bad
+ *   FOV) is SKIPPED and counted — never thrown, never faked with
+ *   an invented pose.
+ * - Eyes render LEFT then RIGHT, every frame, in that order.
+ * - Dynamic render scale protects the frame rate: a frame over
+ *   budget steps the scale down one notch; 30 consecutive
+ *   comfortable frames step it back up. Scale never exceeds 1.0
+ *   and never drops below the floor.
+ * - UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+ */
+object StereoFrameContract {
+
+    /** Near plane (m). 5 cm keeps hands / controllers from clipping. */
+    const val NEAR_METERS: Double = 0.05
+
+    /** Far plane (m). SL draw distance; the flat world draws to ~512 m. */
+    const val FAR_METERS: Double = 512.0
+
+    /**
+     * Frame budget (ns): 1/72 s. Quest panels run 72/80/90/120 Hz;
+     * 72 Hz is the slowest common mode, so it is the budget — a
+     * frame that fits 72 Hz fits the slower end of every mode.
+     */
+    const val FRAME_BUDGET_NS: Long = 13_888_889L
+
+    /** A frame under 75% of budget counts as comfortable (scale-up streak). */
+    const val COMFORTABLE_FRACTION: Double = 0.75
+
+    /** Comfortable frames in a row before the scale steps back up. */
+    const val SCALE_UP_STREAK: Int = 30
+
+    /** Render scales, high to low. The driver walks this list. */
+    val RENDER_SCALES: DoubleArray = doubleArrayOf(1.0, 0.75, 0.5)
+}
+
+/** How the swapchain image is laid out across the two eyes. */
+enum class SwapchainLayout {
+    /** One double-wide image: left eye takes the left half. */
+    SIDE_BY_SIDE,
+
+    /** One image per eye: each eye gets the whole image. */
+    PER_EYE,
+}
+
+/** One eye's pixel rectangle inside the swapchain image, after render scale. */
+data class StereoViewport(val x: Int, val y: Int, val width: Int, val height: Int)
+
+/** One eye's runtime pose from `xrLocateViews` (position + orientation). */
+data class StereoEyePose(val position: DoubleArray, val orientation: DoubleArray)
+
+/**
+ * The head pose for one frame, as the runtime reports it.
+ *
+ * [position]/[orientation] are the head pose in SL world (z-up,
+ * metres; identity orientation looks along +X, per the seam).
+ * [leftFov]/[rightFov] are the per-eye FOVs from `xrLocateViews`.
+ * [leftEyePose]/[rightEyePose] are the per-eye poses from
+ * `xrLocateViews` — both present or both absent; one without the
+ * other is malformed and the frame is skipped.
+ * [predictedDisplayTimeNs] is the runtime's predicted display time
+ * for this frame (0 when unknown); carried through, never computed
+ * here.
+ */
+data class StereoHeadPose(
+    val position: DoubleArray,
+    val orientation: DoubleArray,
+    val leftFov: XrCameraRig.XrFov,
+    val rightFov: XrCameraRig.XrFov,
+    val leftEyePose: StereoEyePose? = null,
+    val rightEyePose: StereoEyePose? = null,
+    val predictedDisplayTimeNs: Long = 0L,
+)
+
+/** One eye's render: `lookAt` triple + projection + viewport. */
+data class StereoEyeFrame(
+    val eye: XrCameraRig.XrEye,
+    val view: XrCameraRig.EyeView,
+    /** Row-major 4x4, OpenGL clip convention, from the rig. */
+    val projection: DoubleArray,
+    val viewport: StereoViewport,
+)
+
+/** Both eyes of one frame, ready for the renderer. */
+data class StereoFrame(
+    val left: StereoEyeFrame,
+    val right: StereoEyeFrame,
+    val predictedDisplayTimeNs: Long,
+    val renderScale: Double,
+)
+
+/**
+ * The Filament plug point: renders one eye of a frame. The
+ * implementation sets up one Filament camera per eye from
+ * [StereoEyeFrame.view] (`lookAt`) and [StereoEyeFrame.projection],
+ * renders into [StereoEyeFrame.viewport], and returns. It must not
+ * retain the frame past the call.
+ */
+fun interface StereoEyeRenderer {
+    fun renderEye(frame: StereoFrame, eyeFrame: StereoEyeFrame)
+}
+
+/**
+ * The stereo frame driver.
+ *
+ * [sessionState] is read at every [beginFrame] — the driver frames
+ * only while the session is SESSION_RUNNING. [swapchainWidth] /
+ * [swapchainHeight] are the swapchain image pixels; [layout] is how
+ * the image is shared across eyes. [clockNs] supplies frame timing
+ * (defaults to `System.nanoTime`; the harness injects a fake).
+ *
+ * Lifecycle: `beginFrame(pose)` -> `renderFrame(frame, renderer)`.
+ * `renderFrame` renders LEFT then RIGHT and ends the frame (updates
+ * the render scale from the measured frame time). A second
+ * `beginFrame` while a frame is in flight, or `renderFrame` on a
+ * frame that is not in flight, throws `IllegalStateException`. If
+ * the renderer throws, the frame still ends (scale updated, failure
+ * counted) and the exception propagates — the caller does not need
+ * a separate `endFrame`.
+ */
+class StereoFrameDriver(
+    private val sessionState: () -> XrSessionState,
+    private val swapchainWidth: Int,
+    private val swapchainHeight: Int,
+    private val layout: SwapchainLayout = SwapchainLayout.SIDE_BY_SIDE,
+    private val clockNs: () -> Long = System::nanoTime,
+) {
+    init {
+        require(swapchainWidth > 0 && swapchainHeight > 0) {
+            "swapchain must be non-empty, was ${swapchainWidth}x$swapchainHeight"
+        }
+        if (layout == SwapchainLayout.SIDE_BY_SIDE) {
+            require(swapchainWidth >= 2) {
+                "side-by-side swapchain needs width >= 2, was $swapchainWidth"
+            }
+        }
+    }
+
+    /** Frames fully rendered (both eyes). */
+    var framesRendered: Int = 0
+        private set
+
+    /** Frames skipped at `beginFrame` (not running or unbuildable pose). */
+    var framesSkipped: Int = 0
+        private set
+
+    /** Frames where the renderer threw. */
+    var framesFailed: Int = 0
+        private set
+
+    /** Current render scale (one of [StereoFrameContract.RENDER_SCALES]). */
+    var renderScale: Double = StereoFrameContract.RENDER_SCALES[0]
+        private set
+
+    private var scaleIndex: Int = 0
+    private var comfortableStreak: Int = 0
+    private var frameInFlight: StereoFrame? = null
+    private var frameStartNs: Long = 0L
+
+    /** The per-eye viewport at the current render scale. */
+    fun viewportFor(eye: XrCameraRig.XrEye): StereoViewport {
+        val scale = renderScale
+        return when (layout) {
+            SwapchainLayout.SIDE_BY_SIDE -> {
+                val eyeWidth = max(1, ((swapchainWidth / 2) * scale).toInt())
+                val eyeHeight = max(1, (swapchainHeight * scale).toInt())
+                val x = if (eye == XrCameraRig.XrEye.LEFT) 0 else eyeWidth
+                StereoViewport(x, 0, eyeWidth, eyeHeight)
+            }
+            SwapchainLayout.PER_EYE -> {
+                val eyeWidth = max(1, (swapchainWidth * scale).toInt())
+                val eyeHeight = max(1, (swapchainHeight * scale).toInt())
+                StereoViewport(0, 0, eyeWidth, eyeHeight)
+            }
+        }
+    }
+
+    /**
+     * Builds the frame for [pose], or null when the frame is
+     * skipped (session not running, or the pose cannot be built).
+     * A skipped frame is counted in [framesSkipped]; the renderer
+     * is never called for it.
+     */
+    fun beginFrame(pose: StereoHeadPose): StereoFrame? {
+        check(frameInFlight == null) { "beginFrame() while a frame is in flight — render it first" }
+        if (sessionState() != XrSessionState.SESSION_RUNNING) {
+            framesSkipped++
+            return null
+        }
+        val frame = try {
+            buildFrame(pose)
+        } catch (e: IllegalArgumentException) {
+            framesSkipped++
+            return null
+        }
+        frameInFlight = frame
+        frameStartNs = clockNs()
+        return frame
+    }
+
+    /**
+     * Renders [frame]'s eyes LEFT then RIGHT through [renderer],
+     * then ends the frame (render scale updated from the measured
+     * frame time). Throws `IllegalStateException` when [frame] is
+     * not the frame in flight. A renderer throw is counted in
+     * [framesFailed] and rethrown; the frame still ends.
+     */
+    fun renderFrame(frame: StereoFrame, renderer: StereoEyeRenderer) {
+        check(frameInFlight === frame) { "renderFrame() requires the frame in flight" }
+        try {
+            renderer.renderEye(frame, frame.left)
+            renderer.renderEye(frame, frame.right)
+            framesRendered++
+        } catch (t: Throwable) {
+            framesFailed++
+            throw t
+        } finally {
+            updateScale(clockNs() - frameStartNs)
+            frameInFlight = null
+        }
+    }
+
+    private fun buildFrame(pose: StereoHeadPose): StereoFrame {
+        require(pose.position.size == 3) { "head position must have 3 components" }
+        require(pose.orientation.size == 4) { "head orientation must have 4 components" }
+        require(pose.position.all { it.isFinite() } && pose.orientation.all { it.isFinite() }) {
+            "non-finite head pose"
+        }
+        require(pose.predictedDisplayTimeNs >= 0L) { "predicted display time must be >= 0" }
+        val leftPose = pose.leftEyePose
+        val rightPose = pose.rightEyePose
+        require((leftPose == null) == (rightPose == null)) {
+            "per-eye poses must be both present or both absent"
+        }
+        val left = eyeFrame(XrCameraRig.XrEye.LEFT, pose, leftPose)
+        val right = eyeFrame(XrCameraRig.XrEye.RIGHT, pose, rightPose)
+        return StereoFrame(left, right, pose.predictedDisplayTimeNs, renderScale)
+    }
+
+    private fun eyeFrame(
+        eye: XrCameraRig.XrEye,
+        pose: StereoHeadPose,
+        eyePose: StereoEyePose?,
+    ): StereoEyeFrame {
+        val view = if (eyePose != null) {
+            require(eyePose.position.size == 3) { "eye position must have 3 components" }
+            require(eyePose.orientation.size == 4) { "eye orientation must have 4 components" }
+            require(eyePose.position.all { it.isFinite() } && eyePose.orientation.all { it.isFinite() }) {
+                "non-finite eye pose"
+            }
+            // Runtime per-eye pose, verbatim: the runtime already
+            // applied the wearer's IPD. forward/up come from the
+            // rig's own rotateVector — no second math here.
+            val forward = XrCameraRig.rotateVector(eyePose.orientation, doubleArrayOf(1.0, 0.0, 0.0))
+            val up = XrCameraRig.rotateVector(eyePose.orientation, doubleArrayOf(0.0, 0.0, 1.0))
+            val target = DoubleArray(3) { eyePose.position[it] + forward[it] }
+            XrCameraRig.EyeView(eyePose.position.copyOf(), target, up)
+        } else {
+            // No runtime per-eye poses: the rig's IPD fallback.
+            XrCameraRig.eyeView(pose.position, pose.orientation, eye)
+        }
+        val fov = if (eye == XrCameraRig.XrEye.LEFT) pose.leftFov else pose.rightFov
+        val projection = XrCameraRig.fovToProjection(
+            fov, StereoFrameContract.NEAR_METERS, StereoFrameContract.FAR_METERS,
+        )
+        return StereoEyeFrame(eye, view, projection, viewportFor(eye))
+    }
+
+    private fun updateScale(frameNs: Long) {
+        val budget = StereoFrameContract.FRAME_BUDGET_NS
+        val scales = StereoFrameContract.RENDER_SCALES
+        if (frameNs > budget) {
+            if (scaleIndex < scales.lastIndex) {
+                scaleIndex++
+                renderScale = scales[scaleIndex]
+            }
+            comfortableStreak = 0
+        } else if (frameNs < (budget * StereoFrameContract.COMFORTABLE_FRACTION).toLong()) {
+            comfortableStreak++
+            if (comfortableStreak >= StereoFrameContract.SCALE_UP_STREAK && scaleIndex > 0) {
+                scaleIndex--
+                renderScale = scales[scaleIndex]
+                comfortableStreak = 0
+            }
+        } else {
+            comfortableStreak = 0
+        }
+    }
+}

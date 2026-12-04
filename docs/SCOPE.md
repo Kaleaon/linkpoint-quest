@@ -8,7 +8,22 @@
 - [x] Native OpenXR loader probe (M1 loader step, landed Dec 3, 2026 — docs/NATIVE-LOADER.md): real JNI probe (`xrEnumerateInstanceExtensionProperties` + `xrCreateInstance` + HMD system, OpenXR SDK 1.1.65) feeding `extensionPresent` / `permissionGranted` from one probe call; honest stub without the SDK; NDK compile-checked + host-tested against a stock loader with no runtime. M1 is complete except for first-run-on-hardware verification.
 - [x] Consume the trunk XR seam (XrCameraRig / XrSession) — verified: the seam lives in the Linkpoint-Android trunk (not linkpoint-base); vendored byte-identical and SHA-pinned in docs/SEAM.md (trunk head 11b5e5d2).
 
-## Founding requirement — eye tracking for avatars (M3, designed now)
+## M2 stereo in-world (in progress)
+
+- [x] Stereo frame driver (landed Dec 3, 2026 — docs/M2-STEREO.md):
+  pure-Kotlin `StereoFrameDriver` turning the runtime's head pose +
+  per-eye poses/FOVs into per-eye `lookAt` + projection + viewport
+  frames via the vendored `XrCameraRig`, gated on SESSION_RUNNING,
+  LEFT-then-RIGHT, dynamic render scale (1.0/0.75/0.5, 1/72 s
+  budget), `StereoEyeRenderer` as the Filament plug point.
+  Finding: the trunk has NO Filament XR frame contract file to
+  consume (checked at trunk main e5839404) — the driver is
+  shell-owned on the two vendored seam files.
+- [ ] Native session attach (`xrCreateSession` + Vulkan binding).
+- [ ] Swapchain (`PRIMARY_STEREO`, acquire/release around the driver).
+- [ ] Filament renderer implementing `StereoEyeRenderer`, hooked to the flat world's scene.
+- [ ] VR panels (quad layers) for the login form.
+- [ ] First run on a Quest.
 
 - [x] Design pinned: docs/EYE-TRACKING.md — Quest Pro first, Bento eye bones + grid LookAt, privacy rules (double opt-in, local-only, never logged/reported), head-gaze fallback for Quest 2/3/3S.
 - [ ] Base work (lands in linkpoint-base first): gaze → LookAt core surface with grid-rate throttling owned by the core.

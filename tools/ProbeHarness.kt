@@ -25,6 +25,12 @@ import app.linkpoint.quest.xr.EYE_GAZE_EXTENSION
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.LoaderMissingXrBridge
 import app.linkpoint.quest.xr.NativeXrProbe
+import app.linkpoint.quest.xr.StereoEyePose
+import app.linkpoint.quest.xr.StereoFrameContract
+import app.linkpoint.quest.xr.StereoFrameDriver
+import app.linkpoint.quest.xr.StereoHeadPose
+import app.linkpoint.quest.xr.StereoEyeRenderer
+import app.linkpoint.quest.xr.SwapchainLayout
 import app.linkpoint.quest.xr.XrLoaderBridge
 import app.linkpoint.quest.xr.XrLoaderFacts
 import app.linkpoint.quest.xr.XrLoaderKind
@@ -566,6 +572,219 @@ fun main(args: Array<String>) {
         calls == 1 && session.state == XrSessionState.READY &&
             session.report?.eyeTracking == EyeTrackingCapability.PRESENT &&
             session.report?.eyeTrackingDetail?.contains("XR_EXT_eye_gaze_interaction") == true
+    }
+
+    // --- 12. M2 stereo frame driver: per-eye frames from the rig, session gate, render scale.
+    val identityPose = StereoHeadPose(
+        doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8),
+    )
+    val asymmetricPose = StereoHeadPose(
+        doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        XrCameraRig.XrFov(-0.9, 0.7, 0.8, -0.8), XrCameraRig.XrFov(-0.7, 0.9, 0.8, -0.8),
+        predictedDisplayTimeNs = 123456789L,
+    )
+    check("stereo frame constants") {
+        StereoFrameContract.NEAR_METERS == 0.05 && StereoFrameContract.FAR_METERS == 512.0 &&
+            StereoFrameContract.FRAME_BUDGET_NS == 13_888_889L &&
+            StereoFrameContract.RENDER_SCALES.contentEquals(doubleArrayOf(1.0, 0.75, 0.5))
+    }
+    check("stereo frame from head pose uses rig IPD split") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val frame = driver.beginFrame(identityPose)
+        frame != null &&
+            approxVec(frame.left.view.eye, doubleArrayOf(0.0, -0.032, 0.0)) &&
+            approxVec(frame.right.view.eye, doubleArrayOf(0.0, 0.032, 0.0)) &&
+            approxVec(frame.left.view.target, doubleArrayOf(1.0, -0.032, 0.0)) &&
+            frame.renderScale == 1.0 && frame.predictedDisplayTimeNs == 0L &&
+            run {
+                var eyes = 0
+                driver.renderFrame(frame, StereoEyeRenderer { _, _ -> eyes++ })
+                eyes == 2 && driver.framesRendered == 1
+            }
+    }
+    check("stereo frame asymmetric FOVs differ per eye") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val frame = driver.beginFrame(asymmetricPose)
+        frame != null &&
+            !approx(frame.left.projection[2], frame.right.projection[2]) &&
+            frame.predictedDisplayTimeNs == 123456789L &&
+            run { driver.renderFrame(frame, StereoEyeRenderer { _, _ -> }); true }
+    }
+    check("stereo frame runtime per-eye poses used verbatim") {
+        val leftPose = StereoEyePose(doubleArrayOf(0.1, -0.04, 1.6), doubleArrayOf(0.0, 0.0, 0.0, 1.0))
+        val rightPose = StereoEyePose(doubleArrayOf(0.1, 0.04, 1.6), doubleArrayOf(0.0, 0.0, 0.0, 1.0))
+        val pose = identityPose.copy(leftEyePose = leftPose, rightEyePose = rightPose)
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val frame = driver.beginFrame(pose)
+        frame != null &&
+            approxVec(frame.left.view.eye, doubleArrayOf(0.1, -0.04, 1.6)) &&
+            approxVec(frame.right.view.eye, doubleArrayOf(0.1, 0.04, 1.6)) &&
+            approxVec(frame.left.view.target, doubleArrayOf(1.1, -0.04, 1.6)) &&
+            run { driver.renderFrame(frame, StereoEyeRenderer { _, _ -> }); true }
+    }
+    check("stereo frame runtime pose orientation rotates the eye") {
+        val s = sqrt(2.0) / 2.0
+        val q = doubleArrayOf(0.0, 0.0, s, s) // +90 deg about +Z: forward +X -> +Y
+        val pose = identityPose.copy(
+            leftEyePose = StereoEyePose(doubleArrayOf(0.0, 0.0, 0.0), q),
+            rightEyePose = StereoEyePose(doubleArrayOf(0.0, 0.0, 0.0), q),
+        )
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val frame = driver.beginFrame(pose)
+        frame != null && approxVec(frame.left.view.target, doubleArrayOf(0.0, 1.0, 0.0)) &&
+            run { driver.renderFrame(frame, StereoEyeRenderer { _, _ -> }); true }
+    }
+    check("stereo frame mixed per-eye poses skipped") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val pose = identityPose.copy(
+            leftEyePose = StereoEyePose(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0)),
+        )
+        driver.beginFrame(pose) == null && driver.framesSkipped == 1 && driver.framesRendered == 0
+    }
+    check("stereo frame skipped when session not running") {
+        var state = XrSessionState.READY
+        val rendered = mutableListOf<String>()
+        val driver = StereoFrameDriver({ state }, 2048, 1024)
+        val skipped = driver.beginFrame(identityPose) == null && driver.framesSkipped == 1
+        state = XrSessionState.SESSION_RUNNING
+        val frame = driver.beginFrame(identityPose)
+        frame != null && skipped &&
+            run {
+                driver.renderFrame(frame, StereoEyeRenderer { _, eye -> rendered += eye.eye.name })
+                rendered == listOf("LEFT", "RIGHT") && driver.framesRendered == 1
+            }
+    }
+    check("stereo frame invalid pose skipped not thrown") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val bad = identityPose.copy(position = doubleArrayOf(Double.NaN, 0.0, 0.0))
+        driver.beginFrame(bad) == null && driver.framesSkipped == 1
+    }
+    check("stereo frame invalid FOV skipped not thrown") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val bad = identityPose.copy(leftFov = XrCameraRig.XrFov(Double.NaN, 0.8, 0.8, -0.8))
+        driver.beginFrame(bad) == null && driver.framesSkipped == 1
+    }
+    check("stereo frame negative display time skipped") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        driver.beginFrame(identityPose.copy(predictedDisplayTimeNs = -1L)) == null &&
+            driver.framesSkipped == 1
+    }
+    check("stereo frame double begin throws") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        driver.beginFrame(identityPose)
+        try {
+            driver.beginFrame(identityPose); false
+        } catch (e: IllegalStateException) { true }
+    }
+    check("stereo frame render of foreign frame throws") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val frame = driver.beginFrame(identityPose)!!
+        val other = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+            .beginFrame(identityPose)!!
+        try {
+            driver.renderFrame(other, StereoEyeRenderer { _, _ -> }); false
+        } catch (e: IllegalStateException) {
+            run { driver.renderFrame(frame, StereoEyeRenderer { _, _ -> }); true }
+        }
+    }
+    check("stereo frame renderer throw counts failed and ends frame") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val frame = driver.beginFrame(identityPose)!!
+        try {
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ -> throw RuntimeException("gpu down") })
+            false
+        } catch (e: RuntimeException) {
+            driver.framesFailed == 1 && driver.framesRendered == 0 &&
+                driver.beginFrame(identityPose) != null
+        }
+    }
+    check("stereo frame slow frame steps scale down") {
+        var now = 0L
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024, clockNs = { now })
+        val frame = driver.beginFrame(identityPose)!!
+        now = StereoFrameContract.FRAME_BUDGET_NS + 1L
+        driver.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        driver.renderScale == 0.75 &&
+            driver.viewportFor(XrCameraRig.XrEye.LEFT) ==
+                app.linkpoint.quest.xr.StereoViewport(0, 0, 768, 768)
+    }
+    check("stereo frame scale clamps at floor") {
+        var now = 0L
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024, clockNs = { now })
+        repeat(5) {
+            val frame = driver.beginFrame(identityPose)!!
+            now += StereoFrameContract.FRAME_BUDGET_NS + 1L
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        }
+        driver.renderScale == 0.5
+    }
+    check("stereo frame fast streak steps scale back up") {
+        var now = 0L
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024, clockNs = { now })
+        // One slow frame to step down, then 30 comfortable frames to step back up.
+        var frame = driver.beginFrame(identityPose)!!
+        now = StereoFrameContract.FRAME_BUDGET_NS + 1L
+        driver.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        require(driver.renderScale == 0.75)
+        repeat(StereoFrameContract.SCALE_UP_STREAK) {
+            frame = driver.beginFrame(identityPose)!!
+            now += 1_000_000L // 1 ms: comfortably under budget
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        }
+        driver.renderScale == 1.0
+    }
+    check("stereo frame in-between frame time holds scale") {
+        var now = 0L
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024, clockNs = { now })
+        var frame = driver.beginFrame(identityPose)!!
+        now = StereoFrameContract.FRAME_BUDGET_NS + 1L
+        driver.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        require(driver.renderScale == 0.75)
+        // 29 comfortable frames: not yet enough to step up.
+        repeat(StereoFrameContract.SCALE_UP_STREAK - 1) {
+            frame = driver.beginFrame(identityPose)!!
+            now += 1_000_000L
+            driver.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        }
+        driver.renderScale == 0.75
+    }
+    check("stereo viewport side-by-side halves") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2048, 1024)
+        val v = app.linkpoint.quest.xr.StereoViewport(0, 0, 1024, 1024)
+        driver.viewportFor(XrCameraRig.XrEye.LEFT) == v &&
+            driver.viewportFor(XrCameraRig.XrEye.RIGHT) ==
+                app.linkpoint.quest.xr.StereoViewport(1024, 0, 1024, 1024)
+    }
+    check("stereo viewport per-eye full image") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        driver.viewportFor(XrCameraRig.XrEye.LEFT) ==
+            app.linkpoint.quest.xr.StereoViewport(0, 0, 2048, 1024) &&
+            driver.viewportFor(XrCameraRig.XrEye.RIGHT) ==
+                app.linkpoint.quest.xr.StereoViewport(0, 0, 2048, 1024)
+    }
+    check("stereo viewport never below one pixel") {
+        val driver = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2, 2)
+        // Step the scale to the floor with slow frames, then check the 1x1 viewport.
+        var now = 0L
+        val slow = StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 2, 2, clockNs = { now })
+        repeat(3) {
+            val frame = slow.beginFrame(identityPose)!!
+            now += StereoFrameContract.FRAME_BUDGET_NS + 1L
+            slow.renderFrame(frame, StereoEyeRenderer { _, _ -> })
+        }
+        slow.renderScale == 0.5 &&
+            slow.viewportFor(XrCameraRig.XrEye.LEFT) ==
+                app.linkpoint.quest.xr.StereoViewport(0, 0, 1, 1) &&
+            driver.viewportFor(XrCameraRig.XrEye.LEFT).width >= 1
+    }
+    check("stereo viewport side-by-side needs width two") {
+        try {
+            StereoFrameDriver({ XrSessionState.SESSION_RUNNING }, 1, 1024)
+            false
+        } catch (e: IllegalArgumentException) { true }
     }
 
     println()

@@ -43,6 +43,7 @@ import app.linkpoint.core.xr.XrSessionController
 import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
+import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
@@ -52,6 +53,7 @@ import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
 import app.linkpoint.quest.session.EnvironmentFetch
+import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionCircuit
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
@@ -143,6 +145,7 @@ import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
+import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.StereoEyePose
 import app.linkpoint.quest.xr.StereoFrameContract
 import app.linkpoint.quest.xr.StereoFrameCopy
@@ -4475,6 +4478,138 @@ fun main(args: Array<String>) {
         val result = loop.runOnce()
         result == FrameLoopResult.RENDERED && loop.framesSampled == 0 &&
             loop.framesSampleFailed == 1 && loop.lastSolved == null
+    }
+
+    // --- 25. M3 grid egress Layer 1: the solved pose rides AgentUpdate.
+    fun poseFrame(
+        chestYaw: Float,
+        headYaw: Float,
+        headPitch: Float = 0f,
+        sampledAtNs: Long = 1_000_000_000L,
+        chest: Boolean = true,
+        head: Boolean = true,
+        torsoYaw: Float? = null,
+    ): SolvedFrame {
+        val joints = mutableMapOf<JointId, JointPose>()
+        if (chest) joints[JointId.CHEST] =
+            JointPose(Vec3(0f, 0f, 1.2f), yawQuat(chestYaw), Provenance.TRACKED)
+        if (torsoYaw != null) joints[JointId.TORSO] =
+            JointPose(Vec3(0f, 0f, 1.0f), yawQuat(torsoYaw), Provenance.ESTIMATED)
+        if (head) joints[JointId.HEAD] =
+            JointPose(Vec3(0f, 0f, 1.6f), yawQuat(headYaw) * pitchQuat(headPitch), Provenance.TRACKED)
+        return SolvedFrame(TrackedPose(sampledAtNs, joints), null, sampledAtNs)
+    }
+    fun agentUpdateQuats(msg: Outgoing): Pair<FloatArray, FloatArray>? {
+        if (msg.id != Msg.AgentUpdate) return null
+        val r = WireReader(msg.body)
+        r.uuid(); r.uuid()
+        return r.vec3() to r.vec3()
+    }
+    val egressAgentId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val egressSessionId = UUID.fromString("22222222-2222-2222-2222-222222222222")
+    check("egress identity pose matches the idle update bytes") {
+        val frame = poseFrame(0f, 0f)
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        )
+        val idle = Messages.agentUpdate(egressAgentId, egressSessionId, 128f, 128f, 30f)
+        posed != null && !posed.reliable && posed.body.contentEquals(idle.body)
+    }
+    check("egress body yaw 90 carries head relative -90") {
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) ?: return@check false
+        val (body, head) = agentUpdateQuats(posed) ?: return@check false
+        approx(body[2].toDouble(), 0.707107, 1e-3) && approx(head[2].toDouble(), -0.707107, 1e-3) &&
+            approx(body[0].toDouble(), 0.0, 1e-3) && approx(head[0].toDouble(), 0.0, 1e-3)
+    }
+    check("egress head yaw matching body yaw is identity relative") {
+        val frame = poseFrame((PI / 2).toFloat(), (PI / 2).toFloat())
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) ?: return@check false
+        val (_, head) = agentUpdateQuats(posed) ?: return@check false
+        approxF(head, floatArrayOf(0f, 0f, 0f), 1e-3f)
+    }
+    check("egress head pitch passes through relative to the body") {
+        val frame = poseFrame(0f, 0f, headPitch = (PI / 6).toFloat())
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) ?: return@check false
+        val (_, head) = agentUpdateQuats(posed) ?: return@check false
+        approxF(head, floatArrayOf(0f, -0.258819f, 0f), 1e-3f)
+    }
+    check("egress w-negative head is negated on the wire") {
+        val frame = poseFrame(0f, (3 * PI / 2).toFloat())
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) ?: return@check false
+        val (_, head) = agentUpdateQuats(posed) ?: return@check false
+        approx(head[2].toDouble(), -0.707107, 1e-3) &&
+            approx(Quat.fromPacked(head[0], head[1], head[2]).w.toDouble(), 0.707107, 1e-3)
+    }
+    check("egress missing head sends nothing") {
+        val frame = poseFrame(0f, 0f, head = false)
+        PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) == null
+    }
+    check("egress missing torso sends nothing") {
+        val frame = poseFrame(0f, 0f, chest = false)
+        PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) == null
+    }
+    check("egress torso fallback supplies body yaw") {
+        val frame = poseFrame(0f, 0f, chest = false, torsoYaw = (PI / 4).toFloat())
+        val rotations = PoseAgentUpdate.poseRotations(frame.pose)
+        rotations != null && approx(rotations.first.toDouble(), PI / 4, 1e-3)
+    }
+    check("egress freshness window") {
+        val frame = poseFrame(0f, 0f)
+        PoseAgentUpdate.isFresh(frame, 1_000_000_000L) &&
+            !PoseAgentUpdate.isFresh(frame, 3_000_000_001L) &&
+            PoseAgentUpdate.isFresh(frame, 750_000_000L) &&
+            !PoseAgentUpdate.isFresh(frame, 0L)
+    }
+    check("egress connect sends posed AgentUpdates from a fresh frame") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            poseSource = { frame }, poseClock = { 1_000_000_000L },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+            .mapNotNull { agentUpdateQuats(it) }
+        val ok = result is RegionConnectResult.Connected && rc.agentUpdatesWithPose >= 1 &&
+            updates.isNotEmpty() && updates.all { (body, head) ->
+                approx(body[2].toDouble(), 0.707107, 1e-3) && approx(head[2].toDouble(), -0.707107, 1e-3)
+            }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("egress stale pose sends idle updates only") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val frame = poseFrame((PI / 2).toFloat(), 0f, sampledAtNs = 0L)
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            poseSource = { frame }, poseClock = { 3_000_000_001L },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+            .mapNotNull { agentUpdateQuats(it) }
+        val ok = result is RegionConnectResult.Connected && rc.agentUpdatesWithPose == 0 &&
+            rc.agentUpdatesIdle >= 1 && updates.isNotEmpty() &&
+            updates.all { (body, head) ->
+                body.contentEquals(floatArrayOf(0f, 0f, 0f)) &&
+                    head.contentEquals(floatArrayOf(0f, 0f, 0f))
+            }
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

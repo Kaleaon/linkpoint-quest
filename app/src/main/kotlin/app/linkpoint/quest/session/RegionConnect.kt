@@ -9,6 +9,7 @@ import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.quest.login.LoginRegionFacts
+import app.linkpoint.quest.xr.SolvedFrame
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -188,6 +189,17 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * activity passes the real client, so on-device the fetch
  * always runs).
  *
+ * Grid egress Layer 1 (docs/M3-EGRESS-LAYER1.md): the idle
+ * AgentUpdate carries the solved pose when one is fresh — the
+ * body rotation is the torso's yaw, the head rotation the head
+ * joint's rotation relative to the body ([PoseAgentUpdate]).
+ * [poseSource] is the activity's `frameLoop?.lastSolved` (null
+ * until Enter VR runs, so connects before VR stay idle); a
+ * stale pose, or a pose that cannot supply both rotations,
+ * sends the trunk's idle update instead — never a half-posed
+ * one. The gaze does NOT ride this path; LookAt waits on the
+ * base gaze→LookAt surface (still owed — see the doc).
+ *
  * What is NOT here yet: terrain. Until a real Quest runs it, everything is
  * UNVERIFIED-ON-DEVICE.
  */
@@ -204,6 +216,16 @@ class RegionConnect(
     private val http: Http? = null,
     /** The clock the environment fetch samples the day cycle at (injected for the harness). */
     private val environmentClock: () -> Double = { System.currentTimeMillis() / 1000.0 },
+    /**
+     * The latest solved pose, when the frame loop is running
+     * (the activity passes `{ frameLoop?.lastSolved }` — null
+     * until Enter VR, so a connect before VR stays idle). Null
+     * means no pose egress at all: every update is the trunk's
+     * idle one.
+     */
+    private val poseSource: (() -> SolvedFrame?)? = null,
+    /** The clock the pose freshness check reads (injected for the harness). */
+    private val poseClock: () -> Long = { System.nanoTime() },
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -232,6 +254,14 @@ class RegionConnect(
 
     /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog. */
     var lastError: String? = null
+        private set
+
+    /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */
+    var agentUpdatesWithPose: Int = 0
+        private set
+
+    /** AgentUpdates sent idle (no pose source, stale pose, or a pose that cannot supply both rotations). */
+    var agentUpdatesIdle: Int = 0
         private set
 
     private var circuit: RegionCircuit? = null
@@ -537,15 +567,39 @@ class RegionConnect(
         cameraPosition = floatArrayOf(me.position.x, me.position.y, me.position.z)
     }
 
-    /** The idle AgentUpdate the simulator needs to keep us alive in the region. */
+    /**
+     * The idle AgentUpdate the simulator needs to keep us alive
+     * in the region — carrying the solved pose when one is fresh
+     * (Layer 1 egress: body rotation from the torso yaw, head
+     * rotation relative to the body), the trunk's idle update
+     * otherwise. A stale pose, a pose without a torso or a head,
+     * or no pose source at all all send idle — never a
+     * half-posed update, never a stale one.
+     */
     private fun sendAgentUpdate() {
         val c = circuit ?: return
-        c.send(
-            Messages.agentUpdate(
+        val frame = poseSource?.invoke()
+        val posed = if (frame != null && PoseAgentUpdate.isFresh(frame, poseClock())) {
+            PoseAgentUpdate.agentUpdateWithPose(
                 agentId(), sessionId(),
                 cameraPosition[0], cameraPosition[1], cameraPosition[2],
-            ),
-        )
+                pose = frame.pose,
+            )
+        } else {
+            null
+        }
+        if (posed != null) {
+            c.send(posed)
+            agentUpdatesWithPose++
+        } else {
+            c.send(
+                Messages.agentUpdate(
+                    agentId(), sessionId(),
+                    cameraPosition[0], cameraPosition[1], cameraPosition[2],
+                ),
+            )
+            agentUpdatesIdle++
+        }
     }
 
     /** The trunk's agentUpdateLoop: an idle update every second while connected. */

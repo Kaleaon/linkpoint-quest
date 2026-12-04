@@ -123,7 +123,12 @@ class FrameLoop(
     var framesSampleFailed: Int = 0
         private set
 
-    /** The latest solved pose, null before the first good sample. */
+    /**
+     * The latest solved pose, null before the first good sample.
+     * Volatile: the region connect reads it from its own
+     * coroutine while the loop thread writes it (Layer 1 egress).
+     */
+    @Volatile
     var lastSolved: SolvedFrame? = null
         private set
 

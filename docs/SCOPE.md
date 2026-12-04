@@ -126,7 +126,16 @@ this milestone, under the same privacy family.
 - [ ] Grid egress Layer 1: RegionConnect's AgentUpdate path
   extended with the solved head/torso at grid rate; LookAt
   rides the base gaze→LookAt surface (linkpoint-base first,
-  still owed, shared with eye tracking).
+  still owed, shared with eye tracking). Shell half landed
+  Dec 4, 2026 — docs/M3-EGRESS-LAYER1.md: `PoseAgentUpdate`
+  (torso yaw → body rotation, head joint relative to the
+  body, w-positive wire quats, 2 s freshness, idle fallback)
+  + `RegionConnect` pose source (`frameLoop?.lastSolved`) +
+  harness section 25. LookAt half BLOCKED: the base tree
+  this job can reach (`base-seed`) is diverged from
+  linkpoint-base remote main `f251ca87` (no remote
+  configured, local queue unpushed) — syncing base belongs
+  to the linkpoint-base workstream; see the doc.
 - [ ] Local avatar drive: the solved pose drives the wearer's
   own Bento avatar (mirror / self view), then Layer 2
   (Linkpoint↔Linkpoint pose stream, base surface first) —

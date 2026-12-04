@@ -762,7 +762,17 @@ class QuestVrActivity : Activity() {
                             "Logged in as ${result.avatarName} — world feed ready " +
                                 "(no region connected yet; objects arrive with the sim circuit)."
                         } else {
-                            val rc = RegionConnect(viewerSession!!, regionScope, http = UrlConnectionHttp())
+                            // The pose source is the frame loop's
+                            // latest solved frame (null until Enter
+                            // VR runs) — Layer 1 egress: the idle
+                            // AgentUpdate carries the solved
+                            // head/torso at grid rate once VR is
+                            // running (docs/M3-EGRESS-LAYER1.md).
+                            val rc = RegionConnect(
+                                viewerSession!!, regionScope,
+                                http = UrlConnectionHttp(),
+                                poseSource = { frameLoop?.lastSolved },
+                            )
                             regionConnect = rc
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {

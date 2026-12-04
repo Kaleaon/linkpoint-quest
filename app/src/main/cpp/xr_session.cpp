@@ -22,6 +22,7 @@
 
 #include "xr_copy.h"
 #include "xr_frame.h"
+#include "xr_sample.h"
 #include "xr_swapchain.h"
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
@@ -82,20 +83,25 @@ struct SessionState {
     VkQueue queue = VK_NULL_HANDLE;
     XrSession session = XR_NULL_HANDLE;
     bool begun = false;
+    // M3 capture facts (docs/M3-CAPTURE.md): stored at attach so
+    // the sampler can read which extensions were enabled.
+    XrCaptureFacts capture_facts;
 };
 
 SessionState g_state;
 
 // Destroys everything attach() created, in reverse order, and
 // resets the state. Safe to call on a half-built state (a failed
-// attach) and on an empty one. The frame spaces go first: a live
-// reference space must never outlive the session it was created
-// against (destroy_xr_frame_spaces() is a no-op when none exist)
-// — and the swapchains go with them, before the Vulkan device
-// they were created on is destroyed (destroy_xr_swapchains() is
-// a no-op when none exist; destroy_xr_copy() is a no-op when no
-// copy ever ran).
+// attach) and on an empty one. The capture goes first: its action
+// spaces / trackers / reference space must never outlive the
+// session they were created against (destroy_xr_capture() is a
+// no-op when none exists) — then the frame spaces, then the
+// swapchains, before the Vulkan device they were created on is
+// destroyed (destroy_xr_frame_spaces() / destroy_xr_swapchains()
+// are no-ops when none exist; destroy_xr_copy() is a no-op when
+// no copy ever ran).
 void cleanup_state() {
+    destroy_xr_capture();
     destroy_xr_frame_spaces();
     destroy_xr_swapchains();
     destroy_xr_copy();
@@ -122,6 +128,7 @@ void cleanup_state() {
     g_state.queue_family_index = 0;
     g_state.queue = VK_NULL_HANDLE;
     g_state.begun = false;
+    g_state.capture_facts = XrCaptureFacts{};
 }
 
 AttachResult error_result(const std::string& reason) {
@@ -578,6 +585,17 @@ AttachResult attach_xr_session() {
     }
     g_state.session = session;
 
+    // The sampler reads these (xr_session_capture_facts) to decide
+    // which sources to set up — the attach is the one place that
+    // knows which capture extensions the instance enabled.
+    g_state.capture_facts.known = capture_known;
+    g_state.capture_facts.eye_gaze_enabled = eye_gaze_enabled;
+    g_state.capture_facts.hand_tracking_enabled = hand_tracking_enabled;
+    g_state.capture_facts.body_tracking_enabled = body_tracking_enabled;
+    g_state.capture_facts.eye_gaze_supported = eye_gaze_supported;
+    g_state.capture_facts.hand_tracking_supported = hand_tracking_supported;
+    g_state.capture_facts.body_tracking_supported = body_tracking_supported;
+
     AttachResult out;
     out.kind = AttachKind::kAttached;
     out.runtime_name = g_state.runtime_name;
@@ -674,6 +692,10 @@ XrVulkanHandles xr_session_vulkan_handles() {
     out.queue_family_index = g_state.queue_family_index;
     out.queue = g_state.queue;
     return out;
+}
+
+XrCaptureFacts xr_session_capture_facts() {
+    return g_state.capture_facts;
 }
 
 #else  // no OpenXR SDK at build time

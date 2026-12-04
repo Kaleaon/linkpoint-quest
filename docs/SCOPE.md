@@ -112,11 +112,17 @@ this milestone, under the same privacy family.
   test (selection rule unit-checked; a failed attach reports no
   capture facts). The enablement + support query only run on a
   live runtime — nothing here has seen a live signal.
-- [ ] Per-frame capture sampling: action sets / hand trackers /
-  eye-gaze + body spaces feeding the core solver per frame, with
-  One-Euro filtering landing with the first live signal;
-  body-tracked joints pass through with retargeting, flagged
-  TRACKED; controllers probed via the Touch interaction profile.
+- [x] Per-frame capture sampling (landed Dec 4, 2026 —
+  docs/M3-SAMPLING.md): action sets / hand trackers / eye-gaze
+  + body spaces feeding the core solver per frame, with One-Euro
+  gaze filtering (yaw ±25° / pitch ±15°, wrap-aware); body-tracked
+  joints pass through with retargeting, flagged TRACKED;
+  controllers probed via the Touch interaction profile (created →
+  PRESENT, failed → ABSENT). Host-verified by ProbeHarness
+  section 24 + the host sample test (stub + real). The live path
+  (action sets, hand trackers, body tracker against a running
+  session) has seen no runtime — nothing here has seen a live
+  signal.
 - [ ] Grid egress Layer 1: RegionConnect's AgentUpdate path
   extended with the solved head/torso at grid rate; LookAt
   rides the base gaze→LookAt surface (linkpoint-base first,

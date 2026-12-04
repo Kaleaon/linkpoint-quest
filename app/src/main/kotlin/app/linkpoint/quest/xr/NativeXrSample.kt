@@ -1,0 +1,493 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.tracking.JointId
+
+/**
+ * The native per-frame capture sampling for linkpoint-quest (M3
+ * sampling step, docs/M3-SAMPLING.md).
+ *
+ * Pure Kotlin: the native side is behind [XrSampleBridge], so the
+ * mapping and the JNI wire format are verifiable on the JVM without
+ * a Quest, a loader, or the NDK. The real bridge is
+ * [JniXrSampleBridge] (one JNI call per operation); the harness
+ * uses a fake bridge.
+ *
+ * One sample per frame, at the frame loop's predicted display
+ * time: the eye-gaze pose, both controllers (grip + aim poses,
+ * trigger / grip floats), both 26-joint hands, and the 13 body
+ * joints the wire carries — all in the sampler's LOCAL space
+ * (OpenXR Y-up, -Z forward, runtime-verbatim). The feed
+ * ([CaptureSampler]) converts them to avatar-local and solves
+ * the pose; this file only carries the sample and parses it.
+ * Poses whose position or orientation is not valid are reported
+ * as such, never faked: the feed falls back (controller curl for
+ * a lost hand, estimator torso for lost body joints) instead of
+ * solving from a pose the runtime did not stand behind.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The native sampler's answer kind — mirrors the C++ SampleKind. */
+enum class XrSampleKind {
+    OK,
+    ABSENT,
+    LOADER_MISSING,
+    ERROR,
+}
+
+/** One sampled pose: position + orientation in LOCAL space, as the runtime reported them. */
+data class XrSamplePose(
+    val position: DoubleArray,
+    val orientation: DoubleArray,
+    val valid: Boolean,
+) {
+    companion object {
+        /** An invalid pose: zeros, never a stale pose. */
+        val INVALID = XrSamplePose(
+            doubleArrayOf(0.0, 0.0, 0.0),
+            doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            false,
+        )
+    }
+}
+
+/** One controller (one hand): grip + aim poses, trigger / grip floats 0..1. */
+data class XrControllerSample(
+    val grip: XrSamplePose,
+    val aim: XrSamplePose,
+    val trigger: Float,
+    val gripValue: Float,
+) {
+    companion object {
+        val INVALID = XrControllerSample(
+            XrSamplePose.INVALID, XrSamplePose.INVALID, 0f, 0f,
+        )
+    }
+}
+
+/** One hand-tracking joint: position + validity, as the runtime reported it. */
+data class XrHandJointSample(
+    val position: DoubleArray,
+    val positionValid: Boolean,
+    val orientationValid: Boolean,
+)
+
+/** One hand's 26-joint sample (XR_EXT_hand_tracking order). */
+data class XrHandSample(
+    val valid: Boolean,
+    val joints: List<XrHandJointSample>,
+    val wristOrientation: DoubleArray,
+    val wristOrientationValid: Boolean,
+) {
+    companion object {
+        val INVALID = XrHandSample(
+            valid = false,
+            joints = List(HAND_JOINT_COUNT) {
+                XrHandJointSample(doubleArrayOf(0.0, 0.0, 0.0), false, false)
+            },
+            wristOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            wristOrientationValid = false,
+        )
+    }
+}
+
+/** One body joint: position + orientation in LOCAL space, as the runtime reported it. */
+data class XrBodyJointSample(
+    val position: DoubleArray,
+    val orientation: DoubleArray,
+    val valid: Boolean,
+)
+
+/** The body sample: the 13 joints the wire carries, by [JointId]. */
+data class XrBodySample(
+    val valid: Boolean,
+    val joints: Map<JointId, XrBodyJointSample>,
+) {
+    companion object {
+        val INVALID = XrBodySample(false, emptyMap())
+    }
+}
+
+/** One native sample call: the packed capture state for one frame. */
+data class XrSampleFacts(
+    val kind: XrSampleKind,
+    val reason: String,
+    val xrResult: Int?,
+    val timestampNs: Long,
+    val gaze: XrSamplePose,
+    val leftController: XrControllerSample,
+    val rightController: XrControllerSample,
+    val leftHand: XrHandSample,
+    val rightHand: XrHandSample,
+    val body: XrBodySample,
+)
+
+/** One native capture-create call: which sources were set up. */
+data class XrSampleCreateFacts(
+    val kind: XrSampleKind,
+    val reason: String,
+    val xrResult: Int?,
+    /** Null = not attempted (the extension was not enabled). */
+    val eyeCreated: Boolean?,
+    /** Null = not attempted (the extension was not enabled). */
+    val handCreated: Boolean?,
+    /** Null = not attempted (the extension was not enabled). */
+    val bodyCreated: Boolean?,
+    /** Null = not attempted (no Touch profile attempt was made). */
+    val controllersCreated: Boolean?,
+    /** The body-tracker's joint set ("default" / "full_body_meta"), null when none was created. */
+    val bodyJointSet: String?,
+)
+
+/** The hand-tracking joint count (XR_HAND_JOINT_COUNT_EXT, spec). */
+const val HAND_JOINT_COUNT: Int = 26
+
+/** The body joints the wire carries, in wire order (JointId order). */
+val SAMPLE_BODY_JOINTS: List<JointId> = listOf(
+    JointId.PELVIS,
+    JointId.TORSO,
+    JointId.CHEST,
+    JointId.NECK,
+    JointId.HEAD,
+    JointId.COLLAR_LEFT,
+    JointId.COLLAR_RIGHT,
+    JointId.SHOULDER_LEFT,
+    JointId.SHOULDER_RIGHT,
+    JointId.ELBOW_LEFT,
+    JointId.ELBOW_RIGHT,
+    JointId.WRIST_LEFT,
+    JointId.WRIST_RIGHT,
+)
+
+/**
+ * The JNI sample wire field count (see
+ * app/src/main/cpp/xr_sample_jni.cpp): 4 header + 8 gaze + 2 x 18
+ * controllers + 2 x 109 hands (1 valid + 26 x 4 joints + 4 wrist
+ * orientation) + 105 body (1 valid + 13 x 8 joints). The C++
+ * header (kSampleWireFieldCount) states the same arithmetic; a
+ * mismatch is a malformed sample, never a half-read one.
+ */
+const val SAMPLE_WIRE_FIELD_COUNT: Int =
+    4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8)
+
+/** The capture-sampling surface the JNI bridge implements. */
+interface XrSampleBridge {
+    fun create(): XrSampleCreateFacts
+    fun sample(displayTimeNs: Long): XrSampleFacts
+    fun destroy(): XrFrameCallFacts
+}
+
+/** The honest degrade: no native library, no capture — never a crash. */
+object LoaderMissingXrSampleBridge : XrSampleBridge {
+    private const val REASON =
+        "Native OpenXR loader library (quest_xr) is not linked on this build"
+
+    override fun create(): XrSampleCreateFacts = XrSampleCreateFacts(
+        kind = XrSampleKind.LOADER_MISSING,
+        reason = REASON,
+        xrResult = null,
+        eyeCreated = null,
+        handCreated = null,
+        bodyCreated = null,
+        controllersCreated = null,
+        bodyJointSet = null,
+    )
+
+    override fun sample(displayTimeNs: Long): XrSampleFacts = XrSampleFacts(
+        kind = XrSampleKind.LOADER_MISSING,
+        reason = REASON,
+        xrResult = null,
+        timestampNs = 0L,
+        gaze = XrSamplePose.INVALID,
+        leftController = XrControllerSample.INVALID,
+        rightController = XrControllerSample.INVALID,
+        leftHand = XrHandSample.INVALID,
+        rightHand = XrHandSample.INVALID,
+        body = XrBodySample.INVALID,
+    )
+
+    override fun destroy(): XrFrameCallFacts = XrFrameCallFacts(true, "", null)
+}
+
+/**
+ * Parses the JNI string array from `nativeCreateRaw()` (see
+ * app/src/main/cpp/xr_sample_jni.cpp for the field order). Never
+ * throws: a malformed array degrades to a failed create with a
+ * reason, never a crash.
+ */
+fun parseNativeSampleCreate(raw: Array<String>): XrSampleCreateFacts {
+    fun malformed(reason: String) = XrSampleCreateFacts(
+        kind = XrSampleKind.ERROR,
+        reason = reason,
+        xrResult = null,
+        eyeCreated = null,
+        handCreated = null,
+        bodyCreated = null,
+        controllersCreated = null,
+        bodyJointSet = null,
+    )
+    if (raw.size != 8) {
+        return malformed(
+            "Malformed native sample create result " +
+                "(expected 8 fields, got ${raw.size})",
+        )
+    }
+    val kind = when (raw[0]) {
+        "OK" -> XrSampleKind.OK
+        "ABSENT" -> XrSampleKind.ABSENT
+        "LOADER_MISSING" -> XrSampleKind.LOADER_MISSING
+        "ERROR" -> XrSampleKind.ERROR
+        else -> return malformed("Unknown native sample create kind '${raw[0]}'")
+    }
+    fun createdFlag(field: String): Boolean? = when (field) {
+        "1" -> true
+        "0" -> false
+        "" -> null
+        else -> null
+    }
+    return XrSampleCreateFacts(
+        kind = kind,
+        reason = raw[1],
+        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        eyeCreated = createdFlag(raw[3]),
+        handCreated = createdFlag(raw[4]),
+        bodyCreated = createdFlag(raw[5]),
+        controllersCreated = createdFlag(raw[6]),
+        bodyJointSet = raw[7].ifEmpty { null },
+    )
+}
+
+/**
+ * Parses the JNI string array from `nativeSampleRaw()` (see
+ * app/src/main/cpp/xr_sample_jni.cpp for the field order). Never
+ * throws: a malformed array — wrong length, unknown kind, garbage
+ * numbers — degrades to error facts with every source invalid,
+ * never a crash and never an invented sample.
+ */
+fun parseNativeSample(raw: Array<String>): XrSampleFacts {
+    fun malformed(reason: String) = XrSampleFacts(
+        kind = XrSampleKind.ERROR,
+        reason = reason,
+        xrResult = null,
+        timestampNs = 0L,
+        gaze = XrSamplePose.INVALID,
+        leftController = XrControllerSample.INVALID,
+        rightController = XrControllerSample.INVALID,
+        leftHand = XrHandSample.INVALID,
+        rightHand = XrHandSample.INVALID,
+        body = XrBodySample.INVALID,
+    )
+    if (raw.size < 4) {
+        return malformed(
+            "Malformed native sample result " +
+                "(expected at least 4 fields, got ${raw.size})",
+        )
+    }
+    val kind = when (raw[0]) {
+        "OK" -> XrSampleKind.OK
+        "ABSENT" -> XrSampleKind.ABSENT
+        "LOADER_MISSING" -> XrSampleKind.LOADER_MISSING
+        "ERROR" -> XrSampleKind.ERROR
+        else -> return malformed("Unknown native sample kind '${raw[0]}'")
+    }
+    if (kind != XrSampleKind.OK) {
+        return XrSampleFacts(
+            kind = kind,
+            reason = raw[1].ifEmpty { "Native sample reported $kind with no reason" },
+            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+            timestampNs = 0L,
+            gaze = XrSamplePose.INVALID,
+            leftController = XrControllerSample.INVALID,
+            rightController = XrControllerSample.INVALID,
+            leftHand = XrHandSample.INVALID,
+            rightHand = XrHandSample.INVALID,
+            body = XrBodySample.INVALID,
+        )
+    }
+    if (raw.size != SAMPLE_WIRE_FIELD_COUNT) {
+        return malformed(
+            "Malformed native sample result " +
+                "(expected $SAMPLE_WIRE_FIELD_COUNT fields, got ${raw.size})",
+        )
+    }
+    fun num(index: Int): Double? = raw[index].toDoubleOrNull()
+    fun flag(index: Int): Boolean = raw[index] == "1"
+    val timestamp = raw[3].toLongOrNull()
+        ?: return malformed("Malformed native sample result (timestamp)")
+    fun pose(base: Int, valid: Boolean): XrSamplePose? {
+        val position = doubleArrayOf(
+            num(base) ?: return null,
+            num(base + 1) ?: return null,
+            num(base + 2) ?: return null,
+        )
+        val orientation = doubleArrayOf(
+            num(base + 3) ?: return null,
+            num(base + 4) ?: return null,
+            num(base + 5) ?: return null,
+            num(base + 6) ?: return null,
+        )
+        return XrSamplePose(position, orientation, valid)
+    }
+    // The gaze pose's validity rides in field 4; the pose fields
+    // themselves carry no flag (see the JNI doc).
+    val gaze = pose(5, flag(4))
+        ?: return malformed("Malformed native sample result (gaze pose)")
+    fun controller(base: Int): XrControllerSample? {
+        val grip = pose(base + 1, flag(base)) ?: return null
+        val aim = pose(base + 9, flag(base + 8)) ?: return null
+        val trigger = raw[base + 16].toFloatOrNull() ?: return null
+        val gripValue = raw[base + 17].toFloatOrNull() ?: return null
+        return XrControllerSample(grip, aim, trigger, gripValue)
+    }
+    val leftController = controller(12)
+        ?: return malformed("Malformed native sample result (left controller)")
+    val rightController = controller(30)
+        ?: return malformed("Malformed native sample result (right controller)")
+    fun hand(base: Int): XrHandSample? {
+        val joints = ArrayList<XrHandJointSample>(HAND_JOINT_COUNT)
+        for (j in 0 until HAND_JOINT_COUNT) {
+            val jb = base + 1 + 4 * j
+            val position = doubleArrayOf(
+                num(jb) ?: return null,
+                num(jb + 1) ?: return null,
+                num(jb + 2) ?: return null,
+            )
+            val flags = raw[jb + 3].toIntOrNull() ?: return null
+            joints += XrHandJointSample(
+                position = position,
+                positionValid = (flags and 1) != 0,
+                orientationValid = (flags and 2) != 0,
+            )
+        }
+        val wristBase = base + 1 + 4 * HAND_JOINT_COUNT
+        val wristOrientation = doubleArrayOf(
+            num(wristBase) ?: return null,
+            num(wristBase + 1) ?: return null,
+            num(wristBase + 2) ?: return null,
+            num(wristBase + 3) ?: return null,
+        )
+        // The wrist orientation's validity is the wrist joint's
+        // orientation flag (joint 1 in the joint list).
+        return XrHandSample(
+            valid = flag(base),
+            joints = joints,
+            wristOrientation = wristOrientation,
+            wristOrientationValid = joints[1].orientationValid,
+        )
+    }
+    val leftHand = hand(48)
+        ?: return malformed("Malformed native sample result (left hand)")
+    val rightHand = hand(157)
+        ?: return malformed("Malformed native sample result (right hand)")
+    val bodyBase = 266
+    val bodyJoints = mutableMapOf<JointId, XrBodyJointSample>()
+    for ((i, id) in SAMPLE_BODY_JOINTS.withIndex()) {
+        val jb = bodyBase + 1 + 8 * i
+        val position = doubleArrayOf(
+            num(jb) ?: return malformed("Malformed native sample result (body joint $id position)"),
+            num(jb + 1) ?: return malformed("Malformed native sample result (body joint $id position)"),
+            num(jb + 2) ?: return malformed("Malformed native sample result (body joint $id position)"),
+        )
+        val orientation = doubleArrayOf(
+            num(jb + 3) ?: return malformed("Malformed native sample result (body joint $id orientation)"),
+            num(jb + 4) ?: return malformed("Malformed native sample result (body joint $id orientation)"),
+            num(jb + 5) ?: return malformed("Malformed native sample result (body joint $id orientation)"),
+            num(jb + 6) ?: return malformed("Malformed native sample result (body joint $id orientation)"),
+        )
+        bodyJoints[id] = XrBodyJointSample(position, orientation, flag(jb + 7))
+    }
+    return XrSampleFacts(
+        kind = kind,
+        reason = raw[1],
+        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        timestampNs = timestamp,
+        gaze = gaze,
+        leftController = leftController,
+        rightController = rightController,
+        leftHand = leftHand,
+        rightHand = rightHand,
+        body = XrBodySample(valid = flag(bodyBase), joints = bodyJoints),
+    )
+}
+
+/**
+ * The native capture sampler behind a bridge, with the last facts
+ * kept for the activity to report. One call per operation — the
+ * native side owns the single-capture state, so this class adds no
+ * cache beyond the guards below: a retry after a failure re-runs
+ * the native call.
+ *
+ * Caller-bug guards (same discipline as the frame loop): a sample
+ * without a created capture, or a second create while created,
+ * are rejected in Kotlin without a native call — the fake bridge
+ * in the harness counts calls, so a guard failure shows up as zero
+ * calls.
+ */
+class NativeXrSample(private val bridge: XrSampleBridge) {
+
+    /** Facts from the latest create call, null before the first. */
+    var lastCreate: XrSampleCreateFacts? = null
+        private set
+
+    /** Facts from the latest sample call, null before the first. */
+    var lastSample: XrSampleFacts? = null
+        private set
+
+    /** Facts from the latest destroy call, null before the first. */
+    var lastDestroy: XrFrameCallFacts? = null
+        private set
+
+    /** Whether the native side reports a created capture. */
+    var created: Boolean = false
+        private set
+
+    fun create(): XrSampleCreateFacts {
+        if (created) {
+            val facts = XrSampleCreateFacts(
+                kind = XrSampleKind.ERROR,
+                reason = "Capture is already created",
+                xrResult = null,
+                eyeCreated = null,
+                handCreated = null,
+                bodyCreated = null,
+                controllersCreated = null,
+                bodyJointSet = null,
+            )
+            lastCreate = facts
+            return facts
+        }
+        val facts = bridge.create()
+        lastCreate = facts
+        if (facts.kind == XrSampleKind.OK) created = true
+        return facts
+    }
+
+    fun sample(displayTimeNs: Long): XrSampleFacts {
+        if (!created) {
+            val facts = XrSampleFacts(
+                kind = XrSampleKind.ERROR,
+                reason = "Capture is not created — create it first",
+                xrResult = null,
+                timestampNs = 0L,
+                gaze = XrSamplePose.INVALID,
+                leftController = XrControllerSample.INVALID,
+                rightController = XrControllerSample.INVALID,
+                leftHand = XrHandSample.INVALID,
+                rightHand = XrHandSample.INVALID,
+                body = XrBodySample.INVALID,
+            )
+            lastSample = facts
+            return facts
+        }
+        val facts = bridge.sample(displayTimeNs)
+        lastSample = facts
+        return facts
+    }
+
+    fun destroy(): XrFrameCallFacts {
+        val facts = bridge.destroy()
+        lastDestroy = facts
+        if (facts.ok) created = false
+        return facts
+    }
+}

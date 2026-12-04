@@ -173,6 +173,24 @@ struct XrVulkanHandles {
 };
 
 XrVulkanHandles xr_session_vulkan_handles();
+
+// The capture facts from the last attach (docs/M3-CAPTURE.md):
+// which capture extensions the instance enabled + the runtime's
+// system-properties support flags. All false when nothing is
+// attached or the attach never reported capture facts. The
+// sampler (xr_sample.cpp) reads these to decide which sources to
+// set up — the attach is the one place that knows them.
+struct XrCaptureFacts {
+    bool known = false;
+    bool eye_gaze_enabled = false;
+    bool hand_tracking_enabled = false;
+    bool body_tracking_enabled = false;
+    bool eye_gaze_supported = false;
+    bool hand_tracking_supported = false;
+    bool body_tracking_supported = false;
+};
+
+XrCaptureFacts xr_session_capture_facts();
 #endif
 
 }  // namespace lpquest

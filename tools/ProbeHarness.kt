@@ -27,7 +27,10 @@ import app.linkpoint.core.tracking.TorsoEstimator
 import app.linkpoint.core.tracking.TrackedPose
 import app.linkpoint.core.tracking.TrackingCapabilities
 import app.linkpoint.core.tracking.TwoBoneIk
+import app.linkpoint.core.tracking.OneEuroFilter
+import app.linkpoint.core.tracking.pitchOf
 import app.linkpoint.core.tracking.pitchQuat
+import app.linkpoint.core.tracking.yawOf
 import app.linkpoint.core.tracking.quatAngleBetween
 import app.linkpoint.core.tracking.resolveCapability
 import app.linkpoint.core.tracking.withinReach
@@ -75,10 +78,31 @@ import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.EyeTrackingCapability
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.FrameLoopResult
+import app.linkpoint.quest.xr.CaptureSampler
+import app.linkpoint.quest.xr.GAZE_MAX_PITCH_RAD
+import app.linkpoint.quest.xr.GAZE_MAX_YAW_RAD
+import app.linkpoint.quest.xr.HAND_JOINT_COUNT
 import app.linkpoint.quest.xr.LoaderMissingXrCopyBridge
 import app.linkpoint.quest.xr.LoaderMissingXrFrameBridge
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFrame
+import app.linkpoint.quest.xr.NativeXrSample
+import app.linkpoint.quest.xr.SAMPLE_BODY_JOINTS
+import app.linkpoint.quest.xr.SAMPLE_WIRE_FIELD_COUNT
+import app.linkpoint.quest.xr.XrBodyJointSample
+import app.linkpoint.quest.xr.XrBodySample
+import app.linkpoint.quest.xr.XrControllerSample
+import app.linkpoint.quest.xr.XrHandJointSample
+import app.linkpoint.quest.xr.XrHandSample
+import app.linkpoint.quest.xr.XrSampleBridge
+import app.linkpoint.quest.xr.XrSampleCreateFacts
+import app.linkpoint.quest.xr.XrSampleFacts
+import app.linkpoint.quest.xr.XrSampleKind
+import app.linkpoint.quest.xr.XrSamplePose
+import app.linkpoint.quest.xr.parseNativeSample
+import app.linkpoint.quest.xr.parseNativeSampleCreate
+import app.linkpoint.quest.xr.xrOrientationToAvatarLocal
+import app.linkpoint.quest.xr.xrPositionToAvatarLocal
 import app.linkpoint.quest.xr.XrCopyBridge
 import app.linkpoint.quest.xr.XrCopyFacts
 import app.linkpoint.quest.xr.XrCopyKind
@@ -4124,6 +4148,335 @@ fun main(args: Array<String>) {
             session.captureCapabilities == TrackingCapabilities.NONE
     }
 
+    // --- 24. M3 per-frame capture sampling: wire parsing, XR→avatar
+    // conversion, One-Euro gaze filtering, the solver feed, and the
+    // session + frame-loop wiring (docs/M3-SAMPLING.md).
+    check("sample wire field count is 371") {
+        SAMPLE_WIRE_FIELD_COUNT == 371
+    }
+    check("sample body joints are the 13 in JointId order") {
+        SAMPLE_BODY_JOINTS == listOf(
+            JointId.PELVIS, JointId.TORSO, JointId.CHEST, JointId.NECK, JointId.HEAD,
+            JointId.COLLAR_LEFT, JointId.COLLAR_RIGHT,
+            JointId.SHOULDER_LEFT, JointId.SHOULDER_RIGHT,
+            JointId.ELBOW_LEFT, JointId.ELBOW_RIGHT,
+            JointId.WRIST_LEFT, JointId.WRIST_RIGHT,
+        )
+    }
+    check("sample parser: good wire round-trips") {
+        val facts = parseNativeSample(goodSampleWire())
+        facts.kind == XrSampleKind.OK && facts.timestampNs == 123456789L &&
+            facts.gaze.valid && approxVec(facts.gaze.position, doubleArrayOf(0.0, 1.66, 0.0)) &&
+            facts.leftController.trigger == 0.5f && facts.rightController.gripValue == 0.25f &&
+            facts.leftController.grip.valid && facts.leftController.aim.valid &&
+            facts.leftHand.valid && facts.leftHand.joints.size == 26 &&
+            facts.leftHand.joints.all { it.positionValid && it.orientationValid } &&
+            facts.rightHand.valid && facts.body.valid &&
+            facts.body.joints.size == 13 &&
+            facts.body.joints[JointId.PELVIS]?.position?.let { approxVec(it, doubleArrayOf(0.0, 0.9, 0.0)) } == true
+    }
+    check("sample parser: failure array degrades to all-invalid") {
+        val facts = parseNativeSample(arrayOf("ERROR", "sync failed", "-7", "0"))
+        facts.kind == XrSampleKind.ERROR && facts.timestampNs == 0L &&
+            !facts.gaze.valid && !facts.leftHand.valid && !facts.rightHand.valid &&
+            !facts.body.valid && facts.body.joints.isEmpty()
+    }
+    check("sample parser: short array is malformed") {
+        parseNativeSample(Array(100) { "0" }).kind == XrSampleKind.ERROR
+    }
+    check("sample parser: garbage number is malformed") {
+        val wire = goodSampleWire()
+        wire[5] = "not-a-number"
+        parseNativeSample(wire).kind == XrSampleKind.ERROR
+    }
+    check("sample parser: unknown kind is malformed") {
+        val wire = goodSampleWire()
+        wire[0] = "MAYBE"
+        parseNativeSample(wire).kind == XrSampleKind.ERROR
+    }
+    check("sample create parser: flags round-trip, empty is null") {
+        val facts = parseNativeSampleCreate(
+            arrayOf("OK", "", "", "1", "0", "", "1", "default"),
+        )
+        facts.kind == XrSampleKind.OK && facts.eyeCreated == true &&
+            facts.handCreated == false && facts.bodyCreated == null &&
+            facts.controllersCreated == true && facts.bodyJointSet == "default"
+    }
+    check("sample create parser: wrong length is malformed") {
+        parseNativeSampleCreate(arrayOf("OK", "")).kind == XrSampleKind.ERROR
+    }
+    check("sample create parser: garbage flag is null, never a throw") {
+        val facts = parseNativeSampleCreate(
+            arrayOf("OK", "", "", "yes", "0", "1", "0", ""),
+        )
+        facts.eyeCreated == null && facts.handCreated == false
+    }
+    check("one-euro: steady input converges") {
+        val filter = OneEuroFilter(1.0f, 0.0f, 1.0f)
+        var out = 0f
+        for (i in 0 until 200) {
+            out = filter.filter(1.0f, i * 13_888_889L)
+        }
+        kotlin.math.abs(out - 1.0f) < 0.01f
+    }
+    check("one-euro: a step moves partway, not all at once") {
+        val filter = OneEuroFilter(1.0f, 0.0f, 1.0f)
+        filter.filter(0.0f, 0L)
+        val out = filter.filter(1.0f, 13_888_889L)
+        out > 0.05f && out < 0.95f
+    }
+    check("one-euro: reset re-seeds the next sample") {
+        val filter = OneEuroFilter(1.0f, 0.0f, 1.0f)
+        filter.filter(0.0f, 0L)
+        filter.filter(1.0f, 13_888_889L)
+        filter.reset()
+        filter.filter(5.0f, 27_777_778L) == 5.0f
+    }
+    check("one-euro: a wrapped angle filters across the seam, not through zero") {
+        val filter = OneEuroFilter(1.0f, 0.3f, 1.0f)
+        filter.filter(3.1f, 0L)
+        val out = filter.filter(-3.1f, 13_888_889L, wrap = true)
+        kotlin.math.abs(out) > 3.0f
+    }
+    check("xr→avatar: position basis change") {
+        val v = xrPositionToAvatarLocal(doubleArrayOf(1.0, 2.0, 3.0))
+        v.x == -3.0f && v.y == -1.0f && v.z == 2.0f
+    }
+    check("xr→avatar: identity orientation stays identity") {
+        val q = xrOrientationToAvatarLocal(doubleArrayOf(0.0, 0.0, 0.0, 1.0))
+        kotlin.math.abs(yawOf(q)) < 1e-6f && kotlin.math.abs(pitchOf(q)) < 1e-6f
+    }
+    check("xr→avatar: a 90-degree yaw left becomes avatar yaw +90") {
+        // Rotation about XR +Y by +90°: the head turns left.
+        val q = xrOrientationToAvatarLocal(doubleArrayOf(0.0, 0.7071067811865476, 0.0, 0.7071067811865476))
+        kotlin.math.abs(yawOf(q) - (Math.PI / 2).toFloat()) < 1e-4f
+    }
+    val standingHead = doubleArrayOf(0.0, 1.66, 0.0)
+    val headIdentity = doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+    fun feedSampler(facts: XrSampleFacts): CaptureSampler {
+        val native = NativeXrSample(FakeSampleBridge(sampleFacts = facts))
+        native.create()
+        return CaptureSampler(native)
+    }
+    check("feed: head-only sample solves the estimated body, no hands, no gaze") {
+        val sampler = feedSampler(
+            goodSampleFacts(controllersValid = false, handsValid = false),
+        )
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        solved != null && solved.gaze == null && solved.pose.leftHand == null &&
+            solved.pose.rightHand == null &&
+            solved.pose.joint(JointId.HEAD)?.provenance == Provenance.TRACKED &&
+            solved.pose.joint(JointId.PELVIS)?.provenance == Provenance.ESTIMATED &&
+            solved.pose.joint(JointId.HIP_LEFT)?.provenance == Provenance.ESTIMATED &&
+            solved.pose.joint(JointId.SHOULDER_LEFT) == null &&
+            sampler.samplesOk == 1
+    }
+    check("feed: controller grip drives arm IK + curl hands") {
+        val sampler = feedSampler(goodSampleFacts(handsValid = false))
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        val wrist = solved?.pose?.joint(JointId.WRIST_LEFT)
+        val elbow = solved?.pose?.joint(JointId.ELBOW_LEFT)
+        solved != null && wrist?.provenance == Provenance.TRACKED &&
+            elbow?.provenance == Provenance.IK_SOLVED &&
+            kotlin.math.abs(wrist.position.x - 0.3f) < 0.01f &&
+            kotlin.math.abs(wrist.position.y - 0.3f) < 0.01f &&
+            solved.pose.leftHand != null &&
+            solved.pose.leftHand?.fingers?.values?.all { it.provenance == Provenance.IK_SOLVED } == true
+    }
+    check("feed: tracked hands map to TRACKED finger bones") {
+        val sampler = feedSampler(goodSampleFacts())
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        val hand = solved?.pose?.leftHand
+        hand != null && hand.wrist.provenance == Provenance.TRACKED &&
+            hand.fingers.values.all { it.provenance == Provenance.TRACKED } &&
+            kotlin.math.abs(hand.wrist.position.x - 0.3f) < 0.01f &&
+            kotlin.math.abs(hand.wrist.position.y - 0.3f) < 0.01f
+    }
+    check("feed: body tracking passes joints through TRACKED") {
+        val sampler = feedSampler(goodSampleFacts(bodyValid = true, bodyPelvisY = 0.85))
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        val pelvis = solved?.pose?.joint(JointId.PELVIS)
+        val elbow = solved?.pose?.joint(JointId.ELBOW_LEFT)
+        solved != null && pelvis?.provenance == Provenance.TRACKED &&
+            kotlin.math.abs(pelvis.position.z - 0.85f) < 0.01f &&
+            elbow?.provenance == Provenance.TRACKED &&
+            // Legs have no body joints: still the estimator's.
+            solved.pose.joint(JointId.HIP_LEFT)?.provenance == Provenance.ESTIMATED
+    }
+    check("feed: an invalid body joint falls back to the estimator, never a guess") {
+        val sampler = feedSampler(
+            goodSampleFacts(bodyValid = true, invalidBodyJoints = setOf(JointId.PELVIS)),
+        )
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        val pelvis = solved?.pose?.joint(JointId.PELVIS)
+        solved != null && pelvis?.provenance == Provenance.ESTIMATED &&
+            kotlin.math.abs(pelvis.position.z - 0.9f) < 0.01f
+    }
+    check("feed: gaze yaw clamps to 25 degrees") {
+        // Gaze 60° left: rotation about XR +Y by +60°.
+        val sampler = feedSampler(
+            goodSampleFacts(
+                gazeValid = true,
+                gazeOrientation = doubleArrayOf(0.0, 0.5, 0.0, 0.8660254037844386),
+            ),
+        )
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        solved?.gaze != null &&
+            kotlin.math.abs(solved.gaze.yaw - GAZE_MAX_YAW_RAD) < 1e-4f
+    }
+    check("feed: gaze pitch clamps to 15 degrees") {
+        // Gaze 40° up: rotation about XR +X by +40°.
+        val sampler = feedSampler(
+            goodSampleFacts(
+                gazeValid = true,
+                gazeOrientation = doubleArrayOf(0.3420201433256687, 0.0, 0.0, 0.9396926207859084),
+            ),
+        )
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        solved?.gaze != null &&
+            kotlin.math.abs(solved.gaze.pitch - GAZE_MAX_PITCH_RAD) < 1e-4f
+    }
+    check("feed: a failed sample is counted and the previous pose stands") {
+        val bridge = FakeSampleBridge()
+        val native = NativeXrSample(bridge)
+        native.create()
+        val sampler = CaptureSampler(native)
+        val first = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        bridge.sampleFacts = goodSampleFacts().copy(kind = XrSampleKind.ERROR, reason = "sync failed")
+        val second = sampler.sampleFrame(standingHead, headIdentity, 1_013_888L)
+        first != null && second == null && sampler.samplesFailed == 1 &&
+            sampler.lastSolved == first
+    }
+    check("feed: a non-finite head pose fails the sample, never the loop") {
+        val sampler = feedSampler(goodSampleFacts())
+        val solved = sampler.sampleFrame(
+            doubleArrayOf(0.0, Double.NaN, 0.0), headIdentity, 1_000_000L,
+        )
+        solved == null && sampler.samplesFailed == 1
+    }
+    check("native sample guards: sample before create, create twice, destroy resets") {
+        val bridge = FakeSampleBridge()
+        val native = NativeXrSample(bridge)
+        val early = native.sample(1L)
+        val created = native.create()
+        val twice = native.create()
+        val destroyed = native.destroy()
+        val afterDestroy = native.sample(2L)
+        early.kind == XrSampleKind.ERROR && bridge.sampleCalls == 0 &&
+            created.kind == XrSampleKind.OK && bridge.createCalls == 1 &&
+            twice.kind == XrSampleKind.ERROR &&
+            destroyed.ok && !native.created && afterDestroy.kind == XrSampleKind.ERROR
+    }
+    check("quest session createCapture resolves controllers PRESENT") {
+        val bridge = FakeSessionBridge(captureFacts(true, true, true, true, true, true))
+        val sampleBridge = FakeSampleBridge()
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            nativeSample = NativeXrSample(sampleBridge),
+            capturePermissions = { allGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        session.beginSession()
+        val facts = session.createCapture()
+        facts.kind == XrSampleKind.OK && facts.controllersCreated == true &&
+            session.captureCapabilities.controllers == CapabilityState.PRESENT &&
+            session.captureCreated && run {
+                session.endSession()
+                sampleBridge.destroyCalls == 1 && session.captureCreated == false
+            }
+    }
+    check("quest session createCapture with failed controllers stays ABSENT") {
+        val bridge = FakeSessionBridge(captureFacts(true, true, true, true, true, true))
+        val sampleBridge = FakeSampleBridge(
+            createFacts = XrSampleCreateFacts(
+                XrSampleKind.OK, "Touch profile failed", null,
+                true, true, true, false, "default",
+            ),
+        )
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            nativeSample = NativeXrSample(sampleBridge),
+            capturePermissions = { allGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        session.beginSession()
+        session.createCapture()
+        session.captureCapabilities.controllers == CapabilityState.ABSENT && run {
+            session.endSession()
+            session.reset()
+            session.captureCapabilities == TrackingCapabilities.NONE &&
+                session.lastCapture == null
+        }
+    }
+    check("quest session createCapture requires SESSION_RUNNING") {
+        val bridge = FakeSessionBridge(captureFacts(true, true, true, true, true, true))
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            nativeSample = NativeXrSample(FakeSampleBridge()),
+            capturePermissions = { allGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        try {
+            session.createCapture()
+            false
+        } catch (e: IllegalStateException) {
+            true
+        }
+    }
+    check("frame loop with a sampler solves one pose per rendered frame") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts())
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesSampled == 1 &&
+            loop.framesSampleFailed == 0 && loop.lastSolved != null
+    }
+    check("frame loop with a failing sampler still renders the frame") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val failing = goodSampleFacts().copy(kind = XrSampleKind.ERROR, reason = "sync failed")
+        val sampler = feedSampler(failing)
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesSampled == 0 &&
+            loop.framesSampleFailed == 1 && loop.lastSolved == null
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -4410,6 +4763,36 @@ private class FakeFrameBridge(
     }
 }
 
+/** [XrSampleBridge] fake for the sampling checks: canned facts + call counts. */
+private class FakeSampleBridge(
+    var createFacts: XrSampleCreateFacts = XrSampleCreateFacts(
+        XrSampleKind.OK, "", null, true, true, true, true, "default",
+    ),
+    var sampleFacts: XrSampleFacts = goodSampleFacts(),
+    var destroyFacts: XrFrameCallFacts = XrFrameCallFacts(true, "", null),
+) : XrSampleBridge {
+    var createCalls = 0
+    var sampleCalls = 0
+    var destroyCalls = 0
+    var lastSampleTime: Long? = null
+
+    override fun create(): XrSampleCreateFacts {
+        createCalls++
+        return createFacts
+    }
+
+    override fun sample(displayTimeNs: Long): XrSampleFacts {
+        sampleCalls++
+        lastSampleTime = displayTimeNs
+        return sampleFacts
+    }
+
+    override fun destroy(): XrFrameCallFacts {
+        destroyCalls++
+        return destroyFacts
+    }
+}
+
 /** The located views the fake frame bridge returns: identity head pose, symmetric FOVs, valid flags. */
 private fun goodFrameViewsFacts(): XrFrameViewsFacts = XrFrameViewsFacts(
     kind = XrFrameKind.OK,
@@ -4430,6 +4813,98 @@ private fun goodFrameViewsFacts(): XrFrameViewsFacts = XrFrameViewsFacts(
     reason = "",
     xrResult = null,
 )
+
+/** A well-formed 371-field sample wire (see xr_sample_jni.cpp): gaze live, both controllers, both hands, body. */
+private fun goodSampleWire(): Array<String> {
+    val fields = ArrayList<String>(SAMPLE_WIRE_FIELD_COUNT)
+    fields += "OK"
+    fields += ""
+    fields += ""
+    fields += "123456789"
+    fields += "1" // gaze valid
+    fields += listOf("0.0", "1.66", "0.0", "0.0", "0.0", "0.0", "1.0") // gaze pose
+    for (hand in 0..1) {
+        fields += "1" // grip valid
+        fields += listOf("0.3", "1.2", "-0.3", "0.0", "0.0", "0.0", "1.0") // grip pose
+        fields += "1" // aim valid
+        fields += listOf("0.3", "1.2", "-0.3", "0.0", "0.0", "0.0", "1.0") // aim pose
+        fields += "0.5" // trigger
+        fields += "0.25" // grip
+    }
+    for (hand in 0..1) {
+        fields += "1" // hand valid
+        for (j in 0 until HAND_JOINT_COUNT) {
+            fields += listOf("0.3", "1.2", "-0.3") // joint position
+            fields += "3" // flags: position + orientation valid
+        }
+        fields += listOf("0.0", "0.0", "0.0", "1.0") // wrist orientation
+    }
+    fields += "1" // body valid
+    for (i in 0 until SAMPLE_BODY_JOINTS.size) {
+        fields += listOf("0.0", "0.9", "0.0", "0.0", "0.0", "0.0", "1.0") // pos + quat
+        fields += "1" // valid
+    }
+    return fields.toTypedArray()
+}
+
+/** A canned sample facts object for the feed checks: standing head, live controllers + hands, optional gaze / body. */
+private fun goodSampleFacts(
+    gazeValid: Boolean = false,
+    gazeOrientation: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+    controllersValid: Boolean = true,
+    handsValid: Boolean = true,
+    bodyValid: Boolean = false,
+    bodyPelvisY: Double = 0.9,
+    invalidBodyJoints: Set<JointId> = emptySet(),
+): XrSampleFacts {
+    fun controller(gripX: Double): XrControllerSample {
+        val pose = XrSamplePose(
+            doubleArrayOf(gripX, 1.2, -0.3), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            controllersValid,
+        )
+        return XrControllerSample(pose, pose, 0.5f, 0.25f)
+    }
+    fun hand(wristX: Double): XrHandSample {
+        // Joint 1 is the wrist, exactly at the wrist position;
+        // the finger chains run forward + down from it (straight,
+        // so the mapper's bends are identity — the checks here
+        // are about provenance + positions, not bend values).
+        val joints = (0 until HAND_JOINT_COUNT).map { j ->
+            val k = j - 1
+            XrHandJointSample(
+                doubleArrayOf(wristX, 1.2 - 0.02 * k, -0.3 - 0.02 * k),
+                handsValid, handsValid,
+            )
+        }
+        return XrHandSample(
+            handsValid, joints,
+            doubleArrayOf(0.0, 0.0, 0.0, 1.0), handsValid,
+        )
+    }
+    val bodyJoints = SAMPLE_BODY_JOINTS.associateWith { id ->
+        val y = when (id) {
+            JointId.PELVIS -> bodyPelvisY
+            JointId.TORSO -> bodyPelvisY + 0.14
+            JointId.CHEST -> bodyPelvisY + 0.28
+            JointId.NECK -> bodyPelvisY + 0.52
+            JointId.HEAD -> bodyPelvisY + 0.64
+            else -> bodyPelvisY + 0.3
+        }
+        XrBodyJointSample(
+            doubleArrayOf(0.0, y, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            bodyValid && id !in invalidBodyJoints,
+        )
+    }
+    return XrSampleFacts(
+        XrSampleKind.OK, "", null, 123456789L,
+        gaze = XrSamplePose(doubleArrayOf(0.0, 1.66, 0.0), gazeOrientation, gazeValid),
+        leftController = controller(-0.3),
+        rightController = controller(0.3),
+        leftHand = hand(-0.3),
+        rightHand = hand(0.3),
+        body = XrBodySample(bodyValid, bodyJoints),
+    )
+}
 
 /** [RegionCircuit] fake for the region-connect checks: scripted simulator replies + call recording. */
 private class FakeRegionCircuit(

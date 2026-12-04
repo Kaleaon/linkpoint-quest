@@ -76,7 +76,9 @@ private val STOPPING_STATES = setOf(
  * driver, [renderer] the eye renderer (Filament), [swapchain] the
  * acquire / wait / release hook, [copy] the per-frame copy into
  * the swapchain images (null when the renderer draws straight
- * into them — the zero-copy follow-up, not this step).
+ * into them — the zero-copy follow-up, not this step), [capture]
+ * the M3 per-frame capture feed (null when unwired — the loop
+ * renders exactly as before, with no sampling).
  *
  * Lifecycle: `run()` on a worker thread (it blocks in
  * `xrWaitFrame` between frames), `requestStop()` from the UI
@@ -91,6 +93,7 @@ class FrameLoop(
     private val renderer: StereoEyeRenderer,
     private val swapchain: SwapchainEyeImages,
     private val copy: StereoFrameCopy? = null,
+    private val capture: CaptureSampler? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -110,6 +113,18 @@ class FrameLoop(
 
     /** Iterations run (every [runOnce] call, whatever its outcome). */
     var iterations: Int = 0
+        private set
+
+    /** Frames the capture sampler solved into a pose (M3 sampling). */
+    var framesSampled: Int = 0
+        private set
+
+    /** Frames the capture sample failed on — the frame rendered on from the previous pose. */
+    var framesSampleFailed: Int = 0
+        private set
+
+    /** The latest solved pose, null before the first good sample. */
+    var lastSolved: SolvedFrame? = null
         private set
 
     /** The latest per-frame failure's reason, null when none has failed. */
@@ -223,6 +238,26 @@ class FrameLoop(
             ),
             predictedDisplayTimeNs = wait.predictedDisplayTimeNs,
         )
+
+        // 6b. Capture sampling (M3): the head pose + the native
+        // sample become the solved pose for this frame. It runs
+        // before the driver builds the frame — even on a frame the
+        // driver then skips, so the torso estimator keeps following
+        // the head across skipped frames and the body never jumps
+        // when rendering resumes. A failed sample never fails the
+        // frame: it is counted and the previous pose stands.
+        if (capture != null) {
+            val solved = capture.sampleFrame(
+                pose.position, pose.orientation, wait.predictedDisplayTimeNs,
+            )
+            if (solved != null) {
+                framesSampled++
+                lastSolved = solved
+            } else {
+                framesSampleFailed++
+            }
+        }
+
         val stereoFrame = driver.beginFrame(pose)
         if (stereoFrame == null) {
             framesSkipped++

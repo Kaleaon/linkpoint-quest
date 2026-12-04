@@ -1,0 +1,399 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.ArmIkSolver
+import app.linkpoint.core.tracking.AvatarShape
+import app.linkpoint.core.tracking.HandMapper
+import app.linkpoint.core.tracking.HandSide
+import app.linkpoint.core.tracking.JointId
+import app.linkpoint.core.tracking.JointPose
+import app.linkpoint.core.tracking.OneEuroFilter
+import app.linkpoint.core.tracking.Provenance
+import app.linkpoint.core.tracking.normalizedQuat
+import app.linkpoint.core.tracking.TorsoEstimator
+import app.linkpoint.core.tracking.TrackedPose
+import app.linkpoint.core.tracking.pitchOf
+import app.linkpoint.core.tracking.wrapAngle
+import app.linkpoint.core.tracking.yawOf
+import kotlin.math.asin
+import kotlin.math.atan2
+
+/**
+ * The M3 capture feed (docs/M3-SAMPLING.md): one native sample +
+ * the head pose per frame become one solved [TrackedPose] — the
+ * first live signal the core pose package (docs/TRACKING.md) has
+ * ever consumed.
+ *
+ * Pure Kotlin, no Android imports. The sampler is created once
+ * per VR session (after the capture is created) and owns the
+ * stateful solvers: the [TorsoEstimator] (body yaw + crouch
+ * follow the head across frames) and the gaze One-Euro filters.
+ * The frame loop calls [sampleFrame] after locating the views;
+ * a failed sample never fails the frame — it is counted, the
+ * previous pose stands, and the loop renders on.
+ *
+ * Space: the sample and the head pose arrive in the runtime's
+ * LOCAL space (OpenXR Y-up, -Z forward, runtime-verbatim) and
+ * are converted here, once, to avatar-local (z-up, +X facing)
+ * before any solver sees them — the conversion is a pure
+ * function ([xrPositionToAvatarLocal] /
+ * [xrOrientationToAvatarLocal]) so the harness checks it without
+ * a runtime. The avatar root is the LOCAL origin: the
+ * calibration that re-bases the origin onto the wearer's body is
+ * a later chunk, and the doc says so.
+ *
+ * Provenance (docs/TRACKING.md — never upgraded): body-tracked
+ * joints pass through TRACKED; arm joints solved from a tracked
+ * wrist are IK_SOLVED; the torso + stance legs are ESTIMATED;
+ * a joint no source covers is absent from the pose, never
+ * filled here — the consumer's `fillMissing` completes the
+ * skeleton and flags those joints DEFAULT.
+ *
+ * Gaze (docs/EYE-TRACKING.md): the gaze direction goes to head
+ * space, is clamped to natural eye rotation (±25° yaw, ±15°
+ * pitch) and One-Euro filtered (saccade-preserving: the cutoff
+ * opens with speed). A missing gaze is null — the consumer falls
+ * back to head-gaze, never to a faked eye direction.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** Natural eye rotation, horizontal (docs/EYE-TRACKING.md: about ±25°). */
+const val GAZE_MAX_YAW_RAD: Float = 0.43633f
+
+/** Natural eye rotation, vertical (docs/EYE-TRACKING.md: about ±15°). */
+const val GAZE_MAX_PITCH_RAD: Float = 0.26180f
+
+/** One frame's clamped gaze direction, in head space. Null gaze = head-gaze fallback. */
+data class GazePose(val yaw: Float, val pitch: Float)
+
+/** One solved frame: the pose the grid egress + local drive consume, plus the gaze. */
+data class SolvedFrame(
+    val pose: TrackedPose,
+    val gaze: GazePose?,
+    val sampledAtNs: Long,
+)
+
+/**
+ * OpenXR LOCAL position (Y-up, -Z forward) → avatar-local (z-up,
+ * +X facing): forward is -Z, left is -X, up is +Y.
+ */
+fun xrPositionToAvatarLocal(position: DoubleArray): Vec3 =
+    Vec3(-position[2].toFloat(), -position[0].toFloat(), position[1].toFloat())
+
+/**
+ * OpenXR LOCAL orientation (Y-up, -Z forward) → avatar-local
+ * (z-up, +X facing). The rotation is rebuilt from its forward
+ * (-Z) and up (+Y) axes through the same basis change as the
+ * positions, so a head that faces -Z with +Y up becomes a head
+ * that faces +X with +Z up — and an identity orientation stays
+ * identity.
+ */
+fun xrOrientationToAvatarLocal(orientation: DoubleArray): Quat {
+    val q = Quat(
+        orientation[0].toFloat(),
+        orientation[1].toFloat(),
+        orientation[2].toFloat(),
+        orientation[3].toFloat(),
+    ).normalizedQuat()
+    val forward = q.rotate(Vec3(0f, 0f, -1f))
+    val up = q.rotate(Vec3(0f, 1f, 0f))
+    return aimRotationLocal(forward, up)
+}
+
+private fun xrVectorToAvatarLocal(v: Vec3): Vec3 =
+    Vec3(-v.z, -v.x, v.y)
+
+/** [aimRotation] over avatar-local vectors (forward + up → rotation). */
+private fun aimRotationLocal(forward: Vec3, up: Vec3): Quat {
+    val avForward = xrVectorToAvatarLocal(forward)
+    val avUp = xrVectorToAvatarLocal(up)
+    return app.linkpoint.core.tracking.aimRotation(avForward, avUp)
+}
+
+/**
+ * The per-frame capture feed.
+ *
+ * [nativeSample] is the native sampler (created); [shape] is the
+ * avatar the solvers work against (the shell fills real shape
+ * values when it has them; the defaults describe a 1.78 m
+ * avatar). [gazeMinCutoff] / [gazeBeta] / [gazeDCutoff] are the
+ * One-Euro parameters for the gaze (see OneEuroFilter — the
+ * defaults are the starting point to tune on-device).
+ */
+class CaptureSampler(
+    private val nativeSample: NativeXrSample,
+    private val shape: AvatarShape = AvatarShape(),
+    gazeMinCutoff: Float = 1.0f,
+    gazeBeta: Float = 0.3f,
+    gazeDCutoff: Float = 1.0f,
+) {
+    /** The latest solved frame, null before the first good sample. */
+    var lastSolved: SolvedFrame? = null
+        private set
+
+    /** Samples solved into a pose. */
+    var samplesOk: Int = 0
+        private set
+
+    /** Samples that failed (native error or solver throw) — the frame rendered on. */
+    var samplesFailed: Int = 0
+        private set
+
+    /** The latest sample failure's reason, null when none has failed. */
+    var lastFailure: String? = null
+        private set
+
+    private val torsoEstimator = TorsoEstimator(shape)
+    private val gazeYawFilter = OneEuroFilter(gazeMinCutoff, gazeBeta, gazeDCutoff)
+    private val gazePitchFilter = OneEuroFilter(gazeMinCutoff, gazeBeta, gazeDCutoff)
+    private var previousTimestampNs: Long? = null
+    private var previousHeadYaw: Float? = null
+
+    /** Forget the solver state (body yaw, crouch, gaze filters) — the counters stand. */
+    fun reset() {
+        torsoEstimator.reset()
+        gazeYawFilter.reset()
+        gazePitchFilter.reset()
+        previousTimestampNs = null
+        previousHeadYaw = null
+        lastSolved = null
+    }
+
+    /**
+     * Sample the capture sources at [displayTimeNs] and solve one
+     * pose from the sample + the head pose. [headPosition] /
+     * [headOrientation] are the located head pose in LOCAL space
+     * (OpenXR convention, as the frame loop reports it). Never
+     * throws: a failed sample or a solver failure is counted and
+     * returns null — the previous pose stands.
+     */
+    fun sampleFrame(
+        headPosition: DoubleArray,
+        headOrientation: DoubleArray,
+        displayTimeNs: Long,
+    ): SolvedFrame? {
+        try {
+            if (headPosition.size != 3 || headOrientation.size != 4 ||
+                !headPosition.all { it.isFinite() } ||
+                !headOrientation.all { it.isFinite() }
+            ) {
+                return failed("non-finite head pose")
+            }
+            val headPos = xrPositionToAvatarLocal(headPosition)
+            val headRot = xrOrientationToAvatarLocal(headOrientation)
+            val prevTs = previousTimestampNs
+            val dt = if (prevTs == null || displayTimeNs <= prevTs) {
+                1f / 72f
+            } else {
+                ((displayTimeNs - prevTs) / 1e9f).coerceIn(0.001f, 0.1f)
+            }
+            val headYaw = yawOf(headRot)
+            val headYawVelocity = if (prevTs == null || displayTimeNs <= prevTs) {
+                0f
+            } else {
+                wrapAngle(headYaw - (previousHeadYaw ?: headYaw)) / dt
+            }
+
+            val facts = nativeSample.sample(displayTimeNs)
+            if (facts.kind != XrSampleKind.OK) {
+                return failed("sample failed: ${facts.reason}")
+            }
+
+            val joints = mutableMapOf<JointId, JointPose>()
+            val torso = torsoEstimator.estimate(headPos, headRot, dt, headYawVelocity)
+            joints[JointId.PELVIS] = torso.pelvis
+            joints[JointId.TORSO] = torso.torso
+            joints[JointId.CHEST] = torso.chest
+            joints[JointId.NECK] = torso.neck
+            joints[JointId.HEAD] = torso.head
+
+            // Body tracking (the FB set has no legs): valid joints
+            // override the estimator, flagged TRACKED. An invalid
+            // joint keeps the estimator's value for that joint —
+            // the body is never half-measured and half-guessed
+            // under one flag.
+            val body = facts.body
+            fun bodyJoint(id: JointId): JointPose? {
+                val sample = body.joints[id] ?: return null
+                if (!body.valid || !sample.valid) return null
+                return JointPose(
+                    xrPositionToAvatarLocal(sample.position),
+                    xrOrientationToAvatarLocal(sample.orientation),
+                    Provenance.TRACKED,
+                )
+            }
+            for (id in listOf(
+                JointId.PELVIS, JointId.TORSO, JointId.CHEST,
+                JointId.NECK, JointId.HEAD,
+                JointId.COLLAR_LEFT, JointId.COLLAR_RIGHT,
+            )) {
+                bodyJoint(id)?.let { joints[id] = it }
+            }
+
+            // Arms: body-tracked when the body gives elbow + wrist,
+            // otherwise two-bone IK from a tracked wrist target
+            // (hand tracking first, controller grip second). No
+            // wrist target at all leaves the arm absent — the
+            // consumer's fillMissing completes it as DEFAULT.
+            for (side in listOf(
+                ArmSide(HandSide.LEFT, 1f, JointId.COLLAR_LEFT, JointId.SHOULDER_LEFT, JointId.ELBOW_LEFT, JointId.WRIST_LEFT),
+                ArmSide(HandSide.RIGHT, -1f, JointId.COLLAR_RIGHT, JointId.SHOULDER_RIGHT, JointId.ELBOW_RIGHT, JointId.WRIST_RIGHT),
+            )) {
+                val bodyElbow = bodyJoint(side.elbow)
+                val bodyWrist = bodyJoint(side.wrist)
+                if (body.valid && bodyElbow != null && bodyWrist != null) {
+                    bodyJoint(side.collar)?.let { joints[side.collar] = it }
+                    bodyJoint(side.shoulder)?.let { joints[side.shoulder] = it }
+                    joints[side.elbow] = bodyElbow
+                    joints[side.wrist] = bodyWrist
+                } else {
+                    val bodyShoulder = bodyJoint(side.shoulder)
+                    val shoulderPos = bodyShoulder?.position
+                        ?: torsoEstimator.shoulderPosition(torso.chest, side.sign)
+                    val shoulderProvenance =
+                        if (bodyShoulder != null) Provenance.TRACKED
+                        else torso.chest.provenance
+                    val wristTarget = wristTarget(facts, side)
+                    if (wristTarget != null) {
+                        val solved = ArmIkSolver.solve(
+                            shoulder = JointPose(shoulderPos, torso.chest.rotation, shoulderProvenance),
+                            wristTarget = wristTarget,
+                            shape = shape,
+                            pole = ArmIkSolver.defaultPole(torso.chest.rotation, side.sign),
+                        )
+                        joints[side.shoulder] = solved.shoulder
+                        joints[side.elbow] = solved.elbow
+                        joints[side.wrist] = solved.wrist
+                    }
+                }
+            }
+
+            // Stance legs: the FB body set has no leg joints, so
+            // the estimator plants them under the pelvis (ESTIMATED).
+            for ((side, hip, knee, ankle) in listOf(
+                LegSide(1f, JointId.HIP_LEFT, JointId.KNEE_LEFT, JointId.ANKLE_LEFT),
+                LegSide(-1f, JointId.HIP_RIGHT, JointId.KNEE_RIGHT, JointId.ANKLE_RIGHT),
+            )) {
+                val (hipPose, kneePose, anklePose) =
+                    torsoEstimator.estimateLeg(torso.pelvis, side)
+                joints[hip] = hipPose
+                joints[knee] = kneePose
+                joints[ankle] = anklePose
+            }
+
+            // Hands: tracked 26-joint hands when every joint is
+            // position-valid; otherwise the controller-curl
+            // template when the grip is live; otherwise no hand
+            // this frame.
+            val leftHand = handPose(facts, HandSide.LEFT)
+            val rightHand = handPose(facts, HandSide.RIGHT)
+
+            // Gaze: the gaze ray in head space, clamped + filtered.
+            // Null when the gaze is not valid — head-gaze fallback.
+            val gaze = gazePose(facts, headRot, displayTimeNs)
+
+            val pose = TrackedPose(
+                timestampNanos = displayTimeNs,
+                joints = joints,
+                leftHand = leftHand,
+                rightHand = rightHand,
+            )
+            previousTimestampNs = displayTimeNs
+            previousHeadYaw = headYaw
+            samplesOk++
+            val solved = SolvedFrame(pose, gaze, displayTimeNs)
+            lastSolved = solved
+            return solved
+        } catch (t: Throwable) {
+            return failed("solver failed: ${t.message ?: t::class.simpleName}")
+        }
+    }
+
+    private fun failed(reason: String): SolvedFrame? {
+        lastFailure = reason
+        samplesFailed++
+        return null
+    }
+
+    private data class ArmSide(
+        val hand: HandSide,
+        val sign: Float,
+        val collar: JointId,
+        val shoulder: JointId,
+        val elbow: JointId,
+        val wrist: JointId,
+    )
+
+    private data class LegSide(
+        val side: Float,
+        val hip: JointId,
+        val knee: JointId,
+        val ankle: JointId,
+    )
+
+    /** A tracked wrist target for the arm solver, or null when neither source has one. */
+    private fun wristTarget(facts: XrSampleFacts, side: ArmSide): JointPose? {
+        val hand = if (side.hand == HandSide.LEFT) facts.leftHand else facts.rightHand
+        if (hand.valid && hand.joints.all { it.positionValid }) {
+            return JointPose(
+                xrPositionToAvatarLocal(hand.joints[1].position),
+                xrOrientationToAvatarLocal(hand.wristOrientation),
+                Provenance.TRACKED,
+            )
+        }
+        val controller = if (side.hand == HandSide.LEFT) facts.leftController else facts.rightController
+        if (controller.grip.valid) {
+            return JointPose(
+                xrPositionToAvatarLocal(controller.grip.position),
+                xrOrientationToAvatarLocal(controller.grip.orientation),
+                Provenance.TRACKED,
+            )
+        }
+        return null
+    }
+
+    /** One hand's solved pose, or null when neither source has a hand this frame. */
+    private fun handPose(facts: XrSampleFacts, side: HandSide): app.linkpoint.core.tracking.HandPose? {
+        val hand = if (side == HandSide.LEFT) facts.leftHand else facts.rightHand
+        if (hand.valid && hand.joints.all { it.positionValid }) {
+            return HandMapper.fromHandTracking(
+                side = side,
+                jointPositions = hand.joints.map { xrPositionToAvatarLocal(it.position) },
+                wristRotation = xrOrientationToAvatarLocal(hand.wristOrientation),
+            )
+        }
+        val controller = if (side == HandSide.LEFT) facts.leftController else facts.rightController
+        if (controller.grip.valid) {
+            return HandMapper.fromControllerCurl(
+                side = side,
+                wrist = JointPose(
+                    xrPositionToAvatarLocal(controller.grip.position),
+                    xrOrientationToAvatarLocal(controller.grip.orientation),
+                    Provenance.TRACKED,
+                ),
+                trigger = controller.trigger,
+                grip = controller.gripValue,
+            )
+        }
+        return null
+    }
+
+    /** The clamped, filtered gaze in head space, or null when the gaze is not valid. */
+    private fun gazePose(facts: XrSampleFacts, headRotation: Quat, timestampNs: Long): GazePose? {
+        val gaze = facts.gaze
+        if (!gaze.valid) return null
+        // The gaze pose looks down -Z like a view pose; its
+        // direction in avatar space, then into head space.
+        val gazeQuat = xrOrientationToAvatarLocal(gaze.orientation)
+        val gazeDir = gazeQuat.rotate(Vec3(1f, 0f, 0f))
+        val headDir = headRotation.inverse().rotate(gazeDir)
+        val yaw = atan2(headDir.y, headDir.x).coerceIn(-GAZE_MAX_YAW_RAD, GAZE_MAX_YAW_RAD)
+        val pitch = asin(headDir.z.coerceIn(-1f, 1f)).coerceIn(-GAZE_MAX_PITCH_RAD, GAZE_MAX_PITCH_RAD)
+        return GazePose(
+            yaw = gazeYawFilter.filter(yaw, timestampNs, wrap = true),
+            pitch = gazePitchFilter.filter(pitch, timestampNs, wrap = false),
+        )
+    }
+}

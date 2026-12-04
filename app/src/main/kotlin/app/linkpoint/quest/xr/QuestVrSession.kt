@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.TrackingCapabilities
 import app.linkpoint.core.xr.XrProbeResult
 import app.linkpoint.core.xr.XrRuntimeProbe
@@ -68,6 +69,18 @@ import app.linkpoint.core.xr.XrSessionState
  * [reset] clears them again. A failed attach leaves the previous
  * capabilities untouched (NONE on the first run).
  *
+ * M3 per-frame sampling: [nativeSample] (null when unwired) owns
+ * the native capture behind the same graph. [createCapture] runs
+ * after the begin (SESSION_RUNNING); a failed create leaves the
+ * capture uncreated and the session running — capture is
+ * best-effort, never a reason to abort VR. A successful create
+ * settles the controllers capability (the attach could not: Touch
+ * presence is a runtime interaction-profile fact, probed when the
+ * action sets are created). [destroyCapture] runs in [endSession]
+ * before the native end, so no action space / tracker outlives
+ * its session; a destroy failure is recorded in
+ * [lastCaptureDestroy], not hidden.
+ *
  * Pure Kotlin; the Android activity owns the platform probes.
  */
 class QuestVrSession(
@@ -76,6 +89,7 @@ class QuestVrSession(
     private val nativeSession: NativeXrSession? = null,
     private val nativeSwapchain: NativeXrSwapchain? = null,
     private val nativeFrame: NativeXrFrame? = null,
+    private val nativeSample: NativeXrSample? = null,
     private val capturePermissions: () -> CapturePermissions = { CapturePermissions() },
 ) {
     private var cachedRuntime: XrProbeResult? = null
@@ -137,6 +151,17 @@ class QuestVrSession(
 
     /** Whether the native frame spaces are created (false when unwired). */
     val frameSpacesCreated: Boolean get() = nativeFrame?.spacesCreated == true
+
+    /** Whether the native capture is created (false when unwired). */
+    val captureCreated: Boolean get() = nativeSample?.created == true
+
+    /** Facts from the latest capture create attempt, null before the first. */
+    var lastCapture: XrSampleCreateFacts? = null
+        private set
+
+    /** Facts from the latest capture destroy call, null before the first. */
+    var lastCaptureDestroy: XrFrameCallFacts? = null
+        private set
 
     /** Facts from the latest frame-spaces create / destroy call, null before the first. */
     var lastFrameCall: XrFrameCallFacts? = null
@@ -248,6 +273,51 @@ class QuestVrSession(
     }
 
     /**
+     * Creates the native capture (action sets + hand / body
+     * trackers + the sampler's LOCAL space). Requires
+     * SESSION_RUNNING — run after [beginSession]. With no native
+     * sampler wired, returns the loader-missing facts. A failed
+     * create leaves the session running — capture is best-effort
+     * and never aborts VR. A successful create settles the
+     * controllers capability from the create facts (the attach
+     * could not: Touch presence is the action-set chunk's probe):
+     * created → PRESENT, attempted-but-failed → ABSENT, not
+     * attempted → the attach's ABSENT-unknown stands.
+     */
+    fun createCapture(): XrSampleCreateFacts {
+        check(state == XrSessionState.SESSION_RUNNING) {
+            "createCapture() requires SESSION_RUNNING, was $state"
+        }
+        val facts = nativeSample?.create()
+            ?: LoaderMissingXrSampleBridge.create()
+        lastCapture = facts
+        if (facts.kind == XrSampleKind.OK) {
+            when (facts.controllersCreated) {
+                true -> captureCapabilities = captureCapabilities.copy(
+                    controllers = CapabilityState.PRESENT,
+                )
+                false -> captureCapabilities = captureCapabilities.copy(
+                    controllers = CapabilityState.ABSENT,
+                )
+                null -> Unit
+            }
+        }
+        return facts
+    }
+
+    /**
+     * Destroys the native capture; a no-op when not created or
+     * unwired. Returns the destroy facts — a failure is recorded
+     * in [lastCaptureDestroy], not hidden.
+     */
+    fun destroyCapture(): XrFrameCallFacts {
+        val facts = nativeSample?.destroy()
+            ?: LoaderMissingXrSampleBridge.destroy()
+        lastCaptureDestroy = facts
+        return facts
+    }
+
+    /**
      * Begins the session. With a native session wired, requires it
      * attached and runs the native begin first: a native begin
      * failure throws IllegalStateException (state stays READY) and
@@ -272,10 +342,13 @@ class QuestVrSession(
     }
 
     /**
-     * Ends the session. With a native session wired, ends the native
-     * session first (a native end failure throws, state stays
-     * SESSION_RUNNING), then destroys the native swapchains — a
-     * destroy failure after a clean end is recorded in
+     * Ends the session. With a native session wired, destroys the
+     * native capture first (a destroy failure after a clean run is
+     * recorded in [lastCaptureDestroy] and does not throw — the
+     * session cleanup destroys any capture still standing), then
+     * ends the native session (a native end failure throws, state
+     * stays SESSION_RUNNING), then destroys the native swapchains
+     * — a destroy failure after a clean end is recorded in
      * [lastSwapchainCall] and does not throw (the session did end;
      * the native session cleanup destroys any swapchains still
      * standing) — then the trunk transition, then the native
@@ -285,6 +358,9 @@ class QuestVrSession(
      */
     fun endSession() {
         val native = nativeSession
+        if (nativeSample?.created == true) {
+            destroyCapture()
+        }
         if (native != null && native.attached) {
             val call = native.end()
             lastSessionCall = call
@@ -322,5 +398,7 @@ class QuestVrSession(
         lastSwapchain = null
         lastSwapchainCall = null
         lastFrameCall = null
+        lastCapture = null
+        lastCaptureDestroy = null
     }
 }

@@ -41,18 +41,21 @@ import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CapturePermissions
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrCopyBridge
 import app.linkpoint.quest.xr.JniXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.JniXrFrameBridge
 import app.linkpoint.quest.xr.JniXrLoaderBridge
+import app.linkpoint.quest.xr.JniXrSampleBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
+import app.linkpoint.quest.xr.NativeXrSample
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.QuestProbe
@@ -61,6 +64,7 @@ import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
 import app.linkpoint.quest.xr.XrFilamentPlatformKind
+import app.linkpoint.quest.xr.XrSampleKind
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSwapchainFacts
 import app.linkpoint.quest.xr.XrSwapchainKind
@@ -173,6 +177,20 @@ class QuestVrActivity : Activity() {
     )
 
     /**
+     * The native per-frame capture sampling (M3 sampling step):
+     * action sets for the eye-gaze pose + Touch controllers, hand
+     * trackers, the body tracker. Created best-effort on Enter VR
+     * after the frame spaces (a failure never aborts Enter VR —
+     * the frame loop renders without a sampler then) and
+     * destroyed by the session end. If `libquest_xr.so` is absent
+     * the bridge degrades to loader-missing and the create reports
+     * it honestly.
+     */
+    var nativeSample: NativeXrSample = NativeXrSample(
+        JniXrSampleBridge.tryCreate(),
+    )
+
+    /**
      * The native Filament Vulkan platform (M2 zero-copy step, part
      * 1): the platform object built on the attached session's Vulkan
      * handles, for the Engine step to render straight into the XR
@@ -277,6 +295,7 @@ class QuestVrActivity : Activity() {
 
         session = QuestVrSession(
             runtimeProbe, questProbe, nativeSession, nativeSwapchain, nativeFrame,
+            nativeSample,
             // The M3 capture permissions, read live at attach time
             // (the OS permission can be granted between probe and
             // attach; the resolver treats a null as unknown).
@@ -642,6 +661,19 @@ class QuestVrActivity : Activity() {
                                     "VR frame spaces failed: ${spaces.reason}" +
                                         (spaces.xrResult?.let { " (XrResult $it)" } ?: "")
                                 } else {
+                                    // The M3 capture (per-frame
+                                    // sampling): best-effort — a
+                                    // failed create never aborts
+                                    // Enter VR, the loop renders
+                                    // without a sampler then (the
+                                    // status line says which).
+                                    val captureFacts = session.createCapture()
+                                    val captureSampler =
+                                        if (captureFacts.kind == XrSampleKind.OK) {
+                                            CaptureSampler(nativeSample)
+                                        } else {
+                                            null
+                                        }
                                     val driver = StereoFrameDriver(
                                         { session.state },
                                         firstView.width,
@@ -655,13 +687,19 @@ class QuestVrActivity : Activity() {
                                         createdRenderer,
                                         SwapchainEyeImagesAdapter(nativeSwapchain),
                                         copyPipeline,
+                                        captureSampler,
                                     )
                                     frameLoop = loop
                                     val loopThread = Thread { loop.run() }
                                     loopThread.isDaemon = true
                                     loopThread.start()
                                     frameLoopThread = loopThread
-                                    "VR session running on ${attach.systemName ?: "headset"}."
+                                    "VR session running on ${attach.systemName ?: "headset"}." +
+                                        if (captureSampler != null) {
+                                            " Capture live."
+                                        } else {
+                                            " Capture unavailable: ${captureFacts.reason}"
+                                        }
                                 }
                             }
                         }

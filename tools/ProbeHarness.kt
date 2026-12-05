@@ -4,6 +4,7 @@ import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.RegionEnvironment
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.llsd.Llsd
+import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.scene.AvatarBodyMesh
@@ -75,6 +76,8 @@ import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
 import app.linkpoint.quest.session.AttachmentFaceTextures
+import app.linkpoint.quest.session.DisplayNameCache
+import app.linkpoint.quest.session.DisplayNames
 import app.linkpoint.quest.session.AttachmentFaceTextureState
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.BakedTextureState
@@ -9652,6 +9655,113 @@ fun main(args: Array<String>) {
             raster.pixels[bgOff + 1] == 17.toByte() &&
             raster.pixels[bgOff + 2] == 23.toByte() &&
             renderNameplatePixels("ab").pixels.contentEquals(renderNameplatePixels("AB").pixels)
+    }
+
+    // --- 47. M5 social, part 2 — the GetDisplayNames lookup (docs/M5-SOCIAL.md).
+    val nameIdA = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    val nameIdB = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    val nameIdBad = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val namesReply = """<?xml version="1.0" encoding="UTF-8"?><llsd><map><key>agents</key><array><map><key>id</key><uuid>66666666-6666-6666-6666-666666666666</uuid><key>display_name</key><string>Test Resident</string><key>username</key><string>test.resident</string><key>legacy_first_name</key><string>Test</string><key>legacy_last_name</key><string>Resident</string><key>is_display_name_default</key><boolean>0</boolean></map><map><key>id</key><string>77777777-7777-7777-7777-777777777777</string><key>display_name</key><string>Second Name</string></map></array><key>bad_ids</key><array><uuid>88888888-8888-8888-8888-888888888888</uuid></array></map></llsd>"""
+    val namesUrl = "https://sim.example.invalid/cap/get-display-names"
+    check("names: the request body carries the ids as LLSD uuids") {
+        val parsed = Llsd.parseXml(DisplayNames.requestBody(listOf(nameIdA, nameIdB))).asLlsdMap()
+        parsed?.get("ids").asLlsdList() == listOf(nameIdA, nameIdB)
+    }
+    check("names: the request body for no ids is an empty array") {
+        val parsed = Llsd.parseXml(DisplayNames.requestBody(emptyList())).asLlsdMap()
+        parsed?.get("ids").asLlsdList()?.isEmpty() == true
+    }
+    check("names: a reply with two agents resolves both names") {
+        DisplayNames.parseReply(Llsd.parseXml(namesReply)) == mapOf(
+            nameIdA to "Test Resident",
+            nameIdB to "Second Name",
+        )
+    }
+    check("names: a blank display name stays unresolved") {
+        val reply = """<?xml version="1.0" encoding="UTF-8"?><llsd><map><key>agents</key><array><map><key>id</key><uuid>66666666-6666-6666-6666-666666666666</uuid><key>display_name</key><string></string></map></array></map></llsd>"""
+        DisplayNames.parseReply(Llsd.parseXml(reply)).isEmpty()
+    }
+    check("names: an agent without a display name stays unresolved") {
+        val reply = """<?xml version="1.0" encoding="UTF-8"?><llsd><map><key>agents</key><array><map><key>id</key><uuid>66666666-6666-6666-6666-666666666666</uuid></map></array></map></llsd>"""
+        DisplayNames.parseReply(Llsd.parseXml(reply)).isEmpty()
+    }
+    check("names: an unparseable id is skipped and the good agent still resolves") {
+        val reply = """<?xml version="1.0" encoding="UTF-8"?><llsd><map><key>agents</key><array><map><key>id</key><string>not-a-uuid</string><key>display_name</key><string>Bad Id</string></map><map><key>id</key><uuid>66666666-6666-6666-6666-666666666666</uuid><key>display_name</key><string>Test Resident</string></map></array></map></llsd>"""
+        DisplayNames.parseReply(Llsd.parseXml(reply)) == mapOf(nameIdA to "Test Resident")
+    }
+    check("names: a non-map reply and a reply without agents resolve nothing") {
+        DisplayNames.parseReply("not a map").isEmpty() &&
+            DisplayNames.parseReply(mapOf("bad_ids" to listOf(nameIdBad))).isEmpty()
+    }
+    check("names: fetch posts the ids to the capability URL and returns the names") {
+        val http = FakeHttp(HttpResponse(200, namesReply.toByteArray(Charsets.UTF_8)))
+        val names = runBlocking { DisplayNames.fetch(http, namesUrl, setOf(nameIdA, nameIdB)) }
+        http.calls == 1 && http.lastUrl == namesUrl &&
+            http.lastBody?.contains("66666666-6666-6666-6666-666666666666") == true &&
+            http.lastBody?.contains("77777777-7777-7777-7777-777777777777") == true &&
+            names == mapOf(nameIdA to "Test Resident", nameIdB to "Second Name")
+    }
+    check("names: fetch on a non-2xx answer resolves nothing") {
+        val http = FakeHttp(HttpResponse(500, "boom".toByteArray(Charsets.UTF_8)))
+        val names = runBlocking { DisplayNames.fetch(http, namesUrl, setOf(nameIdA)) }
+        http.calls == 1 && names.isEmpty()
+    }
+    check("names: fetch on a garbage body resolves nothing") {
+        val http = FakeHttp(HttpResponse(200, "not xml at all".toByteArray(Charsets.UTF_8)))
+        val names = runBlocking { DisplayNames.fetch(http, namesUrl, setOf(nameIdA)) }
+        names.isEmpty()
+    }
+    check("names: fetch with no ids posts nothing") {
+        val http = FakeHttp(HttpResponse(200, namesReply.toByteArray(Charsets.UTF_8)))
+        val names = runBlocking { DisplayNames.fetch(http, namesUrl, emptySet()) }
+        http.calls == 0 && names.isEmpty()
+    }
+    check("names: the cache merges a lookup and asks once per id") {
+        val http = FakeHttp(HttpResponse(200, namesReply.toByteArray(Charsets.UTF_8)))
+        val cache = DisplayNameCache()
+        val first = runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA, nameIdB)) }
+        val second = runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA, nameIdB)) }
+        http.calls == 1 && cache.lookups == 1 &&
+            first == mapOf(nameIdA to "Test Resident", nameIdB to "Second Name") &&
+            second == first
+    }
+    check("names: an id the region never answers is not re-requested") {
+        val oneReply = """<?xml version="1.0" encoding="UTF-8"?><llsd><map><key>agents</key><array><map><key>id</key><uuid>66666666-6666-6666-6666-666666666666</uuid><key>display_name</key><string>Test Resident</string></map></array><key>bad_ids</key><array><uuid>88888888-8888-8888-8888-888888888888</uuid></array></map></llsd>"""
+        val http = FakeHttp(HttpResponse(200, oneReply.toByteArray(Charsets.UTF_8)))
+        val cache = DisplayNameCache()
+        runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA, nameIdBad)) }
+        runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA, nameIdBad)) }
+        http.calls == 1 && cache.names == mapOf(nameIdA to "Test Resident") &&
+            cache.requested == setOf(nameIdA, nameIdBad)
+    }
+    check("names: lookup with no client or no capability URL posts nothing") {
+        val http = FakeHttp(HttpResponse(200, namesReply.toByteArray(Charsets.UTF_8)))
+        val cache = DisplayNameCache()
+        val noClient = runBlocking { cache.lookup(null, namesUrl, setOf(nameIdA)) }
+        val noUrl = runBlocking { cache.lookup(http, null, setOf(nameIdA)) }
+        val blankUrl = runBlocking { cache.lookup(http, "  ", setOf(nameIdA)) }
+        http.calls == 0 && noClient.isEmpty() && noUrl.isEmpty() && blankUrl.isEmpty()
+    }
+    check("names: clear forgets names and asked ids, so the next lookup posts again") {
+        val http = FakeHttp(HttpResponse(200, namesReply.toByteArray(Charsets.UTF_8)))
+        val cache = DisplayNameCache()
+        runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA)) }
+        cache.clear()
+        val after = runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA)) }
+        http.calls == 2 && cache.lookups == 1 &&
+            cache.names == mapOf(nameIdA to "Test Resident") && after == cache.names
+    }
+    check("names: a resolved name plates through presenceFromSnapshot") {
+        val http = FakeHttp(HttpResponse(200, namesReply.toByteArray(Charsets.UTF_8)))
+        val cache = DisplayNameCache()
+        runBlocking { cache.lookup(http, namesUrl, setOf(nameIdA)) }
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, nameIdA, 5f)), ownId, presenceHead,
+            names = cache.names,
+        )
+        presence.residents.size == 1 && presence.residents[0].nameResolved &&
+            presence.residents[0].displayName == "Test Resident" &&
+            presence.nameplates[0].text == "Test Resident"
     }
 
     println()

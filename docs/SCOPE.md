@@ -420,9 +420,17 @@ capture the same frame.
   quad per plate (single-face geometry, fullbright, caller-owned
   material instance) + the flat status line naming the count.
   Host-verified by ProbeHarness section 46 (16 checks, harness
-  815 total). Still owed: the GetDisplayNames lookup, the
-  face-driven social cues for others (Layer 2), first run on a
-  Quest Pro.
+  815 total). Part 2 landed Dec 5, 2026 (docs/M5-SOCIAL.md) —
+  the GetDisplayNames lookup: the region's capability URL over
+  the caps map the connect stores (asked for explicitly — not
+  in the trunk's WANTED list), the pure LLSD request / reply
+  shape, and the per-region `DisplayNameCache` the activity's
+  presence listener drives and the scene's names provider
+  reads, so plates read real names once the lookup answers
+  (unanswered ids stay "Resident", never invented). Host-verified
+  by ProbeHarness section 47 (16 checks, harness 831 total).
+  Still owed: the face-driven social cues for others (Layer 2),
+  first run on a Quest Pro.
 - [ ] Social, part 2 — face-driven social cues for other residents
   (over the Layer 2 pose stream) + the GetDisplayNames lookup.
 - [ ] First run on a Quest Pro.

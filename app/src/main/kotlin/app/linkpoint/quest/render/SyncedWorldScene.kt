@@ -162,6 +162,16 @@ class SyncedWorldScene(
      * thread itself.
      */
     private val presenceListener: ((ResidentPresence) -> Unit)? = null,
+    /**
+     * Resolved display names, by agent id (M5 social, part 2,
+     * docs/M5-SOCIAL.md): the region connect's name cache, so
+     * a plate reads the name the grid gave us instead of
+     * "Resident" once the GetDisplayNames lookup answers.
+     * Null (or an empty map) plates every resident
+     * unresolved — the lookup fills the map, and the scene's
+     * next frame picks the names up. This path does no I/O.
+     */
+    private val namesProvider: (() -> Map<UUID, String>)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -770,6 +780,7 @@ class SyncedWorldScene(
             snapshot,
             ownAgentIdProvider?.invoke(),
             Vec3(head[0], head[1], head[2]),
+            names = namesProvider?.invoke() ?: emptyMap(),
         )
         lastPresence = presence
         val signature = presence.nameplates.map { it.agentId to it.text }.toSet()

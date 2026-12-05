@@ -192,7 +192,8 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * to `GetMesh`, the trunk `ViewerHost`'s rule) and
  * [textureFetcher] reads [textureCapability] (`GetTexture`) on
  * every request, so a fetcher created before the caps land simply
- * waits. A failed caps fetch leaves the sky and the fetchers
+ * waits — and the display-name lookup reads
+ * [displayNameCapability] (`GetDisplayNames`) the same way. A failed caps fetch leaves the sky and the fetchers
  * alone — the connect still stands; the next connect
  * re-fetches. [disconnect] clears the caps and the fetchers
  * (with their caches — the next region's assets are not the old
@@ -321,6 +322,36 @@ class RegionConnect(
      */
     var textureFetcher: TextureFetcher? = null
         private set
+
+    /**
+     * The display-names capability URL: `GetDisplayNames`
+     * when the region offers it, else null (the lookup then
+     * never POSTs and every plate keeps reading "Resident").
+     * The seed fetch asks for it explicitly — it is not in
+     * the trunk's [Caps.WANTED] list (docs/M5-SOCIAL.md).
+     */
+    val displayNameCapability: String? get() = capabilities["GetDisplayNames"]
+
+    /**
+     * The per-region display-name cache (M5 social, part 2):
+     * resolved names + the ids already asked for, filled by
+     * [resolveDisplayNames] from the activity's presence
+     * listener and read by the world scene's names provider.
+     * Cleared on disconnect with the caps map, so the next
+     * region never plates the old region's names.
+     */
+    val displayNames = DisplayNameCache()
+
+    /**
+     * Resolve [ids] over the region's GetDisplayNames
+     * capability, merging the answers into [displayNames]
+     * and returning the names held after the merge. A null
+     * client, no capability URL, or no unresolved ids is a
+     * no-op — the plates stay as they are. Never throws
+     * except on cancellation.
+     */
+    suspend fun resolveDisplayNames(ids: Set<UUID>): Map<UUID, String> =
+        displayNames.lookup(http, displayNameCapability, ids)
 
     /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */
     var agentUpdatesWithPose: Int = 0
@@ -487,6 +518,7 @@ class RegionConnect(
         meshFetcher = null
         textureFetcher?.clear()
         textureFetcher = null
+        displayNames.clear()
         capabilities = emptyMap()
         circuit?.close()
         circuit = null
@@ -573,7 +605,11 @@ class RegionConnect(
         val h = http ?: return
         val f = facts ?: return
         val caps = try {
-            Caps.fetch(h, f.seedCapability)
+            // GetDisplayNames is not in the trunk's WANTED list
+            // (the trunk has no name lookup) — ask for it
+            // explicitly so the map carries its URL for the
+            // M5 social nameplates (docs/M5-SOCIAL.md).
+            Caps.fetch(h, f.seedCapability, Caps.WANTED + "GetDisplayNames")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {

@@ -1,4 +1,5 @@
 # M5 social, part 1 — presence + nameplates (landed Dec 5, 2026)
+# M5 social, part 2 — the GetDisplayNames lookup (landed Dec 5, 2026)
 
 The first half of the M5 social step (SCOPE.md): who else is in
 the region, and their nameplates in-world. The face-driven
@@ -82,6 +83,65 @@ gaze→LookAt surface, like LookAt) — see "Still owed" below.
   `ownAgentIdProvider` from the session, so the wearer is never
   plated.
 
+## Part 2 — the GetDisplayNames lookup (landed Dec 5, 2026)
+
+Part 1 left every plate reading "Resident": the simulator's
+ObjectUpdate carries no display name, and the `names` map
+`presenceFromSnapshot` already took was always empty. Part 2
+fills it.
+
+- **The fetch** (`session/DisplayNames.kt`, pure + suspend):
+  `DisplayNames.fetch` POSTs an LLSD map `{"ids": [<uuid>,
+  ...]}` (ids as LLSD `<uuid>` elements, the viewer name-cache
+  shape) to the region's GetDisplayNames capability URL, with
+  `Accept: application/llsd+xml` and a 30 s timeout, and parses
+  the reply's `agents` array into id → display-name pairs.
+  Only `id` + `display_name` are read — `username`, the legacy
+  names, `is_display_name_default` and `bad_ids` are ignored,
+  so a reply that carries extra keys, or drops `bad_ids`,
+  still parses. An id the reply does not answer, answers with
+  a blank display name, or answers with an unparseable id
+  stays unresolved — a name is never invented, and a failed
+  lookup is an empty map, never a throw (except on
+  cancellation). The request body and the reply parse are
+  pure functions (`requestBody` / `parseReply`), so the
+  harness checks the wire shape without HTTP.
+- **The capability** (`session/RegionConnect.kt`): the seed
+  fetch asks for `GetDisplayNames` explicitly — it is not in
+  the trunk's `Caps.WANTED` list (the trunk has no name
+  lookup, so the vendored `Caps.kt` is untouched) — and the
+  URL lands in the caps map as `displayNameCapability`. No
+  capability URL, no client, or no unresolved ids: the lookup
+  is a no-op and the plates stay as they are.
+- **The cache** (`DisplayNameCache`, same file): resolved
+  names + the ids already asked for, per region. `lookup`
+  only ever POSTs for ids it has neither resolved nor asked
+  about, so a presence change that re-reports the same
+  residents costs no second request, and an id the region
+  never answers is not retried in a loop (the LSL docs warn
+  a name may never come back while the avatar is in the
+  region). `names` is volatile — the render thread reads it
+  through the scene's provider while the activity's IO scope
+  writes it — and a lookup's merge replaces the whole map,
+  never mutates it in place. `closeCircuit` clears the cache
+  with the caps map, so the next region never plates the old
+  region's names.
+- **The trigger** (`QuestVrActivity.kt`): the presence
+  listener — which already fires only on set changes, never
+  on motion — now also launches the lookup for the
+  unresolved ids on the region scope. When the answers land,
+  the scene's next frame reads them through its new
+  `namesProvider` (`render/SyncedWorldScene.kt`), the plate
+  text changes, the signature changes, and the listener fires
+  again with every resident resolved — so no second lookup
+  is launched. The scene itself does no I/O: it only reads
+  the cache.
+- **The plate** rebuilds on a resolving name exactly as part
+  1 built it to: a plate whose text changed rebuilds texture
+  + material instance, so no frame renders a face bound to a
+  destroyed texture; a plate whose text is unchanged only
+  moves.
+
 ## Orientation note (unverified)
 
 The plate's texture orientation follows the baked-texture upload
@@ -94,9 +154,6 @@ together.
 
 ## What is NOT here yet
 
-- **GetDisplayNames lookup** — the fetch that fills the `names`
-  map (region caps), so plates read real names instead of
-  "Resident". The model already takes the map.
 - **Face-driven social cues for others** — another resident's
   expressions over the Layer 2 pose stream; blocked on the base
   surface (linkpoint-base remote main still `f251ca87`, no
@@ -108,17 +165,22 @@ together.
 
 `hidden_files/verify.sh`, exit 0, "M2 verify OK":
 
-- Harness **815 checks, 0 failures** (was 799; +16 social
-  checks, section 46: empty region, one unresolved resident +
-  "Resident" plate, own-avatar / no-id / parented / non-avatar
-  exclusion, the 32 m range edge, nearest-first sort, a resolved
-  name plating in full + a long name truncating to 15, the plate
-  floating 1.15 m above the head, the plate's +Z facing the head
-  ahead and to the side, the width following the raster aspect
-  at the fixed 0.14 m height, the 16-plate cap over 17 residents,
-  a non-finite position dropped, the single-face +Z quad's
-  geometry + winding, and the rasterizer's size + white glyphs
-  on the dark plate + uppercase equivalence).
+- Harness **831 checks, 0 failures** (was 815; +16 lookup
+  checks, section 47: the request body's ids as LLSD uuids +
+  the empty-ids array, a two-agent reply resolving both names,
+  a blank display name / a missing display name / an
+  unparseable id staying unresolved, a non-map reply and a
+  reply without `agents` resolving nothing, the fetch POSTing
+  the ids to the capability URL, a non-2xx answer and a
+  garbage body resolving nothing, no POST for no ids, the
+  cache merging a lookup and asking once per id, an
+  unanswered id not re-requested, no POST with no client or
+  no capability URL, `clear` forgetting names and asked ids
+  so the next lookup POSTs again, and a resolved name plating
+  through `presenceFromSnapshot`). One fix between verify
+  runs: the cache merged every name the reply carried, so a
+  lookup that asked for one id cached the other agent's name
+  too — `lookup` now merges only the ids it asked about.
 - Android compile clean (the pre-existing warnings only:
   deprecated PixelBufferDescriptor, unnecessary `!!` / `?.`).
 - NDK compile clean (real + stub).
@@ -137,4 +199,8 @@ together.
 Nothing here has run on a Quest. The presence is
 harness-verified (pure decisions) + compile-verified (Filament
 calls); the first headset run still has to show plates above
-real residents — and confirm they read upright.
+real residents — and confirm they read upright. The lookup
+itself has never met a live region: the GetDisplayNames wire
+shape is the viewer name-cache capability's, parsed
+tolerantly, but only a real region connect proves the region
+answers it and the plates fill with real names.

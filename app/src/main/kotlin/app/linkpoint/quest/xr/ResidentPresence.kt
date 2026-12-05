@@ -29,12 +29,13 @@ import kotlin.math.sin
  *
  * Names: the simulator's ObjectUpdate carries NO display name
  * — a resident's name arrives over the region's GetDisplayNames
- * capability, which this shell does not fetch yet. So a resident
- * carries [Resident.displayName] = null and [nameResolved] =
- * false until the name lookup lands (the follow-up fills the
- * [names] map this function already takes); the plate reads
- * "Resident" meanwhile — never a UUID fragment dressed up as a
- * name, and never a name the grid did not give us. The
+ * capability (M5 social, part 2, docs/M5-SOCIAL.md — the
+ * DisplayNameCache the region connect owns, filled from the
+ * activity's presence listener, read by the scene's names
+ * provider). Until the lookup answers, a resident carries
+ * [Resident.displayName] = null and [nameResolved] = false and
+ * the plate reads "Resident" — never a UUID fragment dressed up
+ * as a name, and never a name the grid did not give us. The
  * face-driven social cues for OTHER residents are not here either:
  * the grid carries no face weights natively, so another
  * resident's expressions can only arrive over the Layer 2 pose
@@ -119,10 +120,11 @@ data class ResidentPresence(
  * Presence from one snapshot: avatar objects with an agent id,
  * not parented, not our own, within [NAMEPLATE_RANGE_M] of the
  * head, nearest first. [names] is the name cache the
- * GetDisplayNames follow-up fills (empty today — every resident
- * is unresolved until then). Never throws: a malformed snapshot
- * (null objects are impossible by type; non-finite positions
- * are dropped) yields fewer residents, never a crash.
+ * GetDisplayNames lookup fills (empty until the first lookup
+ * answers — every resident is unresolved until then). Never
+ * throws: a malformed snapshot (null objects are impossible by
+ * type; non-finite positions are dropped) yields fewer
+ * residents, never a crash.
  */
 fun presenceFromSnapshot(
     snapshot: WorldSnapshot,

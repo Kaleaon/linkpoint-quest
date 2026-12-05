@@ -14,6 +14,8 @@ import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.WornMeshAttachments
 import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.xr.LocalAvatarPose
+import app.linkpoint.quest.xr.PanelLaser
+import app.linkpoint.quest.xr.planPanelLaser
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuTextures
 import app.linkpoint.viewer.world.GpuFace
@@ -111,6 +113,16 @@ class SyncedWorldScene(
      * still gets its textures).
      */
     private val textureFetcher: (() -> TextureFetcher?)? = null,
+    /**
+     * The panel pointer's laser (M4 step 3,
+     * docs/M4-TOUCH-LOCOMOTION.md): the frame loop's mirrored
+     * pointer state (`FrameLoop.lastPanelPointer`), read once
+     * per frame. Null (or no laser this frame) hides the beam —
+     * the beam only draws while a panel is up and a controller
+     * aims. The activity gates this on the panel's visibility,
+     * so the laser vanishes with the panel.
+     */
+    private val panelLaserProvider: (() -> PanelLaser?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -198,6 +210,12 @@ class SyncedWorldScene(
 
     /** The proxy's entities, one per [AvatarKinematics.ProxyPart]. */
     private val avatarEntities = ArrayList<Int>()
+
+    /** The laser beam's entity (one, sharing the unit cube) — null while no beam draws. */
+    private var laserEntity: Int? = null
+
+    /** Whether the laser beam is currently drawn. */
+    val laserDrawn: Boolean get() = laserEntity != null
 
     /** Proxy parts currently drawn (0 when no driven pose is up). */
     var avatarParts: Int = 0
@@ -326,6 +344,13 @@ class SyncedWorldScene(
      * stay valid because the entity transforms carry the turn.
      */
     private fun updateAvatar(headPosition: DoubleArray) {
+        // The panel pointer's laser (M4 step 3): one thin teal
+        // beam from the pointing controller to the panel hit (or
+        // to max length off-panel), drawn before anything that
+        // can early-return below — the panel is up before login,
+        // when there is no driven pose yet, and the laser matters
+        // most then.
+        updateLaser()
         val pose = avatarPoseProvider?.invoke()
         val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
         // The snap-turn yaw offset (M4 step 2): the frame
@@ -502,6 +527,57 @@ class SyncedWorldScene(
         avatarParts = 0
     }
 
+    /**
+     * Draws the panel pointer's laser beam (docs/M4-TOUCH-LOCOMOTION.md,
+     * step 3): one entity sharing the proxy's unit cube, scaled to
+     * (length, thickness, thickness) with its +X along the beam, in
+     * the laser appearance. The entity is created once and its
+     * transform updated per frame; no beam this frame removes it.
+     * This path does no I/O; if it throws, the renderer's eye
+     * render fails that eye (counted) and the loop continues —
+     * the laser never wedges a frame.
+     */
+    private fun updateLaser() {
+        val plan = panelLaserProvider?.invoke()?.let { planPanelLaser(it) }
+        if (plan == null) {
+            clearLaser()
+            return
+        }
+        if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
+        val cube = avatarCube!!
+        var entity = laserEntity
+        if (entity == null) {
+            val created = EntityManager.get().create()
+            tm.create(created)
+            RenderableManager.Builder(1)
+                .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
+                .material(0, materials.face(LASER_APPEARANCE, null, false, lighting))
+                .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
+                .culling(true).castShadows(false).receiveShadows(false)
+                .build(engine, created)
+            scene.addEntity(created)
+            laserEntity = created
+            entity = created
+        }
+        tm.setTransform(
+            tm.getInstance(entity),
+            Geometry.transform(
+                plan.center.x, plan.center.y, plan.center.z,
+                plan.rotation.x, plan.rotation.y, plan.rotation.z, plan.rotation.w,
+                plan.scale.x, plan.scale.y, plan.scale.z,
+            ),
+        )
+    }
+
+    /** Removes the laser beam's entity, if one is drawn. */
+    private fun clearLaser() {
+        val entity = laserEntity ?: return
+        scene.remove(entity)
+        engine.destroyEntity(entity)
+        EntityManager.get().destroy(entity)
+        laserEntity = null
+    }
+
     private fun destroyDrawn(localId: Long) {
         val d = drawn.remove(localId) ?: return
         // Filament 1.81.0's Scene removes by `remove(int)` — there
@@ -517,6 +593,7 @@ class SyncedWorldScene(
         if (destroyed) return
         destroyed = true
         clearAvatar()
+        clearLaser()
         avatarMesh.destroy()
         wornMeshDraw.destroy()
         // The body and the draw hold material instances bound

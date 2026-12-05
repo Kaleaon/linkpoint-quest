@@ -128,6 +128,18 @@ class CaptureSampler(
     gazeMinCutoff: Float = 1.0f,
     gazeBeta: Float = 0.3f,
     gazeDCutoff: Float = 1.0f,
+    /**
+     * The panel the pointer points at (M4 panel interaction,
+     * docs/M4-TOUCH-LOCOMOTION.md step 3): null when no panel is
+     * wired — the sampler runs exactly as before, with no
+     * pointer. [panelActive] says whether the panel is shown
+     * this frame (the activity's panel controller); null means
+     * active. The geometry is the same default the panel
+     * controller is built with, so the hit matches the submitted
+     * quad exactly.
+     */
+    private val panelGeometry: VrPanelGeometry? = null,
+    private val panelActive: (() -> Boolean)? = null,
 ) {
     /** The latest solved frame, null before the first good sample. */
     var lastSolved: SolvedFrame? = null
@@ -141,8 +153,15 @@ class CaptureSampler(
     var lastLocomotion: LocomotionIntent? = null
         private set
 
+    /** The latest panel-pointer state, null before the first good sample or while no panel is up (M4 step 3). */
+    var lastPointer: PanelPointerState? = null
+        private set
+
     /** The Touch → locomotion state machine (fly, snap-turn yaw, jump latch) — one per VR session. */
     val locomotion: Locomotion = Locomotion()
+
+    /** The panel pointer (laser + hover + click) — one per VR session (M4 step 3). */
+    val pointer: PanelPointer = PanelPointer()
 
     /** Samples solved into a pose. */
     var samplesOk: Int = 0
@@ -168,11 +187,13 @@ class CaptureSampler(
         gazeYawFilter.reset()
         gazePitchFilter.reset()
         locomotion.reset()
+        pointer.reset()
         previousTimestampNs = null
         previousHeadYaw = null
         lastSolved = null
         lastTouch = null
         lastLocomotion = null
+        lastPointer = null
     }
 
     /**
@@ -223,6 +244,28 @@ class CaptureSampler(
             val touch = touchStateFrom(facts.leftController, facts.rightController, displayTimeNs)
             lastTouch = touch
             lastLocomotion = locomotion.step(touch, displayTimeNs)
+
+            // M4 panel interaction: the controllers' aim poses +
+            // triggers become the panel pointer (laser + hover +
+            // click) — but only while a panel is up. A null
+            // geometry means no panel was wired, and a hidden
+            // panel clears the state, so the laser vanishes with
+            // the panel and no click can fire at a panel that is
+            // not there (docs/M4-TOUCH-LOCOMOTION.md, step 3).
+            // While hidden the pointer idles — its trigger edges
+            // keep tracking, so a press held through a hide /
+            // show fires nothing when the panel returns.
+            lastPointer = if (panelGeometry != null && panelActive?.invoke() != false) {
+                pointer.step(
+                    facts.leftController, facts.rightController,
+                    headPosition, headOrientation, panelGeometry, displayTimeNs,
+                )
+            } else {
+                if (panelGeometry != null) {
+                    pointer.idle(facts.leftController, facts.rightController)
+                }
+                null
+            }
 
             val joints = mutableMapOf<JointId, JointPose>()
             val torso = torsoEstimator.estimate(headPos, headRot, dt, headYawVelocity)

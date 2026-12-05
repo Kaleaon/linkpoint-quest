@@ -280,8 +280,20 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   grid already sees. Host-verified by ProbeHarness section 36
   (14 checks, harness 622 total). Still owed: panel
   interaction (laser pointer + click), first run on a Quest.
-- [ ] Panel interaction: laser pointer + click on the M2 quad
-  panels.
+- [x] Panel interaction: laser pointer + click (landed
+  Dec 5, 2026 — docs/M4-TOUCH-LOCOMOTION.md, step 3): the
+  pure-Kotlin `PanelPointer` (the ray–quad hit in panel UV
+  from the controllers' aim poses, the trigger's press edge
+  as a click with hysteresis, the nearer hand pointing on a
+  tie the right) stepped by the capture sampler while the
+  login panel is up, mirrored by the frame loop, with the
+  laser beam drawn in the world scene as one thin teal box
+  and the hover / click reported on the status line. A click
+  is an event, not an action, until the View → texture chunk
+  wires it to the form's fields. Host-verified by
+  ProbeHarness section 37 (20 checks, harness 642 total).
+  Still owed: the live login form's pixels (View → texture),
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

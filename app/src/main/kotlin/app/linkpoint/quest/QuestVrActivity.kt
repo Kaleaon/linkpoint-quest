@@ -593,7 +593,7 @@ class QuestVrActivity : Activity() {
         }
     }
 
-    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line + the locomotion line, or "" when no loop. */
+    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line + the locomotion line + the panel pointer line, or "" when no loop. */
     private fun loopLine(): String {
         val loop = frameLoop ?: return ""
         return " — loop ${loop.framesRendered} rendered" +
@@ -602,6 +602,7 @@ class QuestVrActivity : Activity() {
             ", ${loop.framesFailed} failed" +
             driveLine(loop) +
             locomotionLine(loop) +
+            pointerLine(loop) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -632,6 +633,35 @@ class QuestVrActivity : Activity() {
         val degrees = Math.toDegrees(intent.yawOffsetRadians.toDouble()).toInt()
         val yaw = if (degrees >= 0) "+$degrees°" else "$degrees°"
         return " — " + (if (intent.flying) "flying, " else "") + "yaw $yaw"
+    }
+
+    /**
+     * " — panel hover (0.42, 0.61)" while a controller hovers the
+     * login panel, plus "clicked (0.42, 0.61) ×2" once clicks
+     * have fired — or "" before the first sampled frame and
+     * whenever no panel is up (docs/M4-TOUCH-LOCOMOTION.md,
+     * step 3). The hover UV is the live one; the click is the
+     * latest, with its count. A click is an event, not an
+     * action, until the View → texture chunk wires it to the
+     * form's fields — the status line reports it, it does not
+     * claim a login.
+     */
+    private fun pointerLine(loop: FrameLoop): String {
+        val pointer = loop.lastPanelPointer ?: return ""
+        val parts = ArrayList<String>()
+        if (pointer.hovering && pointer.hit != null) {
+            parts += "hover (%.2f, %.2f)".format(pointer.hit.u, pointer.hit.v)
+        }
+        if (pointer.clicks > 0) {
+            val click = pointer.lastClick
+            parts += if (click != null) {
+                "clicked (%.2f, %.2f) ×${pointer.clicks}".format(click.u, click.v)
+            } else {
+                "clicked ×${pointer.clicks}"
+            }
+        }
+        if (parts.isEmpty()) return ""
+        return " — panel " + parts.joinToString(", ")
     }
 
     /**
@@ -848,7 +878,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -922,7 +952,24 @@ class QuestVrActivity : Activity() {
                                     val captureFacts = session.createCapture()
                                     val captureSampler =
                                         if (captureFacts.kind == XrSampleKind.OK) {
-                                            CaptureSampler(nativeSample)
+                                            // The panel pointer
+                                            // (M4 step 3): the
+                                            // sampler steps it from
+                                            // the controllers' aim
+                                            // poses while the login
+                                            // panel is shown, so the
+                                            // laser + hover + click
+                                            // ride the same frames as
+                                            // the panel. The geometry
+                                            // is the panel
+                                            // controller's default,
+                                            // so the hit matches the
+                                            // submitted quad exactly.
+                                            CaptureSampler(
+                                                nativeSample,
+                                                panelGeometry = VrPanelGeometry.DEFAULT,
+                                                panelActive = { panelController?.visible == true },
+                                            )
                                         } else {
                                             null
                                         }

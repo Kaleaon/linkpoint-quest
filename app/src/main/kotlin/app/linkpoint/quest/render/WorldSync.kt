@@ -138,6 +138,10 @@ val WHITE_APPEARANCE =
 val AVATAR_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.85f, 0.65f, 0.45f, 1f), 1f, 1f, 0f)
 
+/** The panel pointer's laser appearance (teal, opaque — the panel border's colour, docs/M4-TOUCH-LOCOMOTION.md step 3). */
+val LASER_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)
+
 /**
  * The face appearance for one face of an object, or null when the
  * object carries no appearance for it (avatars, and objects with

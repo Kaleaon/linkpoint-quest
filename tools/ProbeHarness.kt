@@ -226,6 +226,13 @@ import app.linkpoint.quest.xr.QuadImageSource
 import app.linkpoint.quest.xr.QuadImageSourceAdapter
 import app.linkpoint.quest.xr.VrPanelController
 import app.linkpoint.quest.xr.VrPanelGeometry
+import app.linkpoint.quest.xr.PanelLaser
+import app.linkpoint.quest.xr.PanelPointer
+import app.linkpoint.quest.xr.PanelPointerHand
+import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
+import app.linkpoint.quest.xr.panelRayHit
+import app.linkpoint.quest.xr.placePanelInFrontOfHead
+import app.linkpoint.quest.xr.planPanelLaser
 import app.linkpoint.quest.xr.XrFrameQuadLayer
 import app.linkpoint.quest.xr.XrQuadBridge
 import app.linkpoint.quest.xr.XrQuadCallFacts
@@ -7336,6 +7343,273 @@ fun main(args: Array<String>) {
             approx(kotlin.math.abs(yawOf(AvatarTurn.rotation(PI.toFloat())).toDouble()), PI, 1e-4)
     }
 
+    // --- 37. M4 Touch input + thumbstick locomotion, step 3: panel
+    // interaction — the laser pointer + click on the M2 quad
+    // panels (docs/M4-TOUCH-LOCOMOTION.md, step 3). The ray is
+    // the controller aim pose (-Z forward) against the panel quad
+    // in LOCAL space; the click is the trigger's press edge while
+    // hovering, with hysteresis; the laser is the beam the world
+    // scene draws.
+    fun pointerController(
+        x: Double, y: Double, z: Double,
+        trigger: Float = 0f,
+        valid: Boolean = true,
+        orientation: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+    ): XrControllerSample = XrControllerSample(
+        XrSamplePose.INVALID,
+        XrSamplePose(doubleArrayOf(x, y, z), orientation, valid),
+        trigger, 0f,
+    )
+    fun pointerHeadPose() = placePanelInFrontOfHead(
+        doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        VrPanelGeometry.DEFAULT,
+    )
+    fun pointerStep(
+        pointer: PanelPointer,
+        left: XrControllerSample, right: XrControllerSample,
+        nowNs: Long = 1_000_000_000L,
+    ) = pointer.step(
+        left, right,
+        doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        VrPanelGeometry.DEFAULT, nowNs,
+    )
+    fun feedPointerSampler(facts: XrSampleFacts, active: Boolean = true): CaptureSampler {
+        val native = NativeXrSample(FakeSampleBridge(sampleFacts = facts))
+        native.create()
+        return CaptureSampler(
+            native,
+            panelGeometry = VrPanelGeometry.DEFAULT,
+            panelActive = { active },
+        )
+    }
+    check("pointer ray hits the panel centre") {
+        val hit = panelRayHit(
+            pointerController(0.0, 0.0, 0.0).aim, pointerHeadPose(), VrPanelGeometry.DEFAULT,
+        )
+        hit != null && approx(hit.u.toDouble(), 0.5, 1e-4) &&
+            approx(hit.v.toDouble(), 0.5, 1e-4) &&
+            approx(hit.distanceM.toDouble(), 1.2, 1e-4) &&
+            approxV(hit.point, Vec3(0f, 0f, -1.2f), 1e-4f)
+    }
+    check("pointer ray maps the panel edges to the UV edges") {
+        val pose = pointerHeadPose()
+        val g = VrPanelGeometry.DEFAULT
+        val left = panelRayHit(pointerController(-0.45, 0.0, 0.0).aim, pose, g)
+        val right = panelRayHit(pointerController(0.45, 0.0, 0.0).aim, pose, g)
+        val top = panelRayHit(pointerController(0.0, 0.225, 0.0).aim, pose, g)
+        val bottom = panelRayHit(pointerController(0.0, -0.225, 0.0).aim, pose, g)
+        left != null && approx(left.u.toDouble(), 0.0, 1e-4) &&
+            approx(left.v.toDouble(), 0.5, 1e-4) &&
+            right != null && approx(right.u.toDouble(), 1.0, 1e-4) &&
+            approx(right.v.toDouble(), 0.5, 1e-4) &&
+            top != null && approx(top.u.toDouble(), 0.5, 1e-4) &&
+            approx(top.v.toDouble(), 0.0, 1e-4) &&
+            bottom != null && approx(bottom.u.toDouble(), 0.5, 1e-4) &&
+            approx(bottom.v.toDouble(), 1.0, 1e-4)
+    }
+    check("pointer ray past the edge misses") {
+        val pose = pointerHeadPose()
+        val g = VrPanelGeometry.DEFAULT
+        panelRayHit(pointerController(-0.46, 0.0, 0.0).aim, pose, g) == null &&
+            panelRayHit(pointerController(0.0, 0.23, 0.0).aim, pose, g) == null
+    }
+    check("pointer ray parallel to the panel misses") {
+        // A 90° yaw about Y: the aim direction is +X, parallel to the quad.
+        val yaw90 = doubleArrayOf(0.0, kotlin.math.sin(PI / 4), 0.0, kotlin.math.cos(PI / 4))
+        panelRayHit(pointerController(0.0, 0.0, 0.0, orientation = yaw90).aim, pointerHeadPose(), VrPanelGeometry.DEFAULT) == null
+    }
+    check("pointer ray away from the panel misses") {
+        // A 180° yaw about Y: the aim direction is +Z, away from the panel.
+        val yaw180 = doubleArrayOf(0.0, 1.0, 0.0, 0.0)
+        panelRayHit(pointerController(0.0, 0.0, 0.0, orientation = yaw180).aim, pointerHeadPose(), VrPanelGeometry.DEFAULT) == null
+    }
+    check("pointer ray from behind the panel misses") {
+        // The controller is past the panel (z = -2.4); the ray
+        // runs away from the quad, so the strike is behind it.
+        panelRayHit(pointerController(0.0, 0.0, -2.4).aim, pointerHeadPose(), VrPanelGeometry.DEFAULT) == null
+    }
+    check("pointer invalid aim is no hover and no laser") {
+        val pointer = PanelPointer()
+        val state = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0, valid = false),
+            pointerController(0.0, 0.0, 0.0, valid = false),
+        )
+        !state.hovering && state.hand == null && state.hit == null && state.laser == null
+    }
+    check("pointer trigger press while hovering fires one click") {
+        val pointer = PanelPointer()
+        val state = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0),
+            pointerController(0.0, 0.0, 0.0, trigger = 1f),
+        )
+        state.hovering && state.hand == PanelPointerHand.RIGHT &&
+            state.clicks == 1 && state.lastClick != null &&
+            approx(state.lastClick!!.u.toDouble(), 0.5, 1e-4) &&
+            approx(state.lastClick!!.v.toDouble(), 0.5, 1e-4) &&
+            state.lastClick!!.hand == PanelPointerHand.RIGHT
+    }
+    check("pointer held trigger never repeats") {
+        val pointer = PanelPointer()
+        val right = pointerController(0.0, 0.0, 0.0, trigger = 1f)
+        pointerStep(pointer, pointerController(0.0, 0.0, 0.0), right)
+        val state = pointerStep(
+            pointer, pointerController(0.0, 0.0, 0.0), right, nowNs = 1_000_014_000L,
+        )
+        state.clicks == 1
+    }
+    check("pointer release re-arms the next press") {
+        val pointer = PanelPointer()
+        val left = pointerController(0.0, 0.0, 0.0)
+        pointerStep(pointer, left, pointerController(0.0, 0.0, 0.0, trigger = 1f))
+        pointerStep(pointer, left, pointerController(0.0, 0.0, 0.0, trigger = 0f), nowNs = 1_000_014_000L)
+        val state = pointerStep(
+            pointer, left, pointerController(0.0, 0.0, 0.0, trigger = 1f), nowNs = 1_000_028_000L,
+        )
+        state.clicks == 2
+    }
+    check("pointer press while not hovering fires nothing") {
+        val pointer = PanelPointer()
+        // Both hands point past the panel (x = 2, off the quad),
+        // the right trigger held — no hover, so no click.
+        val state = pointerStep(
+            pointer,
+            pointerController(2.0, 0.0, 0.0),
+            pointerController(2.0, 0.0, 0.0, trigger = 1f),
+        )
+        !state.hovering && state.clicks == 0 && state.lastClick == null
+    }
+    check("pointer press that starts off-panel fires nothing when it lands on-panel") {
+        val pointer = PanelPointer()
+        // The right trigger is held from off-panel (x = 2, a miss).
+        pointerStep(pointer, pointerController(0.0, 0.0, 0.0), pointerController(2.0, 0.0, 0.0, trigger = 1f))
+        // The hand wanders onto the panel still holding the trigger:
+        // the edge already passed, so no click.
+        val state = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0),
+            pointerController(0.0, 0.0, 0.0, trigger = 1f),
+            nowNs = 1_000_014_000L,
+        )
+        state.hovering && state.clicks == 0
+    }
+    check("pointer nearer hand wins, tie goes right") {
+        val pointer = PanelPointer()
+        // Left is closer to the panel (z = -0.6, 0.6 m out); right
+        // is a full 1.2 m out — the nearer hit points.
+        val near = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, -0.6),
+            pointerController(0.2, 0.0, 0.0),
+        )
+        val nearOk = near.hand == PanelPointerHand.LEFT &&
+            near.hit != null && approx(near.hit!!.distanceM.toDouble(), 0.6, 1e-4)
+        // Both at the same distance: the right hand points.
+        val tied = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0),
+            pointerController(0.0, 0.0, 0.0),
+            nowNs = 1_000_014_000L,
+        )
+        nearOk && tied.hand == PanelPointerHand.RIGHT
+    }
+    check("pointer laser ends at the hit while hovering") {
+        val pointer = PanelPointer()
+        val state = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0),
+            pointerController(0.2, 0.0, 0.0),
+        )
+        val laser = state.laser
+        laser != null && approxV(laser.start, Vec3(0.2f, 0f, 0f), 1e-4f) &&
+            approxV(laser.end, Vec3(0.2f, 0f, -1.2f), 1e-4f)
+    }
+    check("pointer laser reaches max length off-panel") {
+        val pointer = PanelPointer()
+        // Both hands point past the panel (x = 2, off the quad),
+        // so nothing hovers and the beam runs to max length from
+        // the right hand.
+        val state = pointerStep(
+            pointer,
+            pointerController(2.0, 0.0, 0.0),
+            pointerController(2.0, 0.0, 0.0),
+        )
+        val laser = state.laser
+        laser != null && approxV(laser.start, Vec3(2f, 0f, 0f), 1e-4f) &&
+            approxV(laser.end, Vec3(2f, 0f, -PANEL_LASER_MAX_LENGTH_M), 1e-4f)
+    }
+    check("pointer laser plan aims the cube along the beam") {
+        val pointer = PanelPointer()
+        val state = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0),
+            pointerController(0.2, 0.0, 0.0),
+        )
+        val plan = state.laser?.let { planPanelLaser(it) }
+        plan != null && approxV(plan.center, Vec3(0.2f, 0f, -0.6f), 1e-4f) &&
+            approx(plan.scale.x.toDouble(), 1.2, 1e-4) &&
+            approx(plan.scale.y.toDouble(), 0.005, 1e-4) &&
+            approx(plan.scale.z.toDouble(), 0.005, 1e-4) &&
+            approxV(plan.rotation.rotate(Vec3(1f, 0f, 0f)), Vec3(0f, 0f, -1f), 1e-4f)
+    }
+    check("pointer laser plan rejects a degenerate beam") {
+        planPanelLaser(PanelLaser(Vec3(0f, 0f, 0f), Vec3(0f, 0f, 0f))) == null
+    }
+    check("pointer sampler steps only while the panel is up") {
+        val facts = goodSampleFacts()
+        val up = feedPointerSampler(facts, active = true)
+        val solvedUp = up.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        val down = feedPointerSampler(facts, active = false)
+        val solvedDown = down.sampleFrame(standingHead, headIdentity, 1_000_000L)
+        solvedUp != null && up.lastPointer != null && !up.lastPointer!!.hovering &&
+            up.lastPointer!!.laser != null && solvedDown != null &&
+            down.lastPointer == null
+    }
+    check("pointer frame loop mirrors the sampler state") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedPointerSampler(
+            goodSampleFacts(
+                rightAimPosition = doubleArrayOf(0.2, 0.0, 0.0),
+            ),
+            active = true,
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+        )
+        val result = loop.runOnce()
+        val pointer = loop.lastPanelPointer
+        result == FrameLoopResult.RENDERED && loop.framesSampled == 1 &&
+            pointer != null && pointer.hovering &&
+            pointer.hand == PanelPointerHand.RIGHT &&
+            pointer.hit != null &&
+            approx(pointer.hit!!.u.toDouble(), (0.2 + 0.45) / 0.9, 1e-4) &&
+            approx(pointer.hit!!.v.toDouble(), 0.5, 1e-4)
+    }
+    check("pointer reset clears clicks and trigger state") {
+        val pointer = PanelPointer()
+        pointerStep(pointer, pointerController(0.0, 0.0, 0.0), pointerController(0.0, 0.0, 0.0, trigger = 1f))
+        pointer.reset()
+        val state = pointerStep(
+            pointer,
+            pointerController(0.0, 0.0, 0.0),
+            pointerController(0.0, 0.0, 0.0, trigger = 1f),
+            nowNs = 1_000_014_000L,
+        )
+        pointer.clicks == 1 && state.clicks == 1 && state.lastClick != null
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -7901,18 +8175,32 @@ private fun goodSampleFacts(
     rightThumbstickX: Float = 0f,
     rightThumbstickY: Float = 0f,
     rightButtons: Int = 0,
+    leftAimPosition: DoubleArray? = null,
+    leftAimOrientation: DoubleArray? = null,
+    rightAimPosition: DoubleArray? = null,
+    rightAimOrientation: DoubleArray? = null,
+    leftTrigger: Float = 0.5f,
+    rightTrigger: Float = 0.5f,
 ): XrSampleFacts {
     fun controller(
         gripX: Double,
         thumbstickX: Float,
         thumbstickY: Float,
         buttons: Int,
+        aimPosition: DoubleArray? = null,
+        aimOrientation: DoubleArray? = null,
+        trigger: Float = 0.5f,
     ): XrControllerSample {
         val pose = XrSamplePose(
             doubleArrayOf(gripX, 1.2, -0.3), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
             controllersValid,
         )
-        return XrControllerSample(pose, pose, 0.5f, 0.25f, thumbstickX, thumbstickY, buttons)
+        val aim = XrSamplePose(
+            aimPosition ?: doubleArrayOf(gripX, 1.2, -0.3),
+            aimOrientation ?: doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            controllersValid,
+        )
+        return XrControllerSample(pose, aim, trigger, 0.25f, thumbstickX, thumbstickY, buttons)
     }
     fun hand(wristX: Double): XrHandSample {
         // Joint 1 is the wrist, exactly at the wrist position;
@@ -7948,8 +8236,8 @@ private fun goodSampleFacts(
     return XrSampleFacts(
         XrSampleKind.OK, "", null, 123456789L,
         gaze = XrSamplePose(doubleArrayOf(0.0, 1.66, 0.0), gazeOrientation, gazeValid),
-        leftController = controller(-0.3, leftThumbstickX, leftThumbstickY, leftButtons),
-        rightController = controller(0.3, rightThumbstickX, rightThumbstickY, rightButtons),
+        leftController = controller(-0.3, leftThumbstickX, leftThumbstickY, leftButtons, leftAimPosition, leftAimOrientation, leftTrigger),
+        rightController = controller(0.3, rightThumbstickX, rightThumbstickY, rightButtons, rightAimPosition, rightAimOrientation, rightTrigger),
         leftHand = hand(-0.3),
         rightHand = hand(0.3),
         body = XrBodySample(bodyValid, bodyJoints),

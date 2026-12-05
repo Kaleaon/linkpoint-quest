@@ -188,6 +188,16 @@ class FrameLoop(
     var lastLocomotion: LocomotionIntent? = null
         private set
 
+    /**
+     * The latest panel-pointer state, null before the first good
+     * sample or while no panel is up. Volatile: the activity reads
+     * it for the status line (and the world scene for the laser)
+     * while the loop thread writes it (M4 panel interaction).
+     */
+    @Volatile
+    var lastPanelPointer: PanelPointerState? = null
+        private set
+
     /** The latest per-frame failure's reason, null when none has failed. */
     var lastFailure: String? = null
         private set
@@ -318,6 +328,10 @@ class FrameLoop(
                 // rides the region connect's AgentUpdate (control
                 // flags) + the posed body yaw (snap-turn offset).
                 lastLocomotion = capture.lastLocomotion
+                // M4 panel interaction: the sampler's latest
+                // pointer state rides the activity's status line
+                // (hover UV + clicks) + the world scene's laser.
+                lastPanelPointer = capture.lastPointer
                 // M3 local avatar drive: the solved frame becomes
                 // the wearer's own Bento avatar. A drive failure
                 // never fails the frame — it is counted and the

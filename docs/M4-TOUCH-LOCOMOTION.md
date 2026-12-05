@@ -1,4 +1,4 @@
-# M4 — Touch input + thumbstick locomotion, step 1
+# M4 — Touch input + thumbstick locomotion + panel interaction
 
 Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). The first M4 step:
 the Touch controllers' thumbsticks + face buttons are live input,
@@ -139,11 +139,93 @@ world objects the sync draws are NOT turned — they are world
 objects, correctly unturned; only the wearer's own avatar
 turns.
 
+## Step 3 — panel interaction: laser pointer + click
+
+Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). Step 2 turned the
+wearer's body with the snap turn; the login panel was still
+display-only — the wearer could see the form but not point at
+it. This step lands the interaction layer: a laser pointer from
+the Touch controllers, a hover in panel UV, and a click on the
+trigger's press edge, all in LOCAL space against the quad the
+frame loop submits.
+
+**The ray** (`panelRayHit`, `app/linkpoint/quest/xr/PanelPointer.kt`,
+pure Kotlin): the aim ray — origin = the controller's aim
+position, direction = its aim orientation applied to -Z (the
+OpenXR aim convention) — against the panel plane (centre +
+normal = the panel orientation's +Z, which faces the wearer).
+The strike's local x / y become UV: u left → right, v top →
+bottom (the texture's top row is the panel's +Y edge). A hit is
+null when the aim is invalid, the ray is parallel to the panel,
+the panel is behind the ray, the ray strikes the back face (the
+panel is one-sided — a controller past it does not point at it),
+or the strike falls outside the quad. The panel pose comes from
+`placePanelInFrontOfHead` on the same head pose the frame loop's
+layer is built from, so the hit matches the submitted quad
+exactly.
+
+**The pointer** (`PanelPointer`, same file): one instance per VR
+session, stepped by the capture sampler once per sampled frame
+from the controllers' aim poses + triggers + the head pose — but
+only while a panel is up (`panelGeometry` + `panelActive`; a
+hidden panel clears the state, so the laser vanishes with the
+panel and no click can fire at a panel that is not there). While
+hidden the pointer idles: its trigger edges keep tracking, so a
+press held through a hide / show fires nothing when the panel
+returns. Hand rule: when both hands hover, the nearer hit points
+(the wearer points with the closer hand); a tie goes to the right
+hand, the conventional pointer hand. When neither hovers, the
+laser still draws — from the right hand's aim when valid, else
+the left's — ending at 3 m, so the wearer sees where they point
+even off-panel. With no valid aim at all there is no laser and no
+hover.
+
+**The click**: the trigger's press edge (rising past 0.75) while
+the same hand hovers fires one click — the hover UV, the hand,
+the sample time — recorded (`clicks` + `lastClick`) and reported
+on the status line ("panel hover (0.42, 0.61)", "clicked (0.42,
+0.61) ×2"). A held trigger never repeats (the trigger must fall
+under 0.25 to re-arm), and a press that starts before the hand
+hovers fires nothing when it lands on the panel — the edge, not
+the level, is the click. Both hands' edges are tracked every
+frame, hovering or not, so the rule holds across hand switches
+too.
+
+**The laser** (`planPanelLaser` + `SyncedWorldScene`): the beam
+as a scene plan — the shared unit cube scaled to (length, 5 mm,
+5 mm) with its +X along the beam, in a teal appearance (the
+panel border's colour) — drawn by one entity, created once and
+re-transformed per frame, removed when there is no beam. It
+draws before anything in `updateAvatar` that can early-return:
+the panel is up before login, when there is no driven pose yet,
+and the laser matters most then.
+
+**Wiring** — the sampler gains `panelGeometry` + `panelActive`
+(the activity passes `VrPanelGeometry.DEFAULT` — the same
+default the panel controller is built with — and
+`panelController?.visible == true`); the frame loop mirrors
+`capture.lastPointer` to `lastPanelPointer` (volatile, like
+`lastLocomotion`); the scene gains `panelLaserProvider` (the
+activity gates it on the panel's visibility); the status line
+gains `pointerLine`.
+
+## What a click does (honestly)
+
+The panel still shows the M2 placeholder pixels — it has no
+fields yet — so a click is an event, not an action: it is
+recorded and reported, and the View → texture chunk wires clicks
+to the form's fields. Clicking the placeholder does not log in,
+focus anything, or type — the status line reports the click, it
+does not claim a login. The laser + hover + click plumbing is the
+interaction layer; the form content is the follow-up that gives
+clicks a target.
+
 ## What does NOT ride this path
 
-- **Panel interaction is not here.** The M2 quad panels show the
-  login form; Touch-driven panel buttons (laser pointer + click)
-  are a later M4 chunk.
+- **The live login form's pixels (View → texture) are not
+  here.** The panel shows the placeholder until that lands; a
+  click is an event the form-content chunk wires to fields,
+  not an action today (see "What a click does" above).
 - **Calibration is not here.** The avatar root is still the
   LOCAL origin (docs/M3-SAMPLING.md) — the pose's yaw is
   relative to the play-space origin, not calibrated to the
@@ -175,6 +257,51 @@ turns.
   runtime) — the real Touch profile on a Quest is the first
   run that proves any of it. UNVERIFIED-ON-DEVICE until a real
   Quest runs it.
+- **The aim pose's -Z forward is the OpenXR convention, not a
+  measured fact.** The spec says the aim pose looks down -Z;
+  a real Quest confirms the laser leaves the controller the
+  way the ray says (or flips it in one place:
+  `panelRayHit`).
+- **The trigger thresholds (0.75 press / 0.25 release) are a
+  guess at the trigger's travel.** A real Quest confirms a
+  full squeeze crosses 0.75 and a relaxed finger falls under
+  0.25; the constants are the knob.
+- **The laser is a beam, not a cursor.** It ends at the hit
+  point (or 3 m off-panel) with no hover highlight on the
+  panel itself — the placeholder pixels cannot change per
+  frame, so a hovered panel looks the same as an unhovered
+  one until the View → texture chunk lands. The status line
+  is the only hover readout today.
+
+## Verification — step 3 (host — no runtime, no headset)
+
+- ProbeHarness section 37 (20 checks): the ray hits the panel
+  centre (u = v = 0.5, 1.2 m); the four edges map to the UV
+  edges (left u = 0, right u = 1, top v = 0, bottom v = 1); a
+  ray past the edge, parallel to the panel, away from it, or
+  from behind it misses; an invalid aim is no hover and no
+  laser; a trigger press while hovering fires exactly one click
+  with the hover UV and the right hand; a held trigger never
+  repeats; release re-arms the next press; a press while not
+  hovering fires nothing; a press that starts off-panel fires
+  nothing when it lands on-panel; the nearer hand wins, a tie
+  goes right; the laser ends at the hit while hovering and at
+  3 m off-panel; the laser plan aims the cube along the beam
+  (centre, length, thickness, +X along the ray) and rejects a
+  degenerate beam; the sampler steps the pointer only while the
+  panel is up; the frame loop mirrors the sampler's state (hover
+  u = 0.72, v = 0.5); reset clears the clicks and the trigger
+  state.
+- Harness total: 642 checks (was 622). Android compile clean,
+  NDK compile clean (real + stub), host probe 5/5 + 4/4,
+  session 20/20 + 22/22, swapchain 17/17 + 18/18, copy 22/22 +
+  23/23, frame 19/19 + 20/20, sample 18/18 + 19/19, filament
+  13/13 + 19/19, quad 34/34 + 35/35.
+- One fix between verify runs: the first run failed one check —
+  my "press while not hovering" expectation was wrong (the left
+  controller at the origin hovered the panel, so hovering was
+  true — the pointer was correct; the check now points both
+  hands off-panel). No source change.
 
 ## Verification — step 2 (host — no runtime, no headset)
 

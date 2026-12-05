@@ -17,7 +17,7 @@
 //     [1] reason       ("" on success)
 //     [2] xrResult     (decimal, "" when none)
 //
-//   nativeSampleRaw(displayTimeNs) -> String[371] on success
+//   nativeSampleRaw(displayTimeNs) -> String[377] on success
 //   (kSampleWireFieldCount), String[4] on failure
 //   ([kind, reason, xrResult, "0"]):
 //     [0] kind:        "OK" | "ABSENT" | "LOADER_MISSING" | "ERROR"
@@ -46,6 +46,13 @@
 //     [0..2]  position x y z
 //     [3..6]  orientation x y z w
 //     [7]     valid "1" | "0" (position and orientation both valid)
+//     touch tail (6 fields, M4 — docs/M4-TOUCH-LOCOMOTION.md):
+//     appended after the body so the established offsets never
+//     shift; [371..373] left, [374..376] right:
+//     [0]     thumbstick X (decimal float -1..1)
+//     [1]     thumbstick Y (decimal float -1..1)
+//     [2]     buttons (decimal int bitmask: bit0 primary, bit1
+//             secondary, bit2 menu)
 //
 // The Kotlin side (JniXrSampleBridge / parseNativeSample*)
 // parses these and treats a malformed array as loader-missing /
@@ -205,6 +212,16 @@ Java_app_linkpoint_quest_xr_JniXrSampleBridge_nativeSampleRaw(
         for (int k = 0; k < 3; ++k) fields.push_back(std::to_string(joint.position[k]));
         for (int k = 0; k < 4; ++k) fields.push_back(std::to_string(joint.orientation[k]));
         fields.push_back(flag_string(joint.valid));
+    }
+    // M4 touch tail: per controller, thumbstick X, thumbstick Y,
+    // button bitmask (LEFT then RIGHT) — appended, never inserted,
+    // so the offsets above never shift.
+    for (int i = 0; i < 2; ++i) {
+        const lpquest::ControllerSample& controller =
+            i == 0 ? result.left_controller : result.right_controller;
+        fields.push_back(std::to_string(controller.thumbstick_x));
+        fields.push_back(std::to_string(controller.thumbstick_y));
+        fields.push_back(std::to_string(controller.buttons));
     }
     return fields_array(env, fields);
 }

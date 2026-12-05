@@ -252,6 +252,32 @@ this milestone, under the same privacy family.
   functional flow, a real Quest for truth — nothing in M3 is
   claimed on-device until then.
 
+## M4 Touch / locomotion
+
+Started Dec 5, 2026 — Layer 2 is blocked on the base surface
+(linkpoint-base remote main unchanged at `f251ca87`, no
+gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
+2, so M4 is the next genuinely workable step.
+
+- [x] Touch input + thumbstick locomotion, step 1 (landed
+  Dec 5, 2026 — docs/M4-TOUCH-LOCOMOTION.md): the native
+  sampler's Touch actions (thumbstick axes + face buttons, 17
+  bindings with fallback to the original 8) + the sample wire's
+  6-field touch tail (371 → 377) + the pure-Kotlin
+  `TouchLocomotion` model (dead zone, run threshold, snap turn
+  30° with cooldown + re-arm, fly toggle, jump latch) riding the
+  region connect's AgentUpdate control flags + the snap-turn yaw
+  offset on the posed body yaw. Host-verified by ProbeHarness
+  section 35. Still owed: applying the snap-turn offset to the
+  local avatar mesh, panel interaction (laser pointer + click),
+  first run on a Quest.
+- [ ] Snap-turn offset on the local avatar mesh (the wearer's
+  own body in-world keeps the physical facing while the grid
+  already sees the turn).
+- [ ] Panel interaction: laser pointer + click on the M2 quad
+  panels.
+- [ ] First run on a Quest.
+
 ## Explicitly NOT in this repo
 
 - PC VR (Rift, or Quest-over-Link) — that is `linkpoint-oculus`.

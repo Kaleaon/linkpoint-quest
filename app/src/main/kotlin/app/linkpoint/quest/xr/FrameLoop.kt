@@ -176,6 +176,18 @@ class FrameLoop(
     var lastSolved: SolvedFrame? = null
         private set
 
+    /**
+     * The latest locomotion intent, null before the first good
+     * sample. Volatile: the region connect reads it from its own
+     * coroutine while the loop thread writes it (M4 Touch
+     * locomotion — the intent's control flags ride the
+     * AgentUpdate; its yaw offset is accumulated state, so a
+     * stale intent keeps the last offset).
+     */
+    @Volatile
+    var lastLocomotion: LocomotionIntent? = null
+        private set
+
     /** The latest per-frame failure's reason, null when none has failed. */
     var lastFailure: String? = null
         private set
@@ -302,6 +314,10 @@ class FrameLoop(
             if (solved != null) {
                 framesSampled++
                 lastSolved = solved
+                // M4 Touch locomotion: the sampler's latest intent
+                // rides the region connect's AgentUpdate (control
+                // flags) + the posed body yaw (snap-turn offset).
+                lastLocomotion = capture.lastLocomotion
                 // M3 local avatar drive: the solved frame becomes
                 // the wearer's own Bento avatar. A drive failure
                 // never fails the frame — it is counted and the

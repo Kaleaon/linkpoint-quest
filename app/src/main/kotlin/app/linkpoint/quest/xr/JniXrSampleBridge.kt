@@ -68,7 +68,7 @@ class JniXrSampleBridge : XrSampleBridge {
     /** One native capture-destroy call. Returns the String[3] from xr_sample_jni.cpp. */
     private external fun nativeDestroyRaw(): Array<String>
 
-    /** One native per-frame sample call. Returns the String[371] from xr_sample_jni.cpp. */
+    /** One native per-frame sample call. Returns the String[377] from xr_sample_jni.cpp. */
     private external fun nativeSampleRaw(displayTimeNs: Long): Array<String>
 
     companion object {

@@ -14,15 +14,16 @@ import app.linkpoint.core.tracking.JointId
  *
  * One sample per frame, at the frame loop's predicted display
  * time: the eye-gaze pose, both controllers (grip + aim poses,
- * trigger / grip floats), both 26-joint hands, and the 13 body
- * joints the wire carries — all in the sampler's LOCAL space
- * (OpenXR Y-up, -Z forward, runtime-verbatim). The feed
- * ([CaptureSampler]) converts them to avatar-local and solves
- * the pose; this file only carries the sample and parses it.
- * Poses whose position or orientation is not valid are reported
- * as such, never faked: the feed falls back (controller curl for
- * a lost hand, estimator torso for lost body joints) instead of
- * solving from a pose the runtime did not stand behind.
+ * trigger / grip floats, M4 thumbstick axes + face-button
+ * bitmask), both 26-joint hands, and the 13 body joints the wire
+ * carries — all in the sampler's LOCAL space (OpenXR Y-up, -Z
+ * forward, runtime-verbatim). The feed ([CaptureSampler]) converts
+ * them to avatar-local and solves the pose; this file only carries
+ * the sample and parses it. Poses whose position or orientation
+ * is not valid are reported as such, never faked: the feed falls
+ * back (controller curl for a lost hand, estimator torso for lost
+ * body joints) instead of solving from a pose the runtime did not
+ * stand behind.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -57,6 +58,12 @@ data class XrControllerSample(
     val aim: XrSamplePose,
     val trigger: Float,
     val gripValue: Float,
+    /** M4 thumbstick X (-1..1; + is stick-right, OpenXR convention). */
+    val thumbstickX: Float = 0f,
+    /** M4 thumbstick Y (-1..1; + is stick-up / forward, OpenXR convention). */
+    val thumbstickY: Float = 0f,
+    /** M4 face-button bitmask: [TOUCH_BUTTON_PRIMARY] / [TOUCH_BUTTON_SECONDARY] / [TOUCH_BUTTON_MENU]. */
+    val buttons: Int = 0,
 ) {
     companion object {
         val INVALID = XrControllerSample(
@@ -64,6 +71,15 @@ data class XrControllerSample(
         )
     }
 }
+
+/** M4 touch button bit: primary — A (right) / X (left). */
+const val TOUCH_BUTTON_PRIMARY: Int = 1
+
+/** M4 touch button bit: secondary — B (right) / Y (left). */
+const val TOUCH_BUTTON_SECONDARY: Int = 2
+
+/** M4 touch button bit: menu (left only; the right subaction has no menu button). */
+const val TOUCH_BUTTON_MENU: Int = 4
 
 /** One hand-tracking joint: position + validity, as the runtime reported it. */
 data class XrHandJointSample(
@@ -163,12 +179,18 @@ val SAMPLE_BODY_JOINTS: List<JointId> = listOf(
  * The JNI sample wire field count (see
  * app/src/main/cpp/xr_sample_jni.cpp): 4 header + 8 gaze + 2 x 18
  * controllers + 2 x 109 hands (1 valid + 26 x 4 joints + 4 wrist
- * orientation) + 105 body (1 valid + 13 x 8 joints). The C++
- * header (kSampleWireFieldCount) states the same arithmetic; a
- * mismatch is a malformed sample, never a half-read one.
+ * orientation) + 105 body (1 valid + 13 x 8 joints) + 6 touch
+ * (M4: per controller, thumbstick X, thumbstick Y, button
+ * bitmask — appended at the tail, so the established offsets
+ * never shift). The C++ header (kSampleWireFieldCount) states the
+ * same arithmetic; a mismatch is a malformed sample, never a
+ * half-read one.
  */
 const val SAMPLE_WIRE_FIELD_COUNT: Int =
-    4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8)
+    4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8) + 6
+
+/** The touch tail's first field: the left controller's thumbstick X (see xr_sample_jni.cpp). */
+const val SAMPLE_TOUCH_TAIL_BASE: Int = 371
 
 /** The capture-sampling surface the JNI bridge implements. */
 interface XrSampleBridge {
@@ -396,14 +418,37 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
         )
         bodyJoints[id] = XrBodyJointSample(position, orientation, flag(jb + 7))
     }
+    // M4 touch tail (fields 371..376, appended after the body so
+    // the offsets above never shift): per controller, thumbstick X,
+    // thumbstick Y, button bitmask (LEFT then RIGHT). A garbage
+    // tail field is malformed like any other garbage field — never
+    // a half-read sample.
+    fun touch(base: Int): Triple<Float, Float, Int>? {
+        val x = raw[base].toFloatOrNull() ?: return null
+        val y = raw[base + 1].toFloatOrNull() ?: return null
+        val buttons = raw[base + 2].toIntOrNull() ?: return null
+        return Triple(x, y, buttons)
+    }
+    val leftTouch = touch(SAMPLE_TOUCH_TAIL_BASE)
+        ?: return malformed("Malformed native sample result (left touch tail)")
+    val rightTouch = touch(SAMPLE_TOUCH_TAIL_BASE + 3)
+        ?: return malformed("Malformed native sample result (right touch tail)")
     return XrSampleFacts(
         kind = kind,
         reason = raw[1],
         xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
         timestampNs = timestamp,
         gaze = gaze,
-        leftController = leftController,
-        rightController = rightController,
+        leftController = leftController.copy(
+            thumbstickX = leftTouch.first,
+            thumbstickY = leftTouch.second,
+            buttons = leftTouch.third,
+        ),
+        rightController = rightController.copy(
+            thumbstickX = rightTouch.first,
+            thumbstickY = rightTouch.second,
+            buttons = rightTouch.third,
+        ),
         leftHand = leftHand,
         rightHand = rightHand,
         body = XrBodySample(valid = flag(bodyBase), joints = bodyJoints),

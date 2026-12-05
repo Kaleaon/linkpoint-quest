@@ -55,6 +55,7 @@ import app.linkpoint.core.xr.XrProbeResult
 import app.linkpoint.core.xr.XrRuntimeProbe
 import app.linkpoint.core.xr.XrSessionController
 import app.linkpoint.core.xr.XrSessionState
+import app.linkpoint.core.net.AgentControl
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
 import app.linkpoint.core.net.Messages
@@ -113,6 +114,13 @@ import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.GAZE_MAX_PITCH_RAD
 import app.linkpoint.quest.xr.GAZE_MAX_YAW_RAD
 import app.linkpoint.quest.xr.HAND_JOINT_COUNT
+import app.linkpoint.quest.xr.Locomotion
+import app.linkpoint.quest.xr.LocomotionIntent
+import app.linkpoint.quest.xr.TOUCH_BUTTON_MENU
+import app.linkpoint.quest.xr.TOUCH_BUTTON_PRIMARY
+import app.linkpoint.quest.xr.TOUCH_BUTTON_SECONDARY
+import app.linkpoint.quest.xr.TouchHand
+import app.linkpoint.quest.xr.TouchState
 import app.linkpoint.quest.xr.LoaderMissingXrCopyBridge
 import app.linkpoint.quest.xr.LoaderMissingXrFrameBridge
 import app.linkpoint.quest.xr.NativeXrCopy
@@ -4245,8 +4253,8 @@ fun main(args: Array<String>) {
     // --- 24. M3 per-frame capture sampling: wire parsing, XR→avatar
     // conversion, One-Euro gaze filtering, the solver feed, and the
     // session + frame-loop wiring (docs/M3-SAMPLING.md).
-    check("sample wire field count is 371") {
-        SAMPLE_WIRE_FIELD_COUNT == 371
+    check("sample wire field count is 377") {
+        SAMPLE_WIRE_FIELD_COUNT == 377
     }
     check("sample body joints are the 13 in JointId order") {
         SAMPLE_BODY_JOINTS == listOf(
@@ -4263,6 +4271,10 @@ fun main(args: Array<String>) {
             facts.gaze.valid && approxVec(facts.gaze.position, doubleArrayOf(0.0, 1.66, 0.0)) &&
             facts.leftController.trigger == 0.5f && facts.rightController.gripValue == 0.25f &&
             facts.leftController.grip.valid && facts.leftController.aim.valid &&
+            facts.leftController.thumbstickX == 0.5f && facts.leftController.thumbstickY == -0.25f &&
+            facts.leftController.buttons == (TOUCH_BUTTON_PRIMARY or TOUCH_BUTTON_MENU) &&
+            facts.rightController.thumbstickX == -0.75f && facts.rightController.thumbstickY == 0.25f &&
+            facts.rightController.buttons == (TOUCH_BUTTON_PRIMARY or TOUCH_BUTTON_SECONDARY) &&
             facts.leftHand.valid && facts.leftHand.joints.size == 26 &&
             facts.leftHand.joints.all { it.positionValid && it.orientationValid } &&
             facts.rightHand.valid && facts.body.valid &&
@@ -6906,6 +6918,263 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 35. M4 Touch input + thumbstick locomotion: the sample
+    // wire's touch tail, the Touch → AgentUpdate model, snap turn,
+    // fly toggle, the jump latch, and the region connect carrying
+    // the intent (docs/M4-TOUCH-LOCOMOTION.md).
+    fun touchIntent(
+        leftX: Float = 0f, leftY: Float = 0f, leftButtons: Int = 0,
+        rightX: Float = 0f, rightY: Float = 0f, rightButtons: Int = 0,
+        nowNs: Long = 1_000_000_000L,
+    ): LocomotionIntent {
+        val locomotion = Locomotion()
+        return locomotion.step(
+            TouchState(
+                TouchHand(leftX, leftY, leftButtons),
+                TouchHand(rightX, rightY, rightButtons),
+                nowNs,
+            ),
+            nowNs,
+        )
+    }
+    // The control flags inside an AgentUpdate's body: uuid, uuid,
+    // body quat, head quat, state u8, camera vec3, three axis
+    // vec3s, far f32, then the u32 flags.
+    fun agentUpdateControlFlags(msg: Outgoing): Long? {
+        if (msg.id != Msg.AgentUpdate) return null
+        val r = WireReader(msg.body)
+        r.uuid(); r.uuid()
+        r.vec3(); r.vec3(); r.u8(); r.vec3(); r.vec3(); r.vec3(); r.vec3()
+        r.f32()
+        return r.u32()
+    }
+    check("touch parser: old 371-field wire is malformed") {
+        val wire = goodSampleWire().take(371).toTypedArray()
+        parseNativeSample(wire).kind == XrSampleKind.ERROR
+    }
+    check("touch parser: garbage tail number is malformed") {
+        val wire = goodSampleWire()
+        wire[371] = "not-a-number"
+        parseNativeSample(wire).kind == XrSampleKind.ERROR
+    }
+    check("touch parser: garbage tail button mask is malformed") {
+        val wire = goodSampleWire()
+        wire[373] = "1.5"
+        parseNativeSample(wire).kind == XrSampleKind.ERROR
+    }
+    check("locomotion centred sticks send no flags") {
+        val intent = touchIntent()
+        intent.controlFlags == 0L && !intent.flying &&
+            intent.yawOffsetRadians == 0f && intent.moveMagnitude == 0f
+    }
+    check("locomotion dead zone swallows small deflections") {
+        val intent = touchIntent(leftX = 0.1f, leftY = 0.1f)
+        intent.controlFlags == 0L && intent.moveMagnitude == 0f
+    }
+    check("locomotion forward back strafe map to the AT and LEFT flags") {
+        val forward = touchIntent(leftY = 0.5f)
+        val back = touchIntent(leftY = -0.5f)
+        val right = touchIntent(leftX = 0.5f)
+        val left = touchIntent(leftX = -0.5f)
+        forward.controlFlags == AgentControl.AT_POS &&
+            back.controlFlags == AgentControl.AT_NEG &&
+            right.controlFlags == AgentControl.LEFT_NEG &&
+            left.controlFlags == AgentControl.LEFT_POS
+    }
+    check("locomotion full deflection runs") {
+        val forward = touchIntent(leftY = 1f)
+        val strafe = touchIntent(leftX = 1f)
+        val diagonal = touchIntent(leftX = 1f, leftY = 1f)
+        forward.controlFlags == (AgentControl.AT_POS or AgentControl.FAST_AT) &&
+            strafe.controlFlags == (AgentControl.LEFT_NEG or AgentControl.FAST_LEFT) &&
+            diagonal.controlFlags ==
+                (AgentControl.AT_POS or AgentControl.LEFT_NEG or
+                    AgentControl.FAST_AT or AgentControl.FAST_LEFT)
+    }
+    check("locomotion snap turn right steps -30 degrees once per arm") {
+        val locomotion = Locomotion()
+        fun step(rightX: Float, nowNs: Long): LocomotionIntent =
+            locomotion.step(
+                TouchState(TouchHand(0f, 0f, 0), TouchHand(rightX, 0f, 0), nowNs),
+                nowNs,
+            )
+        val first = step(0.8f, 1_000_000_000L)
+        val held = step(0.8f, 1_100_000_000L)
+        val rearmed = step(0.0f, 1_200_000_000L)
+        val second = step(0.8f, 1_300_000_000L)
+        approx(first.yawOffsetRadians.toDouble(), -(PI / 6), 1e-4) &&
+            held.yawOffsetRadians == first.yawOffsetRadians &&
+            rearmed.yawOffsetRadians == first.yawOffsetRadians &&
+            approx(second.yawOffsetRadians.toDouble(), -(PI / 3), 1e-4)
+    }
+    check("locomotion snap turn left steps +30 degrees") {
+        val intent = touchIntent(rightX = -0.8f)
+        approx(intent.yawOffsetRadians.toDouble(), PI / 6, 1e-4)
+    }
+    check("locomotion snap turn cooldown paces repeated steps") {
+        val locomotion = Locomotion()
+        fun step(rightX: Float, nowNs: Long): LocomotionIntent =
+            locomotion.step(
+                TouchState(TouchHand(0f, 0f, 0), TouchHand(rightX, 0f, 0), nowNs),
+                nowNs,
+            )
+        step(0.8f, 1_000_000_000L)
+        step(0.0f, 1_100_000_000L)
+        val early = step(0.8f, 1_200_000_000L)
+        step(0.0f, 1_300_000_000L)
+        val late = step(0.8f, 1_400_000_000L)
+        approx(early.yawOffsetRadians.toDouble(), -(PI / 6), 1e-4) &&
+            approx(late.yawOffsetRadians.toDouble(), -(PI / 3), 1e-4)
+    }
+    check("locomotion B toggles flying, second press toggles off") {
+        val locomotion = Locomotion()
+        fun step(buttons: Int, nowNs: Long): LocomotionIntent =
+            locomotion.step(
+                TouchState(TouchHand(0f, 0f, 0), TouchHand(0f, 0f, buttons), nowNs),
+                nowNs,
+            )
+        val on = step(TOUCH_BUTTON_SECONDARY, 1_000_000_000L)
+        val held = step(TOUCH_BUTTON_SECONDARY, 1_100_000_000L)
+        val released = step(0, 1_200_000_000L)
+        val off = step(TOUCH_BUTTON_SECONDARY, 1_300_000_000L)
+        on.flying && (on.controlFlags and AgentControl.FLY) != 0L &&
+            held.flying && released.flying && !off.flying &&
+            (off.controlFlags and AgentControl.FLY) == 0L
+    }
+    check("locomotion right stick Y flies up and down only while flying") {
+        val grounded = touchIntent(rightY = 0.8f)
+        val locomotion = Locomotion()
+        locomotion.step(
+            TouchState(TouchHand(0f, 0f, 0), TouchHand(0f, 0f, TOUCH_BUTTON_SECONDARY), 1_000_000_000L),
+            1_000_000_000L,
+        )
+        val up = locomotion.step(
+            TouchState(TouchHand(0f, 0f, 0), TouchHand(0f, 0.8f, 0), 1_100_000_000L),
+            1_100_000_000L,
+        )
+        val down = locomotion.step(
+            TouchState(TouchHand(0f, 0f, 0), TouchHand(0f, -0.8f, 0), 1_200_000_000L),
+            1_200_000_000L,
+        )
+        (grounded.controlFlags and AgentControl.UP_POS) == 0L &&
+            (grounded.controlFlags and AgentControl.UP_NEG) == 0L &&
+            (up.controlFlags and AgentControl.UP_POS) != 0L &&
+            (down.controlFlags and AgentControl.UP_NEG) != 0L
+    }
+    check("locomotion A latches the jump for 1.2 seconds, then expires") {
+        val locomotion = Locomotion()
+        fun step(buttons: Int, nowNs: Long): LocomotionIntent =
+            locomotion.step(
+                TouchState(TouchHand(0f, 0f, 0), TouchHand(0f, 0f, buttons), nowNs),
+                nowNs,
+            )
+        val pressed = step(TOUCH_BUTTON_PRIMARY, 1_000_000_000L)
+        val released = step(0, 1_100_000_000L)
+        val atOneSecond = step(0, 2_000_000_000L)
+        val expired = step(0, 2_300_000_000L)
+        pressed.jumpPressed && released.jumpPressed && atOneSecond.jumpPressed &&
+            !expired.jumpPressed &&
+            (pressed.controlFlags and AgentControl.UP_POS) != 0L &&
+            (expired.controlFlags and AgentControl.UP_POS) == 0L
+    }
+    check("locomotion X Y and menu are reported but unbound") {
+        val intent = touchIntent(leftButtons = TOUCH_BUTTON_PRIMARY or TOUCH_BUTTON_SECONDARY or TOUCH_BUTTON_MENU)
+        intent.controlFlags == 0L && !intent.flying
+    }
+    check("locomotion freshness window matches the pose rule") {
+        val intent = touchIntent(nowNs = 1_000_000_000L)
+        Locomotion.isFresh(intent, 1_000_000_000L) &&
+            Locomotion.isFresh(intent, 750_000_000L) &&
+            !Locomotion.isFresh(intent, 3_000_000_001L) &&
+            !Locomotion.isFresh(intent, 0L)
+    }
+    check("locomotion yaw offset turns the posed body and keeps the head world-fixed") {
+        val frame = poseFrame(0f, 0f)
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f,
+            yawOffsetRadians = (PI / 6).toFloat(), pose = frame.pose,
+        ) ?: return@check false
+        val (body, head) = agentUpdateQuats(posed) ?: return@check false
+        approx(body[2].toDouble(), 0.258819, 1e-3) && approx(head[2].toDouble(), -0.258819, 1e-3)
+    }
+    check("locomotion connect sends posed updates with the move flags and the yaw offset") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val frame = poseFrame(0f, 0f)
+        val intent = LocomotionIntent(
+            AgentControl.AT_POS, (PI / 6).toFloat(), false, false, 0.5f, 1_000_000_000L,
+        )
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            poseSource = { frame }, poseClock = { 1_000_000_000L },
+            locomotionSource = { intent },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+        val flags = updates.mapNotNull { agentUpdateControlFlags(it) }
+        val quats = updates.mapNotNull { agentUpdateQuats(it) }
+        val ok = result is RegionConnectResult.Connected && rc.agentUpdatesWithPose >= 1 &&
+            rc.agentUpdatesWithMovement >= 1 && updates.isNotEmpty() &&
+            flags.all { (it and AgentControl.AT_POS) != 0L } &&
+            quats.all { (body, head) ->
+                approx(body[2].toDouble(), 0.258819, 1e-3) && approx(head[2].toDouble(), -0.258819, 1e-3)
+            }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("locomotion stale intent sends zero flags but keeps the yaw offset") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val frame = poseFrame(0f, 0f, sampledAtNs = 2_500_000_000L)
+        val intent = LocomotionIntent(
+            AgentControl.AT_POS, (PI / 6).toFloat(), false, false, 0.5f, 0L,
+        )
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            poseSource = { frame }, poseClock = { 2_500_000_000L },
+            locomotionSource = { intent },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+        val flags = updates.mapNotNull { agentUpdateControlFlags(it) }
+        val quats = updates.mapNotNull { agentUpdateQuats(it) }
+        val ok = result is RegionConnectResult.Connected && rc.agentUpdatesWithPose >= 1 &&
+            rc.agentUpdatesWithMovement == 0 && updates.isNotEmpty() &&
+            flags.all { it == 0L } &&
+            quats.all { (body, head) ->
+                approx(body[2].toDouble(), 0.258819, 1e-3) && approx(head[2].toDouble(), -0.258819, 1e-3)
+            }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("locomotion frame loop mirrors the sampler intent") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(
+            goodSampleFacts(leftThumbstickY = 1f),
+        )
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+        )
+        val result = loop.runOnce()
+        val intent = loop.lastLocomotion
+        result == FrameLoopResult.RENDERED && loop.framesSampled == 1 &&
+            intent != null && (intent.controlFlags and AgentControl.AT_POS) != 0L &&
+            (intent.controlFlags and AgentControl.FAST_AT) != 0L &&
+            intent.moveMagnitude == 1f
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -7420,7 +7689,7 @@ private fun goodFrameViewsFacts(): XrFrameViewsFacts = XrFrameViewsFacts(
     xrResult = null,
 )
 
-/** A well-formed 371-field sample wire (see xr_sample_jni.cpp): gaze live, both controllers, both hands, body. */
+/** A well-formed 377-field sample wire (see xr_sample_jni.cpp): gaze live, both controllers, both hands, body, touch tail. */
 private fun goodSampleWire(): Array<String> {
     val fields = ArrayList<String>(SAMPLE_WIRE_FIELD_COUNT)
     fields += "OK"
@@ -7450,6 +7719,9 @@ private fun goodSampleWire(): Array<String> {
         fields += listOf("0.0", "0.9", "0.0", "0.0", "0.0", "0.0", "1.0") // pos + quat
         fields += "1" // valid
     }
+    // M4 touch tail: left stick (0.5, -0.25) + primary + menu, right stick (-0.75, 0.25) + primary + secondary.
+    fields += listOf("0.5", "-0.25", "5")
+    fields += listOf("-0.75", "0.25", "3")
     return fields.toTypedArray()
 }
 
@@ -7462,13 +7734,24 @@ private fun goodSampleFacts(
     bodyValid: Boolean = false,
     bodyPelvisY: Double = 0.9,
     invalidBodyJoints: Set<JointId> = emptySet(),
+    leftThumbstickX: Float = 0f,
+    leftThumbstickY: Float = 0f,
+    leftButtons: Int = 0,
+    rightThumbstickX: Float = 0f,
+    rightThumbstickY: Float = 0f,
+    rightButtons: Int = 0,
 ): XrSampleFacts {
-    fun controller(gripX: Double): XrControllerSample {
+    fun controller(
+        gripX: Double,
+        thumbstickX: Float,
+        thumbstickY: Float,
+        buttons: Int,
+    ): XrControllerSample {
         val pose = XrSamplePose(
             doubleArrayOf(gripX, 1.2, -0.3), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
             controllersValid,
         )
-        return XrControllerSample(pose, pose, 0.5f, 0.25f)
+        return XrControllerSample(pose, pose, 0.5f, 0.25f, thumbstickX, thumbstickY, buttons)
     }
     fun hand(wristX: Double): XrHandSample {
         // Joint 1 is the wrist, exactly at the wrist position;
@@ -7504,8 +7787,8 @@ private fun goodSampleFacts(
     return XrSampleFacts(
         XrSampleKind.OK, "", null, 123456789L,
         gaze = XrSamplePose(doubleArrayOf(0.0, 1.66, 0.0), gazeOrientation, gazeValid),
-        leftController = controller(-0.3),
-        rightController = controller(0.3),
+        leftController = controller(-0.3, leftThumbstickX, leftThumbstickY, leftButtons),
+        rightController = controller(0.3, rightThumbstickX, rightThumbstickY, rightButtons),
         leftHand = hand(-0.3),
         rightHand = hand(0.3),
         body = XrBodySample(bodyValid, bodyJoints),

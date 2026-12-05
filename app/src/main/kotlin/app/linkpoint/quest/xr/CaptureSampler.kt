@@ -133,6 +133,17 @@ class CaptureSampler(
     var lastSolved: SolvedFrame? = null
         private set
 
+    /** The latest Touch state, null before the first good sample (M4, docs/M4-TOUCH-LOCOMOTION.md). */
+    var lastTouch: TouchState? = null
+        private set
+
+    /** The latest locomotion intent, null before the first good sample (M4). */
+    var lastLocomotion: LocomotionIntent? = null
+        private set
+
+    /** The Touch → locomotion state machine (fly, snap-turn yaw, jump latch) — one per VR session. */
+    val locomotion: Locomotion = Locomotion()
+
     /** Samples solved into a pose. */
     var samplesOk: Int = 0
         private set
@@ -156,9 +167,12 @@ class CaptureSampler(
         torsoEstimator.reset()
         gazeYawFilter.reset()
         gazePitchFilter.reset()
+        locomotion.reset()
         previousTimestampNs = null
         previousHeadYaw = null
         lastSolved = null
+        lastTouch = null
+        lastLocomotion = null
     }
 
     /**
@@ -200,6 +214,15 @@ class CaptureSampler(
             if (facts.kind != XrSampleKind.OK) {
                 return failed("sample failed: ${facts.reason}")
             }
+
+            // M4 Touch input: the sample's controllers become the
+            // frame's touch state, stepped through the locomotion
+            // model (thumbstick move + snap turn + fly + jump) —
+            // the frame loop mirrors lastLocomotion to the region
+            // connect (docs/M4-TOUCH-LOCOMOTION.md).
+            val touch = touchStateFrom(facts.leftController, facts.rightController, displayTimeNs)
+            lastTouch = touch
+            lastLocomotion = locomotion.step(touch, displayTimeNs)
 
             val joints = mutableMapOf<JointId, JointPose>()
             val torso = torsoEstimator.estimate(headPos, headRot, dt, headYawVelocity)

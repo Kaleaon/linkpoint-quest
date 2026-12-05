@@ -12,6 +12,8 @@ import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.quest.login.LoginRegionFacts
+import app.linkpoint.quest.xr.Locomotion
+import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.SolvedFrame
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -236,6 +238,17 @@ class RegionConnect(
     private val poseSource: (() -> SolvedFrame?)? = null,
     /** The clock the pose freshness check reads (injected for the harness). */
     private val poseClock: () -> Long = { System.nanoTime() },
+    /**
+     * The latest locomotion intent, when the frame loop is
+     * running (the activity passes `{ frameLoop?.lastLocomotion }`
+     * — null until Enter VR). Null means no movement input: every
+     * update carries zero control flags and no snap-turn offset.
+     * A stale intent (older than [Locomotion] freshness) sends no
+     * movement flags, but its yaw offset is accumulated state and
+     * is still applied — the avatar does not snap back when the
+     * input goes quiet (docs/M4-TOUCH-LOCOMOTION.md).
+     */
+    private val locomotionSource: (() -> LocomotionIntent?)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -315,6 +328,10 @@ class RegionConnect(
 
     /** AgentUpdates sent idle (no pose source, stale pose, or a pose that cannot supply both rotations). */
     var agentUpdatesIdle: Int = 0
+        private set
+
+    /** AgentUpdates sent carrying non-zero movement control flags (M4 Touch locomotion). */
+    var agentUpdatesWithMovement: Int = 0
         private set
 
     private var circuit: RegionCircuit? = null
@@ -651,15 +668,26 @@ class RegionConnect(
      * rotation relative to the body), the trunk's idle update
      * otherwise. A stale pose, a pose without a torso or a head,
      * or no pose source at all all send idle — never a
-     * half-posed update, never a stale one.
+     * half-posed update, never a stale one. The M4 locomotion
+     * intent rides the same update: a fresh intent's control
+     * flags (thumbstick move, fly, jump latch) go on the wire,
+     * and its snap-turn yaw offset turns the posed body yaw; a
+     * stale intent sends zero flags but keeps its offset (see
+     * the [locomotionSource] doc).
      */
     private fun sendAgentUpdate() {
         val c = circuit ?: return
         val frame = poseSource?.invoke()
+        val intent = locomotionSource?.invoke()
+        val freshIntent = intent?.takeIf { Locomotion.isFresh(it, poseClock()) }
+        val controlFlags = freshIntent?.controlFlags ?: 0L
+        val yawOffset = intent?.yawOffsetRadians ?: 0f
         val posed = if (frame != null && PoseAgentUpdate.isFresh(frame, poseClock())) {
             PoseAgentUpdate.agentUpdateWithPose(
                 agentId(), sessionId(),
                 cameraPosition[0], cameraPosition[1], cameraPosition[2],
+                controlFlags = controlFlags,
+                yawOffsetRadians = yawOffset,
                 pose = frame.pose,
             )
         } else {
@@ -673,10 +701,12 @@ class RegionConnect(
                 Messages.agentUpdate(
                     agentId(), sessionId(),
                     cameraPosition[0], cameraPosition[1], cameraPosition[2],
+                    controlFlags = controlFlags,
                 ),
             )
             agentUpdatesIdle++
         }
+        if (controlFlags != 0L) agentUpdatesWithMovement++
     }
 
     /** The trunk's agentUpdateLoop: an idle update every second while connected. */

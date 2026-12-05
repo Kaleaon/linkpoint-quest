@@ -114,10 +114,14 @@ object PoseAgentUpdate {
      * The (body yaw, head-relative rotation) a solved pose
      * carries, or null when the pose cannot supply both — a pose
      * without a torso or without a head sends idle, never a
-     * half-posed update.
+     * half-posed update. [yawOffsetRadians] is the M4 snap-turn
+     * offset (docs/M4-TOUCH-LOCOMOTION.md): it turns the body
+     * yaw, and the head rotation is relative to the turned body
+     * — the head's world direction does not change when the
+     * wearer snap-turns without turning their head.
      */
-    fun poseRotations(pose: TrackedPose): Pair<Float, Quat>? {
-        val yaw = bodyYawOf(pose) ?: return null
+    fun poseRotations(pose: TrackedPose, yawOffsetRadians: Float = 0f): Pair<Float, Quat>? {
+        val yaw = bodyYawOf(pose)?.let { Messages.wrapAngle(it + yawOffsetRadians) } ?: return null
         val head = headRelativeOf(pose, yaw) ?: return null
         return yaw to head
     }
@@ -142,7 +146,9 @@ object PoseAgentUpdate {
      * to the body — the same wire field order as the vendored
      * [Messages.agentUpdate], which this does not replace for
      * the idle path. Null when the pose cannot supply both
-     * rotations (the caller sends idle then).
+     * rotations (the caller sends idle then). [yawOffsetRadians]
+     * is the M4 snap-turn offset, applied to the body yaw (see
+     * [poseRotations]).
      */
     fun agentUpdateWithPose(
         agentId: UUID,
@@ -152,9 +158,10 @@ object PoseAgentUpdate {
         cameraZ: Float = 0f,
         farMeters: Float = 128f,
         controlFlags: Long = 0,
+        yawOffsetRadians: Float = 0f,
         pose: TrackedPose,
     ): Outgoing? {
-        val (bodyYaw, headRelative) = poseRotations(pose) ?: return null
+        val (bodyYaw, headRelative) = poseRotations(pose, yawOffsetRadians) ?: return null
         val bodyZ = kotlin.math.sin(Messages.wrapAngle(bodyYaw) / 2f)
         val head = wireQuat(headRelative)
         val w = WireWriter().uuid(agentId).uuid(sessionId)

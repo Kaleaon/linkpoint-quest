@@ -149,6 +149,17 @@ struct SampleState {
     XrAction aim_action = XR_NULL_HANDLE;
     XrAction trigger_action = XR_NULL_HANDLE;
     XrAction grip_value_action = XR_NULL_HANDLE;
+    // M4 touch input (docs/M4-TOUCH-LOCOMOTION.md): thumbstick
+    // axes + face buttons, one action per input with a per-hand
+    // subaction like the rest. touch_created is true only when
+    // the full 17-binding Touch suggestion landed — otherwise
+    // the actions exist but are unbound and read as 0.
+    XrAction thumbstick_x_action = XR_NULL_HANDLE;
+    XrAction thumbstick_y_action = XR_NULL_HANDLE;
+    XrAction primary_action = XR_NULL_HANDLE;
+    XrAction secondary_action = XR_NULL_HANDLE;
+    XrAction menu_action = XR_NULL_HANDLE;
+    bool touch_created = false;
     XrSpace grip_space[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrSpace aim_space[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrPath hand_subaction[2] = {XR_NULL_PATH, XR_NULL_PATH};
@@ -211,6 +222,12 @@ void cleanup_sample() {
     g_sample.aim_action = XR_NULL_HANDLE;
     g_sample.trigger_action = XR_NULL_HANDLE;
     g_sample.grip_value_action = XR_NULL_HANDLE;
+    g_sample.thumbstick_x_action = XR_NULL_HANDLE;
+    g_sample.thumbstick_y_action = XR_NULL_HANDLE;
+    g_sample.primary_action = XR_NULL_HANDLE;
+    g_sample.secondary_action = XR_NULL_HANDLE;
+    g_sample.menu_action = XR_NULL_HANDLE;
+    g_sample.touch_created = false;
     if (g_sample.local_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_sample.local_space);
         g_sample.local_space = XR_NULL_HANDLE;
@@ -258,6 +275,20 @@ float action_float(XrSession session, XrAction action, XrPath subaction) {
         return 0.0f;
     }
     return state.currentState;
+}
+
+// One boolean action's state: false when the action is inactive
+// or the call failed — an unpressed button, never a held one.
+bool action_bool(XrSession session, XrAction action, XrPath subaction) {
+    XrActionStateGetInfo get_info{XR_TYPE_ACTION_STATE_GET_INFO};
+    get_info.action = action;
+    get_info.subactionPath = subaction;
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    if (XR_FAILED(xrGetActionStateBoolean(session, &get_info, &state)) ||
+        state.isActive == XR_FALSE) {
+        return false;
+    }
+    return state.currentState == XR_TRUE;
 }
 
 }  // namespace
@@ -414,6 +445,35 @@ SampleCreateResult create_xr_capture() {
                 g_sample.aim_action = aim;
                 g_sample.trigger_action = trigger;
                 g_sample.grip_value_action = grip_value;
+                // M4 touch input: thumbstick axes + face buttons.
+                // A touch failure never takes the controllers down
+                // with it — the poses + trigger / grip still live
+                // and the sample reads zeros for the touch fields.
+                XrAction thumbstick_x = XR_NULL_HANDLE;
+                XrAction thumbstick_y = XR_NULL_HANDLE;
+                XrAction primary = XR_NULL_HANDLE;
+                XrAction secondary = XR_NULL_HANDLE;
+                XrAction menu = XR_NULL_HANDLE;
+                const bool touch_ok =
+                    make_dual("thumbstick_x", "Thumbstick X",
+                              XR_ACTION_TYPE_FLOAT_INPUT, &thumbstick_x) &&
+                    make_dual("thumbstick_y", "Thumbstick Y",
+                              XR_ACTION_TYPE_FLOAT_INPUT, &thumbstick_y) &&
+                    make_dual("primary_button", "Primary button",
+                              XR_ACTION_TYPE_BOOLEAN_INPUT, &primary) &&
+                    make_dual("secondary_button", "Secondary button",
+                              XR_ACTION_TYPE_BOOLEAN_INPUT, &secondary) &&
+                    make_dual("menu_button", "Menu button",
+                              XR_ACTION_TYPE_BOOLEAN_INPUT, &menu);
+                if (!touch_ok) {
+                    problems.push_back("controller touch action creation failed");
+                } else {
+                    g_sample.thumbstick_x_action = thumbstick_x;
+                    g_sample.thumbstick_y_action = thumbstick_y;
+                    g_sample.primary_action = primary;
+                    g_sample.secondary_action = secondary;
+                    g_sample.menu_action = menu;
+                }
                 bool spaces_ok = true;
                 for (int i = 0; i < 2; ++i) {
                     XrSpace grip_space = XR_NULL_HANDLE;
@@ -433,10 +493,19 @@ SampleCreateResult create_xr_capture() {
                     // bindings that make the actions live on a
                     // Quest. A runtime that does not know the
                     // profile answers an error — controllers stay
-                    // uncreated, never a failed create.
+                    // uncreated, never a failed create. The
+                    // suggestion carries the M4 touch bindings
+                    // too (thumbstick axes + face buttons, 17
+                    // bindings); a runtime that rejects the full
+                    // set — an unknown touch path, for example —
+                    // falls back to the original 8 (controllers
+                    // live, touch reads zero), never to nothing.
+                    // Suggesting replaces the profile's bindings,
+                    // so the fallback re-suggests with the first 8
+                    // entries of the same array.
                     XrPath profile = XR_NULL_PATH;
-                    XrPath bindings_path[8] = {};
-                    const char* binding_names[8] = {
+                    XrPath bindings_path[17] = {};
+                    const char* binding_names[17] = {
                         "/user/hand/left/input/grip/pose",
                         "/user/hand/right/input/grip/pose",
                         "/user/hand/left/input/aim/pose",
@@ -445,10 +514,23 @@ SampleCreateResult create_xr_capture() {
                         "/user/hand/right/input/trigger/value",
                         "/user/hand/left/input/squeeze/value",
                         "/user/hand/right/input/squeeze/value",
+                        "/user/hand/left/input/thumbstick/x",
+                        "/user/hand/right/input/thumbstick/x",
+                        "/user/hand/left/input/thumbstick/y",
+                        "/user/hand/right/input/thumbstick/y",
+                        "/user/hand/left/input/x/click",
+                        "/user/hand/right/input/a/click",
+                        "/user/hand/left/input/y/click",
+                        "/user/hand/right/input/b/click",
+                        "/user/hand/left/input/menu/click",
                     };
-                    XrAction binding_actions[8] = {grip, grip, aim, aim,
-                                                   trigger, trigger,
-                                                   grip_value, grip_value};
+                    XrAction binding_actions[17] = {
+                        grip, grip, aim, aim, trigger, trigger,
+                        grip_value, grip_value,
+                        thumbstick_x, thumbstick_x,
+                        thumbstick_y, thumbstick_y,
+                        primary, primary, secondary, secondary, menu,
+                    };
                     bool paths_ok = XR_SUCCEEDED(xrStringToPath(
                         handles.instance,
                         "/interaction_profiles/oculus/touch_controller", &profile));
@@ -456,21 +538,48 @@ SampleCreateResult create_xr_capture() {
                         paths_ok = XR_SUCCEEDED(xrStringToPath(
                             handles.instance, binding_names[i], &bindings_path[i]));
                     }
+                    // The touch paths resolve separately: an unknown
+                    // touch path must not take the core 8 bindings
+                    // down with it — the fallback below re-suggests
+                    // with the first 8 entries of the same array.
+                    bool touch_paths_ok = paths_ok;
+                    for (int i = 8; i < 17 && touch_paths_ok; ++i) {
+                        touch_paths_ok = XR_SUCCEEDED(xrStringToPath(
+                            handles.instance, binding_names[i], &bindings_path[i]));
+                    }
                     bool suggested = false;
+                    bool touch_suggested = false;
                     if (paths_ok) {
-                        XrActionSuggestedBinding suggested_bindings[8];
-                        for (int i = 0; i < 8; ++i) {
+                        XrActionSuggestedBinding suggested_bindings[17];
+                        for (int i = 0; i < 17; ++i) {
                             suggested_bindings[i].action = binding_actions[i];
                             suggested_bindings[i].binding = bindings_path[i];
                         }
-                        XrInteractionProfileSuggestedBinding suggest{
-                            XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-                        suggest.interactionProfile = profile;
-                        suggest.countSuggestedBindings = 8;
-                        suggest.suggestedBindings = suggested_bindings;
-                        suggested = XR_SUCCEEDED(
-                            xrSuggestInteractionProfileBindings(
-                                handles.instance, &suggest));
+                        auto suggest = [&](uint32_t count) -> bool {
+                            XrInteractionProfileSuggestedBinding suggest{
+                                XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+                            suggest.interactionProfile = profile;
+                            suggest.countSuggestedBindings = count;
+                            suggest.suggestedBindings = suggested_bindings;
+                            return XR_SUCCEEDED(
+                                xrSuggestInteractionProfileBindings(
+                                    handles.instance, &suggest));
+                        };
+                        if (touch_ok && touch_paths_ok && suggest(17)) {
+                            suggested = true;
+                            touch_suggested = true;
+                        } else if (suggest(8)) {
+                            // The touch bindings were rejected (or
+                            // never created) — controllers live
+                            // without them; the sample reads zeros
+                            // for the thumbstick + buttons.
+                            suggested = true;
+                            if (touch_ok) {
+                                problems.push_back(
+                                    "Touch bindings rejected — controllers "
+                                    "without thumbstick / buttons");
+                            }
+                        }
                     }
                     if (!suggested) {
                         problems.push_back(
@@ -487,6 +596,7 @@ SampleCreateResult create_xr_capture() {
                                 "attaching the capture action set failed");
                         } else {
                             g_sample.controllers_created = true;
+                            g_sample.touch_created = touch_suggested;
                         }
                     }
                 }
@@ -649,6 +759,31 @@ SampleResult sample_xr_capture(int64_t display_time_ns) {
             side->grip_value = action_float(handles.session,
                                             g_sample.grip_value_action,
                                             g_sample.hand_subaction[i]);
+            // M4 touch input: only when the full Touch suggestion
+            // landed — otherwise the fields stay 0 (an unbound
+            // action reads inactive, never a stale value).
+            if (g_sample.touch_created) {
+                side->thumbstick_x = action_float(
+                    handles.session, g_sample.thumbstick_x_action,
+                    g_sample.hand_subaction[i]);
+                side->thumbstick_y = action_float(
+                    handles.session, g_sample.thumbstick_y_action,
+                    g_sample.hand_subaction[i]);
+                uint32_t buttons = 0;
+                if (action_bool(handles.session, g_sample.primary_action,
+                                g_sample.hand_subaction[i])) {
+                    buttons |= kTouchButtonPrimary;
+                }
+                if (action_bool(handles.session, g_sample.secondary_action,
+                                g_sample.hand_subaction[i])) {
+                    buttons |= kTouchButtonSecondary;
+                }
+                if (action_bool(handles.session, g_sample.menu_action,
+                                g_sample.hand_subaction[i])) {
+                    buttons |= kTouchButtonMenu;
+                }
+                side->buttons = buttons;
+            }
         }
     }
     if (g_sample.hand_created) {

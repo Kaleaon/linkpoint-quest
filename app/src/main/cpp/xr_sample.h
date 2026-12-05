@@ -74,6 +74,16 @@ struct ControllerSample {
     // released, never as a held value from an earlier frame.
     float trigger = 0.0f;
     float grip_value = 0.0f;
+    // M4 touch input (docs/M4-TOUCH-LOCOMOTION.md): the thumbstick
+    // axes (-1..1; +X is stick-right, +Y is stick-up / forward)
+    // and the face-button bitmask — bit 0 primary (A right /
+    // X left), bit 1 secondary (B right / Y left), bit 2 menu
+    // (left only; the right subaction has no menu button). 0 when
+    // the touch actions were not created or the profile
+    // suggestion did not bind them — never a stale value.
+    float thumbstick_x = 0.0f;
+    float thumbstick_y = 0.0f;
+    uint32_t buttons = 0;
 };
 
 /** The hand-tracking joint count (XR_HAND_JOINT_COUNT_EXT, spec). */
@@ -141,11 +151,20 @@ inline constexpr int kSampleBodyJointFbIndices[kSampleBodyJointCount] = {
 // The JNI wire field count (String[] from nativeSampleRaw, see
 // xr_sample_jni.cpp): 4 header + 8 gaze + 2 x 18 controllers +
 // 2 x 109 hands (1 valid + 26 x 4 joints + 4 wrist orientation) +
-// 105 body (1 valid + 13 x 8 joints). The Kotlin parser
+// 105 body (1 valid + 13 x 8 joints) + 6 touch (M4: per
+// controller, thumbstick X, thumbstick Y, button bitmask — at the
+// tail, so the established offsets never shift). The Kotlin parser
 // (NativeXrSample.kt) checks the same arithmetic; a mismatch is a
 // malformed sample, never a half-read one.
 inline constexpr int kSampleWireFieldCount =
-    4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8);
+    4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8) + 6;
+
+// The touch button bits (ControllerSample::buttons): bit 0
+// primary (A right / X left), bit 1 secondary (B right / Y
+// left), bit 2 menu (left only).
+inline constexpr uint32_t kTouchButtonPrimary = 1u << 0;
+inline constexpr uint32_t kTouchButtonSecondary = 1u << 1;
+inline constexpr uint32_t kTouchButtonMenu = 1u << 2;
 
 // One capture-create call: which sources were set up. A source
 // the attach did not enable has *_enabled false and was never

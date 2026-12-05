@@ -65,8 +65,8 @@ int main() {
               kSampleBodyJointFbIndices[12] == 45,
           "body joint table is the FB enum in JointId order");
     check(kSampleWireFieldCount ==
-              4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8),
-          "wire field count is 371 by the documented arithmetic");
+              4 + 8 + 2 * 18 + 2 * (1 + 26 * 4 + 4) + (1 + 13 * 8) + 6,
+          "wire field count is 377 by the documented arithmetic");
 
     // No session attaches on this VM (no runtime), so the sampler
     // has no session to run against.

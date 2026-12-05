@@ -593,7 +593,7 @@ class QuestVrActivity : Activity() {
         }
     }
 
-    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line, or "" when no loop. */
+    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line + the locomotion line, or "" when no loop. */
     private fun loopLine(): String {
         val loop = frameLoop ?: return ""
         return " — loop ${loop.framesRendered} rendered" +
@@ -601,6 +601,7 @@ class QuestVrActivity : Activity() {
             ", ${loop.framesEmpty} empty" +
             ", ${loop.framesFailed} failed" +
             driveLine(loop) +
+            locomotionLine(loop) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -615,6 +616,22 @@ class QuestVrActivity : Activity() {
         val driven = loop.lastDriven ?: return ""
         return " — avatar ${driven.bonesDriven} bones" +
             if (driven.eyesTracked) ", eyes tracked" else ", eyes head-gaze"
+    }
+
+    /**
+     * " — flying, yaw +30°" (or " — yaw +30°" on the ground) when
+     * the locomotion intent says so — flying, or a non-zero
+     * snap-turn offset — or "" before the first sampled frame
+     * and whenever the avatar is walking straight
+     * (docs/M4-TOUCH-LOCOMOTION.md). The yaw is the accumulated
+     * snap-turn offset in degrees, rounded.
+     */
+    private fun locomotionLine(loop: FrameLoop): String {
+        val intent = loop.lastLocomotion ?: return ""
+        if (!intent.flying && intent.yawOffsetRadians == 0f) return ""
+        val degrees = Math.toDegrees(intent.yawOffsetRadians.toDouble()).toInt()
+        val yaw = if (degrees >= 0) "+$degrees°" else "$degrees°"
+        return " — " + (if (intent.flying) "flying, " else "") + "yaw $yaw"
     }
 
     /**
@@ -1034,10 +1051,17 @@ class QuestVrActivity : Activity() {
                             // AgentUpdate carries the solved
                             // head/torso at grid rate once VR is
                             // running (docs/M3-EGRESS-LAYER1.md).
+                            // The locomotion source is the loop's
+                            // latest intent (null until Enter VR) —
+                            // M4 Touch locomotion: the idle update
+                            // carries the thumbstick control flags
+                            // + the snap-turn yaw offset
+                            // (docs/M4-TOUCH-LOCOMOTION.md).
                             val rc = RegionConnect(
                                 viewerSession!!, regionScope,
                                 http = UrlConnectionHttp(),
                                 poseSource = { frameLoop?.lastSolved },
+                                locomotionSource = { frameLoop?.lastLocomotion },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

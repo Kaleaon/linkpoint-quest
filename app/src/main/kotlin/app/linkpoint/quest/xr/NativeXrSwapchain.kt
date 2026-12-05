@@ -96,6 +96,18 @@ interface XrSwapchainBridge {
      * destroys it or hands it to anything that would take ownership.
      */
     fun imageHandle(viewIndex: Int, imageIndex: Int): Long
+
+    /**
+     * The raw `XrSwapchain` handle of one created view, as a Long —
+     * or 0 when there is none (no swapchains created, or the view
+     * index is out of range). 0 is `XR_NULL_HANDLE`, never a real
+     * swapchain. The handle is for the zero-copy Engine step only
+     * (docs/M2-ZEROCOPY-PART2.md): it is handed to
+     * `Engine::createSwapChain` as the platform's nativeWindow
+     * token. Kotlin never destroys it or hands it to anything
+     * that would take ownership — the runtime owns the swapchain.
+     */
+    fun swapchainHandle(viewIndex: Int): Long
 }
 
 /** The honest degrade: no native library, no swapchains — never a crash. */
@@ -126,6 +138,8 @@ object LoaderMissingXrSwapchainBridge : XrSwapchainBridge {
     override fun release(viewIndex: Int): XrSwapchainCallFacts = acquire(viewIndex)
 
     override fun imageHandle(viewIndex: Int, imageIndex: Int): Long = 0L
+
+    override fun swapchainHandle(viewIndex: Int): Long = 0L
 }
 
 /**
@@ -314,6 +328,21 @@ class NativeXrSwapchain(private val bridge: XrSwapchainBridge) {
             return 0L
         }
         return bridge.imageHandle(viewIndex, imageIndex)
+    }
+
+    /**
+     * The raw `XrSwapchain` handle of one created view, or 0 when
+     * there is none (not created, or the view index is out of
+     * range). The handle is stable for the swapchain's lifetime;
+     * it is for the zero-copy Engine step only — Kotlin never
+     * destroys it. A negative index is a caller bug and returns
+     * 0, never a native call.
+     */
+    fun swapchainHandle(viewIndex: Int): Long {
+        if (!created || viewIndex < 0 || viewIndex >= views.size) {
+            return 0L
+        }
+        return bridge.swapchainHandle(viewIndex)
     }
 }
 

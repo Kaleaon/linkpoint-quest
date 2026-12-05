@@ -137,10 +137,13 @@ import app.linkpoint.quest.xr.hasBodyTrackingHardware
 import app.linkpoint.quest.xr.hasHandTrackingHardware
 import app.linkpoint.quest.xr.isKnownQuestModel
 import app.linkpoint.quest.xr.resolveTrackingCapabilities
+import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.xr.LoaderMissingXrBridge
+import app.linkpoint.quest.xr.LoaderMissingXrFilamentEngineBridge
 import app.linkpoint.quest.xr.LoaderMissingXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.LoaderMissingXrSessionBridge
 import app.linkpoint.quest.xr.LoaderMissingXrSwapchainBridge
+import app.linkpoint.quest.xr.NativeXrFilamentEngine
 import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSession
@@ -160,6 +163,11 @@ import app.linkpoint.quest.xr.XrSwapchainImage
 import app.linkpoint.quest.xr.XrLoaderBridge
 import app.linkpoint.quest.xr.XrLoaderFacts
 import app.linkpoint.quest.xr.XrLoaderKind
+import app.linkpoint.quest.xr.XrFilamentEngineBridge
+import app.linkpoint.quest.xr.XrFilamentEngineCallFacts
+import app.linkpoint.quest.xr.XrFilamentEngineFacts
+import app.linkpoint.quest.xr.XrFilamentEngineKind
+import app.linkpoint.quest.xr.XrFilamentEngineSwapchainFacts
 import app.linkpoint.quest.xr.XrFilamentPlatformBridge
 import app.linkpoint.quest.xr.XrFilamentPlatformCallFacts
 import app.linkpoint.quest.xr.XrFilamentPlatformFacts
@@ -173,6 +181,10 @@ import app.linkpoint.quest.xr.XrSwapchainCallFacts
 import app.linkpoint.quest.xr.XrSwapchainFacts
 import app.linkpoint.quest.xr.XrSwapchainKind
 import app.linkpoint.quest.xr.XrSwapchainView
+import app.linkpoint.quest.xr.ZeroCopyImageIndices
+import app.linkpoint.quest.xr.parseNativeFilamentEngine
+import app.linkpoint.quest.xr.parseNativeFilamentEngineCall
+import app.linkpoint.quest.xr.parseNativeFilamentEngineSwapchain
 import app.linkpoint.quest.xr.parseNativeFilamentPlatform
 import app.linkpoint.quest.xr.parseNativeFilamentPlatformCall
 import app.linkpoint.quest.xr.parseNativeAttach
@@ -4612,6 +4624,287 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 26. M2 zero-copy part 2: Engine on the platform + renderer rewire.
+    check("engine wire ready parses pointer") {
+        val facts = parseNativeFilamentEngine(arrayOf("READY", "", "", "140736951234560"))
+        facts.kind == XrFilamentEngineKind.READY && facts.enginePtr == 140736951234560L &&
+            facts.reason == "" && facts.xrResult == null
+    }
+    check("engine wire malformed size degrades loader-missing") {
+        val facts = parseNativeFilamentEngine(arrayOf("READY", "", ""))
+        facts.kind == XrFilamentEngineKind.LOADER_MISSING && facts.enginePtr == 0L
+    }
+    check("engine wire unknown kind is error") {
+        val facts = parseNativeFilamentEngine(arrayOf("WAT", "nope", "", "1"))
+        facts.kind == XrFilamentEngineKind.ERROR && facts.enginePtr == 0L
+    }
+    check("engine wire ready with null pointer is error") {
+        val facts = parseNativeFilamentEngine(arrayOf("READY", "", "", "0"))
+        facts.kind == XrFilamentEngineKind.ERROR && facts.enginePtr == 0L
+    }
+    check("engine wire ready with bad pointer is error") {
+        val facts = parseNativeFilamentEngine(arrayOf("READY", "", "", "not-a-pointer"))
+        facts.kind == XrFilamentEngineKind.ERROR && facts.enginePtr == 0L
+    }
+    check("engine wire absent keeps reason and no code") {
+        val facts = parseNativeFilamentEngine(
+            arrayOf("ABSENT", "No Filament platform created — create it first", "", "0"),
+        )
+        facts.kind == XrFilamentEngineKind.ABSENT && facts.enginePtr == 0L &&
+            "platform" in facts.reason && facts.xrResult == null
+    }
+    check("engine wire xrResult parses") {
+        val facts = parseNativeFilamentEngine(arrayOf("ERROR", "boom", "-7", "0"))
+        facts.xrResult == -7
+    }
+    check("engine call wire ok") {
+        parseNativeFilamentEngineCall(arrayOf("OK", "", "")).ok
+    }
+    check("engine call wire error keeps reason") {
+        val facts = parseNativeFilamentEngineCall(
+            arrayOf("ERROR", "No such Filament Engine to destroy", ""),
+        )
+        !facts.ok && "No such" in facts.reason
+    }
+    check("engine call wire malformed is error") {
+        !parseNativeFilamentEngineCall(arrayOf("OK", "")).ok
+    }
+    check("engine swapchain wire ready parses pointer") {
+        val facts = parseNativeFilamentEngineSwapchain(arrayOf("READY", "", "", "987654321"))
+        facts.kind == XrFilamentEngineKind.READY && facts.swapchainPtr == 987654321L
+    }
+    check("engine swapchain wire ready with null pointer is error") {
+        val facts = parseNativeFilamentEngineSwapchain(arrayOf("READY", "", "", "0"))
+        facts.kind == XrFilamentEngineKind.ERROR && facts.swapchainPtr == 0L
+    }
+    check("engine swapchain wire malformed degrades loader-missing") {
+        val facts = parseNativeFilamentEngineSwapchain(arrayOf("READY", "", ""))
+        facts.kind == XrFilamentEngineKind.LOADER_MISSING && facts.swapchainPtr == 0L
+    }
+    check("engine loader-missing bridge degrades honestly") {
+        val b = LoaderMissingXrFilamentEngineBridge
+        b.createEngine().kind == XrFilamentEngineKind.LOADER_MISSING &&
+            b.createEngine().enginePtr == 0L &&
+            b.destroyEngine(123L).ok &&
+            b.createSwapchain(1L, 2L).kind == XrFilamentEngineKind.LOADER_MISSING &&
+            b.createSwapchain(1L, 2L).swapchainPtr == 0L &&
+            b.acquiredIndex(0) == -1
+    }
+    check("engine wrapper tracks ready and destroy clears it") {
+        val bridge = FakeFilamentEngineBridge(
+            createFacts = XrFilamentEngineFacts(XrFilamentEngineKind.READY, "", null, 4242L),
+            swapchainFacts = XrFilamentEngineSwapchainFacts(
+                XrFilamentEngineKind.READY, "", 5151L,
+            ),
+        )
+        val engine = NativeXrFilamentEngine(bridge)
+        val created = engine.createEngine()
+        created.kind == XrFilamentEngineKind.READY && created.enginePtr == 4242L &&
+            engine.ready && engine.lastCreate == created &&
+            engine.createSwapchain(4242L, 999L).swapchainPtr == 5151L &&
+            bridge.swapchainCalls == 1 &&
+            engine.destroyEngine(4242L).ok && !engine.ready &&
+            bridge.destroyedPtr == 4242L
+    }
+    check("engine wrapper acquired index reads the bridge") {
+        val bridge = FakeFilamentEngineBridge(
+            createFacts = XrFilamentEngineFacts(
+                XrFilamentEngineKind.ABSENT, "no platform", null, 0L,
+            ),
+            swapchainFacts = XrFilamentEngineSwapchainFacts(
+                XrFilamentEngineKind.ABSENT, "no platform", 0L,
+            ),
+            acquiredByView = mapOf(0 to 3, 1 to 5),
+        )
+        val engine = NativeXrFilamentEngine(bridge)
+        engine.acquiredIndex(0) == 3 && engine.acquiredIndex(1) == 5 &&
+            engine.acquiredIndex(2) == -1 && engine.acquiredIndex(-1) == -1
+    }
+    check("swapchain handle returns the bridge value when created") {
+        val facts = XrSwapchainFacts(
+            XrSwapchainKind.CREATED,
+            listOf(
+                XrSwapchainView(2048, 1024, 43, 3),
+                XrSwapchainView(2048, 1024, 43, 3),
+            ),
+            "", null,
+        )
+        val bridge = FakeSwapchainBridge(facts, swapchainHandleValue = 0xABCDEF01L)
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.create()
+        swapchain.swapchainHandle(0) == 0xABCDEF01L &&
+            swapchain.swapchainHandle(1) == 0xABCDEF01L &&
+            swapchain.swapchainHandle(2) == 0L &&
+            swapchain.swapchainHandle(-1) == 0L
+    }
+    check("swapchain handle is 0 before create") {
+        val facts = XrSwapchainFacts(
+            XrSwapchainKind.CREATED,
+            listOf(
+                XrSwapchainView(2048, 1024, 43, 3),
+                XrSwapchainView(2048, 1024, 43, 3),
+            ),
+            "", null,
+        )
+        val bridge = FakeSwapchainBridge(facts, swapchainHandleValue = 0xABCDEF01L)
+        val swapchain = NativeXrSwapchain(bridge)
+        swapchain.swapchainHandle(0) == 0L
+    }
+    check("engine factory wraps a native pointer without a native call") {
+        val engine = FilamentEngineFactory.wrapNativeEngine(140736951234560L)
+        engine.getNativeObject() == 140736951234560L
+    }
+    check("engine factory rejects a null pointer") {
+        try {
+            FilamentEngineFactory.wrapNativeEngine(0L); false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+    }
+    check("driver zero-copy renders both eyes and returns indices") {
+        val events = mutableListOf<String>()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? =
+                if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+        }
+        val frame = driver.beginFrame(identityPose)
+        frame != null && run {
+            val result = driver.renderFrameZeroCopy(
+                frame,
+                StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+                indices,
+            )
+            result == mapOf(
+                XrCameraRig.XrEye.LEFT to 7,
+                XrCameraRig.XrEye.RIGHT to 9,
+            ) &&
+                driver.framesRendered == 1 &&
+                events == listOf("render-LEFT", "render-RIGHT")
+        }
+    }
+    check("driver zero-copy missing index fails the frame") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? =
+                if (eye == XrCameraRig.XrEye.LEFT) 7 else null
+        }
+        val frame = driver.beginFrame(identityPose)
+        frame != null && run {
+            var threw = false
+            try {
+                driver.renderFrameZeroCopy(frame, StereoEyeRenderer { _, _ -> }, indices)
+            } catch (_: IllegalStateException) {
+                threw = true
+            }
+            threw && driver.framesFailed == 1 && driver.framesRendered == 0
+        }
+    }
+    check("driver zero-copy renderer throw fails the frame") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? = 7
+        }
+        val frame = driver.beginFrame(identityPose)
+        frame != null && run {
+            var threw = false
+            try {
+                driver.renderFrameZeroCopy(
+                    frame,
+                    StereoEyeRenderer { _, eye ->
+                        if (eye.eye == XrCameraRig.XrEye.RIGHT) throw RuntimeException("boom")
+                    },
+                    indices,
+                )
+            } catch (_: RuntimeException) {
+                threw = true
+            }
+            threw && driver.framesFailed == 1 && driver.framesRendered == 0
+        }
+    }
+    check("driver zero-copy double begin throws") {
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        driver.beginFrame(identityPose)
+        try {
+            driver.beginFrame(identityPose); false
+        } catch (_: IllegalStateException) {
+            true
+        }
+    }
+    check("frame loop zero-copy renders without acquire or copy") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        events.clear()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? =
+                if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                    events += "acquire-$eye"
+                    return 0
+                }
+
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                    events += "release-$eye"
+                }
+            },
+            zeroCopy = indices,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesRendered == 1 &&
+            loop.iterations == 1 &&
+            events == listOf(
+                "poll", "wait", "begin", "locate",
+                "render-LEFT", "render-RIGHT",
+                "end-layers-7-9",
+            ) &&
+            bridge.lastEndLeft == 7 && bridge.lastEndRight == 9 &&
+            bridge.lastEndHasLayers == true
+    }
+    check("frame loop zero-copy render failure ends empty and continues") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? = 7
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye ->
+                if (eye.eye == XrCameraRig.XrEye.RIGHT) throw RuntimeException("boom")
+            },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+            zeroCopy = indices,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.FAILED && loop.framesFailed == 1 &&
+            bridge.endCalls == 1 && bridge.lastEndHasLayers == false
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -4725,6 +5018,7 @@ private class FakeSwapchainBridge(
     var waitFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
     var releaseFacts: XrSwapchainCallFacts = XrSwapchainCallFacts(true, "", null, null),
     var imageHandleValue: Long = 0L,
+    var swapchainHandleValue: Long = 0L,
 ) : XrSwapchainBridge {
     var createCalls = 0
     var destroyCalls = 0
@@ -4764,6 +5058,8 @@ private class FakeSwapchainBridge(
     }
 
     override fun imageHandle(viewIndex: Int, imageIndex: Int): Long = imageHandleValue
+
+    override fun swapchainHandle(viewIndex: Int): Long = swapchainHandleValue
 }
 
 /** [XrFilamentPlatformBridge] fake for the platform checks: canned facts + call counts. */
@@ -4784,6 +5080,41 @@ private class FakeFilamentPlatformBridge(
         destroyCalls++
         return destroyFacts
     }
+}
+
+/** [XrFilamentEngineBridge] fake for the Engine checks: canned facts + call counts. */
+private class FakeFilamentEngineBridge(
+    var createFacts: XrFilamentEngineFacts,
+    var destroyFacts: XrFilamentEngineCallFacts =
+        XrFilamentEngineCallFacts(true, ""),
+    var swapchainFacts: XrFilamentEngineSwapchainFacts,
+    var acquiredByView: Map<Int, Int> = emptyMap(),
+) : XrFilamentEngineBridge {
+    var createCalls = 0
+    var destroyCalls = 0
+    var swapchainCalls = 0
+    var destroyedPtr: Long? = null
+
+    override fun createEngine(): XrFilamentEngineFacts {
+        createCalls++
+        return createFacts
+    }
+
+    override fun destroyEngine(enginePtr: Long): XrFilamentEngineCallFacts {
+        destroyCalls++
+        destroyedPtr = enginePtr
+        return destroyFacts
+    }
+
+    override fun createSwapchain(
+        enginePtr: Long,
+        xrSwapchainHandle: Long,
+    ): XrFilamentEngineSwapchainFacts {
+        swapchainCalls++
+        return swapchainFacts
+    }
+
+    override fun acquiredIndex(viewIndex: Int): Int = acquiredByView[viewIndex] ?: -1
 }
 
 /** Recording fake for the native copy bridge. */

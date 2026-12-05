@@ -43,6 +43,19 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+            // Filament native dirs (zero-copy M2): the static
+            // libs for the Vulkan platform + the AAR's
+            // libfilament-jni.so for the Engine step. Both come
+            // from gradle properties
+            // (-PfilamentNativeDir=... -PfilamentJniDir=...);
+            // unset means "" and CMake builds the honest stubs,
+            // so a plain build never fails on a missing dir. See
+            // docs/M2-ZEROCOPY-PART2.md for the layout + the
+            // invocation. UNVERIFIED: Gradle never runs on the
+            // dev VM (it was fixed there Dec 4, 2026 — a later
+            // run can verify this build for real).
+            arguments += "-DFILAMENT_NATIVE_DIR=${project.findProperty("filamentNativeDir") ?: ""}"
+            arguments += "-DFILAMENT_JNI_DIR=${project.findProperty("filamentJniDir") ?: ""}"
         }
     }
 }

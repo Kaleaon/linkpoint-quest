@@ -77,6 +77,33 @@ else()
                    "(honest LoaderMissing, copy path still live)")
 endif()
 
+# Filament Java API's libfilament-jni.so (zero-copy Engine step,
+# M2 part 2 — docs/M2-ZEROCOPY-PART2.md): the Engine must be built
+# by the code in libfilament-jni.so, never by a second, statically
+# linked copy — the Java renderer and world scene create entities
+# through the JNI copy's utils::EntityManager singleton, and an
+# Engine from another copy would look those entities up in a
+# different singleton. Point FILAMENT_JNI_DIR at the directory
+# holding the AAR's extracted jni/<abi>/libfilament-jni.so (unzip
+# filament-v1.81.0-android.aar). Without it the Engine step builds
+# as the honest stub (LoaderMissing) — the app still builds and VR
+# still runs on the host-staging copy path. The dev VM never runs
+# Gradle, so this link is UNVERIFIED until a real Gradle build
+# runs it.
+set(FILAMENT_JNI_DIR "" CACHE PATH
+    "Directory holding the filament AAR's jni/<abi>/libfilament-jni.so")
+if(FILAMENT_JNI_DIR
+        AND EXISTS "${FILAMENT_JNI_DIR}/jni/${ANDROID_ABI}/libfilament-jni.so")
+    set(LPQUEST_HAVE_FILAMENT_JNI ON)
+    message(STATUS "linkpoint-quest: Filament JNI lib found at "
+                   "${FILAMENT_JNI_DIR} — building the real Engine step")
+else()
+    set(LPQUEST_HAVE_FILAMENT_JNI OFF)
+    message(STATUS "linkpoint-quest: Filament JNI lib not found "
+                   "(set FILAMENT_JNI_DIR) — building the Engine stub "
+                   "(honest LoaderMissing, copy path still live)")
+endif()
+
 if(LPQUEST_HAVE_FILAMENT)
     target_compile_definitions(quest_xr PRIVATE LINKPOINT_QUEST_HAVE_FILAMENT)
     # Filament's native libs are built without RTTI: libbackend.a
@@ -100,7 +127,30 @@ if(LPQUEST_HAVE_FILAMENT)
             IMPORTED_LOCATION
             "${FILAMENT_NATIVE_DIR}/filament/lib/${ANDROID_ABI}/lib${filament_lib}.a")
     endforeach()
-    target_link_libraries(quest_xr
-        filament_filament filament_backend filament_bluevk
-        filament_utils filament_filabridge filament_filaflat)
+    if(LPQUEST_HAVE_FILAMENT_JNI)
+        target_compile_definitions(quest_xr PRIVATE LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+        add_library(filament_jni SHARED IMPORTED)
+        set_target_properties(filament_jni PROPERTIES
+            IMPORTED_LOCATION
+            "${FILAMENT_JNI_DIR}/jni/${ANDROID_ABI}/libfilament-jni.so")
+        # libfilament-jni.so FIRST on the link line: its
+        # Engine::Builder::build + Engine::destroy(Engine*) must
+        # win over the static libfilament.a — archive members are
+        # pulled only for symbols still undefined when the
+        # archive is reached, so a later libfilament-jni.so
+        # would never be consulted for Builder::build. The
+        # VulkanPlatform subclass still links libbackend.a (its
+        # vtable is not exported from the JNI .so); the platform
+        # is only ever touched through virtual calls by the
+        # JNI-copy Engine, and its methods touch no Filament
+        # singletons.
+        target_link_libraries(quest_xr
+            filament_jni
+            filament_filament filament_backend filament_bluevk
+            filament_utils filament_filabridge filament_filaflat)
+    else()
+        target_link_libraries(quest_xr
+            filament_filament filament_backend filament_bluevk
+            filament_utils filament_filabridge filament_filaflat)
+    endif()
 endif()

@@ -169,6 +169,21 @@ interface SwapchainEyeImages {
 }
 
 /**
+ * The zero-copy renderer's acquired image indices: the platform
+ * acquires each eye's swapchain image inside the Filament
+ * `beginFrame` (the driver never acquires it through
+ * [SwapchainEyeImages]), so the renderer reports the index the
+ * platform acquired for each eye. The frame loop reads them after
+ * the frame renders and hands them to `xrEndFrame` — an eye with
+ * no index is a frame that cannot be submitted, never a guessed
+ * index.
+ */
+interface ZeroCopyImageIndices {
+    /** The image index the platform acquired for [eye]'s swapchain in the last renderEye, null when none. */
+    fun acquiredIndex(eye: XrCameraRig.XrEye): Int?
+}
+
+/**
  * The stereo frame driver.
  *
  * [sessionState] is read at every [beginFrame] — the driver frames
@@ -193,6 +208,10 @@ interface SwapchainEyeImages {
  * render first, then the copy lands both eyes' pixels into their
  * acquired images, then both images release — so a copy failure
  * still releases, and a copy never runs against a released image.
+ * [renderFrameZeroCopy] is the zero-copy twin: no acquire /
+ * release / copy — the renderer's Filament `beginFrame` acquires
+ * and its `endFrame` presents, and the acquired indices come back
+ * through [ZeroCopyImageIndices] for the caller to submit.
  */
 class StereoFrameDriver(
     private val sessionState: () -> XrSessionState,
@@ -305,6 +324,51 @@ class StereoFrameDriver(
                 renderEye(frame, frame.right, renderer, swapchain)
             }
             framesRendered++
+        } catch (t: Throwable) {
+            framesFailed++
+            throw t
+        } finally {
+            updateScale(clockNs() - frameStartNs)
+            frameInFlight = null
+        }
+    }
+
+    /**
+     * The zero-copy path: renders both eyes straight into the XR
+     * swapchain images (the renderer owns the Filament Engine on
+     * the platform; its `beginFrame` acquires and its `endFrame`
+     * presents/releases — no [SwapchainEyeImages] acquire/release
+     * and no [StereoFrameCopy] run here). Returns the acquired
+     * image index per eye, read from [indices] after each eye
+     * renders, for the caller to hand to `xrEndFrame`. Throws
+     * `IllegalStateException` when [frame] is not the frame in
+     * flight, when an eye rendered but reports no acquired index,
+     * or when the renderer throws (counted in [framesFailed], the
+     * frame still ends, and the exception propagates — the same
+     * discipline as [renderFrame]).
+     */
+    fun renderFrameZeroCopy(
+        frame: StereoFrame,
+        renderer: StereoEyeRenderer,
+        indices: ZeroCopyImageIndices,
+    ): Map<XrCameraRig.XrEye, Int> {
+        check(frameInFlight === frame) { "renderFrameZeroCopy() requires the frame in flight" }
+        try {
+            renderer.renderEye(frame, frame.left)
+            val leftIndex = indices.acquiredIndex(XrCameraRig.XrEye.LEFT)
+                ?: throw IllegalStateException(
+                    "zero-copy LEFT eye rendered but acquired no swapchain image",
+                )
+            renderer.renderEye(frame, frame.right)
+            val rightIndex = indices.acquiredIndex(XrCameraRig.XrEye.RIGHT)
+                ?: throw IllegalStateException(
+                    "zero-copy RIGHT eye rendered but acquired no swapchain image",
+                )
+            framesRendered++
+            return mapOf(
+                XrCameraRig.XrEye.LEFT to leftIndex,
+                XrCameraRig.XrEye.RIGHT to rightIndex,
+            )
         } catch (t: Throwable) {
             framesFailed++
             throw t

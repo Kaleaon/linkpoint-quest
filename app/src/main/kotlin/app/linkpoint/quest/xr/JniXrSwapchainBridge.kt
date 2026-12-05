@@ -52,6 +52,14 @@ class JniXrSwapchainBridge : XrSwapchainBridge {
         }
     }
 
+    override fun swapchainHandle(viewIndex: Int): Long {
+        return try {
+            nativeSwapchainHandleRaw(viewIndex)
+        } catch (t: Throwable) {
+            0L
+        }
+    }
+
     private inline fun call(
         op: String,
         raw: () -> Array<String>,
@@ -95,6 +103,13 @@ class JniXrSwapchainBridge : XrSwapchainBridge {
      * none — see app/src/main/cpp/xr_swapchain_jni.cpp.
      */
     private external fun nativeImageHandleRaw(viewIndex: Int, imageIndex: Int): Long
+
+    /**
+     * One native swapchain-handle call. Returns the raw
+     * `XrSwapchain` handle for the created view, or 0 when there is
+     * none — see app/src/main/cpp/xr_swapchain_jni.cpp.
+     */
+    private external fun nativeSwapchainHandleRaw(viewIndex: Int): Long
 
     companion object {
         /** Loads `libquest_xr.so` and returns the JNI bridge, or the loader-missing bridge. */

@@ -111,4 +111,87 @@ const filament::backend::VulkanPlatform::VulkanSharedContext*
 xr_filament_shared_context();
 #endif
 
+// ---- The Engine step (zero-copy, part 2) ----
+//
+// The Filament Engine built on the platform above, so the Java
+// renderer draws straight into the XR swapchain images. The
+// Engine MUST be created by the code in libfilament-jni.so (the
+// Filament Java API's library) — never by a second, statically
+// linked copy of Filament: the Java renderer and world scene
+// create entities through the JNI copy's utils::EntityManager
+// singleton, and an Engine from another copy would look those
+// entities up in a different singleton (unknown ids, or id
+// collisions). libfilament-jni.so exports Engine::Builder::build
+// and Engine::destroy(Engine*) (verified by nm on the 1.81.0
+// AAR, Dec 4, 2026), so the Gradle build links this library
+// against the AAR's libfilament-jni.so (FILAMENT_JNI_DIR in
+// CMakeLists.txt) — that .so is listed FIRST, so its Builder
+// symbols win over the static libfilament.a. The VulkanPlatform
+// subclass itself still links libbackend.a (its vtable is not
+// exported from the JNI .so); the platform is only ever touched
+// through virtual calls by the JNI-copy Engine, and its methods
+// touch no Filament singletons — only the swapchain module, the
+// Vulkan API, and header-only utils. The host test links the
+// static libs only (one copy on host), which is the same ABI.
+//
+// Without LINKPOINT_QUEST_HAVE_FILAMENT_JNI the Engine
+// functions below answer the honest stub (kLoaderMissing) — the
+// app still builds and VR still runs on the copy path. The
+// platform functions above are unaffected.
+enum class FilamentEngineKind : int32_t {
+    kReady = 0,
+    kAbsent = 1,         // no platform created to build the Engine on
+    kLoaderMissing = 2,  // built without the JNI link (or the SDK / headers)
+    kError = 3,          // the platform answered but the Engine could not be built
+};
+
+struct FilamentEngineResult {
+    FilamentEngineKind kind = FilamentEngineKind::kAbsent;
+    std::string reason;  // human text for absent / missing / error
+    bool has_xr_result = false;
+    int32_t xr_result = 0;
+    uint64_t engine = 0;  // the native filament::Engine*, 0 when not created
+};
+
+struct FilamentEngineSwapchainResult {
+    FilamentEngineKind kind = FilamentEngineKind::kAbsent;
+    std::string reason;
+    uint64_t swapchain = 0;  // the native filament::SwapChain*, 0 when not created
+};
+
+// Creates the Engine on the created platform, with the
+// platform's shared context (the session's Vulkan device — the
+// same device the swapchain images belong to). Requires a
+// created platform; a failed create leaves nothing behind.
+// One Engine at a time: create() while created returns kError
+// ("already created") — never a second Engine, never a leak.
+// The caller must destroy the Engine (xr_filament_engine_destroy)
+// BEFORE destroying the platform. Never throws.
+FilamentEngineResult xr_filament_engine_create();
+
+// Destroys the Engine created by xr_filament_engine_create().
+// Safe to call with 0 or when nothing is created — that is an
+// error (nothing to destroy), with a reason, never a crash.
+// Never throws.
+FilamentPlatformCallResult xr_filament_engine_destroy(uint64_t engine);
+
+// Creates one Filament SwapChain on the Engine, for the XR
+// swapchain handle (xr_swapchain_handle(view)): the platform's
+// createSwapChain maps it to the view and builds the bundle from
+// the runtime's images. The returned SwapChain is owned by the
+// Engine — destroy it with Engine::destroySwapChain (the Java
+// SwapChain object does that) before destroying the Engine, never
+// with anything else. Never throws.
+FilamentEngineSwapchainResult xr_filament_engine_swapchain_create(
+        uint64_t engine, uint64_t xr_swapchain);
+
+// The image index the platform last acquired for the view (the
+// acquire() inside the Engine's beginFrame records it), or -1
+// when the platform has acquired nothing for that view yet, the
+// view is out of range, or no platform is created. The index
+// stays recorded across the release, so the frame loop can read
+// it after the eye renders and hand it to xrEndFrame. Never
+// throws.
+int32_t xr_filament_acquired_index(uint32_t view_index);
+
 }  // namespace lpquest

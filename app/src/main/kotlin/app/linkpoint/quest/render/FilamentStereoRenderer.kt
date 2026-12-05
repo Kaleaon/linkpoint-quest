@@ -7,6 +7,7 @@ import app.linkpoint.quest.xr.StereoFrame
 import app.linkpoint.quest.xr.StereoFrameContract
 import app.linkpoint.quest.xr.StereoFrustum
 import app.linkpoint.quest.xr.SwapchainLayout
+import app.linkpoint.quest.xr.ZeroCopyImageIndices
 import com.google.android.filament.Camera
 import com.google.android.filament.Engine
 import com.google.android.filament.Fence
@@ -77,13 +78,18 @@ interface FilamentWorldScene {
  * `VkImage` — `Texture.Builder.importTexture` documents OpenGL
  * and Metal only, and `Texture.setExternalImage` takes a platform
  * external image (`AHardwareBuffer` on Android), not a raw
- * `VkImage` — so the renderer draws into its own targets and the
+ * `VkImage` — so the copy mode draws into its own targets and the
  * copy step ([EyeCopyPipeline]) lands the pixels in the acquired
  * swapchain images: each eye's target is read back with
  * `Renderer.readPixels` (which is why the colour textures carry
  * `BLIT_SRC` usage) and the copy uploads the bytes natively. The
- * headset still shows nothing until the frame loop drives this
- * renderer per frame — the loop is the next M2 step.
+ * zero-copy mode ([ZeroCopySession], docs/M2-ZEROCOPY-PART2.md)
+ * removes the middleman: the Engine runs on the XR session's
+ * Vulkan device (the native `XrVulkanPlatform`) and each eye
+ * renders straight into the runtime's swapchain image — the
+ * platform's `beginFrame` acquires it and `endFrame` presents /
+ * releases it. The headset still shows nothing until the frame
+ * loop drives this renderer per frame — the loop is the next M2 step.
  *
  * Read-back discipline: with [readbackEnabled] each eye's render
  * is followed (inside the Filament frame, after `render()` and
@@ -96,45 +102,83 @@ interface FilamentWorldScene {
  * `readPixels` into the same buffer, so a buffer is never
  * re-read while the previous read-back still owns it.
  * `readPixels` is documented for debugging and testing and "will
- * impact performance significantly" — this copy path is the
- * interim one; the zero-copy replacement (Filament on the XR
- * session's Vulkan device) is the follow-up (docs/M2-COPY.md).
+ * impact performance significantly" — the copy mode is the
+ * interim path; the zero-copy mode replaces it (docs/M2-COPY.md).
  *
  * Frame discipline: the driver renders LEFT then RIGHT, every
- * frame. The LEFT eye opens the Filament frame (`beginFrame` on
- * the headless swapchain); the RIGHT eye renders, then closes it
- * (`endFrame`). If a `beginFrame` returns false (no frame — e.g.
- * the swapchain is gone) the eye is skipped and counted, never
- * rendered into a frame that never began. If an eye's render
- * throws, the open Filament frame is closed before the exception
- * propagates, so the next frame starts clean. The renderer is
- * single-threaded: the frame loop (next M2 step) calls it from
- * one thread only.
+ * frame. In copy mode the LEFT eye opens the Filament frame
+ * (`beginFrame` on the headless swapchain); the RIGHT eye
+ * renders, then closes it (`endFrame`). In zero-copy mode each
+ * eye is its own Filament frame: `beginFrame` on that eye's XR
+ * swapchain, render, `endFrame` — the platform acquires in
+ * `beginFrame` and presents / releases in `endFrame`. If a
+ * `beginFrame` returns false (no frame — e.g. the swapchain is
+ * gone) the eye is skipped and counted, never rendered into a
+ * frame that never began. If an eye's render throws, the open
+ * Filament frame is closed before the exception propagates, so the
+ * next frame starts clean. The renderer is single-threaded: the
+ * frame loop (next M2 step) calls it from one thread only.
  *
  * Lifecycle: create after the swapchains are created, destroy
  * when leaving VR (before the native detach is fine — the
  * targets are Filament-owned and never touch the runtime's
- * images). `destroy()` is idempotent. Everything is
- * UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ * images; in zero-copy mode the eye SwapChains are destroyed
+ * here and the Engine before the platform, which the activity
+ * owns and destroys after the renderer). `destroy()` is
+ * idempotent. Everything is UNVERIFIED-ON-DEVICE until a real
+ * Quest runs it.
  *
- * The engine is created here (Vulkan) and the world scene is built
- * from [worldSceneFactory] against that engine — the caller never
- * holds an engine of its own, so there is one owner and one
- * teardown order.
+ * The engine is created here in copy mode (Vulkan) and the world
+ * scene is built from [worldSceneFactory] against that engine —
+ * the caller never holds an engine of its own, so there is one
+ * owner and one teardown order. In zero-copy mode the Engine
+ * comes from [zeroCopy] (built on the XR platform — see
+ * [ZeroCopySession]) and the renderer owns it the same way: the
+ * scene is still built from [worldSceneFactory] against it.
  */
+/**
+ * The zero-copy session the renderer draws straight into: the
+ * Java Engine built on the XR Vulkan platform (the native
+ * `XrVulkanPlatform` — see
+ * [app.linkpoint.quest.xr.NativeXrFilamentEngine]), one Filament
+ * SwapChain per eye (created on that Engine for the XR swapchain
+ * handles), and the acquired-index source (the platform's last
+ * acquired image index per eye, for the frame loop's `xrEndFrame`
+ * layer). The renderer owns the Engine and the SwapChains once
+ * constructed — [FilamentStereoRenderer.destroy] tears them down —
+ * and never touches the platform: the activity owns that, and
+ * destroys it after the renderer (an Engine must never outlive
+ * its platform). See docs/M2-ZEROCOPY-PART2.md.
+ */
+data class ZeroCopySession(
+    val engine: Engine,
+    val leftSwapChain: SwapChain,
+    val rightSwapChain: SwapChain,
+    /** The platform's last acquired image index for the eye, null when none. */
+    val acquiredIndex: (XrCameraRig.XrEye) -> Int?,
+)
+
 class FilamentStereoRenderer(
     worldSceneFactory: (Engine) -> FilamentWorldScene,
     swapchainWidth: Int,
     swapchainHeight: Int,
     private val layout: SwapchainLayout = SwapchainLayout.PER_EYE,
     private val readbackEnabled: Boolean = false,
-) : StereoEyeRenderer, EyeReadbackSource {
+    private val zeroCopy: ZeroCopySession? = null,
+) : StereoEyeRenderer, EyeReadbackSource, ZeroCopyImageIndices {
 
     // Validated first: every field below assumes non-empty sizes,
     // and the per-eye target size (half the width for
     // SIDE_BY_SIDE, the whole image for PER_EYE). This runs before
     // the engine is created, so a bad size fails here, never
-    // inside a Filament call.
+    // inside a Filament call. Zero-copy renders straight into the
+    // swapchain images, so there is nothing to read back.
+    init {
+        require(zeroCopy == null || !readbackEnabled) {
+            "zero-copy renders straight into the swapchain images — read-back has nothing to read"
+        }
+    }
+
     private val eyeTargetSize: Pair<Int, Int> = run {
         require(swapchainWidth > 0 && swapchainHeight > 0) {
             "swapchain must be non-empty, was ${swapchainWidth}x$swapchainHeight"
@@ -150,11 +194,15 @@ class FilamentStereoRenderer(
         }
     }
 
-    private val engine: Engine = Engine.create(Engine.Backend.VULKAN)
+    private val engine: Engine =
+        zeroCopy?.engine ?: Engine.create(Engine.Backend.VULKAN)
     private val worldScene: FilamentWorldScene = worldSceneFactory(engine)
     private val renderer: Renderer = engine.createRenderer()
-    private val headlessSwapChain: SwapChain =
-        engine.createSwapChain(swapchainWidth, swapchainHeight, 0L)
+    // Copy mode only: the headless swapchain the Filament frame
+    // opens on. Zero-copy mode has no headless swapchain — each
+    // eye opens its own Filament frame on its XR swapchain.
+    private val headlessSwapChain: SwapChain? =
+        if (zeroCopy == null) engine.createSwapChain(swapchainWidth, swapchainHeight, 0L) else null
 
     // One camera + view per eye. The scene is the world's; the
     // views share it (two views, one scene — the same scene the
@@ -169,8 +217,12 @@ class FilamentStereoRenderer(
     // Per-eye offscreen targets, sized at the full swapchain size
     // for the eye's region. The driver's scaled viewport clips the
     // render inside the target when the render scale drops.
-    private val leftTarget = EyeTarget(engine, eyeTargetSize.first, eyeTargetSize.second)
-    private val rightTarget = EyeTarget(engine, eyeTargetSize.first, eyeTargetSize.second)
+    // Copy mode only: zero-copy renders straight into the XR
+    // swapchain images, so there are no targets to build.
+    private val leftTarget: EyeTarget? =
+        if (zeroCopy == null) EyeTarget(engine, eyeTargetSize.first, eyeTargetSize.second) else null
+    private val rightTarget: EyeTarget? =
+        if (zeroCopy == null) EyeTarget(engine, eyeTargetSize.first, eyeTargetSize.second) else null
 
     // Per-eye read-back buffers, one direct ByteBuffer each (RGBA8,
     // width * height * 4 bytes), allocated once and reused across
@@ -211,15 +263,37 @@ class FilamentStereoRenderer(
     var destroyed: Boolean = false
         private set
 
+    /** Whether this renderer draws straight into the XR swapchain images (zero-copy mode). */
+    val isZeroCopy: Boolean get() = zeroCopy != null
+
     private var filamentFrameOpen: Boolean = false
     private var lastFrameNanos: Long = 0L
+
+    // Zero-copy only: the image index the platform acquired for
+    // each eye's swapchain in the last renderEye (recorded right
+    // after beginFrame — the acquire happens inside it). The
+    // frame loop reads these for the xrEndFrame layer; null when
+    // the eye has not rendered (or its beginFrame opened no
+    // frame) since construction. A stale index is never served:
+    // renderEye clears the eye's slot before its beginFrame, so
+    // a failed beginFrame leaves null, not the previous frame's
+    // index.
+    private var lastAcquiredLeft: Int? = null
+    private var lastAcquiredRight: Int? = null
+
+    override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? =
+        if (eye == XrCameraRig.XrEye.LEFT) lastAcquiredLeft else lastAcquiredRight
 
     override fun renderEye(frame: StereoFrame, eyeFrame: StereoEyeFrame) {
         check(!destroyed) { "FilamentStereoRenderer is destroyed — create a new one" }
         val isLeft = eyeFrame.eye == XrCameraRig.XrEye.LEFT
         val view = if (isLeft) leftView else rightView
         val camera = if (isLeft) leftCamera else rightCamera
-        val target = if (isLeft) leftTarget else rightTarget
+        if (zeroCopy != null) {
+            renderEyeZeroCopy(frame, eyeFrame, isLeft, view, camera)
+            return
+        }
+        val target = if (isLeft) leftTarget!! else rightTarget!!
         try {
             if (isLeft) {
                 // A previous frame's LEFT render may have thrown
@@ -230,7 +304,7 @@ class FilamentStereoRenderer(
                     filamentFrameOpen = false
                 }
                 filamentFrameOpen = renderer.beginFrame(
-                    headlessSwapChain, frame.predictedDisplayTimeNs,
+                    headlessSwapChain!!, frame.predictedDisplayTimeNs,
                 )
                 if (!filamentFrameOpen) {
                     eyesSkipped++
@@ -269,6 +343,68 @@ class FilamentStereoRenderer(
             throw t
         } finally {
             if (!isLeft && filamentFrameOpen) {
+                renderer.endFrame()
+                filamentFrameOpen = false
+            }
+        }
+    }
+
+    /**
+     * One eye's render in zero-copy mode: the eye is its own
+     * Filament frame on its XR swapchain. `beginFrame` acquires
+     * the runtime's image through the platform (and records the
+     * index, read right after so the frame loop can submit the
+     * layer); the view draws straight into it — no render target
+     * is set (it stays null, the Filament default for "render
+     * into the swapchain") — and `endFrame` presents / releases
+     * it. A `beginFrame` that opens no frame skips the eye; a
+     * render throw still ends the frame (presenting / releasing
+     * the acquired image, so the swapchain never wedges) before
+     * the exception propagates. The world sync runs once per
+     * frame, on the LEFT eye, exactly like copy mode.
+     */
+    private fun renderEyeZeroCopy(
+        frame: StereoFrame,
+        eyeFrame: StereoEyeFrame,
+        isLeft: Boolean,
+        view: View,
+        camera: Camera,
+    ) {
+        val session = zeroCopy!!
+        val eye = eyeFrame.eye
+        val swapChain = if (isLeft) session.leftSwapChain else session.rightSwapChain
+        // Clear the slot first: a failed beginFrame leaves null,
+        // never the previous frame's index.
+        if (isLeft) lastAcquiredLeft = null else lastAcquiredRight = null
+        try {
+            filamentFrameOpen = renderer.beginFrame(swapChain, frame.predictedDisplayTimeNs)
+            if (!filamentFrameOpen) {
+                eyesSkipped++
+                return
+            }
+            val acquired = session.acquiredIndex(eye)
+            if (isLeft) lastAcquiredLeft = acquired else lastAcquiredRight = acquired
+            setupCamera(camera, eyeFrame)
+            view.viewport = Viewport(
+                eyeFrame.viewport.x, eyeFrame.viewport.y,
+                eyeFrame.viewport.width, eyeFrame.viewport.height,
+            )
+            // No render target: the view draws into the swapchain
+            // beginFrame opened (see the class doc).
+            if (isLeft) {
+                val nowNanos = frame.predictedDisplayTimeNs
+                val dt = if (nowNanos == 0L || lastFrameNanos == 0L) 0.016f
+                else ((nowNanos - lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
+                if (nowNanos != 0L) lastFrameNanos = nowNanos
+                worldScene.update(dt, nowNanos, eyeFrame.view.eye)
+            }
+            renderer.render(view)
+            eyesRendered++
+        } catch (t: Throwable) {
+            eyesFailed++
+            throw t
+        } finally {
+            if (filamentFrameOpen) {
                 renderer.endFrame()
                 filamentFrameOpen = false
             }
@@ -413,12 +549,25 @@ class FilamentStereoRenderer(
         // drain it before the targets are destroyed, so teardown
         // never pulls a texture out from under a pending read-back.
         // A wait failure here must not hide the teardown either.
+        // (Zero-copy mode never issues read-backs; the wait is a
+        // no-op there.)
         try {
             waitForReadbacks()
         } catch (_: Throwable) {
         }
-        leftTarget.destroy(engine)
-        rightTarget.destroy(engine)
+        // Zero-copy owns no offscreen targets and no headless
+        // swapchain: the eye SwapChains go first (they belong to
+        // this Engine), then the views / cameras / scene /
+        // renderer, then the Engine itself — which must die before
+        // the platform (the activity destroys the platform after
+        // the renderer).
+        if (zeroCopy != null) {
+            engine.destroySwapChain(zeroCopy.leftSwapChain)
+            engine.destroySwapChain(zeroCopy.rightSwapChain)
+        } else {
+            leftTarget?.destroy(engine)
+            rightTarget?.destroy(engine)
+        }
         engine.destroyView(leftView)
         engine.destroyView(rightView)
         engine.destroyCameraComponent(leftCameraEntity)
@@ -427,7 +576,9 @@ class FilamentStereoRenderer(
         com.google.android.filament.EntityManager.get().destroy(rightCameraEntity)
         worldScene.destroy()
         engine.destroyRenderer(renderer)
-        engine.destroySwapChain(headlessSwapChain)
+        if (zeroCopy == null) {
+            engine.destroySwapChain(headlessSwapChain!!)
+        }
         engine.flushAndWait()
         engine.destroy()
     }

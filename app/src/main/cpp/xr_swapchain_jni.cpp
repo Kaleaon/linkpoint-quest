@@ -32,6 +32,15 @@
 //   the runtime owns the image; the handle is only for the
 //   Filament renderer's native copy step (docs/M2-FILAMENT.md).
 //
+//   nativeSwapchainHandleRaw(viewIndex) -> long: the raw
+//   XrSwapchain handle for one created view, or 0 when there is
+//   none (no swapchains created, or the view index is out of
+//   range). The handle is stable for the swapchain's lifetime;
+//   the Kotlin side owns no lifetime here — the runtime owns the
+//   swapchain. The handle is only for the zero-copy Engine step,
+//   which hands it to Engine::createSwapChain as the platform's
+//   nativeWindow token (docs/M2-ZEROCOPY-PART2.md).
+//
 // The Kotlin side (JniXrSwapchainBridge / parseNativeSwapchains /
 // parseNativeSwapchainCall) parses these and treats a malformed
 // array as loader-missing / error, never a crash. This file has no
@@ -167,4 +176,19 @@ Java_app_linkpoint_quest_xr_JniXrSwapchainBridge_nativeImageHandleRaw(
             static_cast<uint32_t>(image_index));
     if (!result.ok) return 0;
     return static_cast<jlong>(result.handle);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_app_linkpoint_quest_xr_JniXrSwapchainBridge_nativeSwapchainHandleRaw(
+    JNIEnv* /* env */, jobject /* this */, jint view_index) {
+    if (view_index < 0) return 0;
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR)
+    const lpquest::XrSwapchainHandle result =
+        lpquest::xr_swapchain_handle(static_cast<uint32_t>(view_index));
+    if (!result.ok) return 0;
+    return reinterpret_cast<jlong>(result.handle);
+#else
+    (void)view_index;
+    return 0;
+#endif
 }

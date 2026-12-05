@@ -13,9 +13,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.xr.NoRuntimeXrProbe
+import app.linkpoint.core.xr.XrCameraRig
 import app.linkpoint.core.xr.XrProbeResult
 import app.linkpoint.core.xr.XrRuntimeProbe
 import app.linkpoint.core.xr.XrSessionState
+import com.google.android.filament.SwapChain
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.NotLinkedCoreLogin
@@ -26,8 +28,10 @@ import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
+import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
+import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
@@ -45,6 +49,7 @@ import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrCopyBridge
+import app.linkpoint.quest.xr.JniXrFilamentEngineBridge
 import app.linkpoint.quest.xr.JniXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.JniXrFrameBridge
 import app.linkpoint.quest.xr.JniXrLoaderBridge
@@ -53,6 +58,7 @@ import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFrame
+import app.linkpoint.quest.xr.NativeXrFilamentEngine
 import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
 import app.linkpoint.quest.xr.NativeXrSample
@@ -63,6 +69,7 @@ import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
+import app.linkpoint.quest.xr.XrFilamentEngineKind
 import app.linkpoint.quest.xr.XrFilamentPlatformKind
 import app.linkpoint.quest.xr.XrSampleKind
 import app.linkpoint.quest.xr.XrSessionAttachKind
@@ -206,6 +213,21 @@ class QuestVrActivity : Activity() {
     )
 
     /**
+     * The native Filament Engine (M2 zero-copy step, part 2): the
+     * Engine built on the platform above, for the renderer to draw
+     * straight into the XR swapchain images. Created best-effort
+     * on Enter VR after the platform — the copy path still renders
+     * if it is unavailable, so a failure never aborts Enter VR —
+     * and destroyed (through the Java Engine object the renderer
+     * owns) on Exit VR before the platform. If `libquest_xr.so`
+     * is absent the bridge degrades to loader-missing and the
+     * create reports it honestly.
+     */
+    var nativeFilamentEngine: NativeXrFilamentEngine = NativeXrFilamentEngine(
+        JniXrFilamentEngineBridge.tryCreate(),
+    )
+
+    /**
      * The grid session behind the world feed (M2 session-feed
      * step): created from a successful login, owns the scene
      * store, and hands the renderer its snapshot provider.
@@ -234,8 +256,14 @@ class QuestVrActivity : Activity() {
      * outside a VR session. The renderer owns its Vulkan engine
      * and the synced world scene — see
      * `render/FilamentStereoRenderer.kt` and docs/M2-FILAMENT.md.
-     * The frame loop drives it per frame; until a real Quest
-     * runs it, everything is UNVERIFIED-ON-DEVICE.
+     * In zero-copy mode (docs/M2-ZEROCOPY-PART2.md) the engine is
+     * the one built on the XR platform and the renderer draws
+     * straight into the swapchain images; in copy mode it owns a
+     * fresh engine and renders into offscreen targets for the copy
+     * pipeline. Either way the renderer is destroyed before the
+     * platform on Exit VR — an Engine must never outlive its
+     * platform. The frame loop drives it per frame; until a real
+     * Quest runs it, everything is UNVERIFIED-ON-DEVICE.
      */
     var renderer: FilamentStereoRenderer? = null
         private set
@@ -522,11 +550,18 @@ class QuestVrActivity : Activity() {
         }
     }
 
-    /** " — renderer ready (Filament 1.81.0, Vulkan, sky scene)" or "" when none. */
+    /**
+     * " — renderer ready (Filament 1.81.0, Vulkan, sky scene,
+     * zero-copy)" when the renderer draws straight into the XR
+     * swapchain images, " — renderer ready (Filament 1.81.0,
+     * Vulkan, sky scene, copy path)" when it renders into
+     * offscreen targets for the copy pipeline — or "" when none.
+     */
     private fun rendererLine(): String {
         val r = renderer ?: return ""
+        val mode = if (r.isZeroCopy) "zero-copy" else "copy path"
         return " — renderer ready (Filament 1.81.0, Vulkan, sky scene" +
-            ", ${r.eyesRendered} eyes rendered)" +
+            ", $mode, ${r.eyesRendered} eyes rendered)" +
             copyLine()
     }
 
@@ -546,6 +581,58 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Builds the zero-copy session (Engine on the platform + one
+     * Filament SwapChain per eye), or null when any step fails —
+     * the caller then renders on the copy path. Best-effort: a
+     * failure never throws, and any partial build is torn down
+     * here (an Engine created but never wrapped is destroyed
+     * natively; a wrapped Engine with a failed SwapChain is
+     * destroyed through the Java object), so a failed build leaks
+     * nothing. The caller owns the returned session: the renderer
+     * destroys its Engine and SwapChains, and the platform is
+     * destroyed after the renderer.
+     */
+    private fun tryBuildZeroCopySession(): ZeroCopySession? {
+        val engineFacts = nativeFilamentEngine.createEngine()
+        if (engineFacts.kind != XrFilamentEngineKind.READY) return null
+        val enginePtr = engineFacts.enginePtr
+        val engine = try {
+            FilamentEngineFactory.wrapNativeEngine(enginePtr)
+        } catch (t: Throwable) {
+            nativeFilamentEngine.destroyEngine(enginePtr)
+            return null
+        }
+        val leftHandle = nativeSwapchain.swapchainHandle(0)
+        val rightHandle = nativeSwapchain.swapchainHandle(1)
+        if (leftHandle == 0L || rightHandle == 0L) {
+            engine.destroy()
+            return null
+        }
+        val leftFacts = nativeFilamentEngine.createSwapchain(enginePtr, leftHandle)
+        if (leftFacts.kind != XrFilamentEngineKind.READY) {
+            engine.destroy()
+            return null
+        }
+        val leftSwapChain = SwapChain.wrap(leftFacts.swapchainPtr)
+        val rightFacts = nativeFilamentEngine.createSwapchain(enginePtr, rightHandle)
+        if (rightFacts.kind != XrFilamentEngineKind.READY) {
+            engine.destroySwapChain(leftSwapChain)
+            engine.destroy()
+            return null
+        }
+        val rightSwapChain = SwapChain.wrap(rightFacts.swapchainPtr)
+        return ZeroCopySession(
+            engine = engine,
+            leftSwapChain = leftSwapChain,
+            rightSwapChain = rightSwapChain,
+            acquiredIndex = { eye ->
+                val view = if (eye == XrCameraRig.XrEye.LEFT) 0 else 1
+                nativeFilamentEngine.acquiredIndex(view).takeIf { it >= 0 }
+            },
+        )
+    }
+
+    /**
      * Enter / exit VR. The attach + swapchains + Filament platform
      * (best-effort, zero-copy part 1 — a platform failure never
      * aborts Enter VR; the copy path still renders) + renderer +
@@ -560,8 +647,11 @@ class QuestVrActivity : Activity() {
      * session too. Exit VR stops the loop thread first (bounded
      * join — a thread stuck in xrWaitFrame reports, but never
      * blocks the exit), destroys the frame spaces, then the
-     * Filament platform, then ends the session, then drops the
-     * copy pipeline and destroys the renderer.
+     * renderer, then the Filament platform, then ends the session,
+     * then drops the copy pipeline. The renderer goes before the
+     * platform in zero-copy mode: the Engine must never outlive
+     * its platform (the native platform destroy refuses while an
+     * Engine exists).
      */
     private fun onVrClicked() {
         vrButton.isEnabled = false
@@ -575,16 +665,20 @@ class QuestVrActivity : Activity() {
                     frameLoopThread = null
                     frameDriver = null
                     val spaces = session.destroyFrameSpaces()
-                    // The Filament platform borrows the session's
-                    // Vulkan handles, so it is destroyed before the
-                    // session ends (and before the renderer, which
-                    // owns its own engine). A destroy failure is
-                    // reported below like the other teardown steps.
+                    // Teardown order is the dependency order: the
+                    // renderer first (in zero-copy mode its Engine
+                    // is built on the platform — an Engine must
+                    // never outlive its platform, and the native
+                    // platform destroy refuses while one exists),
+                    // then the platform (it borrows the session's
+                    // Vulkan handles, so it goes before the
+                    // session ends). A destroy failure is reported
+                    // below like the other teardown steps.
+                    renderer?.destroy()
+                    renderer = null
                     val platformCall = nativeFilamentPlatform.destroy()
                     session.endSession()
                     copyPipeline = null
-                    renderer?.destroy()
-                    renderer = null
                     val swapchainCall = session.lastSwapchainCall
                     val call = session.lastSessionCall
                     if (!loopStopped) {
@@ -611,11 +705,14 @@ class QuestVrActivity : Activity() {
                                 (swapchains.xrResult?.let { " (XrResult $it)" } ?: "")
                         } else {
                             // The Filament platform (zero-copy part
-                            // 1): best-effort — the copy path still
-                            // renders if it is unavailable, so a
-                            // failure never aborts Enter VR. The
-                            // status line reports it (platformLine).
+                            // 1) + Engine (part 2): best-effort —
+                            // the copy path still renders if either
+                            // is unavailable, so a failure never
+                            // aborts Enter VR. The status line
+                            // reports it (platformLine /
+                            // rendererLine).
                             nativeFilamentPlatform.create()
+                            val zeroCopySession = tryBuildZeroCopySession()
                             val firstView = swapchains.views[0]
                             var rendererError: String? = null
                             val createdRenderer = try {
@@ -632,7 +729,12 @@ class QuestVrActivity : Activity() {
                                     // The copy pipeline reads the
                                     // targets back — the renderer
                                     // must issue readPixels per eye.
-                                    readbackEnabled = true,
+                                    // Zero-copy mode renders
+                                    // straight into the swapchain
+                                    // images, so there is nothing
+                                    // to read back.
+                                    readbackEnabled = zeroCopySession == null,
+                                    zeroCopy = zeroCopySession,
                                 )
                             } catch (t: Throwable) {
                                 rendererError = t.message
@@ -640,22 +742,40 @@ class QuestVrActivity : Activity() {
                                 null
                             }
                             if (createdRenderer == null) {
+                                // A renderer that failed to build
+                                // never owned the zero-copy
+                                // session: tear it down here (the
+                                // session builder only returns
+                                // complete sessions), then the
+                                // platform (after the Engine),
+                                // the swapchains, and the session.
+                                zeroCopySession?.let { zc ->
+                                    zc.engine.destroySwapChain(zc.leftSwapChain)
+                                    zc.engine.destroySwapChain(zc.rightSwapChain)
+                                    zc.engine.destroy()
+                                }
+                                nativeFilamentPlatform.destroy()
                                 session.destroySwapchains()
                                 session.detachNativeSession()
                                 "VR renderer failed: $rendererError"
                             } else {
                                 renderer = createdRenderer
-                                copyPipeline = EyeCopyPipeline(
-                                    readback = createdRenderer,
-                                    swapchain = nativeSwapchain,
-                                    copy = nativeCopy,
-                                )
+                                copyPipeline = if (zeroCopySession == null) {
+                                    EyeCopyPipeline(
+                                        readback = createdRenderer,
+                                        swapchain = nativeSwapchain,
+                                        copy = nativeCopy,
+                                    )
+                                } else {
+                                    null
+                                }
                                 session.beginSession()
                                 val spaces = session.createFrameSpaces()
                                 if (!spaces.ok) {
                                     copyPipeline = null
                                     createdRenderer.destroy()
                                     renderer = null
+                                    nativeFilamentPlatform.destroy()
                                     session.destroySwapchains()
                                     session.detachNativeSession()
                                     "VR frame spaces failed: ${spaces.reason}" +
@@ -688,6 +808,16 @@ class QuestVrActivity : Activity() {
                                         SwapchainEyeImagesAdapter(nativeSwapchain),
                                         copyPipeline,
                                         captureSampler,
+                                        // Zero-copy mode: the loop
+                                        // renders through the
+                                        // driver's zero-copy path
+                                        // (no adapter acquire /
+                                        // release, no copy) and the
+                                        // renderer reports the
+                                        // acquired indices. Copy
+                                        // mode passes null and the
+                                        // loop runs exactly as before.
+                                        zeroCopy = if (zeroCopySession != null) createdRenderer else null,
                                     )
                                     frameLoop = loop
                                     val loopThread = Thread { loop.run() }

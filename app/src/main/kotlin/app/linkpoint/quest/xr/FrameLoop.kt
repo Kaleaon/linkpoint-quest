@@ -76,9 +76,18 @@ private val STOPPING_STATES = setOf(
  * driver, [renderer] the eye renderer (Filament), [swapchain] the
  * acquire / wait / release hook, [copy] the per-frame copy into
  * the swapchain images (null when the renderer draws straight
- * into them — the zero-copy follow-up, not this step), [capture]
+ * into them — the zero-copy path, see [zeroCopy]), [capture]
  * the M3 per-frame capture feed (null when unwired — the loop
  * renders exactly as before, with no sampling).
+ *
+ * [zeroCopy] is the zero-copy mode: when non-null, the loop
+ * renders through [StereoFrameDriver.renderFrameZeroCopy] — no
+ * adapter acquire / release and no copy — and the layer's image
+ * indices come from the renderer's acquired indices (the
+ * platform acquired them inside the Filament `beginFrame`). The
+ * [swapchain] hook is then unused for the frame (it is still
+ * passed, for the copy path's construction). When null, the
+ * copy path runs exactly as before.
  *
  * Lifecycle: `run()` on a worker thread (it blocks in
  * `xrWaitFrame` between frames), `requestStop()` from the UI
@@ -94,6 +103,7 @@ class FrameLoop(
     private val swapchain: SwapchainEyeImages,
     private val copy: StereoFrameCopy? = null,
     private val capture: CaptureSampler? = null,
+    private val zeroCopy: ZeroCopyImageIndices? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -269,11 +279,40 @@ class FrameLoop(
             return endEmpty(FrameLoopResult.SKIPPED)
         }
 
-        // 7. Render both eyes through the recording swapchain
-        // (which remembers the acquired image indices for the
-        // layer) and copy the pixels into them. A renderer or
-        // copy throw ends the frame empty; the driver has already
-        // released the images in its finally.
+        // 7. Render both eyes and submit the layer. In zero-copy
+        // mode the driver renders straight into the XR swapchain
+        // images (the platform acquired them inside the Filament
+        // beginFrame) and returns the indices — no adapter acquire
+        // / release and no copy run. In copy mode the recording
+        // swapchain remembers the acquired indices for the layer
+        // and the copy lands the pixels. A renderer or copy throw
+        // ends the frame empty; in zero-copy mode the driver has
+        // already presented / released the images in the
+        // renderer's endFrame.
+        if (zeroCopy != null) {
+            val indices = try {
+                driver.renderFrameZeroCopy(stereoFrame, renderer, zeroCopy)
+            } catch (t: Throwable) {
+                lastFailure = "render failed: ${t.message ?: t::class.simpleName}"
+                framesFailed++
+                return endEmpty(FrameLoopResult.FAILED)
+            }
+            val leftIndex = indices[XrCameraRig.XrEye.LEFT]
+            val rightIndex = indices[XrCameraRig.XrEye.RIGHT]
+            if (leftIndex == null || rightIndex == null) {
+                lastFailure = "rendered frame has no acquired image index"
+                framesFailed++
+                return endEmpty(FrameLoopResult.FAILED)
+            }
+            val ended = frame.endFrame(leftIndex, rightIndex, true)
+            if (!ended.ok) {
+                lastFailure = "end failed: ${ended.reason}"
+                framesFailed++
+                return stopped("end failed: ${ended.reason}")
+            }
+            framesRendered++
+            return FrameLoopResult.RENDERED
+        }
         val recording = RecordingSwapchainImages(swapchain)
         try {
             driver.renderFrame(stereoFrame, renderer, recording, copy)

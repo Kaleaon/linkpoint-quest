@@ -203,6 +203,28 @@ version instead.
    the Vulkan types it needs), and the filament-android AAR ships
    no C++ static libs — the Gradle/CMake link comes from the
    extracted android-native tgz via `FILAMENT_NATIVE_DIR`.
+   **Zero-copy part 2 (Dec 4, 2026, docs/M2-ZEROCOPY-PART2.md):**
+   the Engine is created on the platform and the renderer renders
+   straight into the XR images (copy path retired to fallback).
+   Two facts the Engine step established, verified against the
+   1.81.0 AAR on the dev VM (classes.jar via javap; arm64
+   `libfilament-jni.so` via `nm -D`): (a) the Java API offers no
+   public custom-platform path — `Engine.Builder` has no
+   `platform()` and `Platform` is package-private abstract — so
+   the wrap is reflection over the private `Engine(long, Config)`
+   constructor (fails loudly if Filament changes it); (b) the
+   **single-copy rule**: the Engine MUST be created by the code in
+   `libfilament-jni.so`, never a second statically-linked Filament
+   copy, because the Java renderer creates entities through the
+   JNI copy's `utils::EntityManager` singleton. CMake links
+   `libfilament-jni.so` FIRST, then the static archives, so the
+   Builder symbols resolve to the JNI copy; the platform subclass
+   still links `libbackend.a` (its vtable is not exported from the
+   JNI `.so`) and is safe because it is only touched through
+   virtual calls by the JNI-copy Engine and touches no Filament
+   singletons. `FILAMENT_JNI_DIR` (the dir holding the AAR's
+   extracted `jni/<abi>/libfilament-jni.so`) is the second native
+   dir the Gradle build passes; unset means the stubs.
 3. The gaze → LookAt core surface does NOT live in the seam yet: it
    lands in linkpoint-base commonMain first, and this shell consumes
    it (docs/EYE-TRACKING.md).

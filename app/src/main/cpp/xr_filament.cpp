@@ -38,12 +38,16 @@
 // external bundle is UNVERIFIED-ON-DEVICE, like everything else
 // here.
 //
-// This translation unit never creates an Engine, a driver, a
-// Vulkan instance/device, or an XrSwapchain — it only borrows the
-// session's handles (VulkanSharedContext) and the swapchain
-// module's images. The stub build (no OpenXR SDK or no Filament
-// headers) answers kLoaderMissing for create and success for
-// destroy, and never touches Vulkan or OpenXR.
+// Part 2 adds the Engine step to this translation unit: it DOES
+// create one Engine, on the platform, from the JNI copy's
+// Builder (the single-copy rule — docs/M2-ZEROCOPY-PART2.md), and
+// one SwapChain per XR swapchain. It still never creates a driver,
+// a Vulkan instance/device, or an XrSwapchain — it only borrows
+// the session's handles (VulkanSharedContext) and the swapchain
+// module's images. The stub build (no OpenXR SDK, no Filament
+// headers, or no Filament JNI link) answers kLoaderMissing for
+// create and success for destroy, and never touches Vulkan or
+// OpenXR.
 #include "xr_filament.h"
 
 #include <cstddef>
@@ -57,6 +61,15 @@
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT)
 #include <backend/platforms/VulkanPlatform.h>
+#endif
+// Engine.h MUST be included here, at global scope — never inside
+// the lpquest namespace below. Filament's headers refer to
+// `backend::` / `utils::` unqualified, which resolves against the
+// enclosing namespace; included inside lpquest the lookup finds
+// lpquest::(anonymous)::filament and every `using X = backend::X`
+// in Engine.h fails (NDK compile, Dec 4, 2026).
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT) && defined(LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+#include <filament/Engine.h>
 #endif
 
 namespace lpquest {
@@ -170,6 +183,12 @@ public:
         out->imageIndex = static_cast<uint32_t>(acquired.image_index);
         // Already waited: the image is ready, no semaphore to wait on.
         out->imageReadySemaphore = VK_NULL_HANDLE;
+        // Record the index for the frame loop: xrEndFrame needs it,
+        // and the platform is the only side that learns it (the
+        // acquire happens inside the Engine's beginFrame). It stays
+        // recorded across the release — the loop reads it after the
+        // eye renders — and is overwritten by the next acquire.
+        last_acquired_[view] = static_cast<int32_t>(acquired.image_index);
         return VK_SUCCESS;
     }
 
@@ -231,6 +250,15 @@ public:
         records_.erase(handle);
     }
 
+    // The image index the platform last acquired per view (see
+    // acquire()): -1 until the first acquire, never cleared on
+    // release, so the frame loop can read it after the eye
+    // renders. kMaxViews bounds the table like view_index_for().
+    int32_t last_acquired(uint32_t view) const {
+        if (view >= kMaxViews) return -1;
+        return last_acquired_[view];
+    }
+
 private:
     struct XrSwapChainRecord {
         uint32_t view_index = 0;
@@ -256,11 +284,20 @@ private:
 
     filament::backend::VulkanPlatform::VulkanSharedContext shared_context_;
     std::map<SwapChainPtr, std::unique_ptr<XrSwapChainRecord>> records_;
+    int32_t last_acquired_[kMaxViews] = {-1, -1, -1, -1, -1, -1, -1, -1};
 };
 
 std::unique_ptr<XrVulkanPlatform> g_platform;
 filament::backend::VulkanPlatform::VulkanSharedContext g_shared_context;
 bool g_have_context = false;
+
+// The Engine built on the platform (part 2): one at a time, owned
+// by this module until the Java Engine object takes it — the
+// native destroy below is the only way back, and it only destroys
+// this tracked Engine, never a foreign pointer.
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT) && defined(LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+filament::Engine* g_engine = nullptr;
+#endif  // LINKPOINT_QUEST_HAVE_OPENXR && LINKPOINT_QUEST_HAVE_FILAMENT && LINKPOINT_QUEST_HAVE_FILAMENT_JNI
 
 #endif  // LINKPOINT_QUEST_HAVE_OPENXR && LINKPOINT_QUEST_HAVE_FILAMENT
 
@@ -325,9 +362,19 @@ FilamentPlatformCallResult xr_filament_platform_destroy() {
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT)
     try {
         // The platform owns no Vulkan objects and no swapchains:
-        // destroying it frees the C++ object only. The Engine step
-        // must have destroyed its Engine first — a live Engine
-        // outliving its platform is a use-after-free.
+        // destroying it frees the C++ object only. A live Engine
+        // outliving its platform is a use-after-free — refuse
+        // while one exists (the Engine step destroys its Engine
+        // first); the caller learns the order instead of crashing.
+#if defined(LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+        if (g_engine != nullptr) {
+            FilamentPlatformCallResult out;
+            out.ok = false;
+            out.reason =
+                    "Filament Engine still exists — destroy it before the platform";
+            return out;
+        }
+#endif
         g_platform.reset();
         g_have_context = false;
         FilamentPlatformCallResult out;
@@ -364,5 +411,167 @@ xr_filament_shared_context() {
     return g_have_context ? &g_shared_context : nullptr;
 }
 #endif
+
+namespace {
+
+FilamentEngineResult engine_error_result(const std::string& reason) {
+    FilamentEngineResult out;
+    out.kind = FilamentEngineKind::kError;
+    out.reason = reason;
+    return out;
+}
+
+FilamentEngineResult engine_absent_result(const std::string& reason) {
+    FilamentEngineResult out;
+    out.kind = FilamentEngineKind::kAbsent;
+    out.reason = reason;
+    return out;
+}
+
+FilamentEngineSwapchainResult engine_swapchain_error_result(
+        const std::string& reason) {
+    FilamentEngineSwapchainResult out;
+    out.kind = FilamentEngineKind::kError;
+    out.reason = reason;
+    return out;
+}
+
+}  // namespace
+
+FilamentEngineResult xr_filament_engine_create() {
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT) && defined(LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+    try {
+        if (g_engine != nullptr) {
+            return engine_error_result("Filament Engine already created");
+        }
+        if (g_platform == nullptr || !g_have_context) {
+            return engine_absent_result(
+                    "No Filament platform created — create it first");
+        }
+        // The single-copy rule (xr_filament.h): Builder::build
+        // resolves to libfilament-jni.so in the Gradle build (the
+        // JNI .so is linked first) and to the static libs on host
+        // — either way the Engine is built by the same Filament
+        // code the Java renderer runs against, so its
+        // EntityManager is the one the Java side uses.
+        filament::Engine* engine = filament::Engine::create(
+                filament::Engine::Backend::VULKAN,
+                g_platform.get(),
+                static_cast<void*>(&g_shared_context));
+        if (engine == nullptr) {
+            return engine_error_result(
+                    "Filament Engine::create returned null");
+        }
+        g_engine = engine;
+        FilamentEngineResult out;
+        out.kind = FilamentEngineKind::kReady;
+        out.engine = reinterpret_cast<uint64_t>(engine);
+        return out;
+    } catch (const std::exception& e) {
+        g_engine = nullptr;
+        return engine_error_result(std::string("Filament Engine create failed: ") +
+                                   e.what());
+    } catch (...) {
+        g_engine = nullptr;
+        return engine_error_result("Filament Engine create failed");
+    }
+#else
+    FilamentEngineResult out;
+    out.kind = FilamentEngineKind::kLoaderMissing;
+    out.reason =
+            "Built without the Filament JNI link (or the OpenXR SDK "
+            "or Filament headers) — no Engine on the XR platform";
+    return out;
+#endif
+}
+
+FilamentPlatformCallResult xr_filament_engine_destroy(uint64_t engine) {
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT) && defined(LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+    try {
+        if (engine == 0 || g_engine == nullptr ||
+            reinterpret_cast<uint64_t>(g_engine) != engine) {
+            FilamentPlatformCallResult out;
+            out.ok = false;
+            out.reason = "No such Filament Engine to destroy";
+            return out;
+        }
+        // Engine::destroy(Engine*) is exported from
+        // libfilament-jni.so (verified by nm, 1.81.0) — the same
+        // copy that built the Engine destroys it. The Java Engine
+        // object wrapping this pointer must not be destroyed
+        // separately: the renderer destroys through the Java
+        // object, and this entry point is only for the build
+        // failure path (an Engine created but never wrapped).
+        filament::Engine::destroy(g_engine);
+        g_engine = nullptr;
+        FilamentPlatformCallResult out;
+        out.ok = true;
+        return out;
+    } catch (...) {
+        FilamentPlatformCallResult out;
+        out.ok = false;
+        out.reason = "Filament Engine destroy failed";
+        return out;
+    }
+#else
+    FilamentPlatformCallResult out;
+    out.ok = true;
+    return out;
+#endif
+}
+
+FilamentEngineSwapchainResult xr_filament_engine_swapchain_create(
+        uint64_t engine, uint64_t xr_swapchain) {
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT) && defined(LINKPOINT_QUEST_HAVE_FILAMENT_JNI)
+    try {
+        if (engine == 0 || g_engine == nullptr ||
+            reinterpret_cast<uint64_t>(g_engine) != engine) {
+            return engine_swapchain_error_result(
+                    "No such Filament Engine to create a SwapChain on");
+        }
+        if (xr_swapchain == 0) {
+            return engine_swapchain_error_result(
+                    "No XR swapchain handle to create a SwapChain for");
+        }
+        // A virtual call on the JNI-copy Engine: it asks our
+        // platform's createSwapChain, which maps the handle to
+        // its view and builds the bundle from the runtime's
+        // images. Flags 0: the platform ignores them.
+        filament::SwapChain* swapchain = g_engine->createSwapChain(
+                reinterpret_cast<void*>(xr_swapchain), 0);
+        if (swapchain == nullptr) {
+            return engine_swapchain_error_result(
+                    "Filament Engine::createSwapChain returned null");
+        }
+        FilamentEngineSwapchainResult out;
+        out.kind = FilamentEngineKind::kReady;
+        out.swapchain = reinterpret_cast<uint64_t>(swapchain);
+        return out;
+    } catch (const std::exception& e) {
+        return engine_swapchain_error_result(
+                std::string("Filament SwapChain create failed: ") + e.what());
+    } catch (...) {
+        return engine_swapchain_error_result(
+                "Filament SwapChain create failed");
+    }
+#else
+    FilamentEngineSwapchainResult out;
+    out.kind = FilamentEngineKind::kLoaderMissing;
+    out.reason =
+            "Built without the Filament JNI link (or the OpenXR SDK "
+            "or Filament headers) — no SwapChain on the XR platform";
+    return out;
+#endif
+}
+
+int32_t xr_filament_acquired_index(uint32_t view_index) {
+#if defined(LINKPOINT_QUEST_HAVE_OPENXR) && defined(LINKPOINT_QUEST_HAVE_FILAMENT)
+    if (g_platform == nullptr) return -1;
+    return g_platform->last_acquired(view_index);
+#else
+    (void)view_index;
+    return -1;
+#endif
+}
 
 }  // namespace lpquest

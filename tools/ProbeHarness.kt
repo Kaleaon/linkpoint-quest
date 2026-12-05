@@ -6,8 +6,10 @@ import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.scene.AvatarBodyMesh
+import app.linkpoint.core.scene.AvatarMotionPose
 import app.linkpoint.core.scene.AvatarRig
 import app.linkpoint.core.scene.AvatarSkeleton
+import app.linkpoint.core.scene.AvatarTextureSlots
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.LlMesh
 import app.linkpoint.core.scene.MeshFetcher
@@ -73,6 +75,7 @@ import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
 import app.linkpoint.quest.session.WornMeshAttachments
+import app.linkpoint.quest.session.WornMeshEntry
 import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.session.WornMeshStatus
 import app.linkpoint.quest.login.CoreLogin
@@ -84,6 +87,10 @@ import app.linkpoint.quest.login.TrunkCoreLogin
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.AVATAR_APPEARANCE
 import app.linkpoint.quest.render.WHITE_APPEARANCE
+import app.linkpoint.quest.render.attachmentPalette
+import app.linkpoint.quest.render.faceIsRigged
+import app.linkpoint.quest.render.hiddenBodyFaceIndices
+import app.linkpoint.quest.render.planWornMeshDraw
 import app.linkpoint.quest.render.WorldEnvironment
 import app.linkpoint.quest.render.WorldSnapshot
 import app.linkpoint.quest.render.WorldSync
@@ -2397,7 +2404,7 @@ fun main(args: Array<String>) {
     }
     check("mesh AvatarRig blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarRig.kt").readBytes()
-        gitBlobSha(bytes) == "baf46fe5db8b7527db3cc1dafd2f81bc8fbf9074"
+        gitBlobSha(bytes) == "7f54b711172f8c06be9482ef8076132029a6d072"
     }
     check("mesh AvatarBodyMesh blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarBodyMesh.kt").readBytes()
@@ -5985,10 +5992,18 @@ fun main(args: Array<String>) {
         val result = runBlocking { rc.connect(connectFacts()) }
         // The caps job runs after the connect returns: poll
         // until the map lands (bounded, so a stuck fetch still
-        // fails the check).
+        // fails the check — 120 × 50 ms, up from 40: under
+        // sibling-loop load the Default dispatcher can starve
+        // the caps job past the old 2 s bound, which failed
+        // this check once with identical sources). The poll
+        // also waits for the environment sample: the check
+        // asserts it landed, and it rides a separate job that
+        // can lag the caps map under load — polling caps alone
+        // let the check read `environment == null` and fail
+        // after the caps had already landed.
         runBlocking {
-            for (i in 0 until 40) {
-                if (rc.capabilities.isNotEmpty()) break
+            for (i in 0 until 120) {
+                if (rc.capabilities.isNotEmpty() && s.environment != null) break
                 kotlinx.coroutines.delay(50)
             }
         }
@@ -6017,7 +6032,7 @@ fun main(args: Array<String>) {
         val rc = RegionConnect(s, scope, connectFactory(created), http = http)
         val result = runBlocking { rc.connect(connectFacts()) }
         runBlocking {
-            for (i in 0 until 40) {
+            for (i in 0 until 120) {
                 if (rc.capabilities.isNotEmpty()) break
                 kotlinx.coroutines.delay(50)
             }
@@ -6036,7 +6051,7 @@ fun main(args: Array<String>) {
         val rc = RegionConnect(s, scope, connectFactory(created), http = http)
         val result = runBlocking { rc.connect(connectFacts()) }
         runBlocking {
-            for (i in 0 until 40) {
+            for (i in 0 until 120) {
                 if (rc.capabilities.isNotEmpty()) break
                 kotlinx.coroutines.delay(50)
             }
@@ -6117,7 +6132,11 @@ fun main(args: Array<String>) {
     check("worn mesh attachment resolves and fetches to READY") {
         val s = meshSession()
         s.store.putForTest(meshAttachment(2, 1, meshAssetId))
-        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        // Gated fake: the first update is deterministically
+        // PENDING — a live fake's instant response can win the
+        // race to READY inside the first update, which failed
+        // this check (and the BoM check) under load.
+        val http = GatedMeshHttp(HttpResponse(200, cannedMeshAsset()))
         val scope = connectScope()
         val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
         val worn = WornMeshAttachments(s) { fetcher }
@@ -6128,6 +6147,7 @@ fun main(args: Array<String>) {
         // not arrived yet, so the entry is PENDING.
         val started = pending != null && pending.status == WornMeshStatus.PENDING &&
             pending.pointId == 1 && pending.assetId == meshAssetId
+        http.gate.complete(Unit)
         runBlocking { fetcher.request(meshAssetId)?.await() }
         val fetched = http.meshCalls == 1 &&
             http.lastMeshUrl?.contains("mesh_id=$meshAssetId") == true &&
@@ -6228,6 +6248,220 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 32. M3 draw ready worn-mesh attachments + BoM
+    // auto-hide + the trunk AvatarRig re-vendor at b5d51ec9
+    // (the CI #65 procedural-pose factoring the fetch chunk
+    // queued alongside).
+    check("re-vendored rig factors the procedural pose without changing it") {
+        val stand = AvatarRig.proceduralLocalRotations(AvatarMotionPose.STAND, 0f)
+        val crouchOff = AvatarRig.proceduralPelvisOffsetZ(AvatarMotionPose.CROUCH, 0f, 1f)
+        val walkOff = AvatarRig.proceduralPelvisOffsetZ(AvatarMotionPose.WALK, 0f, 1f)
+        val standPelvis = AvatarRig.computePose(1.9f).jointPosition("mPelvis").z
+        val crouchPelvis = AvatarRig.computePose(1.9f, motion = AvatarMotionPose.CROUCH).jointPosition("mPelvis").z
+        stand.size == 9 && "mTorso" in stand &&
+            crouchOff == -0.32f && walkOff == 0.025f &&
+            kotlin.math.abs(standPelvis - 0.14f) < 1e-4f &&
+            kotlin.math.abs(crouchPelvis - -0.18f) < 1e-4f
+    }
+    check("draw plan places a READY attachment at its anchor, scaled") {
+        val bridged = restBridged()
+        val pose = bridged.pose
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = pose.attachmentTransform(1)
+        val entry = WornMeshEntry(
+            localId = 2, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = decoded,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val avatarAnchor = bridged.anchorFor(rigHead)
+        val plan = planWornMeshDraw(
+            WornMeshState(listOf(entry), setOf(2L), 0, 0),
+            avatarAnchor, bridged.heightScale,
+        )
+        val d = plan.singleOrNull()
+        val expectedPos = avatarAnchor + anchor.first * bridged.heightScale
+        d != null && d.rigged && d.boneCount == 2 &&
+            d.scale == bridged.heightScale &&
+            d.worldRotation == anchor.second &&
+            kotlin.math.abs(d.worldPosition.x - expectedPos.x) < 1e-5f &&
+            kotlin.math.abs(d.worldPosition.y - expectedPos.y) < 1e-5f &&
+            kotlin.math.abs(d.worldPosition.z - expectedPos.z) < 1e-5f
+    }
+    check("draw plan skips PENDING, FAILED, anchorless and decoded-less entries") {
+        val bridged = restBridged()
+        val pose = bridged.pose
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = pose.attachmentTransform(1)
+        fun e(id: Long, status: WornMeshStatus, dec: LlMesh.Decoded?, pos: Vec3?) = WornMeshEntry(
+            localId = id, pointId = 1, assetId = meshAssetId,
+            status = status, decoded = dec,
+            anchorPosition = pos, anchorRotation = anchor.second,
+            error = null,
+        )
+        val state = WornMeshState(
+            listOf(
+                e(2, WornMeshStatus.PENDING, decoded, anchor.first),
+                e(3, WornMeshStatus.FAILED, null, anchor.first),
+                e(4, WornMeshStatus.READY, decoded, null),
+                e(5, WornMeshStatus.READY, null, anchor.first),
+            ),
+            emptySet(), 2, 1,
+        )
+        planWornMeshDraw(state, bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale).isEmpty()
+    }
+    check("draw plan is empty without a bridged pose") {
+        val bridged = restBridged()
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = bridged.pose.attachmentTransform(1)
+        val entry = WornMeshEntry(
+            localId = 2, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = decoded,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val state = WornMeshState(listOf(entry), setOf(2L), 0, 0)
+        planWornMeshDraw(state, null, bridged.heightScale).isEmpty()
+    }
+    check("draw plan keeps local-id order") {
+        val bridged = restBridged()
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = bridged.pose.attachmentTransform(1)
+        fun e(id: Long) = WornMeshEntry(
+            localId = id, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = decoded,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val state = WornMeshState(listOf(e(9), e(2)), setOf(2L, 9L), 0, 0)
+        val plan = planWornMeshDraw(state, bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale)
+        plan.map { it.entry.localId } == listOf(9L, 2L)
+    }
+    check("hidden body faces map from baked slots") {
+        hiddenBodyFaceIndices(setOf(AvatarTextureSlots.HEAD_BAKED)) == setOf(AvatarBodyMesh.FACE_HEAD) &&
+            hiddenBodyFaceIndices(
+                setOf(
+                    AvatarTextureSlots.UPPER_BAKED,
+                    AvatarTextureSlots.LOWER_BAKED,
+                    AvatarTextureSlots.EYES_BAKED,
+                ),
+            ) == setOf(AvatarBodyMesh.FACE_UPPER, AvatarBodyMesh.FACE_LOWER, AvatarBodyMesh.FACE_EYES) &&
+            hiddenBodyFaceIndices(setOf(AvatarTextureSlots.SKIRT_BAKED, AvatarTextureSlots.HAIR_BAKED)).isEmpty() &&
+            hiddenBodyFaceIndices(emptySet()).isEmpty()
+    }
+    check("a face is rigged only with skin joints and a skin") {
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val face = decoded.faces.single()
+        val flat = app.linkpoint.core.scene.MeshFace(
+            0,
+            floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f),
+            floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f),
+            floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f),
+            intArrayOf(0, 1, 2),
+        )
+        faceIsRigged(face, decoded.skin) && !faceIsRigged(face, null) && !faceIsRigged(flat, decoded.skin)
+    }
+    check("attachment palette follows the driven pose, null when unrigged") {
+        val bridged = restBridged()
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = bridged.pose.attachmentTransform(1)
+        fun e(id: Long, dec: LlMesh.Decoded?) = WornMeshEntry(
+            localId = id, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = dec,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val plan = planWornMeshDraw(
+            WornMeshState(listOf(e(2, decoded)), setOf(2L), 0, 0),
+            bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale,
+        )
+        val rigged = plan.singleOrNull()?.let { attachmentPalette(it, bridged.pose) }
+        val flat = app.linkpoint.core.scene.MeshFace(
+            0,
+            floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f),
+            floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f),
+            floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f),
+            intArrayOf(0, 1, 2),
+        )
+        val unriggedDecoded = LlMesh.Decoded(decoded.lod, listOf(flat), hasSkin = false, skin = null)
+        val unriggedPlan = planWornMeshDraw(
+            WornMeshState(listOf(e(3, unriggedDecoded)), setOf(3L), 0, 0),
+            bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale,
+        )
+        val unrigged = unriggedPlan.singleOrNull()?.let { attachmentPalette(it, bridged.pose) }
+        rigged != null && rigged.size == 2 && unrigged == null
+    }
+    fun bomAttachment(
+        localId: Long, pointId: Int, default: java.util.UUID,
+        explicit: Map<Int, java.util.UUID> = emptyMap(),
+    ) = SimObject(
+        localId = localId, parentId = 1, attachmentPoint = pointId,
+        sculpt = SculptInfo(meshAssetId, 5),
+        textures = TextureEntry(
+            FaceAppearance(default, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f),
+            explicit.mapValues { (_, u) ->
+                FaceAppearance(u, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f)
+            },
+        ),
+    )
+    check("BoM auto-hide hides the head slot once the mesh head is READY, not while PENDING") {
+        // The PENDING phase is deterministic with no fetcher
+        // (no capability, so the entry cannot be READY — a
+        // live fetcher's instant fake can win the race to
+        // READY inside the first update, which made this check
+        // flaky when it asserted PENDING on a real fetch).
+        val s = meshSession()
+        s.store.putForTest(bomAttachment(2, 1, AvatarTextureSlots.BOM_HEAD))
+        val pending = WornMeshAttachments(s) { null }.update(restBridged().pose)
+        val pendingHidesNothing = pending.entries.singleOrNull()?.status == WornMeshStatus.PENDING &&
+            pending.hiddenClassicSlots.isEmpty()
+        // The READY phase: the real fetch lands, then the slot hides.
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        runBlocking { fetcher.request(meshAssetId)?.await() }
+        val second = worn.update(restBridged().pose)
+        val readyHidesHead = second.entries.singleOrNull()?.status == WornMeshStatus.READY &&
+            second.hiddenClassicSlots == setOf(AvatarTextureSlots.HEAD_BAKED)
+        scope.cancel()
+        pendingHidesNothing && readyHidesHead
+    }
+    check("BoM auto-hide ignores HUD attachments and counts explicit-face sentinels") {
+        val s = meshSession()
+        s.store.putForTest(bomAttachment(2, 35, AvatarTextureSlots.BOM_HEAD)) // HUD Center
+        s.store.putForTest(
+            bomAttachment(3, 1, FaceAppearance.BLANK_ID, mapOf(0 to AvatarTextureSlots.BOM_UPPER)),
+        )
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        runBlocking { fetcher.request(meshAssetId)?.await() }
+        val state = worn.update(restBridged().pose)
+        // The HUD head never hides; the explicit-face upper
+        // sentinel on the READY chest attachment hides slot 9.
+        val ok = state.hiddenClassicSlots == setOf(AvatarTextureSlots.UPPER_BAKED)
+        scope.cancel()
+        ok
+    }
+    check("BoM auto-hide never hides for a prim attachment with a baked sentinel") {
+        val s = meshSession()
+        s.store.putForTest(
+            SimObject(
+                localId = 4, parentId = 1, attachmentPoint = 1,
+                textures = TextureEntry(
+                    FaceAppearance(AvatarTextureSlots.BOM_LOWER, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f),
+                    emptyMap(),
+                ),
+            ),
+        )
+        val worn = WornMeshAttachments(s) { null }
+        val state = worn.update(restBridged().pose)
+        state.entries.isEmpty() && state.hiddenClassicSlots.isEmpty()
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -6323,6 +6557,32 @@ private class FakeMeshHttp(var meshResponse: HttpResponse) : Http {
         headers: Map<String, String>,
         timeoutMs: Int,
     ): HttpResponse = throw UnsupportedOperationException("FakeMeshHttp only speaks GET (mesh)")
+}
+
+/** [Http] fake whose GET waits for [gate] — lets a check hold a download PENDING deterministically. */
+private class GatedMeshHttp(
+    var meshResponse: HttpResponse,
+    val gate: kotlinx.coroutines.CompletableDeferred<Unit> = kotlinx.coroutines.CompletableDeferred(),
+) : Http {
+    var meshCalls = 0
+    var lastMeshUrl: String? = null
+    var lastMeshHeaders: Map<String, String>? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        meshCalls++
+        lastMeshUrl = url
+        lastMeshHeaders = headers
+        gate.await()
+        return meshResponse
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("GatedMeshHttp only speaks GET (mesh)")
 }
 
 /** [XrSessionBridge] fake for the session-attach checks: canned facts + call counts. */

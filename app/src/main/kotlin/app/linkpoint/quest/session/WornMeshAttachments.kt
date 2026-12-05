@@ -1,11 +1,13 @@
 package app.linkpoint.quest.session
 
 import app.linkpoint.core.scene.AttachmentPoint
+import app.linkpoint.core.scene.AvatarAppearanceResolver
 import app.linkpoint.core.scene.AvatarPose
 import app.linkpoint.core.scene.LlMesh
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.SculptKind
+import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.scene.Vec3
 import java.util.UUID
 
@@ -49,6 +51,15 @@ data class WornMeshState(
     val readyAttachmentIds: Set<Long>,
     val pendingCount: Int,
     val failedCount: Int,
+    /**
+     * Classic baked slots (`AvatarTextureSlots.*_BAKED`) the
+     * ready attachments hide — the trunk's official BoM
+     * auto-hide rule over the wearer's own non-HUD attachments,
+     * gated on `readyAttachmentIds` so a mesh head hides the
+     * system head face only once its geometry has arrived.
+     * The draw chunk maps these slots to system-body faces.
+     */
+    val hiddenClassicSlots: Set<Int> = emptySet(),
 ) {
     companion object {
         val EMPTY = WornMeshState(emptyList(), emptySet(), 0, 0)
@@ -85,11 +96,14 @@ data class WornMeshState(
  * the anchor resolves when a pose exists; the draw chunk skips
  * an entry with no anchor rather than placing it at the origin.
  *
- * The fetch never draws: the draw chunk consumes [WornMeshState]
- * (upload via `Geometry.upload` per decoded face, skinned or
- * anchored at the entry's transform). Nothing here has seen a
- * live signal — the harness drives it with canned mesh bytes.
- * Until a real Quest runs it, everything is UNVERIFIED-ON-DEVICE.
+ * The fetch never draws: the draw chunk ([WornMeshDraw],
+ * docs/M3-MESH-DRAW.md) consumes [WornMeshState] — upload via
+ * `Geometry.upload` per decoded face, skinned or anchored at
+ * the entry's transform — and the state's
+ * [WornMeshState.hiddenClassicSlots] drives the system body's
+ * BoM auto-hide. Nothing here has seen a live signal — the
+ * harness drives it with canned mesh bytes. Until a real Quest
+ * runs it, everything is UNVERIFIED-ON-DEVICE.
  */
 class WornMeshAttachments(
     private val session: ViewerSession,
@@ -105,10 +119,14 @@ class WornMeshAttachments(
         val me = session.ownAvatar() ?: return WornMeshState.EMPTY
         val f = fetcher()
         val entries = ArrayList<WornMeshEntry>()
+        // Every worn non-HUD attachment of ours (mesh or not) is
+        // the BoM auto-hide input; only the mesh entries fetch.
+        val attachments = ArrayList<SimObject>()
         for (obj in session.store.snapshot()) {
             if (obj.parentId != me.localId) continue
             if (obj.attachmentPoint == 0) continue
             if (AttachmentPoint.isHud(obj.attachmentPoint)) continue
+            attachments += obj
             val sculpt = obj.sculpt ?: continue
             if (sculpt.kind != SculptKind.MESH) continue
             val assetId = sculpt.assetId
@@ -133,11 +151,13 @@ class WornMeshAttachments(
             )
         }
         entries.sortBy { it.localId }
+        val readyIds = entries.filter { it.status == WornMeshStatus.READY }.map { it.localId }.toSet()
         return WornMeshState(
             entries = entries,
-            readyAttachmentIds = entries.filter { it.status == WornMeshStatus.READY }.map { it.localId }.toSet(),
+            readyAttachmentIds = readyIds,
             pendingCount = entries.count { it.status == WornMeshStatus.PENDING },
             failedCount = entries.count { it.status == WornMeshStatus.FAILED },
+            hiddenClassicSlots = AvatarAppearanceResolver.hiddenClassicSlots(attachments, readyIds),
         )
     }
 }

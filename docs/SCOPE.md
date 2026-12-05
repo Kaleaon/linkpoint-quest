@@ -198,6 +198,21 @@ this milestone, under the same privacy family.
   scene. Host-verified by ProbeHarness section 31. Drawing the
   ready attachments (upload + anchor + skinning) is the next
   chunk — fetched meshes are not on screen yet.
+- [x] Draw ready worn-mesh attachments + BoM auto-hide (landed
+  Dec 5, 2026 — docs/M3-MESH-DRAW.md): the pure `WornMeshDrawPlan`
+  (READY + decoded + anchor only, placed at the driven-pose
+  anchor scaled by the bridged height scale) + the Filament
+  `WornMeshDraw` (one entity per READY entry, rigged faces via
+  `Geometry.uploadRigged` + per-frame `MeshSkinner.palette` →
+  `setBonesAsMatrices` over the mesh's own skin) + BoM auto-hide
+  (`WornMeshState.hiddenClassicSlots` from the trunk's official
+  rule, gated on ready ids; `SkinnedAvatarMesh` rebuilds without
+  the covered faces). The trunk `AvatarRig` re-vendor at
+  `b5d51ec9` rides this chunk (the CI #65 procedural-pose
+  factoring — `proceduralLocalRotations` +
+  `proceduralPelvisOffsetZ` — behaviour-identical, harness-checked).
+  Host-verified by ProbeHarness section 32. Still owed: baked
+  textures, Layer 2, first run on a Quest.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

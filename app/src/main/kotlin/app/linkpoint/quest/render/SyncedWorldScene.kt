@@ -57,8 +57,10 @@ import com.google.android.filament.Skybox
  * Worn mesh attachments (mesh bodies / heads / clothing) fetch
  * through the trunk's `MeshFetcher` over the region's GetMesh2
  * capability now (docs/M3-MESH-FETCH.md — the resolver ticks
- * once per frame from [updateAvatar]); drawing the ready
- * attachments is the next chunk.
+ * once per frame from [updateAvatar]) and draw from the same
+ * tick (docs/M3-MESH-DRAW.md — the plan's READY entries upload
+ * + skin at their driven-pose anchors, and a ready mesh head
+ * hides the system head face through BoM auto-hide).
  */
 class SyncedWorldScene(
     private val engine: Engine,
@@ -95,6 +97,19 @@ class SyncedWorldScene(
     private val avatarMesh = SkinnedAvatarMesh(engine, scene) {
         materials.face(AVATAR_APPEARANCE, null, false, lighting)
     }
+
+    /**
+     * The wearer's ready worn-mesh attachments (docs/M3-MESH-DRAW.md):
+     * one entity per READY entry, uploaded + skinned from the
+     * driven pose, in the avatar placeholder appearance — the
+     * baked textures are not fetched yet.
+     */
+    private val wornMeshDraw = WornMeshDraw(engine, scene) {
+        materials.face(AVATAR_APPEARANCE, null, false, lighting)
+    }
+
+    /** Attachments currently drawn by [wornMeshDraw]. */
+    val wornMeshDrawn: Int get() = wornMeshDraw.drawnCount
 
     /**
      * True once the skinned body failed to build: the failure is
@@ -247,30 +262,42 @@ class SyncedWorldScene(
     private fun updateAvatar(headPosition: DoubleArray) {
         val pose = avatarPoseProvider?.invoke()
         val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
-        var bridged: BridgedPose? = null
+        var bridged: BridgedPose? = pose?.let {
+            AvatarPoseBridge.avatarPoseFromDriven(
+                it.bones.mapValues { (_, drive) -> drive.rotation },
+                it.rootPosition,
+            )
+        }
+        // The worn-mesh fetch tick (docs/M3-MESH-FETCH.md): once
+        // per frame, with the bridged pose for the anchors (null
+        // before the first driven frame — the fetch still runs,
+        // the anchors resolve when a pose exists). Runs before
+        // the body update below so this frame's BoM auto-hide
+        // (hidden slots from the tick) applies to this frame's
+        // body, and before the proxy early-return so fetches
+        // start even while the system body draws.
+        wornMesh?.let { wornMeshState = it.update(bridged?.pose) }
+        val hiddenFaces = hiddenBodyFaceIndices(wornMeshState.hiddenClassicSlots)
         if (!avatarMeshFailed) {
-            bridged = pose?.let {
-                AvatarPoseBridge.avatarPoseFromDriven(
-                    it.bones.mapValues { (_, drive) -> drive.rotation },
-                    it.rootPosition,
-                )
-            }
             val meshOk = runCatching {
-                if (bridged != null) avatarMesh.update(bridged, bridged.anchorFor(rigHead))
-                else avatarMesh.update(null, Vec3.ZERO)
+                if (bridged != null) avatarMesh.update(bridged, bridged.anchorFor(rigHead), hiddenFaces)
+                else avatarMesh.update(null, Vec3.ZERO, hiddenFaces)
             }.isSuccess
             if (!meshOk) {
                 avatarMeshFailed = true
                 avatarMesh.destroy()
             }
         }
-        // The worn-mesh fetch tick (docs/M3-MESH-FETCH.md): once
-        // per frame, with the bridged pose for the anchors (null
-        // before the first driven frame — the fetch still runs,
-        // the anchors resolve when a pose exists). Runs before
-        // the proxy early-return below so fetches start even
-        // while the system body draws.
-        wornMesh?.let { wornMeshState = it.update(bridged?.pose) }
+        // The worn-mesh draw (docs/M3-MESH-DRAW.md): the plan
+        // from this frame's resolver state, anchored on the
+        // bridged pose. A null bridged pose plans nothing, so
+        // the draw clears until a pose exists.
+        val drawPlan = if (bridged != null) {
+            planWornMeshDraw(wornMeshState, bridged.anchorFor(rigHead), bridged.heightScale)
+        } else {
+            emptyList()
+        }
+        wornMeshDraw.update(drawPlan, bridged?.pose)
         if (avatarMesh.drawn) {
             if (avatarEntities.isNotEmpty()) clearAvatar()
             return
@@ -350,6 +377,7 @@ class SyncedWorldScene(
         destroyed = true
         clearAvatar()
         avatarMesh.destroy()
+        wornMeshDraw.destroy()
         avatarCube?.destroy(engine)
         avatarCube = null
         for (localId in drawn.keys.toList()) destroyDrawn(localId)

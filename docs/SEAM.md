@@ -547,9 +547,10 @@ way — byte-identical, SHA-pinned, re-sync by re-fetch +
 harness check. Trunk head: `0f7a0472`
 ("feat: add bug report key and materials", Dec 4, 2026) — the
 trunk MOVED since the `e5839404` / `6d1e7a7f` pins the other
-vendored files carry. These nine are pinned at the new head;
-the rest stay at their pins (their pins still verify — those
-files were not re-vendored).
+vendored files carry. Eight are pinned at that head; the rig
+moved on to `b5d51ec9` with the draw chunk (see its pin
+below). The rest stay at their pins (their pins still
+verify — those files were not re-vendored).
 
 - `core/src/main/kotlin/app/linkpoint/core/scene/LlMesh.kt`
   — blob `d32a823b2e54921be1b239abe130e64aa8a17539`
@@ -560,9 +561,11 @@ files were not re-vendored).
   (the base skeleton name list; Bento extras are unknown to
   it — informational, never a rejection)
 - `core/src/main/kotlin/app/linkpoint/core/scene/AvatarRig.kt`
-  — blob `baf46fe5db8b7527db3cc1dafd2f81bc8fbf9074`
+  — blob `7f54b711172f8c06be9482ef8076132029a6d072`
   (the full Bento skeleton: 157 joints, `REST_POSITIONS`,
-  `computePose`, `MeshSkinner`)
+  `computePose`, `MeshSkinner`) — re-vendored at trunk head
+  `b5d51ec9` with the draw chunk (docs/M3-MESH-DRAW.md); the
+  `0f7a0472` pin (`baf46fe5…`) is superseded.
 - `core/src/main/kotlin/app/linkpoint/core/scene/AvatarBodyMesh.kt`
   — blob `34bca6877034a70d66306c12151a0012b456623d`
   (the procedural system body: four faces, `SKIN`,
@@ -641,14 +644,14 @@ the new head; the rest stay at their pins.
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all five blob SHAs.
 
-**Staleness this vendor round surfaced, not fixed here:**
-the trunk's `AvatarRig.kt` at `b5d51ec9` is blob `7f54b711…`
-(the CI #65 fix restored the Phase 1 deviation-2 procedural
-pose factoring `0f7a0472`'s rig dropped); the shell still
-carries the `0f7a0472` rig (blob `baf46fe5…`). Re-vendoring
-the rig is its own step — the bridge's expectations may move
-with it — and belongs to the next queue item, not this fetch
-chunk.
+**Staleness this vendor round surfaced, now fixed:** the
+trunk's `AvatarRig.kt` at `b5d51ec9` is blob
+`7f54b711172f8c06be9482ef8076132029a6d072` (the CI #65 fix
+restored the Phase 1 deviation-2 procedural pose factoring
+`0f7a0472`'s rig dropped); the shell re-vendored it with the
+draw chunk (docs/M3-MESH-DRAW.md) — the avatar-mesh section
+above now pins `b5d51ec9` for the rig, and the harness checks
+the factored halves compose back to the same pose.
 
 **Shell-owned, not vendored:** `quest/session/WornMeshAttachments.kt`
 (the resolver: worn mesh attachments → fetch entries +

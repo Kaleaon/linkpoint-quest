@@ -1,0 +1,105 @@
+package app.linkpoint.quest.render
+
+import app.linkpoint.core.scene.AvatarBodyMesh
+import app.linkpoint.core.scene.AvatarPose
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.quest.session.WornMeshEntry
+import app.linkpoint.quest.session.WornMeshState
+import app.linkpoint.quest.session.WornMeshStatus
+
+/**
+ * One worn mesh attachment ready to draw (docs/M3-MESH-DRAW.md):
+ * a READY entry whose decoded mesh and driven-pose anchor both
+ * exist, placed in world space. Pure — no Filament here, so the
+ * host harness can check the selection and the placement math;
+ * [WornMeshDraw] consumes the plan and owns the GPU entities.
+ *
+ * Placement follows the system body ([SkinnedAvatarMesh]): the
+ * entry's anchor is in rig space (pelvis-relative, unscaled),
+ * so the world position is `avatarAnchor + anchorPosition *
+ * heightScale` with the same scale on the entity transform, and
+ * the rotation is the anchor rotation untouched. The avatar
+ * anchor is the bridged pose's `anchorFor(rigHead)` — the
+ * translation that lands the rig head on the tracked head.
+ */
+data class DrawnAttachment(
+    val entry: WornMeshEntry,
+    /** World position of the attachment's rig-space anchor. */
+    val worldPosition: Vec3,
+    /** World rotation of the attachment (the anchor rotation). */
+    val worldRotation: Quat,
+    /** Entity-transform scale (the bridged pose's height scale). */
+    val scale: Float,
+    /** True when the decoded mesh carries a skin to GPU-skin. */
+    val rigged: Boolean,
+    /** Bone count for `setBonesAsMatrices` (0 when unrigged). */
+    val boneCount: Int,
+)
+
+/**
+ * Plan this frame's worn-mesh draw from the resolver state.
+ * Only READY entries with a decoded mesh AND an anchor draw:
+ * a PENDING entry has nothing to upload, a FAILED entry stays
+ * undrawn, and an entry with no anchor (no driven pose yet)
+ * has nowhere to go — it is skipped, never placed at the
+ * origin. A null [avatarAnchor] (no bridged pose) plans
+ * nothing, so the draw clears until a pose exists. The plan
+ * keeps the state's order (sorted by local id).
+ */
+fun planWornMeshDraw(
+    state: WornMeshState,
+    avatarAnchor: Vec3?,
+    heightScale: Float,
+): List<DrawnAttachment> {
+    if (avatarAnchor == null) return emptyList()
+    val out = ArrayList<DrawnAttachment>()
+    for (e in state.entries) {
+        if (e.status != WornMeshStatus.READY) continue
+        val decoded = e.decoded ?: continue
+        val pos = e.anchorPosition ?: continue
+        val rot = e.anchorRotation ?: continue
+        val skin = decoded.skin
+        out += DrawnAttachment(
+            entry = e,
+            worldPosition = avatarAnchor + pos * heightScale,
+            worldRotation = rot,
+            scale = heightScale,
+            rigged = decoded.hasSkin && skin != null,
+            boneCount = skin?.jointNames?.size ?: 0,
+        )
+    }
+    return out
+}
+
+/**
+ * Map BoM hidden classic slots (`AvatarTextureSlots.*_BAKED`)
+ * to the system-body face indices ([AvatarBodyMesh.FACES])
+ * they hide. Only the four baked slots the body carries map
+ * anywhere (head 8 → face 0, upper 9 → face 1, lower 10 →
+ * face 2, eyes 11 → face 3); other slots (skirt, hair, aux)
+ * have no body face and map to nothing — the body has no
+ * skirt or hair face to hide.
+ */
+fun hiddenBodyFaceIndices(hiddenSlots: Set<Int>): Set<Int> {
+    if (hiddenSlots.isEmpty()) return emptySet()
+    val out = HashSet<Int>()
+    for ((faceIndex, slot) in AvatarBodyMesh.FACE_TO_BAKED_SLOT.withIndex()) {
+        if (slot in hiddenSlots) out += faceIndex
+    }
+    return out
+}
+
+/** Face upload discipline for one decoded face (mirrors the trunk `WorldRenderer`'s `facesFor`). */
+fun faceIsRigged(face: app.linkpoint.core.scene.MeshFace, skin: app.linkpoint.core.scene.LlMesh.MeshSkin?): Boolean =
+    face.isRigged && skin != null
+
+/** The bone palette for one drawn attachment, or null when it is unrigged. */
+fun attachmentPalette(
+    drawn: DrawnAttachment,
+    pose: AvatarPose,
+): Array<FloatArray>? {
+    val skin = drawn.entry.decoded?.skin ?: return null
+    if (!drawn.rigged) return null
+    return app.linkpoint.core.scene.MeshSkinner.palette(skin, pose)
+}

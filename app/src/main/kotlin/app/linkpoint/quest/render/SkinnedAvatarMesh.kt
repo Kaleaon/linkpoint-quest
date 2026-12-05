@@ -58,6 +58,9 @@ class SkinnedAvatarMesh(
     private var faces: List<GpuFace> = emptyList()
     private var bones: FloatArray = FloatArray(0)
 
+    /** The hidden-face set the current entity was built with (BoM auto-hide — docs/M3-MESH-DRAW.md). */
+    private var builtHiddenFaces: Set<Int> = emptySet()
+
     /** True while the skinned body entity is in the scene. */
     var drawn: Boolean = false
         private set
@@ -67,13 +70,24 @@ class SkinnedAvatarMesh(
      * that lands the mesh head on the rig head position), or
      * hide it when [bridged] is null. Bone matrices are
      * recomputed every call — the pose changes every frame.
+     *
+     * [hiddenFaceIndices] are the [AvatarBodyMesh.FACES]
+     * indices a ready worn mesh covers (Bakes on Mesh
+     * auto-hide): those faces are not built, so a mesh head
+     * never shows the system head face poking through it.
+     * A change in the set rebuilds the entity (four faces —
+     * cheap, and it happens only when an attachment finishes
+     * loading or leaves).
      */
-    fun update(bridged: BridgedPose?, anchor: Vec3) {
+    fun update(bridged: BridgedPose?, anchor: Vec3, hiddenFaceIndices: Set<Int> = emptySet()) {
         if (bridged == null) {
             if (entity != null) clear()
             return
         }
-        if (entity == null) build()
+        if (entity == null || builtHiddenFaces != hiddenFaceIndices) {
+            clear()
+            build(hiddenFaceIndices)
+        }
         val e = entity ?: return
         val palette = MeshSkinner.palette(AvatarBodyMesh.SKIN, bridged.pose)
         if (bones.size != boneCount * 16) bones = FloatArray(boneCount * 16)
@@ -87,9 +101,15 @@ class SkinnedAvatarMesh(
         drawn = true
     }
 
-    private fun build() {
+    private fun build(hiddenFaceIndices: Set<Int> = emptySet()) {
         val skin = AvatarBodyMesh.SKIN
-        val uploaded = AvatarBodyMesh.FACES.map { Geometry.uploadRigged(engine, it, skin.jointNames.size - 1) }
+        val uploaded = AvatarBodyMesh.FACES.mapIndexedNotNull { i, face ->
+            if (i in hiddenFaceIndices) null else Geometry.uploadRigged(engine, face, skin.jointNames.size - 1)
+        }
+        // Record the set even when nothing is left to build (a
+        // fully mesh-covered body draws no system face) so the
+        // next frame does not rebuild the empty entity again.
+        builtHiddenFaces = hiddenFaceIndices
         if (uploaded.isEmpty()) return
         val e = EntityManager.get().create()
         tm.create(e)

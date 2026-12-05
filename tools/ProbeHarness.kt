@@ -4,7 +4,13 @@ import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.RegionEnvironment
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdMap
+import app.linkpoint.core.llsd.LlsdBinary
+import app.linkpoint.core.scene.AvatarBodyMesh
+import app.linkpoint.core.scene.AvatarRig
+import app.linkpoint.core.scene.AvatarSkeleton
 import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.LlMesh
+import app.linkpoint.core.scene.MeshSkinner
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimParams
 import app.linkpoint.core.scene.PrimVolume
@@ -16,6 +22,7 @@ import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.ArmIkSolver
 import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.AvatarKinematics.ProxyPartKind
+import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.AvatarShape
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.Finger
@@ -2375,6 +2382,42 @@ fun main(args: Array<String>) {
     check("world prim_blend.filamat blob sha") {
         val bytes = File(seed, "app/src/main/assets/materials/prim_blend.filamat").readBytes()
         gitBlobSha(bytes) == "b3307cf69ab35fa1627c1c4a289c53c0d192c310"
+    }
+    check("mesh LlMesh blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/LlMesh.kt").readBytes()
+        gitBlobSha(bytes) == "d32a823b2e54921be1b239abe130e64aa8a17539"
+    }
+    check("mesh AvatarSkeleton blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarSkeleton.kt").readBytes()
+        gitBlobSha(bytes) == "32ee2538b27a45ee0314b1d8d760a5620586ebfd"
+    }
+    check("mesh AvatarRig blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarRig.kt").readBytes()
+        gitBlobSha(bytes) == "baf46fe5db8b7527db3cc1dafd2f81bc8fbf9074"
+    }
+    check("mesh AvatarBodyMesh blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarBodyMesh.kt").readBytes()
+        gitBlobSha(bytes) == "34bca6877034a70d66306c12151a0012b456623d"
+    }
+    check("mesh AnimationPlayer blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AnimationPlayer.kt").readBytes()
+        gitBlobSha(bytes) == "ddf8feeb8c2258fae6f7fac974bd4a4974e41587"
+    }
+    check("mesh VisualParams blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/VisualParams.kt").readBytes()
+        gitBlobSha(bytes) == "6f3c5b263fabc17ac9b21b61703200843737f0c1"
+    }
+    check("mesh AnimDecoder blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AnimDecoder.kt").readBytes()
+        gitBlobSha(bytes) == "336fa52da6ab9d5bfa3926b8ef1e0bffdbec950c"
+    }
+    check("mesh DiskByteCache blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/cache/DiskByteCache.kt").readBytes()
+        gitBlobSha(bytes) == "73cd99ffb6236aebd698d747cc0f987e81a8074a"
+    }
+    check("mesh CapabilityAssetCache blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/CapabilityAssetCache.kt").readBytes()
+        gitBlobSha(bytes) == "6fd12da6b727220f0cded13c04cb39968e2df7e4"
     }
 
     // World-sync helpers: fake snapshots over the vendored scene types.
@@ -5692,6 +5735,210 @@ fun main(args: Array<String>) {
             t++
         }
         ok
+    }
+
+    // --- 30. M3 skinned Bento mesh, part 1: the wearer's system
+    // body — the trunk's procedural AvatarBodyMesh + AvatarRig
+    // skeleton, bridged from the driven bone map and GPU-skinned
+    // per frame (MeshSkinner.palette -> setBonesAsMatrices).
+    fun restRotations(): Map<String, Quat> =
+        JointId.entries.associate { it.bentoName to Quat.IDENTITY }
+    fun applyMat(m: FloatArray, v: Vec3): Vec3 = Vec3(
+        m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12],
+        m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13],
+        m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14],
+    )
+    fun restBridged() = AvatarPoseBridge.avatarPoseFromDriven(
+        restRotations(), Vec3(0f, 0f, 0.9f),
+    )!!
+    check("rig has 157 joints under Filament's 256-bone limit, pelvis at origin") {
+        val joints = AvatarRig.JOINTS
+        val idx = AvatarRig.JOINT_INDEX
+        joints.size == 157 && joints.size < 256 &&
+            AvatarRig.REST_POSITIONS[idx.getValue("mPelvis")] == Vec3.ZERO &&
+            approxV(AvatarRig.REST_POSITIONS[idx.getValue("mHead")], Vec3(-0.01f, 0f, 0.616f)) &&
+            approxV(AvatarRig.REST_POSITIONS[idx.getValue("mAnkleLeft")], Vec3(0.004f, 0.082f, -1.0f)) &&
+            approxV(AvatarRig.REST_POSITIONS[idx.getValue("mEyeLeft")], Vec3(0.088f, 0.036f, 0.695f)) &&
+            AvatarRig.SOLE_TO_PELVIS == 1.09f && AvatarRig.REST_HEIGHT == 1.90f
+    }
+    check("body mesh is four rigged faces on the rig's skin, weights normalised") {
+        val skin = AvatarBodyMesh.SKIN
+        val faces = AvatarBodyMesh.FACES
+        faces.size == 4 && skin.jointNames == AvatarRig.JOINTS.map { it.name } &&
+            AvatarBodyMesh.FACE_TO_BAKED_SLOT.contentEquals(intArrayOf(8, 9, 10, 11)) &&
+            faces.all { it.isRigged && it.vertexCount > 0 } &&
+            faces.all { f ->
+                (0 until f.vertexCount).all { v ->
+                    val s = (0 until 4).sumOf { f.skinWeights!![v * 4 + it].toDouble() }
+                    kotlin.math.abs(s - 1.0) < 1e-3
+                }
+            } &&
+            faces[0].positions.filterIndexed { i, _ -> i % 3 == 2 }.let { zs -> zs.min() == 0.51f && zs.max() == 0.812f } &&
+            faces[2].positions.filterIndexed { i, _ -> i % 3 == 2 }.min() == -1.09f
+    }
+    check("body skin inverse-bind is the negative rest position, bind shape identity") {
+        val skin = AvatarBodyMesh.SKIN
+        val headIdx = AvatarRig.JOINT_INDEX.getValue("mHead")
+        skin.pelvisOffset == null && skin.altInverseBind == null &&
+            approxF(
+                floatArrayOf(skin.inverseBind[headIdx][12], skin.inverseBind[headIdx][13], skin.inverseBind[headIdx][14]),
+                floatArrayOf(0.01f, 0f, -0.616f),
+            ) &&
+            approxF(
+                skin.bindShape,
+                floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f),
+            ) &&
+            // Bento extras (face, wings, tail) are unknown to the
+            // base skeleton list — informational, never rejected —
+            // while the core bones are known.
+            skin.unknownJoints.contains("mFaceJaw") &&
+            !skin.unknownJoints.contains("mHead") &&
+            AvatarSkeleton.isKnown("mHead") && !AvatarSkeleton.isKnown("tail_01")
+    }
+    check("bridge rest pose puts the pelvis at sole height and the head over it") {
+        val b = restBridged()
+        approxV(b.pose.jointPosition("mPelvis"), Vec3(0f, 0f, 1.09f)) &&
+            approxV(b.pose.jointPosition("mHead"), Vec3(-0.01f, 0f, 1.706f)) &&
+            approxV(b.pose.jointPosition("mShoulderLeft"), Vec3(-0.021f, 0.164f, 1.534f)) &&
+            approxV(b.pose.jointPosition("mAnkleLeft"), Vec3(0.004f, 0.082f, 0.09f)) &&
+            quatAngleBetween(b.pose.jointRotation("mHead"), Quat.IDENTITY) < 1e-3f &&
+            kotlin.math.abs(b.heightScale - 1.78f / 1.90f) < 1e-4f
+    }
+    check("bridge pelvis yaw 90 rotates the chain about the pelvis") {
+        val b = AvatarPoseBridge.avatarPoseFromDriven(
+            mapOf("mPelvis" to yawQuat((PI / 2).toFloat())),
+            Vec3(0f, 0f, 0.9f),
+        )!!
+        approxV(b.pose.jointPosition("mHead"), Vec3(0f, -0.01f, 1.706f)) &&
+            approxV(b.pose.jointPosition("mShoulderLeft"), Vec3(-0.164f, -0.021f, 1.534f)) &&
+            quatAngleBetween(b.pose.jointRotation("mHead"), yawQuat((PI / 2).toFloat())) < 1e-3f
+    }
+    check("bridge missing elbow still places it under the shoulder, rotation inherited") {
+        val rots = restRotations().filterKeys {
+            it in setOf("mPelvis", "mTorso", "mChest", "mCollarLeft", "mShoulderLeft", "mWristLeft")
+        }
+        val b = AvatarPoseBridge.avatarPoseFromDriven(rots, Vec3(0f, 0f, 0.9f))!!
+        approxV(b.pose.jointPosition("mElbowLeft"), Vec3(-0.021f, 0.412f, 1.534f)) &&
+            approxV(b.pose.jointPosition("mWristLeft"), Vec3(-0.021f, 0.617f, 1.534f)) &&
+            quatAngleBetween(b.pose.jointRotation("mElbowLeft"), Quat.IDENTITY) < 1e-3f
+    }
+    check("bridge crouch drops the pelvis by the tracked amount") {
+        val b = AvatarPoseBridge.avatarPoseFromDriven(
+            restRotations(), Vec3(0f, 0f, 0.7f),
+        )!!
+        kotlin.math.abs(b.pose.jointPosition("mPelvis").z - 0.8765f) < 1e-3f &&
+            kotlin.math.abs(b.pose.jointPosition("mHead").z - 1.4925f) < 1e-3f
+    }
+    check("bridge returns null without a pelvis position or pelvis bone") {
+        AvatarPoseBridge.avatarPoseFromDriven(restRotations(), null) == null &&
+            AvatarPoseBridge.avatarPoseFromDriven(
+                restRotations() - "mPelvis", Vec3(0f, 0f, 0.9f),
+            ) == null
+    }
+    check("mesh anchor lands the skinned head on the rig head position") {
+        val b = restBridged()
+        val anchor = b.anchorFor(Vec3(1f, 2f, 3f))
+        approxV(anchor, Vec3(1.0094f, 2f, 1.4018f)) &&
+            approxV(anchor + b.headPosition * b.heightScale, Vec3(1f, 2f, 3f))
+    }
+    check("rest palette is one shared pelvis translation for every joint") {
+        val b = restBridged()
+        val palette = MeshSkinner.palette(AvatarBodyMesh.SKIN, b.pose)
+        palette.size == 157 && palette.all { m ->
+            m[0] == 1f && m[5] == 1f && m[10] == 1f && m[15] == 1f &&
+                m[1] == 0f && m[2] == 0f && m[4] == 0f && m[6] == 0f && m[8] == 0f && m[9] == 0f &&
+                m[12] == 0f && m[13] == 0f && kotlin.math.abs(m[14] - 1.09f) < 1e-4f
+        }
+    }
+    check("palette maps a rest vertex to the posed joint") {
+        val b = AvatarPoseBridge.avatarPoseFromDriven(
+            mapOf("mPelvis" to yawQuat((PI / 2).toFloat())),
+            Vec3(0f, 0f, 0.9f),
+        )!!
+        val palette = MeshSkinner.palette(AvatarBodyMesh.SKIN, b.pose)
+        val headIdx = AvatarRig.JOINT_INDEX.getValue("mHead")
+        approxV(applyMat(palette[headIdx], Vec3(-0.01f, 0f, 0.616f)), Vec3(0f, -0.01f, 1.706f))
+    }
+    check("flattened palette is contiguous column-major, head matrix at its joint offset") {
+        val b = restBridged()
+        val palette = MeshSkinner.palette(AvatarBodyMesh.SKIN, b.pose)
+        val flat = MeshSkinner.flattenPalette(palette)
+        val headIdx = AvatarRig.JOINT_INDEX.getValue("mHead")
+        flat.size == 157 * 16 &&
+            approxF(flat.copyOfRange(0, 16), palette[0]) &&
+            approxF(flat.copyOfRange(headIdx * 16, headIdx * 16 + 16), palette[headIdx])
+    }
+    check("CPU skin of the body at rest is the bind pose translated to the pelvis") {
+        val b = restBridged()
+        val skinned = AvatarBodyMesh.skinFor(b.pose)
+        val bind = AvatarBodyMesh.FACES
+        skinned.size == 4 &&
+            skinned[0].vertexCount == bind[0].vertexCount &&
+            approxV(
+                Vec3(skinned[0].positions[0], skinned[0].positions[1], skinned[0].positions[2]),
+                Vec3(-0.066f, 0f, 1.6f),
+            )
+    }
+    check("canned rigged LLMesh decodes with its skin and normalised weights") {
+        fun u16(v: Int) = byteArrayOf((v and 0xFF).toByte(), ((v ushr 8) and 0xFF).toByte())
+        fun deflate(data: ByteArray): ByteArray {
+            val def = java.util.zip.Deflater()
+            def.setInput(data)
+            def.finish()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!def.finished()) out.write(buf, 0, def.deflate(buf))
+            def.end()
+            return out.toByteArray()
+        }
+        val identity = listOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        val headInv = listOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0.01f, 0f, -0.616f, 1f)
+        val pos = u16(0) + u16(0) + u16(0) + u16(65535) + u16(0) + u16(0) + u16(0) + u16(65535) + u16(0)
+        val tris = u16(0) + u16(1) + u16(2)
+        val weights = byteArrayOf(0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
+        val block = deflate(
+            LlsdBinary.encode(
+                listOf(
+                    mapOf(
+                        "Position" to pos,
+                        "TriangleList" to tris,
+                        "PositionDomain" to mapOf("Min" to listOf(0f, 0f, 0f), "Max" to listOf(1f, 1f, 1f)),
+                        "Weights" to weights,
+                    ),
+                ),
+            ),
+        )
+        val skinBlock = deflate(
+            LlsdBinary.encode(
+                mapOf(
+                    "joint_names" to listOf("mPelvis", "mHead"),
+                    "inverse_bind_matrix" to listOf(identity, headInv),
+                    "bind_shape_matrix" to identity,
+                    "pelvis_offset" to 0.125f,
+                ),
+            ),
+        )
+        val header = LlsdBinary.encode(
+            mapOf(
+                "high_lod" to mapOf("offset" to 0, "size" to block.size),
+                "skin" to mapOf("offset" to block.size, "size" to skinBlock.size),
+            ),
+        )
+        val asset = header + block + skinBlock
+        val m = LlMesh.decode(asset)
+        val face = m.faces.single()
+        m.lod == "high_lod" && m.hasSkin && face.vertexCount == 3 && face.isRigged &&
+            m.skin!!.jointNames == listOf("mPelvis", "mHead") &&
+            kotlin.math.abs(m.skin!!.pelvisOffset!! - 0.125f) < 1e-6f &&
+            approxF(face.positions, floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f)) &&
+            face.skinWeights!![0] == 1f && face.skinJoints!![0] == 0 &&
+            approxF(face.skinWeights!!.copyOfRange(0, 4), floatArrayOf(1f, 0f, 0f, 0f))
+    }
+    check("malformed mesh asset fails instead of inventing geometry") {
+        runCatching { LlMesh.decode(ByteArray(0)) }.isFailure &&
+            runCatching {
+                LlMesh.decode(LlsdBinary.encode(mapOf("high_lod" to mapOf("offset" to 0, "size" to 4))))
+            }.isFailure
     }
 
     println()

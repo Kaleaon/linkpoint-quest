@@ -4,6 +4,7 @@ import android.content.Context
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.AvatarKinematics
+import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.viewer.world.Geometry
@@ -46,6 +47,12 @@ import com.google.android.filament.Skybox
  * proxy is the wearer's own pose made visible; it is not the
  * avatar mesh (no mesh asset is fetched yet — the skinned Bento
  * mesh is the follow-up that consumes the same kinematics).
+ * That follow-up has landed for the system body
+ * (docs/M3-AVATAR-MESH.md): the trunk's procedural
+ * `AvatarBodyMesh`, GPU-skinned from the same driven pose, now
+ * draws the wearer's body, and the proxy hides while it is up.
+ * Worn mesh attachments (mesh bodies / heads / clothing) still
+ * need their asset fetch — the mesh fetcher is the next chunk.
  */
 class SyncedWorldScene(
     private val engine: Engine,
@@ -65,6 +72,26 @@ class SyncedWorldScene(
     override val scene: Scene = engine.createScene().also {
         it.skybox = skybox
     }
+
+    /**
+     * The wearer's skinned system body (docs/M3-AVATAR-MESH.md).
+     * One material instance per face, in the avatar placeholder
+     * appearance — the baked textures are not fetched yet.
+     */
+    private val avatarMesh = SkinnedAvatarMesh(engine, scene) {
+        materials.face(AVATAR_APPEARANCE, null, false, lighting)
+    }
+
+    /**
+     * True once the skinned body failed to build: the failure is
+     * deterministic for the session (same code, same mesh), so
+     * the mesh is not retried every frame — the proxy keeps
+     * drawing as the fallback.
+     */
+    private var avatarMeshFailed: Boolean = false
+
+    /** True while the skinned body entity is in the scene. */
+    val avatarMeshDrawn: Boolean get() = avatarMesh.drawn
 
     private class FilamentDrawn(
         val entity: Int,
@@ -188,9 +215,40 @@ class SyncedWorldScene(
      * on — hides the proxy. This path does no I/O; if it throws,
      * the renderer's eye render fails that eye (counted) and the
      * loop continues — the proxy never wedges a frame.
+     *
+     * The skinned system body (docs/M3-AVATAR-MESH.md) rides the
+     * same driven pose first: the bridge turns the driven bone
+     * map into the trunk rig pose, the mesh's bone matrices
+     * follow every frame, and the mesh head is anchored on the
+     * rig head position like the proxy's. While the body draws,
+     * the proxy hides — the body IS the pose now, and the boxes
+     * would poke through it. A mesh build failure is terminal
+     * for the session (same code, same mesh) and falls back to
+     * the proxy instead of failing the eye.
      */
     private fun updateAvatar(headPosition: DoubleArray) {
         val pose = avatarPoseProvider?.invoke()
+        val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
+        if (!avatarMeshFailed) {
+            val bridged = pose?.let {
+                AvatarPoseBridge.avatarPoseFromDriven(
+                    it.bones.mapValues { (_, drive) -> drive.rotation },
+                    it.rootPosition,
+                )
+            }
+            val meshOk = runCatching {
+                if (bridged != null) avatarMesh.update(bridged, bridged.anchorFor(rigHead))
+                else avatarMesh.update(null, Vec3.ZERO)
+            }.isSuccess
+            if (!meshOk) {
+                avatarMeshFailed = true
+                avatarMesh.destroy()
+            }
+        }
+        if (avatarMesh.drawn) {
+            if (avatarEntities.isNotEmpty()) clearAvatar()
+            return
+        }
         val fk = pose?.let {
             AvatarKinematics.forwardKinematics(it.bones, it.rootPosition)
         }
@@ -201,7 +259,7 @@ class SyncedWorldScene(
         }
         val parts = AvatarKinematics.proxyParts(fk)
         val anchor = AvatarKinematics.anchorOffset(
-            Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat()),
+            rigHead,
             head.position,
         )
         if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
@@ -265,6 +323,7 @@ class SyncedWorldScene(
         if (destroyed) return
         destroyed = true
         clearAvatar()
+        avatarMesh.destroy()
         avatarCube?.destroy(engine)
         avatarCube = null
         for (localId in drawn.keys.toList()) destroyDrawn(localId)

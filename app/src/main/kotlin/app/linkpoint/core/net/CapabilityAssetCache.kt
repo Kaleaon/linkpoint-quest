@@ -1,0 +1,176 @@
+package app.linkpoint.core.net
+
+import app.linkpoint.core.cache.DiskByteCache
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <T> Deferred<Result<T>>.completedValueOrNull(): T? =
+    if (isCompleted && !isCancelled) getCompleted().getOrNull() else null
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <T> Deferred<Result<T>>.completedFailureOrNull(): Throwable? =
+    if (isCompleted && !isCancelled) getCompleted().exceptionOrNull() else null
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <T> Deferred<Result<T>>.isCompletedSuccess(): Boolean =
+    isCompleted && !isCancelled && getCompleted().isSuccess
+
+internal fun capabilityAssetUrl(capabilityUrl: String, queryParam: String, id: UUID): String {
+    val sep = if (capabilityUrl.contains('?')) '&' else '?'
+    return "$capabilityUrl$sep$queryParam=$id"
+}
+
+/**
+ * Session-scoped capability download gate and cache shared by `:core` asset fetchers.
+ *
+ * Each unique [UUID] is downloaded at most once per session (or loaded from [diskCache] when
+ * present), gated by a [Semaphore] of [maxConcurrent] permits, with losing `putIfAbsent` race
+ * jobs cancelled before starting.
+ */
+internal class CapabilityAssetCache<T>(
+    private val http: Http,
+    private val scope: CoroutineScope,
+    private val capability: () -> String?,
+    private val queryParam: String,
+    private val label: String,
+    maxConcurrent: Int = 4,
+    private val headers: Map<String, String> = emptyMap(),
+    private val timeoutMs: Int = 60_000,
+    private val dispatcher: CoroutineContext = EmptyCoroutineContext,
+    private val diskCache: DiskByteCache? = null,
+    private val cacheKeyPrefix: String = queryParam,
+    private val maxCachedBytes: Long = Long.MAX_VALUE,
+    private val sizeOf: (T) -> Long = { 0L },
+    private val decode: (ByteArray) -> T,
+) {
+    private val gate = Semaphore(maxConcurrent)
+    private val cache = ConcurrentHashMap<UUID, Deferred<Result<T>>>()
+    private val lruLock = Any()
+    private val lruBytes = LinkedHashMap<UUID, Long>(64, 0.75f, true)
+    private var totalCachedBytes = 0L
+
+    fun peek(id: UUID): T? {
+        val value = cache[id]?.completedValueOrNull() ?: return null
+        if (maxCachedBytes < Long.MAX_VALUE) {
+            synchronized(lruLock) { lruBytes[id] }
+        }
+        return value
+    }
+
+    fun failure(id: UUID): Throwable? = cache[id]?.completedFailureOrNull()
+
+    fun completedEntries(): Map<UUID, T> {
+        val result = LinkedHashMap<UUID, T>()
+        for ((id, deferred) in cache.entries) {
+            val value = deferred.completedValueOrNull()
+            if (value != null) result[id] = value
+        }
+        return result
+    }
+
+    fun release(id: UUID) {
+        val d = cache[id] ?: return
+        if (d.isCompletedSuccess()) {
+            cache.remove(id, d)
+            synchronized(lruLock) {
+                lruBytes.remove(id)?.let { totalCachedBytes = (totalCachedBytes - it).coerceAtLeast(0L) }
+            }
+        }
+    }
+
+    /** Drop completed in-memory entries under OS memory pressure (disk cache retains raw payloads). */
+    fun trimMemory() {
+        val snapshot = cache.entries.toList()
+        for ((id, d) in snapshot) {
+            if (d.isCompletedSuccess()) cache.remove(id, d)
+        }
+        synchronized(lruLock) {
+            lruBytes.clear()
+            totalCachedBytes = 0L
+        }
+    }
+
+    val pending: Int get() = cache.values.count { !it.isCompleted }
+
+    fun request(id: UUID): Deferred<Result<T>>? {
+        cache[id]?.let {
+            it.start()
+            if (maxCachedBytes < Long.MAX_VALUE && it.isCompletedSuccess()) {
+                synchronized(lruLock) { lruBytes[id] }
+            }
+            return it
+        }
+        val cacheKey = "${cacheKeyPrefix}_$id"
+        val cap = capability()
+        if (cap == null && diskCache?.contains(cacheKey) != true) return null
+        val job = scope.async(dispatcher, start = CoroutineStart.LAZY) {
+            gate.withPermit {
+                runCatching {
+                    val body = diskCache?.get(cacheKey) ?: run {
+                        val activeCap = cap ?: capability()
+                            ?: throw IOException("No capability for $label $id")
+                        val r = http.get(capabilityAssetUrl(activeCap, queryParam, id), headers, timeoutMs)
+                        if (!r.ok) throw IOException("$label $id: HTTP ${r.status}")
+                        diskCache?.put(cacheKey, r.body)
+                        r.body
+                    }
+                    val decoded = decode(body)
+                    trackCached(id, decoded)
+                    decoded
+                }
+            }
+        }
+        val prior = cache.putIfAbsent(id, job)
+        if (prior != null) {
+            job.cancel()
+            prior.start()
+            return prior
+        }
+        job.start()
+        return job
+    }
+
+    private fun trackCached(id: UUID, value: T) {
+        if (maxCachedBytes >= Long.MAX_VALUE) return
+        val bytes = sizeOf(value).coerceAtLeast(0L)
+        val evicted = ArrayList<UUID>()
+        synchronized(lruLock) {
+            lruBytes.remove(id)?.let { totalCachedBytes -= it }
+            lruBytes[id] = bytes
+            totalCachedBytes += bytes
+            if (totalCachedBytes > maxCachedBytes) {
+                val it = lruBytes.entries.iterator()
+                while (totalCachedBytes > maxCachedBytes && it.hasNext()) {
+                    val entry = it.next()
+                    if (entry.key == id) continue
+                    totalCachedBytes -= entry.value
+                    evicted += entry.key
+                    it.remove()
+                }
+            }
+        }
+        for (victim in evicted) {
+            val d = cache[victim]
+            if (d != null && d.isCompletedSuccess()) cache.remove(victim, d)
+        }
+    }
+
+    fun clear() {
+        cache.clear()
+        synchronized(lruLock) {
+            lruBytes.clear()
+            totalCachedBytes = 0L
+        }
+    }
+}

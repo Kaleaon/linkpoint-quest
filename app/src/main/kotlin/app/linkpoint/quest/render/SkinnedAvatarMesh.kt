@@ -1,0 +1,147 @@
+package app.linkpoint.quest.render
+
+import app.linkpoint.core.scene.AvatarBodyMesh
+import app.linkpoint.core.scene.MeshSkinner
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.BridgedPose
+import app.linkpoint.viewer.world.Geometry
+import app.linkpoint.viewer.world.GpuFace
+import com.google.android.filament.Box
+import com.google.android.filament.Engine
+import com.google.android.filament.EntityManager
+import com.google.android.filament.MaterialInstance
+import com.google.android.filament.RenderableManager
+import com.google.android.filament.Scene
+
+/**
+ * The wearer's system avatar body, GPU-skinned from the driven
+ * pose (docs/M3-AVATAR-MESH.md): the trunk's procedural
+ * [AvatarBodyMesh] (four faces, one rig) uploaded once with
+ * [Geometry.uploadRigged] (`BONE_INDICES` / `BONE_WEIGHTS`),
+ * one Filament entity with one primitive per face and
+ * `RenderableManager.Builder.skinning(boneCount)`, and per-frame
+ * bone matrices from [MeshSkinner.palette] flattened for
+ * `setBonesAsMatrices`.
+ *
+ * The mesh is drawn in rig-local space (pelvis-relative,
+ * unscaled — the trunk's bind space) with the shape scale on
+ * the entity transform, so the bone palette is identity at
+ * rest and the entity carries the avatar's height. The scene
+ * passes the anchor that lands the mesh head on the rig head
+ * position ([BridgedPose.anchorFor]); the avatar faces
+ * play-space +X, the same frame the pose proxy uses.
+ *
+ * Materials are the caller's: one [MaterialInstance] per face
+ * (the baked-texture slots are not fetched yet — the scene
+ * supplies the avatar placeholder appearance for all four
+ * faces, the same skin tone as the proxy; see the doc). Faces
+ * upload lazily on the first posed frame and are destroyed
+ * with the entity; a frame with no driven pose hides the mesh
+ * (the entity is destroyed, rebuilt when a pose returns).
+ * This path does no I/O; if it throws, the renderer's eye
+ * render fails that eye (counted) and the loop continues.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+class SkinnedAvatarMesh(
+    private val engine: Engine,
+    private val scene: Scene,
+    private val materialFor: (faceIndex: Int) -> MaterialInstance,
+) {
+    private val tm get() = engine.transformManager
+    private val rm get() = engine.renderableManager
+
+    /** Bone count: one per trunk rig joint (158 — under Filament's 256-bone limit; the harness checks). */
+    private val boneCount: Int = AvatarBodyMesh.SKIN.jointNames.size
+
+    private var entity: Int? = null
+    private var faces: List<GpuFace> = emptyList()
+    private var bones: FloatArray = FloatArray(0)
+
+    /** True while the skinned body entity is in the scene. */
+    var drawn: Boolean = false
+        private set
+
+    /**
+     * Draw the body for [bridged] at [anchor] (the translation
+     * that lands the mesh head on the rig head position), or
+     * hide it when [bridged] is null. Bone matrices are
+     * recomputed every call — the pose changes every frame.
+     */
+    fun update(bridged: BridgedPose?, anchor: Vec3) {
+        if (bridged == null) {
+            if (entity != null) clear()
+            return
+        }
+        if (entity == null) build()
+        val e = entity ?: return
+        val palette = MeshSkinner.palette(AvatarBodyMesh.SKIN, bridged.pose)
+        if (bones.size != boneCount * 16) bones = FloatArray(boneCount * 16)
+        MeshSkinner.flattenPalette(palette, bones)
+        rm.setBonesAsMatrices(e, bones, boneCount, 0)
+        val s = bridged.heightScale
+        tm.setTransform(
+            tm.getInstance(e),
+            Geometry.transform(anchor.x, anchor.y, anchor.z, 0f, 0f, 0f, 1f, s, s, s),
+        )
+        drawn = true
+    }
+
+    private fun build() {
+        val skin = AvatarBodyMesh.SKIN
+        val uploaded = AvatarBodyMesh.FACES.map { Geometry.uploadRigged(engine, it, skin.jointNames.size - 1) }
+        if (uploaded.isEmpty()) return
+        val e = EntityManager.get().create()
+        tm.create(e)
+        val b = RenderableManager.Builder(uploaded.size)
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var maxZ = -Float.MAX_VALUE
+        for ((i, f) in uploaded.withIndex()) {
+            b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
+            b.material(i, materialFor(f.faceIndex))
+            val bx = f.bounds
+            val ctr = bx.center
+            val h = bx.halfExtent
+            minX = minOf(minX, ctr[0] - h[0])
+            minY = minOf(minY, ctr[1] - h[1])
+            minZ = minOf(minZ, ctr[2] - h[2])
+            maxX = maxOf(maxX, ctr[0] + h[0])
+            maxY = maxOf(maxY, ctr[1] + h[1])
+            maxZ = maxOf(maxZ, ctr[2] + h[2])
+        }
+        b.boundingBox(
+            Box(
+                (minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2,
+                (maxX - minX) / 2, (maxY - minY) / 2, (maxZ - minZ) / 2,
+            ),
+        )
+        // GPU skinning: one bone matrix per rig joint, set every
+        // frame with setBonesAsMatrices (see update).
+        b.skinning(boneCount)
+        b.culling(true).castShadows(false).receiveShadows(false)
+        b.build(engine, e)
+        scene.addEntity(e)
+        entity = e
+        faces = uploaded
+    }
+
+    /** Removes the entity and its uploaded faces. */
+    private fun clear() {
+        val e = entity ?: return
+        scene.remove(e)
+        for (f in faces) f.destroy(engine)
+        faces = emptyList()
+        engine.destroyEntity(e)
+        EntityManager.get().destroy(e)
+        entity = null
+        drawn = false
+    }
+
+    fun destroy() {
+        clear()
+    }
+}

@@ -89,7 +89,10 @@ and the shared cube before the materials and scene go down.
   in the shell yet), a decoder into `MeshFace` with skin joints /
   weights, and Filament skinning (`Geometry.uploadRigged` +
   `RenderableManager.setBonesAsMatrices` with the FK transforms
-  from this chunk). That is the next mesh chunk.
+  from this chunk). That is the next mesh chunk — see
+  docs/M3-AVATAR-MESH.md, where the system body landed as a
+  procedural mesh needing no grid fetch, and the worn-attachment
+  fetch is the remaining piece.
 - **Eye markers.** The eye bones have no proxy part; gaze is
   visible in the status line ("eyes tracked / eyes head-gaze")
   and in the driven bone map, not as pixels.

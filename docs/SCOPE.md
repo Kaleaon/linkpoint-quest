@@ -152,7 +152,8 @@ this milestone, under the same privacy family.
   The drive also fixed `HandMapper.fromControllerCurl`, which
   stored `wrist.rotation * bend` for finger bones instead of
   the per-joint bend its docstring promised. The avatar mesh
-  that draws the driven bones is the follow-up chunk. Then
+  that draws the driven bones landed as the next two chunks
+  (docs/M3-AVATAR-PROXY.md, docs/M3-AVATAR-MESH.md). Then
   Layer 2 (Linkpoint↔Linkpoint pose stream, base surface
   first) — stock viewers do not see Layer 2 and the UI must
   not imply they do.
@@ -166,10 +167,25 @@ this milestone, under the same privacy family.
   `FrameLoop.lastDriven` (one unit-cube entity per joint/limb,
   avatar placeholder appearance, anchored so the FK head lands
   on the rig head position). Host-verified by ProbeHarness
-  section 29. The skinned Bento mesh itself is still owed —
+  section 29. The skinned Bento mesh itself is the next chunk —
   it needs the avatar's mesh asset fetched from the grid (no
   fetcher in the shell yet) and Filament skinning over the FK
   transforms from this chunk.
+- [x] Skinned Bento mesh, part 1 (landed Dec 4, 2026 —
+  docs/M3-AVATAR-MESH.md): the wearer's system body, GPU-skinned
+  from the driven pose — the trunk's procedural `AvatarBodyMesh`
+  + `AvatarRig` skeleton (157 joints, `MeshSkinner` palette →
+  `setBonesAsMatrices`), bridged from the driven bone map by
+  `AvatarPoseBridge` (pelvis at sole height + crouch delta,
+  shape scale on the entity transform, anchor lands the skinned
+  head on the rig head) and drawn by `SkinnedAvatarMesh` in the
+  world scene, replacing the proxy while it draws. Host-verified
+  by ProbeHarness section 30 (536 checks total). The system body
+  needs NO grid fetch — it is procedural. Still owed: the worn
+  mesh-attachment fetch (GetMesh2 via `MeshFetcher` + a caps
+  store), baked textures (all four faces wear the placeholder
+  skin tone meanwhile), and first-run-on-Quest proof that the
+  prim material actually skins.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

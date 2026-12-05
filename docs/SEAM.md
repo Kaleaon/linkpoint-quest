@@ -540,6 +540,73 @@ companion in `quest/render/WorldSync.kt` (the trunk's
 `EnvironmentRenderer.update` mapping at the new head — see
 docs/M2-ENVIRONMENT.md).
 
+## Avatar-mesh sources (M3 skinned Bento mesh, part 1)
+
+The skinned mesh vendors the trunk's avatar rig seam the same
+way — byte-identical, SHA-pinned, re-sync by re-fetch +
+harness check. Trunk head: `0f7a0472`
+("feat: add bug report key and materials", Dec 4, 2026) — the
+trunk MOVED since the `e5839404` / `6d1e7a7f` pins the other
+vendored files carry. These nine are pinned at the new head;
+the rest stay at their pins (their pins still verify — those
+files were not re-vendored).
+
+- `core/src/main/kotlin/app/linkpoint/core/scene/LlMesh.kt`
+  — blob `d32a823b2e54921be1b239abe130e64aa8a17539`
+  (`.llmesh` decode: `MeshFace` / `MeshSkin`, u16 positions,
+  skin joints/weights, inverse-bind matrices)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AvatarSkeleton.kt`
+  — blob `32ee2538b27a45ee0314b1d8d760a5620586ebfd`
+  (the base skeleton name list; Bento extras are unknown to
+  it — informational, never a rejection)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AvatarRig.kt`
+  — blob `baf46fe5db8b7527db3cc1dafd2f81bc8fbf9074`
+  (the full Bento skeleton: 157 joints, `REST_POSITIONS`,
+  `computePose`, `MeshSkinner`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AvatarBodyMesh.kt`
+  — blob `34bca6877034a70d66306c12151a0012b456623d`
+  (the procedural system body: four faces, `SKIN`,
+  `skinFor`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AnimationPlayer.kt`
+  — blob `ddf8feeb8c2258fae6f7fac974bd4a4974e41587`
+  (home of `BlendedPose`, which `computePose` layers)
+- `core/src/main/kotlin/app/linkpoint/core/scene/VisualParams.kt`
+  — blob `6f3c5b263fabc17ac9b21b61703200843737f0c1`
+  (home of `AvatarShapeMorph`)
+- `core/src/main/kotlin/app/linkpoint/core/scene/AnimDecoder.kt`
+  — blob `336fa52da6ab9d5bfa3926b8ef1e0bffdbec950c`
+  (home of `KeyframeAnim`, which `AnimationPlayer` samples —
+  there is no `KeyframeAnim.kt` in the trunk)
+- `core/src/main/kotlin/app/linkpoint/core/cache/DiskByteCache.kt`
+  — blob `73cd99ffb6236aebd698d747cc0f987e81a8074a`
+  (`AnimDecoder`'s disk-cache half)
+- `core/src/main/kotlin/app/linkpoint/core/net/CapabilityAssetCache.kt`
+  — blob `6fd12da6b727220f0cded13c04cb39968e2df7e4`
+  (`AnimDecoder`'s capability-asset-cache half)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
+paths as the trunk). The harness asserts all nine blob SHAs.
+
+**The discovery this vendor set carries:** the wearer's
+classic system body needs NO grid fetch — it is procedural
+(`AvatarBodyMesh` + `AvatarRig`). The mesh-asset fetch
+(GetMesh2) is still owed, but only for worn mesh attachments
+(mesh bodies / heads / clothing). The three fetch-closure
+files (`AnimDecoder` + `DiskByteCache` +
+`CapabilityAssetCache`) are the same closure the
+worn-attachment fetch chunk (`AssetFetcher` / `MeshFetcher`)
+will need; `AssetFetcher.kt` itself is NOT vendored yet —
+nothing in the shell calls it.
+
+**Shell-owned, not vendored:** `core/tracking/AvatarPoseBridge.kt`
+(driven bone map → `AvatarPose`, pelvis at sole height +
+crouch delta, shape scale on the entity transform) and
+`quest/render/SkinnedAvatarMesh.kt` (Filament glue:
+`uploadRigged` + `skinning(158)` + per-frame
+`setBonesAsMatrices`) plus the `SyncedWorldScene` wiring
+(mesh replaces the proxy while drawn, proxy fallback on a
+deterministic build failure). See docs/M3-AVATAR-MESH.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

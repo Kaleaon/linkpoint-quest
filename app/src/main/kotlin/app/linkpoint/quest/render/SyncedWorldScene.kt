@@ -6,6 +6,7 @@ import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.AvatarPoseBridge
+import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.quest.session.AttachmentFaceTextures
@@ -72,6 +73,14 @@ class SyncedWorldScene(
     context: Context,
     private val provider: WorldSnapshotProvider? = null,
     private val avatarPoseProvider: (() -> LocalAvatarPose?)? = null,
+    /**
+     * The snap-turn yaw offset (M4 step 2,
+     * docs/M4-TOUCH-LOCOMOTION.md): the frame loop's mirrored
+     * locomotion intent (`FrameLoop.lastLocomotion`), read once
+     * per frame. Null (or no intent yet) is 0 — the avatar
+     * faces play-space +X, as before.
+     */
+    private val yawOffsetProvider: (() -> Float)? = null,
     /**
      * The worn-mesh resolver (null before login — the activity
      * builds it with the region connect's fetcher). Tickled once
@@ -305,10 +314,29 @@ class SyncedWorldScene(
      * would poke through it. A mesh build failure is terminal
      * for the session (same code, same mesh) and falls back to
      * the proxy instead of failing the eye.
+     *
+     * The M4 snap-turn offset (docs/M4-TOUCH-LOCOMOTION.md,
+     * step 2) turns the whole local avatar — system body,
+     * worn-mesh attachments, and proxy alike — by the frame
+     * loop's mirrored locomotion yaw, the same offset the grid
+     * already sees. Every turn pivots on the tracked head's
+     * vertical line ([AvatarTurn]): the mesh head stays pinned
+     * to the tracked head while the body turns beneath it, and
+     * the bone palettes (rig space, from the unturned pose)
+     * stay valid because the entity transforms carry the turn.
      */
     private fun updateAvatar(headPosition: DoubleArray) {
         val pose = avatarPoseProvider?.invoke()
         val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
+        // The snap-turn yaw offset (M4 step 2): the frame
+        // loop's mirrored locomotion intent, read once per
+        // frame so body, attachments, and proxy all turn by
+        // the same amount. A null provider (or no intent yet)
+        // is 0 — the avatar faces play-space +X, as before.
+        // AvatarTurn is exact identity at 0, so the unturned
+        // path is bit-identical to the old one.
+        val yawOffset = yawOffsetProvider?.invoke() ?: 0f
+        val turn = AvatarTurn.rotation(yawOffset)
         var bridged: BridgedPose? = pose?.let {
             AvatarPoseBridge.avatarPoseFromDriven(
                 it.bones.mapValues { (_, drive) -> drive.rotation },
@@ -371,8 +399,15 @@ class SyncedWorldScene(
             (baked?.hiddenFaceIndices ?: emptySet())
         if (!avatarMeshFailed) {
             val meshOk = runCatching {
-                if (bridged != null) avatarMesh.update(bridged, bridged.anchorFor(rigHead), hiddenFaces, faceTextures)
-                else avatarMesh.update(null, Vec3.ZERO, hiddenFaces, faceTextures)
+                if (bridged != null) {
+                    // The turned anchor keeps the mesh head on
+                    // the tracked head while the body turns
+                    // beneath it (AvatarTurn's contract); the
+                    // rotation rides the entity transform, so a
+                    // turn never rebuilds the entity.
+                    val anchor = AvatarTurn.rotateAboutVertical(bridged.anchorFor(rigHead), rigHead, yawOffset)
+                    avatarMesh.update(bridged, anchor, hiddenFaces, faceTextures, turn)
+                } else avatarMesh.update(null, Vec3.ZERO, hiddenFaces, faceTextures)
             }.isSuccess
             if (!meshOk) {
                 avatarMeshFailed = true
@@ -384,9 +419,11 @@ class SyncedWorldScene(
         // bridged pose, with this frame's resolved face
         // textures (docs/M3-ATTACHMENT-TEXTURES.md). A null
         // bridged pose plans nothing, so the draw clears until
-        // a pose exists.
+        // a pose exists. The plan turns by the same snap-turn
+        // yaw about the tracked head (M4 step 2), so the
+        // attachments turn with the body they are worn on.
         val drawPlan = if (bridged != null) {
-            planWornMeshDraw(wornMeshState, bridged.anchorFor(rigHead), bridged.heightScale, attachmentFaces)
+            planWornMeshDraw(wornMeshState, bridged.anchorFor(rigHead), bridged.heightScale, attachmentFaces, yawOffset, rigHead)
         } else {
             emptyList()
         }
@@ -413,11 +450,22 @@ class SyncedWorldScene(
         if (avatarEntities.size != parts.size) rebuildAvatarEntities(parts.size, cube)
         for ((i, part) in parts.withIndex()) {
             val entity = avatarEntities[i]
+            // The proxy turns with the body (M4 step 2): each
+            // part's centre rotates about the tracked head's
+            // vertical line and its rotation pre-multiplies by
+            // the yaw — the same turn the mesh and the worn
+            // attachments take, so the fallback never disagrees
+            // with the body it stands in for.
+            val center = AvatarTurn.rotateAboutVertical(
+                Vec3(part.center.x + anchor.x, part.center.y + anchor.y, part.center.z + anchor.z),
+                rigHead, yawOffset,
+            )
+            val rotation = AvatarTurn.rotateRotation(part.rotation, yawOffset)
             tm.setTransform(
                 tm.getInstance(entity),
                 Geometry.transform(
-                    part.center.x + anchor.x, part.center.y + anchor.y, part.center.z + anchor.z,
-                    part.rotation.x, part.rotation.y, part.rotation.z, part.rotation.w,
+                    center.x, center.y, center.z,
+                    rotation.x, rotation.y, rotation.z, rotation.w,
                     part.scale.x, part.scale.y, part.scale.z,
                 ),
             )

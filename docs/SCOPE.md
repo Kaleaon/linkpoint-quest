@@ -271,9 +271,15 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   section 35. Still owed: applying the snap-turn offset to the
   local avatar mesh, panel interaction (laser pointer + click),
   first run on a Quest.
-- [ ] Snap-turn offset on the local avatar mesh (the wearer's
-  own body in-world keeps the physical facing while the grid
-  already sees the turn).
+- [x] Snap-turn offset on the local avatar mesh (landed
+  Dec 5, 2026 — docs/M4-TOUCH-LOCOMOTION.md, step 2): the
+  `AvatarTurn` seam turns the system body, the worn-mesh
+  attachments, and the pose proxy about the tracked head's
+  vertical line, so the mesh head stays pinned to the tracked
+  head while the body turns beneath it — the same offset the
+  grid already sees. Host-verified by ProbeHarness section 36
+  (14 checks, harness 622 total). Still owed: panel
+  interaction (laser pointer + click), first run on a Quest.
 - [ ] Panel interaction: laser pointer + click on the M2 quad
   panels.
 - [ ] First run on a Quest.

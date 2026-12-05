@@ -2,6 +2,7 @@ package app.linkpoint.quest.render
 
 import app.linkpoint.core.scene.AvatarBodyMesh
 import app.linkpoint.core.scene.MeshSkinner
+import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.viewer.world.Geometry
@@ -30,7 +31,14 @@ import com.google.android.filament.Texture
  * rest and the entity carries the avatar's height. The scene
  * passes the anchor that lands the mesh head on the rig head
  * position ([BridgedPose.anchorFor]); the avatar faces
- * play-space +X, the same frame the pose proxy uses.
+ * play-space +X, the same frame the pose proxy uses — unless
+ * the scene turns it ([rotation], the M4 snap-turn offset,
+ * docs/M4-TOUCH-LOCOMOTION.md step 2), in which case the
+ * anchor is the turned anchor and the head stays pinned to
+ * the tracked head while the body turns beneath it. The bone
+ * palette is untouched by the turn: it lives in rig space,
+ * and the entity transform maps rig space to world, so the
+ * rotation composes on the entity, not in the bones.
  *
  * Materials are the caller's: one [MaterialInstance] per face,
  * owned by this mesh (created through [materialFor] on each
@@ -82,6 +90,14 @@ class SkinnedAvatarMesh(
      * hide it when [bridged] is null. Bone matrices are
      * recomputed every call — the pose changes every frame.
      *
+     * [rotation] turns the body in place (the M4 snap-turn
+     * offset, docs/M4-TOUCH-LOCOMOTION.md step 2): the scene
+     * passes the turned anchor with it, so the mesh head stays
+     * on the tracked head while the body turns beneath it. A
+     * turn never rebuilds the entity — the rotation rides the
+     * per-frame entity transform, and the bone palette (rig
+     * space) is untouched by it.
+     *
      * [hiddenFaceIndices] are the [AvatarBodyMesh.FACES]
      * indices a ready worn mesh covers (Bakes on Mesh
      * auto-hide): those faces are not built, so a mesh head
@@ -103,6 +119,7 @@ class SkinnedAvatarMesh(
         anchor: Vec3,
         hiddenFaceIndices: Set<Int> = emptySet(),
         faceTextures: Map<Int, Texture> = emptyMap(),
+        rotation: Quat = Quat.IDENTITY,
     ) {
         if (bridged == null) {
             if (entity != null) clear()
@@ -120,7 +137,7 @@ class SkinnedAvatarMesh(
         val s = bridged.heightScale
         tm.setTransform(
             tm.getInstance(e),
-            Geometry.transform(anchor.x, anchor.y, anchor.z, 0f, 0f, 0f, 1f, s, s, s),
+            Geometry.transform(anchor.x, anchor.y, anchor.z, rotation.x, rotation.y, rotation.z, rotation.w, s, s, s),
         )
         drawn = true
     }

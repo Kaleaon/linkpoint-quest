@@ -28,6 +28,7 @@ import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.AvatarKinematics.ProxyPartKind
 import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.AvatarShape
+import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.Finger
 import app.linkpoint.core.tracking.FingerBone
@@ -48,6 +49,7 @@ import app.linkpoint.core.tracking.yawOf
 import app.linkpoint.core.tracking.quatAngleBetween
 import app.linkpoint.core.tracking.resolveCapability
 import app.linkpoint.core.tracking.withinReach
+import app.linkpoint.core.tracking.wrapAngle
 import app.linkpoint.core.tracking.yawQuat
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrCameraRig
@@ -7173,6 +7175,165 @@ fun main(args: Array<String>) {
             intent != null && (intent.controlFlags and AgentControl.AT_POS) != 0L &&
             (intent.controlFlags and AgentControl.FAST_AT) != 0L &&
             intent.moveMagnitude == 1f
+    }
+
+    // --- 36. M4 Touch input + thumbstick locomotion, step 2: the
+    // snap-turn yaw offset turns the local avatar mesh (system
+    // body, worn-mesh attachments, and pose proxy alike) about
+    // the tracked head's vertical line, so the mesh head stays
+    // pinned to the tracked head while the body turns beneath
+    // it — the same offset the grid already sees.
+    val turnYaw = (PI / 6).toFloat()
+    check("avatar turn zero yaw is identity for a point") {
+        AvatarTurn.rotateAboutVertical(Vec3(1f, 2f, 3f), Vec3(0f, 0f, 1.7f), 0f) == Vec3(1f, 2f, 3f)
+    }
+    check("avatar turn zero yaw is identity for a rotation") {
+        AvatarTurn.rotateRotation(yawQuat(0.7f), 0f) == yawQuat(0.7f) &&
+            AvatarTurn.rotation(0f) == Quat.IDENTITY
+    }
+    check("avatar turn +30 degrees rotates +X toward +Y") {
+        val turned = AvatarTurn.rotateAboutVertical(Vec3(1f, 0f, 0f), Vec3.ZERO, turnYaw)
+        approxV(turned, Vec3(0.8660254f, 0.5f, 0f), 1e-5f) &&
+            approx(yawOf(AvatarTurn.rotation(turnYaw)).toDouble(), (PI / 6), 1e-4)
+    }
+    check("avatar turn -30 degrees rotates +X toward -Y") {
+        val turned = AvatarTurn.rotateAboutVertical(Vec3(1f, 0f, 0f), Vec3.ZERO, -turnYaw)
+        approxV(turned, Vec3(0.8660254f, -0.5f, 0f), 1e-5f) &&
+            approx(yawOf(AvatarTurn.rotation(-turnYaw)).toDouble(), -(PI / 6), 1e-4)
+    }
+    check("avatar turn leaves the pivot point itself unmoved") {
+        val pivot = Vec3(0.3f, -0.2f, 1.7f)
+        AvatarTurn.rotateAboutVertical(pivot, pivot, 1.2f) == pivot
+    }
+    check("avatar turn rotation composes on the outside") {
+        AvatarTurn.rotateRotation(Quat.IDENTITY, turnYaw) == yawQuat(turnYaw) &&
+            approx(
+                yawOf(AvatarTurn.rotateRotation(yawQuat(0.7f), turnYaw)).toDouble(),
+                wrapAngle(0.7f + turnYaw).toDouble(), 1e-4,
+            )
+    }
+    check("avatar turn keeps the mesh head pinned to the tracked head") {
+        val bridged = restBridged()
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val anchor = bridged.anchorFor(rigHead)
+        val turnedAnchor = AvatarTurn.rotateAboutVertical(anchor, rigHead, turnYaw)
+        // The mesh entity transform is T(turnedAnchor) * Rz * S:
+        // the head vertex lands on the tracked head exactly.
+        val turnedHead = turnedAnchor + AvatarTurn.rotation(turnYaw).rotate(bridged.headPosition) * bridged.heightScale
+        approxV(turnedHead, rigHead, 1e-5f)
+    }
+    check("avatar turn moves the pelvis with the body, not the head") {
+        val bridged = AvatarPoseBridge.avatarPoseFromDriven(restRotations(), Vec3(0.2f, 0f, 0.9f))!!
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val anchor = bridged.anchorFor(rigHead)
+        val pelvis = bridged.pose.jointPosition("mPelvis")
+        val unturned = anchor + pelvis * bridged.heightScale
+        val turnedAnchor = AvatarTurn.rotateAboutVertical(anchor, rigHead, turnYaw)
+        val turned = turnedAnchor + AvatarTurn.rotation(turnYaw).rotate(pelvis) * bridged.heightScale
+        // The turned pelvis is the unturned pelvis rotated about
+        // the head's vertical line — and it did move (the pelvis
+        // is off that line while leaning 0.2 m forward).
+        approxV(turned, AvatarTurn.rotateAboutVertical(unturned, rigHead, turnYaw), 1e-5f) &&
+            !approxV(turned, unturned, 1e-3f)
+    }
+    check("draw plan turns a READY attachment about the head pivot") {
+        val bridged = restBridged()
+        val pose = bridged.pose
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = pose.attachmentTransform(1)
+        val entry = WornMeshEntry(
+            localId = 2, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = decoded,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val state = WornMeshState(listOf(entry), setOf(2L), 0, 0)
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val avatarAnchor = bridged.anchorFor(rigHead)
+        val plain = planWornMeshDraw(state, avatarAnchor, bridged.heightScale).single()
+        val turned = planWornMeshDraw(state, avatarAnchor, bridged.heightScale, null, turnYaw, rigHead).single()
+        approxV(turned.worldPosition, AvatarTurn.rotateAboutVertical(plain.worldPosition, rigHead, turnYaw), 1e-5f) &&
+            quatAngleBetween(turned.worldRotation, yawQuat(turnYaw) * plain.worldRotation) < 1e-3f &&
+            turned.scale == plain.scale && turned.rigged == plain.rigged
+    }
+    check("draw plan zero yaw is unchanged") {
+        val bridged = restBridged()
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = bridged.pose.attachmentTransform(1)
+        val entry = WornMeshEntry(
+            localId = 2, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = decoded,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val state = WornMeshState(listOf(entry), setOf(2L), 0, 0)
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val avatarAnchor = bridged.anchorFor(rigHead)
+        val plain = planWornMeshDraw(state, avatarAnchor, bridged.heightScale).single()
+        val zero = planWornMeshDraw(state, avatarAnchor, bridged.heightScale, null, 0f, rigHead).single()
+        zero.worldPosition == plain.worldPosition && zero.worldRotation == plain.worldRotation
+    }
+    check("draw plan turns nothing without a pivot") {
+        val bridged = restBridged()
+        val decoded = LlMesh.decode(cannedMeshAsset())
+        val anchor = bridged.pose.attachmentTransform(1)
+        val entry = WornMeshEntry(
+            localId = 2, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.READY, decoded = decoded,
+            anchorPosition = anchor.first, anchorRotation = anchor.second,
+            error = null,
+        )
+        val state = WornMeshState(listOf(entry), setOf(2L), 0, 0)
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val avatarAnchor = bridged.anchorFor(rigHead)
+        val plain = planWornMeshDraw(state, avatarAnchor, bridged.heightScale).single()
+        val noPivot = planWornMeshDraw(state, avatarAnchor, bridged.heightScale, null, turnYaw, null).single()
+        noPivot.worldPosition == plain.worldPosition && noPivot.worldRotation == plain.worldRotation
+    }
+    check("proxy part turns about the head, keeping its distance from the head line") {
+        val rest = TrackedPose.restPose(AvatarShape())
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(rest)))
+        val parts = AvatarKinematics.proxyParts(fk)
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val anchor = AvatarKinematics.anchorOffset(rigHead, fk[JointId.HEAD]!!.position)
+        // A limb off the head's vertical line: the left upper arm.
+        val arm = parts.first { it.kind == ProxyPartKind.LIMB && it.center.y > 0.15f }
+        val unturned = arm.center + anchor
+        val turned = AvatarTurn.rotateAboutVertical(unturned, rigHead, turnYaw)
+        val turnedRot = AvatarTurn.rotateRotation(arm.rotation, turnYaw)
+        val offBefore = Vec3(unturned.x - rigHead.x, unturned.y - rigHead.y, 0f)
+        val offAfter = Vec3(turned.x - rigHead.x, turned.y - rigHead.y, 0f)
+        approx(offAfter.length().toDouble(), offBefore.length().toDouble(), 1e-4) &&
+            approx(
+                yawOf(turnedRot).toDouble(),
+                wrapAngle(yawOf(arm.rotation) + turnYaw).toDouble(), 1e-4,
+            ) &&
+            approx(
+                kotlin.math.atan2(offAfter.y.toDouble(), offAfter.x.toDouble()),
+                wrapAngle(kotlin.math.atan2(offBefore.y.toDouble(), offBefore.x.toDouble()).toFloat() + turnYaw).toDouble(),
+                1e-4,
+            )
+    }
+    check("locomotion snap-turn offset turns the local avatar and keeps the head pinned") {
+        val locomotion = Locomotion()
+        val intent = locomotion.step(
+            TouchState(TouchHand(0f, 0f, 0), TouchHand(0.8f, 0f, 0), 1_000_000_000L),
+            1_000_000_000L,
+        )
+        val bridged = restBridged()
+        val rigHead = Vec3(0f, 0f, 1.7f)
+        val anchor = bridged.anchorFor(rigHead)
+        val turnedAnchor = AvatarTurn.rotateAboutVertical(anchor, rigHead, intent.yawOffsetRadians)
+        val turnedHead = turnedAnchor + AvatarTurn.rotation(intent.yawOffsetRadians).rotate(bridged.headPosition) * bridged.heightScale
+        approx(intent.yawOffsetRadians.toDouble(), -(PI / 6), 1e-4) &&
+            approxV(turnedHead, rigHead, 1e-5f)
+    }
+    check("avatar turn 180 degrees flips the facing") {
+        val turned = AvatarTurn.rotateAboutVertical(Vec3(1f, 0f, 0f), Vec3.ZERO, PI.toFloat())
+        approxV(turned, Vec3(-1f, 0f, 0f), 1e-5f) &&
+            // atan2's branch at 180° is -π, not +π — the facing
+            // is flipped either way, so compare the magnitude.
+            approx(kotlin.math.abs(yawOf(AvatarTurn.rotation(PI.toFloat())).toDouble()), PI, 1e-4)
     }
 
     println()

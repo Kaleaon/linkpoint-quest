@@ -4,6 +4,7 @@ import app.linkpoint.core.scene.AvatarBodyMesh
 import app.linkpoint.core.scene.AvatarPose
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.quest.session.AttachmentFace
 import app.linkpoint.quest.session.AttachmentFaceTextureState
 import app.linkpoint.quest.session.WornMeshEntry
@@ -21,9 +22,13 @@ import app.linkpoint.quest.session.WornMeshStatus
  * entry's anchor is in rig space (pelvis-relative, unscaled),
  * so the world position is `avatarAnchor + anchorPosition *
  * heightScale` with the same scale on the entity transform, and
- * the rotation is the anchor rotation untouched. The avatar
- * anchor is the bridged pose's `anchorFor(rigHead)` — the
- * translation that lands the rig head on the tracked head.
+ * the rotation is the anchor rotation untouched. The M4
+ * snap-turn offset (docs/M4-TOUCH-LOCOMOTION.md, step 2) turns
+ * both — the world position rotates about the tracked head's
+ * vertical line and the rotation pre-multiplies by the yaw —
+ * so an attachment turns with the body it is worn on, and the
+ * bone palette (rig space, from the unturned pose) stays valid
+ * because the entity transform carries the turn.
  */
 data class DrawnAttachment(
     val entry: WornMeshEntry,
@@ -60,14 +65,26 @@ data class DrawnAttachment(
  * (docs/M3-ATTACHMENT-TEXTURES.md) carries the resolved
  * per-face appearance + texture id for each entry; null (the
  * resolver has not run) plans every face with the placeholder.
+ *
+ * [yawOffsetRadians] + [turnPivot] turn the plan by the M4
+ * snap-turn offset (docs/M4-TOUCH-LOCOMOTION.md, step 2): each
+ * entry's world position rotates about the vertical line
+ * through the pivot (the tracked head position — the same
+ * pivot the system body turns on, so head and attachments
+ * turn together) and its world rotation pre-multiplies by the
+ * yaw. A zero offset, or a null pivot, plans the entry
+ * unturned — the pivot is what the plan cannot invent.
  */
 fun planWornMeshDraw(
     state: WornMeshState,
     avatarAnchor: Vec3?,
     heightScale: Float,
     faceState: AttachmentFaceTextureState? = null,
+    yawOffsetRadians: Float = 0f,
+    turnPivot: Vec3? = null,
 ): List<DrawnAttachment> {
     if (avatarAnchor == null) return emptyList()
+    val turning = yawOffsetRadians != 0f && turnPivot != null
     val out = ArrayList<DrawnAttachment>()
     for (e in state.entries) {
         if (e.status != WornMeshStatus.READY) continue
@@ -75,10 +92,11 @@ fun planWornMeshDraw(
         val pos = e.anchorPosition ?: continue
         val rot = e.anchorRotation ?: continue
         val skin = decoded.skin
+        val worldPosition = avatarAnchor + pos * heightScale
         out += DrawnAttachment(
             entry = e,
-            worldPosition = avatarAnchor + pos * heightScale,
-            worldRotation = rot,
+            worldPosition = if (turning) AvatarTurn.rotateAboutVertical(worldPosition, turnPivot!!, yawOffsetRadians) else worldPosition,
+            worldRotation = if (turning) AvatarTurn.rotateRotation(rot, yawOffsetRadians) else rot,
             scale = heightScale,
             rigged = decoded.hasSkin && skin != null,
             boneCount = skin?.jointNames?.size ?: 0,

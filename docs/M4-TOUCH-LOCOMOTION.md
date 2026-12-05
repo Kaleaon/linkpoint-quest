@@ -81,15 +81,66 @@ input goes quiet. `agentUpdatesWithMovement` counts updates
 that carried non-zero flags. The activity's status line reports
 flying and the accumulated yaw offset when either is non-zero.
 
+## Step 2 — the snap-turn offset on the local avatar mesh
+
+Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). Step 1 turned the
+grid's avatar (the posed body yaw in `AgentUpdate`) but left
+the wearer's own body in-world facing the physical direction —
+grid and local disagreed by every snap turn. This step closes
+that: the local avatar turns by the same yaw offset, read once
+per frame from the frame loop's mirrored locomotion intent
+(`FrameLoop.lastLocomotion`), so body, attachments, and proxy
+all turn by the same amount in the same frame.
+
+**The pivot is the tracked head's vertical line**
+(`AvatarTurn`, `app/linkpoint/core/tracking/`, pure Kotlin):
+the mesh head stays pinned to the tracked head position while
+the body turns beneath it — the head's world direction does
+not change when the wearer snap-turns without turning their
+head, the same rule the grid side keeps. That is the price of
+the head anchor (`BridgedPose.anchorFor` lands the mesh head
+on the rig head): the feet swing by the head–pelvis horizontal
+offset (a few centimetres while standing), where the grid
+avatar turns about its position instead. A zero offset is exact
+identity — the avatar faces play-space +X, as before.
+
+**What turns, and how:**
+
+- **System body** (`SkinnedAvatarMesh`): `update` gains a
+  `rotation` (default identity). The scene passes the turned
+  anchor (`AvatarTurn.rotateAboutVertical(anchor, rigHead,
+  yaw)`) with the turn rotation, so the mesh head lands on
+  the tracked head and the body turns beneath it. A turn
+  never rebuilds the entity — the rotation rides the per-frame
+  entity transform. The bone palette is untouched: it lives in
+  rig space, and the entity transform maps rig space to world,
+  so the rotation composes on the entity, not in the bones.
+- **Worn-mesh attachments** (`planWornMeshDraw`): the plan
+  gains `yawOffsetRadians` + `turnPivot` (the tracked head).
+  Each entry's world position rotates about the pivot's
+  vertical line and its world rotation pre-multiplies by the
+  yaw, so an attachment turns with the body it is worn on.
+  A zero offset, or a null pivot, plans the entry unturned —
+  the pivot is what the plan cannot invent. The draw
+  (`WornMeshDraw.applyTransform`) already sets the entity
+  transform from the plan's world position + rotation, and
+  the rigged palettes (rig space, from the unturned pose)
+  stay valid for the same reason as the body's.
+- **Pose proxy** (`SyncedWorldScene`): each part's centre
+  rotates about the tracked head's vertical line and its
+  rotation pre-multiplies by the yaw — the same turn the mesh
+  and the attachments take, so the fallback never disagrees
+  with the body it stands in for.
+
+**Wiring** — the scene gains `yawOffsetProvider`
+(`frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f`, wired
+in `QuestVrActivity` next to `avatarPoseProvider`). The
+world objects the sync draws are NOT turned — they are world
+objects, correctly unturned; only the wearer's own avatar
+turns.
+
 ## What does NOT ride this path
 
-- **The local avatar mesh does not turn with the snap-turn
-  offset yet.** The driven bones are parent-relative, so a
-  snap-turn changes nothing the local mesh draws — the wearer's
-  own body in-world keeps the physical facing while the grid
-  already sees the turn. Applying the offset to the local avatar
-  (the world-scene anchor / entity transform) is the next M4
-  chunk, not this one.
 - **Panel interaction is not here.** The M2 quad panels show the
   login form; Touch-driven panel buttons (laser pointer + click)
   are a later M4 chunk.
@@ -109,6 +160,15 @@ flying and the accumulated yaw offset when either is non-zero.
   A 1.2 s UP_POS hold guarantees the press reaches an
   AgentUpdate; whether a held UP_POS re-jumps on landing is a
   first-run-on-grid tuning item, and the latch is the knob.
+- **The local turn pivots on the head, the grid turn on the
+  position.** The wearer's feet swing a few centimetres around
+  the head's vertical line on a snap turn, where the grid
+  avatar turns in place about its position. Standing still the
+  head is nearly above the pelvis, so the swing is small; a
+  lean makes it bigger. Turning the local body about the pelvis
+  instead would break the head anchor (the mesh head would no
+  longer land on the tracked head) — the head is the tracked
+  truth, so the head wins.
 - **Nothing here has seen a live signal.** The actions, the
   bindings, the suggestion fallback, and the per-frame reads
   are host-verified against the stock loader (which has no
@@ -116,7 +176,29 @@ flying and the accumulated yaw offset when either is non-zero.
   run that proves any of it. UNVERIFIED-ON-DEVICE until a real
   Quest runs it.
 
-## Verification (host — no runtime, no headset)
+## Verification — step 2 (host — no runtime, no headset)
+
+- ProbeHarness section 36 (14 checks): zero yaw is identity
+  for a point and for a rotation; +30° rotates +X toward +Y
+  and −30° toward −Y; the pivot point itself does not move;
+  the turn rotation composes on the outside (`yawOf` adds the
+  offset, wrapped); the turned anchor + turned head rotation
+  keep the mesh head pinned to the tracked head; the pelvis
+  moves with the body (a leaned pose proves it); the draw plan
+  turns a READY attachment's world position about the head
+  pivot and pre-multiplies its rotation; zero yaw leaves the
+  plan unchanged; no pivot turns nothing; a proxy limb keeps
+  its distance from the head line while its angle and rotation
+  gain the offset; the locomotion intent's snap-turn offset
+  turns the local avatar and keeps the head pinned; 180°
+  flips the facing.
+- Harness total: 622 checks (was 608). Android compile clean,
+  NDK compile clean (real + stub), host probe 5/5 + 4/4,
+  session 20/20 + 22/22, swapchain 17/17 + 18/18, copy 22/22 +
+  23/23, frame 19/19 + 20/20, sample 18/18 + 19/19, filament
+  13/13 + 19/19, quad 34/34 + 35/35.
+
+## Verification — step 1 (host — no runtime, no headset)
 
 - ProbeHarness section 35 (19 checks): the old 371-field wire
   is malformed; a garbage tail number / button mask is

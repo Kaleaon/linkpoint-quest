@@ -103,6 +103,23 @@ data class XrFrameEventsFacts(
     val xrResult: Int?,
 )
 
+/**
+ * One quad layer for `endFrame`: the login panel's quad swapchain
+ * image (already acquired, filled, and released by the quad
+ * module), its pose in the LOCAL reference space ([position] xyz +
+ * [orientation] xyzw, as `placePanelInFrontOfHead` builds it), and
+ * its physical size in metres. Null means the frame has no panel.
+ * The native side validates the image index against the quad
+ * swapchain's facts, never against a number the caller invented.
+ */
+data class XrFrameQuadLayer(
+    val imageIndex: Int,
+    val position: DoubleArray,
+    val orientation: DoubleArray,
+    val widthM: Double,
+    val heightM: Double,
+)
+
 /** The frame-loop surface the JNI bridge implements. */
 interface XrFrameBridge {
     fun createSpaces(): XrFrameCallFacts
@@ -110,7 +127,12 @@ interface XrFrameBridge {
     fun waitFrame(): XrFrameWaitFacts
     fun beginFrame(): XrFrameCallFacts
     fun locateViews(displayTimeNs: Long): XrFrameViewsFacts
-    fun endFrame(leftImageIndex: Int, rightImageIndex: Int, hasLayers: Boolean): XrFrameCallFacts
+    fun endFrame(
+        leftImageIndex: Int,
+        rightImageIndex: Int,
+        hasLayers: Boolean,
+        quad: XrFrameQuadLayer? = null,
+    ): XrFrameCallFacts
     fun pollEvents(): XrFrameEventsFacts
 }
 
@@ -149,6 +171,7 @@ object LoaderMissingXrFrameBridge : XrFrameBridge {
         leftImageIndex: Int,
         rightImageIndex: Int,
         hasLayers: Boolean,
+        quad: XrFrameQuadLayer?,
     ): XrFrameCallFacts = XrFrameCallFacts(false, REASON, null)
 
     override fun pollEvents(): XrFrameEventsFacts = XrFrameEventsFacts(
@@ -567,6 +590,7 @@ class NativeXrFrame(private val bridge: XrFrameBridge) {
         leftImageIndex: Int,
         rightImageIndex: Int,
         hasLayers: Boolean,
+        quad: XrFrameQuadLayer? = null,
     ): XrFrameCallFacts {
         if (!frameBegun) {
             val facts = XrFrameCallFacts(
@@ -577,7 +601,7 @@ class NativeXrFrame(private val bridge: XrFrameBridge) {
             lastCall = facts
             return facts
         }
-        val facts = bridge.endFrame(leftImageIndex, rightImageIndex, hasLayers)
+        val facts = bridge.endFrame(leftImageIndex, rightImageIndex, hasLayers, quad)
         lastCall = facts
         if (facts.ok) frameBegun = false
         return facts

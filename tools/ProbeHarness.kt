@@ -181,6 +181,20 @@ import app.linkpoint.quest.xr.XrSwapchainCallFacts
 import app.linkpoint.quest.xr.XrSwapchainFacts
 import app.linkpoint.quest.xr.XrSwapchainKind
 import app.linkpoint.quest.xr.XrSwapchainView
+import app.linkpoint.quest.xr.LoaderMissingXrQuadBridge
+import app.linkpoint.quest.xr.NativeXrQuad
+import app.linkpoint.quest.xr.QuadImageSource
+import app.linkpoint.quest.xr.QuadImageSourceAdapter
+import app.linkpoint.quest.xr.VrPanelController
+import app.linkpoint.quest.xr.VrPanelGeometry
+import app.linkpoint.quest.xr.XrFrameQuadLayer
+import app.linkpoint.quest.xr.XrQuadBridge
+import app.linkpoint.quest.xr.XrQuadCallFacts
+import app.linkpoint.quest.xr.XrQuadFacts
+import app.linkpoint.quest.xr.XrQuadKind
+import app.linkpoint.quest.xr.parseNativeQuad
+import app.linkpoint.quest.xr.parseNativeQuadCall
+import app.linkpoint.quest.xr.placePanelInFrontOfHead
 import app.linkpoint.quest.xr.ZeroCopyImageIndices
 import app.linkpoint.quest.xr.parseNativeFilamentEngine
 import app.linkpoint.quest.xr.parseNativeFilamentEngineCall
@@ -4905,6 +4919,416 @@ fun main(args: Array<String>) {
             bridge.endCalls == 1 && bridge.lastEndHasLayers == false
     }
 
+    // --- 27. M2 VR panels (quad layers) for the login form.
+    class FakeQuadSource(var next: Int? = 3) : QuadImageSource {
+        var calls = 0
+        override fun acquireFilledImage(): Int? {
+            calls++
+            return next
+        }
+    }
+    check("panel geometry defaults are 1024x512 at 0.9m by 0.45m, 1.2m out") {
+        val g = VrPanelGeometry.DEFAULT
+        g.pixelWidth == 1024 && g.pixelHeight == 512 &&
+            g.widthM == 0.9f && g.heightM == 0.45f && g.distanceM == 1.2f
+    }
+    check("panel geometry rejects non-positive sizes") {
+        var threw = 0
+        try { VrPanelGeometry(0, 512, 0.9f, 0.45f, 1.2f) } catch (_: IllegalArgumentException) { threw++ }
+        try { VrPanelGeometry(1024, 0, 0.9f, 0.45f, 1.2f) } catch (_: IllegalArgumentException) { threw++ }
+        try { VrPanelGeometry(1024, 512, 0f, 0.45f, 1.2f) } catch (_: IllegalArgumentException) { threw++ }
+        try { VrPanelGeometry(1024, 512, 0.9f, -0.45f, 1.2f) } catch (_: IllegalArgumentException) { threw++ }
+        try { VrPanelGeometry(1024, 512, 0.9f, 0.45f, 0f) } catch (_: IllegalArgumentException) { threw++ }
+        threw == 5
+    }
+    check("panel placement identity head sits 1.2m ahead, facing the wearer") {
+        val pose = placePanelInFrontOfHead(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            VrPanelGeometry.DEFAULT,
+        )
+        approxVec(pose.position, doubleArrayOf(0.0, 0.0, -1.2), 1e-6) &&
+            approxVec(pose.orientation, doubleArrayOf(0.0, 0.0, 0.0, 1.0), 1e-6)
+    }
+    check("panel front face points back at the wearer, right is the wearer's right") {
+        val pose = placePanelInFrontOfHead(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            VrPanelGeometry.DEFAULT,
+        )
+        val q = Quat(
+            pose.orientation[0].toFloat(), pose.orientation[1].toFloat(),
+            pose.orientation[2].toFloat(), pose.orientation[3].toFloat(),
+        )
+        val normal = q.rotate(Vec3(0f, 0f, 1f))
+        val right = q.rotate(Vec3(1f, 0f, 0f))
+        approx(normal.x.toDouble(), 0.0, 1e-6) && approx(normal.y.toDouble(), 0.0, 1e-6) &&
+            approx(normal.z.toDouble(), 1.0, 1e-6) &&
+            approx(right.x.toDouble(), 1.0, 1e-6) && approx(right.y.toDouble(), 0.0, 1e-6) &&
+            approx(right.z.toDouble(), 0.0, 1e-6)
+    }
+    check("panel placement follows a head yawed 90 degrees") {
+        val s = 0.7071067811865476
+        val pose = placePanelInFrontOfHead(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, s, 0.0, s),
+            VrPanelGeometry.DEFAULT,
+        )
+        approxVec(pose.position, doubleArrayOf(-1.2, 0.0, 0.0), 1e-6) &&
+            approxVec(pose.orientation, doubleArrayOf(0.0, s, 0.0, s), 1e-6) &&
+            run {
+                val q = Quat(
+                    pose.orientation[0].toFloat(), pose.orientation[1].toFloat(),
+                    pose.orientation[2].toFloat(), pose.orientation[3].toFloat(),
+                )
+                val normal = q.rotate(Vec3(0f, 0f, 1f))
+                val right = q.rotate(Vec3(1f, 0f, 0f))
+                approx(normal.x.toDouble(), 1.0, 1e-6) &&
+                    approx(normal.y.toDouble(), 0.0, 1e-6) &&
+                    approx(normal.z.toDouble(), 0.0, 1e-6) &&
+                    approx(right.x.toDouble(), 0.0, 1e-6) &&
+                    approx(right.y.toDouble(), 0.0, 1e-6) &&
+                    approx(right.z.toDouble(), -1.0, 1e-6)
+            }
+    }
+    check("panel placement follows a head pitched down 30 degrees") {
+        val s = -0.25881904510252074
+        val c = 0.9659258262890683
+        val pose = placePanelInFrontOfHead(
+            doubleArrayOf(0.0, 1.6, 0.0), doubleArrayOf(s, 0.0, 0.0, c),
+            VrPanelGeometry.DEFAULT,
+        )
+        approxVec(pose.position, doubleArrayOf(0.0, 1.0, -1.0392304845413265), 1e-6) &&
+            approxVec(pose.orientation, doubleArrayOf(s, 0.0, 0.0, c), 1e-6)
+    }
+    check("panel placement honours a custom geometry") {
+        val geometry = VrPanelGeometry(512, 256, 0.5f, 0.25f, 2.0f)
+        val pose = placePanelInFrontOfHead(
+            doubleArrayOf(1.0, 2.0, 3.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            geometry,
+        )
+        approxVec(pose.position, doubleArrayOf(1.0, 2.0, 1.0), 1e-6)
+    }
+    check("panel placement rejects malformed head arrays") {
+        var threw = 0
+        try {
+            placePanelInFrontOfHead(
+                doubleArrayOf(0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+                VrPanelGeometry.DEFAULT,
+            )
+        } catch (_: IllegalArgumentException) { threw++ }
+        try {
+            placePanelInFrontOfHead(
+                doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 1.0),
+                VrPanelGeometry.DEFAULT,
+            )
+        } catch (_: IllegalArgumentException) { threw++ }
+        threw == 2
+    }
+    check("panel controller hidden at first and acquires nothing") {
+        val source = FakeQuadSource()
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        !panel.visible && panel.layerForFrame(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        ) == null && source.calls == 0 && panel.framesPanelShown == 0
+    }
+    check("panel controller show builds the layer from the head pose") {
+        val source = FakeQuadSource(next = 3)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val layer = panel.layerForFrame(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        )
+        layer != null && layer.imageIndex == 3 &&
+            approxVec(layer.pose.position, doubleArrayOf(0.0, 0.0, -1.2), 1e-6) &&
+            // widthM / heightM are Float geometry values widened to
+            // Double — 0.9f is 0.89999997 as a Double, so compare
+            // with tolerance, never with ==.
+            approx(layer.widthM, 0.9, 1e-6) && approx(layer.heightM, 0.45, 1e-6) &&
+            panel.framesPanelShown == 1 && source.calls == 1
+    }
+    check("panel controller hide stops the layer and the acquire") {
+        val source = FakeQuadSource()
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        panel.hide()
+        panel.layerForFrame(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        ) == null && source.calls == 0 && panel.framesPanelShown == 0
+    }
+    check("panel controller show and hide are idempotent") {
+        val source = FakeQuadSource()
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        panel.show()
+        panel.layerForFrame(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        ) != null && panel.framesPanelShown == 1 &&
+            run {
+                panel.hide()
+                panel.hide()
+                panel.layerForFrame(
+                    doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+                ) == null && panel.framesPanelShown == 1
+            }
+    }
+    check("panel controller acquire failure counts and returns no layer") {
+        val source = FakeQuadSource(next = null)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        panel.layerForFrame(
+            doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        ) == null && panel.framesPanelFailed == 1 && panel.framesPanelShown == 0
+    }
+    check("quad wire created parses size, format, and image count") {
+        val facts = parseNativeQuad(
+            arrayOf("CREATED", "", "", "1024", "512", "43", "3"),
+        )
+        facts.kind == XrQuadKind.CREATED && facts.width == 1024 &&
+            facts.height == 512 && facts.format == 43L && facts.imageCount == 3 &&
+            facts.reason == "" && facts.xrResult == null
+    }
+    check("quad wire absent keeps reason and no code") {
+        val facts = parseNativeQuad(
+            arrayOf("ABSENT", "No OpenXR session attached — attach first", "", "0", "0", "0", "0"),
+        )
+        facts.kind == XrQuadKind.ABSENT && facts.width == 0 && facts.imageCount == 0 &&
+            "attach" in facts.reason && facts.xrResult == null
+    }
+    check("quad wire malformed size degrades loader-missing") {
+        val facts = parseNativeQuad(arrayOf("CREATED", "", ""))
+        facts.kind == XrQuadKind.LOADER_MISSING && facts.width == 0
+    }
+    check("quad wire unknown kind is error") {
+        val facts = parseNativeQuad(arrayOf("WAT", "nope", "", "1", "1", "1", "1"))
+        facts.kind == XrQuadKind.ERROR
+    }
+    check("quad wire created with non-positive size is loader-missing") {
+        val facts = parseNativeQuad(
+            arrayOf("CREATED", "", "", "0", "512", "43", "3"),
+        )
+        facts.kind == XrQuadKind.LOADER_MISSING
+    }
+    check("quad wire xrResult parses") {
+        val facts = parseNativeQuad(arrayOf("ERROR", "boom", "-7", "0", "0", "0", "0"))
+        facts.xrResult == -7
+    }
+    check("quad call wire ok carries the image index") {
+        val facts = parseNativeQuadCall(arrayOf("OK", "", "2", "", ""))
+        facts.ok && facts.imageIndex == 2 && facts.xrResult == null && facts.vkResult == null
+    }
+    check("quad call wire error keeps reason and vkResult") {
+        val facts = parseNativeQuadCall(arrayOf("ERROR", "boom", "", "", "-4"))
+        !facts.ok && "boom" in facts.reason && facts.vkResult == -4
+    }
+    check("quad call wire malformed is error") {
+        !parseNativeQuadCall(arrayOf("OK", "")).ok
+    }
+    check("quad loader-missing bridge degrades honestly") {
+        val b = LoaderMissingXrQuadBridge
+        b.create(1024, 512).kind == XrQuadKind.LOADER_MISSING &&
+            !b.acquireFilledImage().ok && b.destroy().ok && b.swapchainHandle() == 0L
+    }
+    check("quad wrapper tracks create and destroy clears it") {
+        val bridge = FakeQuadBridge(swapchainHandleValue = 0x1234L)
+        val quad = NativeXrQuad(bridge)
+        val created = quad.create(1024, 512)
+        created.kind == XrQuadKind.CREATED && quad.created &&
+            quad.width == 1024 && quad.height == 512 && quad.format == 43L &&
+            quad.imageCount == 3 && quad.swapchainHandle() == 0x1234L &&
+            bridge.createCalls == 1 && bridge.lastCreateWidth == 1024 &&
+            bridge.lastCreateHeight == 512 &&
+            quad.destroy().ok && !quad.created && quad.swapchainHandle() == 0L
+    }
+    check("quad wrapper double create is a guard error without a native call") {
+        val bridge = FakeQuadBridge()
+        val quad = NativeXrQuad(bridge)
+        quad.create(1024, 512)
+        val second = quad.create(1024, 512)
+        second.kind == XrQuadKind.ERROR && "already created" in second.reason &&
+            bridge.createCalls == 1
+    }
+    check("quad wrapper acquire before create is a guard error without a native call") {
+        val bridge = FakeQuadBridge()
+        val quad = NativeXrQuad(bridge)
+        val facts = quad.acquireFilledImage()
+        !facts.ok && "create it first" in facts.reason && bridge.acquireCalls == 0
+    }
+    check("quad wrapper acquire returns the bridge image index") {
+        val bridge = FakeQuadBridge()
+        val quad = NativeXrQuad(bridge)
+        quad.create(1024, 512)
+        val facts = quad.acquireFilledImage()
+        facts.ok && facts.imageIndex == 1 && bridge.acquireCalls == 1
+    }
+    check("quad wrapper swapchain handle is 0 before create") {
+        val bridge = FakeQuadBridge(swapchainHandleValue = 0x1234L)
+        val quad = NativeXrQuad(bridge)
+        quad.swapchainHandle() == 0L
+    }
+    check("quad image source adapter returns the index on success and null on failure") {
+        val good = NativeXrQuad(FakeQuadBridge())
+        good.create(1024, 512)
+        val bad = NativeXrQuad(
+            FakeQuadBridge(
+                acquireFacts = XrQuadCallFacts(false, "boom", null, null, null),
+            ),
+        )
+        bad.create(1024, 512)
+        QuadImageSourceAdapter(good).acquireFilledImage() == 1 &&
+            QuadImageSourceAdapter(bad).acquireFilledImage() == null
+    }
+    check("session quad create needs READY and records the facts") {
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest 3", "Meta", runtime, true, true) },
+            NativeXrSession(FakeSessionBridge(attachedFacts)),
+            nativeQuad = NativeXrQuad(FakeQuadBridge()),
+        )
+        session.probeRuntime()
+        val facts = session.createQuadSwapchain()
+        facts.kind == XrQuadKind.CREATED && session.quadCreated &&
+            session.lastQuad == facts && session.destroyQuadSwapchain().ok &&
+            !session.quadCreated
+    }
+    check("frame loop zero-copy submits the panel quad layer") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        events.clear()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? =
+                if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+        }
+        val source = FakeQuadSource(next = 3)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+            zeroCopy = indices,
+            panel = panel,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesRendered == 1 &&
+            bridge.lastEndQuad != null && bridge.lastEndQuad?.imageIndex == 3 &&
+            approxVec(bridge.lastEndQuad?.position ?: doubleArrayOf(), doubleArrayOf(0.0, 0.0, -1.2), 1e-6) &&
+            approx(bridge.lastEndQuad?.widthM ?: 0.0, 0.9, 1e-6) &&
+            approx(bridge.lastEndQuad?.heightM ?: 0.0, 0.45, 1e-6) &&
+            panel.framesPanelShown == 1
+    }
+    check("frame loop zero-copy without a panel submits no quad layer") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? = 7
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+            zeroCopy = indices,
+        )
+        loop.runOnce() == FrameLoopResult.RENDERED && bridge.lastEndQuad == null
+    }
+    check("frame loop panel acquire failure still renders without the panel") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? = 7
+        }
+        val source = FakeQuadSource(next = null)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+            zeroCopy = indices,
+            panel = panel,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && bridge.lastEndQuad == null &&
+            panel.framesPanelFailed == 1 && panel.framesPanelShown == 0
+    }
+    check("frame loop copy path submits the panel quad layer") {
+        val events = mutableListOf<String>()
+        val bridge = FakeFrameBridge(events = events)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        events.clear()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int {
+                events += "acquire-$eye"
+                return if (eye == XrCameraRig.XrEye.LEFT) 7 else 9
+            }
+
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {
+                events += "release-$eye-$imageIndex"
+            }
+        }
+        val copy = StereoFrameCopy { _, _ -> events += "copy" }
+        val source = FakeQuadSource(next = 5)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye -> events += "render-${eye.eye}" },
+            images, copy, panel = panel,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesRendered == 1 &&
+            bridge.lastEndQuad != null && bridge.lastEndQuad?.imageIndex == 5 &&
+            panel.framesPanelShown == 1
+    }
+    check("frame loop hidden panel submits no quad layer") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val indices = object : ZeroCopyImageIndices {
+            override fun acquiredIndex(eye: XrCameraRig.XrEye): Int? = 7
+        }
+        val source = FakeQuadSource(next = 3)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            object : SwapchainEyeImages {
+                override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+                override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+            },
+            zeroCopy = indices,
+            panel = panel,
+        )
+        loop.runOnce() == FrameLoopResult.RENDERED && bridge.lastEndQuad == null &&
+            source.calls == 0
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -5062,6 +5486,41 @@ private class FakeSwapchainBridge(
     override fun swapchainHandle(viewIndex: Int): Long = swapchainHandleValue
 }
 
+/** [XrQuadBridge] fake for the panel checks: canned facts + call counts. */
+private class FakeQuadBridge(
+    var createFacts: XrQuadFacts = XrQuadFacts(
+        XrQuadKind.CREATED, 1024, 512, 43, 3, "", null,
+    ),
+    var destroyFacts: XrQuadCallFacts = XrQuadCallFacts(true, "", null, null, null),
+    var acquireFacts: XrQuadCallFacts = XrQuadCallFacts(true, "", 1, null, null),
+    var swapchainHandleValue: Long = 0L,
+) : XrQuadBridge {
+    var createCalls = 0
+    var destroyCalls = 0
+    var acquireCalls = 0
+    var lastCreateWidth: Int? = null
+    var lastCreateHeight: Int? = null
+
+    override fun create(width: Int, height: Int): XrQuadFacts {
+        createCalls++
+        lastCreateWidth = width
+        lastCreateHeight = height
+        return createFacts
+    }
+
+    override fun destroy(): XrQuadCallFacts {
+        destroyCalls++
+        return destroyFacts
+    }
+
+    override fun acquireFilledImage(): XrQuadCallFacts {
+        acquireCalls++
+        return acquireFacts
+    }
+
+    override fun swapchainHandle(): Long = swapchainHandleValue
+}
+
 /** [XrFilamentPlatformBridge] fake for the platform checks: canned facts + call counts. */
 private class FakeFilamentPlatformBridge(
     var createFacts: XrFilamentPlatformFacts,
@@ -5174,6 +5633,7 @@ private class FakeFrameBridge(
     var lastEndLeft: Int? = null
     var lastEndRight: Int? = null
     var lastEndHasLayers: Boolean? = null
+    var lastEndQuad: XrFrameQuadLayer? = null
     var lastLocateTime: Long? = null
 
     override fun createSpaces(): XrFrameCallFacts {
@@ -5211,11 +5671,13 @@ private class FakeFrameBridge(
         leftImageIndex: Int,
         rightImageIndex: Int,
         hasLayers: Boolean,
+        quad: XrFrameQuadLayer?,
     ): XrFrameCallFacts {
         endCalls++
         lastEndLeft = leftImageIndex
         lastEndRight = rightImageIndex
         lastEndHasLayers = hasLayers
+        lastEndQuad = quad
         events?.add(
             if (hasLayers) "end-layers-$leftImageIndex-$rightImageIndex" else "end-empty",
         )

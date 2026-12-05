@@ -53,6 +53,7 @@ import app.linkpoint.quest.xr.JniXrFilamentEngineBridge
 import app.linkpoint.quest.xr.JniXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.JniXrFrameBridge
 import app.linkpoint.quest.xr.JniXrLoaderBridge
+import app.linkpoint.quest.xr.JniXrQuadBridge
 import app.linkpoint.quest.xr.JniXrSampleBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
@@ -61,16 +62,21 @@ import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrFilamentEngine
 import app.linkpoint.quest.xr.NativeXrFilamentPlatform
 import app.linkpoint.quest.xr.NativeXrProbe
+import app.linkpoint.quest.xr.NativeXrQuad
 import app.linkpoint.quest.xr.NativeXrSample
 import app.linkpoint.quest.xr.NativeXrSession
 import app.linkpoint.quest.xr.NativeXrSwapchain
+import app.linkpoint.quest.xr.QuadImageSourceAdapter
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
 import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
+import app.linkpoint.quest.xr.VrPanelController
+import app.linkpoint.quest.xr.VrPanelGeometry
 import app.linkpoint.quest.xr.XrFilamentEngineKind
 import app.linkpoint.quest.xr.XrFilamentPlatformKind
+import app.linkpoint.quest.xr.XrQuadKind
 import app.linkpoint.quest.xr.XrSampleKind
 import app.linkpoint.quest.xr.XrSessionAttachKind
 import app.linkpoint.quest.xr.XrSwapchainFacts
@@ -228,6 +234,29 @@ class QuestVrActivity : Activity() {
     )
 
     /**
+     * The native quad-layer swapchain (M2 VR panels step): one
+     * swapchain for the login panel, created best-effort on Enter
+     * VR after the projection swapchains — the flat login form is
+     * still there if it is unavailable, so a failure never aborts
+     * Enter VR — and destroyed by the session end. If
+     * `libquest_xr.so` is absent the bridge degrades to
+     * loader-missing and the create reports it honestly.
+     */
+    var nativeQuad: NativeXrQuad = NativeXrQuad(
+        JniXrQuadBridge.tryCreate(),
+    )
+
+    /**
+     * The login panel's controller (M2 VR panels step): shown while
+     * the login form is up, hidden once logged in. Created on
+     * Enter VR when the quad swapchain exists; null when the panel
+     * is unavailable. The frame loop reads its visibility (set
+     * from the UI thread) and asks it for the per-frame layer.
+     */
+    var panelController: VrPanelController? = null
+        private set
+
+    /**
      * The grid session behind the world feed (M2 session-feed
      * step): created from a successful login, owns the scene
      * store, and hands the renderer its snapshot provider.
@@ -323,7 +352,7 @@ class QuestVrActivity : Activity() {
 
         session = QuestVrSession(
             runtimeProbe, questProbe, nativeSession, nativeSwapchain, nativeFrame,
-            nativeSample,
+            nativeSample, nativeQuad,
             // The M3 capture permissions, read live at attach time
             // (the OS permission can be granted between probe and
             // attach; the resolver treats a null as unknown).
@@ -678,8 +707,13 @@ class QuestVrActivity : Activity() {
                     renderer = null
                     val platformCall = nativeFilamentPlatform.destroy()
                     session.endSession()
+                    // The session end destroys the quad swapchain
+                    // with the projection swapchains; the panel
+                    // controller dies with it.
+                    panelController = null
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
+                    val quadCall = session.lastQuadCall
                     val call = session.lastSessionCall
                     if (!loopStopped) {
                         "VR session ended, but the frame loop thread did not stop."
@@ -689,6 +723,8 @@ class QuestVrActivity : Activity() {
                         "VR session ended, but Filament platform destroy failed: ${platformCall.reason}"
                     } else if (swapchainCall != null && !swapchainCall.ok) {
                         "VR session ended, but swapchain destroy failed: ${swapchainCall.reason}"
+                    } else if (quadCall != null && !quadCall.ok) {
+                        "VR session ended, but quad swapchain destroy failed: ${quadCall.reason}"
                     } else if (call != null && !call.ok) {
                         "VR session ended, but detach failed: ${call.reason}"
                     } else {
@@ -704,6 +740,26 @@ class QuestVrActivity : Activity() {
                             "VR swapchains failed: ${swapchains.reason}" +
                                 (swapchains.xrResult?.let { " (XrResult $it)" } ?: "")
                         } else {
+                            // The login panel's quad swapchain (M2
+                            // VR panels): best-effort — the flat
+                            // login form is still there if it is
+                            // unavailable, so a failure never
+                            // aborts Enter VR. The panel is shown
+                            // while the login form is up (before
+                            // login) and hidden on login success.
+                            val quadFacts = session.createQuadSwapchain()
+                            val panel = if (quadFacts.kind == XrQuadKind.CREATED) {
+                                VrPanelController(
+                                    VrPanelGeometry.DEFAULT,
+                                    QuadImageSourceAdapter(nativeQuad),
+                                )
+                            } else {
+                                null
+                            }
+                            panelController = panel
+                            if (panel != null && viewerSession == null) {
+                                panel.show()
+                            }
                             // The Filament platform (zero-copy part
                             // 1) + Engine (part 2): best-effort —
                             // the copy path still renders if either
@@ -749,12 +805,17 @@ class QuestVrActivity : Activity() {
                                 // complete sessions), then the
                                 // platform (after the Engine),
                                 // the swapchains, and the session.
+                                // The panel dies with the session
+                                // (its swapchain is destroyed by
+                                // the detach cleanup), so drop the
+                                // controller too.
                                 zeroCopySession?.let { zc ->
                                     zc.engine.destroySwapChain(zc.leftSwapChain)
                                     zc.engine.destroySwapChain(zc.rightSwapChain)
                                     zc.engine.destroy()
                                 }
                                 nativeFilamentPlatform.destroy()
+                                panelController = null
                                 session.destroySwapchains()
                                 session.detachNativeSession()
                                 "VR renderer failed: $rendererError"
@@ -776,6 +837,7 @@ class QuestVrActivity : Activity() {
                                     createdRenderer.destroy()
                                     renderer = null
                                     nativeFilamentPlatform.destroy()
+                                    panelController = null
                                     session.destroySwapchains()
                                     session.detachNativeSession()
                                     "VR frame spaces failed: ${spaces.reason}" +
@@ -818,6 +880,13 @@ class QuestVrActivity : Activity() {
                                         // mode passes null and the
                                         // loop runs exactly as before.
                                         zeroCopy = if (zeroCopySession != null) createdRenderer else null,
+                                        // The login panel: null when
+                                        // the quad swapchain was not
+                                        // created, and the loop
+                                        // renders without a panel
+                                        // then. Shown while the login
+                                        // form is up; hidden on login.
+                                        panel = panel,
                                     )
                                     frameLoop = loop
                                     val loopThread = Thread { loop.run() }
@@ -829,6 +898,11 @@ class QuestVrActivity : Activity() {
                                             " Capture live."
                                         } else {
                                             " Capture unavailable: ${captureFacts.reason}"
+                                        } +
+                                        if (panel != null) {
+                                            " Panel live."
+                                        } else {
+                                            " Panel unavailable: ${quadFacts.reason}"
                                         }
                                 }
                             }
@@ -885,6 +959,12 @@ class QuestVrActivity : Activity() {
                         // region connect opens the simulator
                         // circuit from the reply's region facts, so
                         // live objects start flowing into it.
+                        // The login form is gone now, so the VR
+                        // panel hides too — the world is the UI
+                        // then. (If VR is entered after login,
+                        // the panel is never shown in the first
+                        // place.)
+                        panelController?.hide()
                         regionConnect?.disconnect()
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }

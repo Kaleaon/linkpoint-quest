@@ -59,8 +59,23 @@ class JniXrFrameBridge : XrFrameBridge {
         leftImageIndex: Int,
         rightImageIndex: Int,
         hasLayers: Boolean,
+        quad: XrFrameQuadLayer?,
     ): XrFrameCallFacts = call("end frame") {
-        nativeEndFrameRaw(leftImageIndex, rightImageIndex, hasLayers)
+        nativeEndFrameRaw(
+            leftImageIndex,
+            rightImageIndex,
+            hasLayers,
+            quad?.imageIndex ?: -1,
+            quad?.let {
+                doubleArrayOf(
+                    it.position[0], it.position[1], it.position[2],
+                    it.orientation[0], it.orientation[1],
+                    it.orientation[2], it.orientation[3],
+                )
+            },
+            quad?.widthM ?: 0.0,
+            quad?.heightM ?: 0.0,
+        )
     }
 
     override fun pollEvents(): XrFrameEventsFacts = try {
@@ -112,6 +127,10 @@ class JniXrFrameBridge : XrFrameBridge {
         leftImageIndex: Int,
         rightImageIndex: Int,
         hasLayers: Boolean,
+        quadImageIndex: Int,
+        quadPose: DoubleArray?,
+        quadWidthM: Double,
+        quadHeightM: Double,
     ): Array<String>
 
     /** One native poll-events call. Returns the String[4] from xr_frame_jni.cpp. */

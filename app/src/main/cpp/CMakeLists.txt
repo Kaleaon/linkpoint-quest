@@ -28,6 +28,8 @@ add_library(quest_xr SHARED
     xr_copy_jni.cpp
     xr_frame.cpp
     xr_frame_jni.cpp
+    xr_quad.cpp
+    xr_quad_jni.cpp
     xr_sample.cpp
     xr_sample_jni.cpp
     xr_filament.cpp

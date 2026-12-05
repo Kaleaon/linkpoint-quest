@@ -3,11 +3,21 @@
 // Seven entry points on JniXrFrameBridge:
 //
 //   nativeCreateSpacesRaw() / nativeDestroySpacesRaw() /
-//   nativeBeginFrameRaw() / nativeEndFrameRaw(left, right, hasLayers)
+//   nativeBeginFrameRaw() /
+//   nativeEndFrameRaw(left, right, hasLayers, quadImageIndex,
+//                     quadPose, quadWidthM, quadHeightM)
 //       -> String[3]:
 //     [0] kind:        "OK" | "ERROR" | "LOADER_MISSING"
 //     [1] reason       ("" on success)
 //     [2] xrResult     (decimal, "" when no OpenXR call produced one)
+//
+//   The endFrame quad arguments carry the login panel's quad layer
+//   (docs/M2-VR-PANELS.md): quadImageIndex is -1 when the frame
+//   has no panel (then quadPose is null and the sizes are 0), and
+//   quadPose is a 7-double array [px, py, pz, qx, qy, qz, qw] —
+//   the panel's pose in the LOCAL reference space — when the frame
+//   does. A malformed pose array degrades to no quad layer, never
+//   a crash and never an invented pose.
 //
 //   nativeWaitFrameRaw() -> String[6]:
 //     [0] kind:        "OK" | "ABSENT" | "LOADER_MISSING" | "ERROR"
@@ -205,11 +215,35 @@ Java_app_linkpoint_quest_xr_JniXrFrameBridge_nativeLocateViewsRaw(
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_app_linkpoint_quest_xr_JniXrFrameBridge_nativeEndFrameRaw(
     JNIEnv* env, jobject /* this */, jint left_image_index,
-    jint right_image_index, jboolean has_layers) {
+    jint right_image_index, jboolean has_layers, jint quad_image_index,
+    jdoubleArray quad_pose, jdouble quad_width_m, jdouble quad_height_m) {
+    lpquest::XrQuadLayer quad_layer;
+    const lpquest::XrQuadLayer* quad = nullptr;
+    if (quad_image_index >= 0 && quad_pose != nullptr) {
+        const jsize pose_len = env->GetArrayLength(quad_pose);
+        if (pose_len == 7) {
+            jdouble pose[7];
+            env->GetDoubleArrayRegion(quad_pose, 0, 7, pose);
+            quad_layer.image_index = static_cast<int32_t>(quad_image_index);
+            quad_layer.position[0] = pose[0];
+            quad_layer.position[1] = pose[1];
+            quad_layer.position[2] = pose[2];
+            quad_layer.orientation[0] = pose[3];
+            quad_layer.orientation[1] = pose[4];
+            quad_layer.orientation[2] = pose[5];
+            quad_layer.orientation[3] = pose[6];
+            quad_layer.width_m = quad_width_m;
+            quad_layer.height_m = quad_height_m;
+            quad = &quad_layer;
+        }
+        // A malformed pose array degrades to no quad layer — the
+        // frame still ends with its projection layer, never with
+        // an invented panel pose.
+    }
     return call_result_array(
         env, lpquest::end_xr_frame(static_cast<int32_t>(left_image_index),
                                    static_cast<int32_t>(right_image_index),
-                                   has_layers == JNI_TRUE));
+                                   has_layers == JNI_TRUE, quad));
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL

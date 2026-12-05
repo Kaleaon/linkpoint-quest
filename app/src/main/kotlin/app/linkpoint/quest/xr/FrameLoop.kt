@@ -89,6 +89,14 @@ private val STOPPING_STATES = setOf(
  * passed, for the copy path's construction). When null, the
  * copy path runs exactly as before.
  *
+ * [panel] is the M2 VR panel (the login form's quad layer, null
+ * when unwired — the loop renders exactly as before, with no
+ * panel). On a rendered frame the loop asks the panel for its
+ * layer from the frame's head pose and hands it to `endFrame`
+ * with the projection layer; a hidden panel or a failed panel
+ * acquire submits no quad layer, and the frame still renders —
+ * a panel failure never fails the frame.
+ *
  * Lifecycle: `run()` on a worker thread (it blocks in
  * `xrWaitFrame` between frames), `requestStop()` from the UI
  * thread to end it. `run(maxFrames)` runs at most that many
@@ -104,6 +112,7 @@ class FrameLoop(
     private val copy: StereoFrameCopy? = null,
     private val capture: CaptureSampler? = null,
     private val zeroCopy: ZeroCopyImageIndices? = null,
+    private val panel: VrPanelController? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -288,7 +297,11 @@ class FrameLoop(
         // and the copy lands the pixels. A renderer or copy throw
         // ends the frame empty; in zero-copy mode the driver has
         // already presented / released the images in the
-        // renderer's endFrame.
+        // renderer's endFrame. Either way, a visible panel's quad
+        // layer rides the same endFrame call (its image was
+        // already acquired, filled, and released by the panel) —
+        // and a panel that cannot acquire submits nothing, so the
+        // frame still renders without it.
         if (zeroCopy != null) {
             val indices = try {
                 driver.renderFrameZeroCopy(stereoFrame, renderer, zeroCopy)
@@ -304,7 +317,10 @@ class FrameLoop(
                 framesFailed++
                 return endEmpty(FrameLoopResult.FAILED)
             }
-            val ended = frame.endFrame(leftIndex, rightIndex, true)
+            val ended = frame.endFrame(
+                leftIndex, rightIndex, true,
+                quadLayerForFrame(pose),
+            )
             if (!ended.ok) {
                 lastFailure = "end failed: ${ended.reason}"
                 framesFailed++
@@ -332,7 +348,10 @@ class FrameLoop(
             framesFailed++
             return endEmpty(FrameLoopResult.FAILED)
         }
-        val ended = frame.endFrame(leftIndex, rightIndex, true)
+        val ended = frame.endFrame(
+            leftIndex, rightIndex, true,
+            quadLayerForFrame(pose),
+        )
         if (!ended.ok) {
             lastFailure = "end failed: ${ended.reason}"
             framesFailed++
@@ -340,6 +359,24 @@ class FrameLoop(
         }
         framesRendered++
         return FrameLoopResult.RENDERED
+    }
+
+    /**
+     * The panel's quad layer for this frame, or null when no panel
+     * is wired, the panel is hidden, or its image could not be
+     * acquired. The layer's pose comes from the frame's head pose;
+     * the image index from the panel's acquire-fill-release call.
+     */
+    private fun quadLayerForFrame(pose: StereoHeadPose): XrFrameQuadLayer? {
+        val layer = panel?.layerForFrame(pose.position, pose.orientation)
+            ?: return null
+        return XrFrameQuadLayer(
+            imageIndex = layer.imageIndex,
+            position = layer.pose.position,
+            orientation = layer.pose.orientation,
+            widthM = layer.widthM,
+            heightM = layer.heightM,
+        )
     }
 
     /**

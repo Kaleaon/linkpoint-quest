@@ -90,6 +90,7 @@ class QuestVrSession(
     private val nativeSwapchain: NativeXrSwapchain? = null,
     private val nativeFrame: NativeXrFrame? = null,
     private val nativeSample: NativeXrSample? = null,
+    private val nativeQuad: NativeXrQuad? = null,
     private val capturePermissions: () -> CapturePermissions = { CapturePermissions() },
 ) {
     private var cachedRuntime: XrProbeResult? = null
@@ -147,6 +148,17 @@ class QuestVrSession(
 
     /** Facts from the latest swapchain acquire / wait / release / destroy call, null before the first. */
     var lastSwapchainCall: XrSwapchainCallFacts? = null
+        private set
+
+    /** Whether the native quad swapchain is created (false when unwired). */
+    val quadCreated: Boolean get() = nativeQuad?.created == true
+
+    /** Facts from the latest quad swapchain create attempt, null before the first. */
+    var lastQuad: XrQuadFacts? = null
+        private set
+
+    /** Facts from the latest quad acquire / destroy call, null before the first. */
+    var lastQuadCall: XrQuadCallFacts? = null
         private set
 
     /** Whether the native frame spaces are created (false when unwired). */
@@ -241,6 +253,42 @@ class QuestVrSession(
         val call = nativeSwapchain?.destroy()
             ?: LoaderMissingXrSwapchainBridge.destroy()
         lastSwapchainCall = call
+        return call
+    }
+
+    /**
+     * Creates the native quad swapchain for the login panel (the
+     * M2 VR panel), at the panel geometry's pixel size. Requires
+     * READY — run after [attachNativeSession] and before
+     * [beginSession], next to [createSwapchains]. Unlike a failed
+     * projection swapchain create, a failed quad create does NOT
+     * detach the session: the panel is best-effort (the flat login
+     * form is still there), so the state stays READY and the
+     * caller proceeds without a panel. With no native quad wired,
+     * returns the loader-missing facts.
+     */
+    fun createQuadSwapchain(): XrQuadFacts {
+        check(state == XrSessionState.READY) {
+            "createQuadSwapchain() requires READY, was $state"
+        }
+        val geometry = VrPanelGeometry.DEFAULT
+        val facts = nativeQuad?.create(geometry.pixelWidth, geometry.pixelHeight)
+            ?: LoaderMissingXrQuadBridge.create(
+                geometry.pixelWidth, geometry.pixelHeight,
+            )
+        lastQuad = facts
+        return facts
+    }
+
+    /**
+     * Destroys the native quad swapchain; a no-op when not created
+     * or unwired. Returns the destroy facts — a failure is
+     * recorded in [lastQuadCall], not hidden.
+     */
+    fun destroyQuadSwapchain(): XrQuadCallFacts {
+        val call = nativeQuad?.destroy()
+            ?: LoaderMissingXrQuadBridge.destroy()
+        lastQuadCall = call
         return call
     }
 
@@ -373,6 +421,9 @@ class QuestVrSession(
         if (nativeSwapchain?.created == true) {
             destroySwapchains()
         }
+        if (nativeQuad?.created == true) {
+            destroyQuadSwapchain()
+        }
         controller.endSession()
         if (native != null && native.attached) {
             lastSessionCall = native.detach()
@@ -397,6 +448,8 @@ class QuestVrSession(
         lastSessionCall = null
         lastSwapchain = null
         lastSwapchainCall = null
+        lastQuad = null
+        lastQuadCall = null
         lastFrameCall = null
         lastCapture = null
         lastCaptureDestroy = null

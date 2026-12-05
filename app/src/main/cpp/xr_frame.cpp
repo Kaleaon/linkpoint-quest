@@ -20,6 +20,7 @@
 // a live space can never outlive its session.
 #include "xr_frame.h"
 
+#include "xr_quad.h"
 #include "xr_session.h"
 #include "xr_swapchain.h"
 
@@ -384,7 +385,8 @@ FrameViewsResult locate_xr_views(int64_t display_time_ns) {
 }
 
 FrameCallResult end_xr_frame(int32_t left_image_index,
-                             int32_t right_image_index, bool has_layers) {
+                             int32_t right_image_index, bool has_layers,
+                             const XrQuadLayer* quad) {
     if (xr_session_handles().session == XR_NULL_HANDLE) {
         return call_error("No OpenXR session attached — attach first");
     }
@@ -394,6 +396,14 @@ FrameCallResult end_xr_frame(int32_t left_image_index,
     if (has_layers && !g_frame.views_located) {
         return call_error(
             "No located views for this frame — locate first");
+    }
+    if (has_layers && quad != nullptr && quad->image_index < 0) {
+        return call_error(
+            "Quad layer has no image index — acquire one first");
+    }
+    if (has_layers && quad != nullptr &&
+        (quad->width_m <= 0.0 || quad->height_m <= 0.0)) {
+        return call_error("Quad layer size must be positive");
     }
 
     // The layer (when wanted) is built from the located views of
@@ -445,12 +455,68 @@ FrameCallResult end_xr_frame(int32_t left_image_index,
         layer.views = layer_views;
     }
 
+    // The login panel's quad layer, when the frame carries one:
+    // validated against the quad swapchain's facts (never against
+    // a number the caller invented), posed in the LOCAL space from
+    // the Kotlin controller, full-image rect, visible to both eyes.
+    // The image was already released by the acquire-fill-release
+    // call — the spec requires release before xrEndFrame, and the
+    // projection images were released the same way.
+    XrCompositionLayerQuad quad_layer{
+        XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if (has_layers && quad != nullptr) {
+        const QuadViewFacts quad_facts = xr_quad_view();
+        if (!quad_facts.ok) {
+            return call_error(
+                "Cannot end frame with a quad layer: " +
+                quad_facts.reason);
+        }
+        if (quad->image_index >=
+            static_cast<int32_t>(quad_facts.view.image_count)) {
+            return call_error("Quad swapchain image index out of range");
+        }
+        const XrQuadSwapchainHandle quad_sc = xr_quad_swapchain_handle();
+        if (!quad_sc.ok) {
+            return call_error(
+                "Cannot end frame with a quad layer: " + quad_sc.reason);
+        }
+        quad_layer.space = g_frame.local_space;
+        quad_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        quad_layer.subImage.swapchain = quad_sc.handle;
+        quad_layer.subImage.imageRect.offset.x = 0;
+        quad_layer.subImage.imageRect.offset.y = 0;
+        quad_layer.subImage.imageRect.extent.width =
+            static_cast<int32_t>(quad_facts.view.width);
+        quad_layer.subImage.imageRect.extent.height =
+            static_cast<int32_t>(quad_facts.view.height);
+        quad_layer.subImage.imageArrayIndex =
+            static_cast<uint32_t>(quad->image_index);
+        quad_layer.pose.position.x = static_cast<float>(quad->position[0]);
+        quad_layer.pose.position.y = static_cast<float>(quad->position[1]);
+        quad_layer.pose.position.z = static_cast<float>(quad->position[2]);
+        quad_layer.pose.orientation.x =
+            static_cast<float>(quad->orientation[0]);
+        quad_layer.pose.orientation.y =
+            static_cast<float>(quad->orientation[1]);
+        quad_layer.pose.orientation.z =
+            static_cast<float>(quad->orientation[2]);
+        quad_layer.pose.orientation.w =
+            static_cast<float>(quad->orientation[3]);
+        quad_layer.size.width = static_cast<float>(quad->width_m);
+        quad_layer.size.height = static_cast<float>(quad->height_m);
+    }
+
     XrFrameEndInfo end_info{XR_TYPE_FRAME_END_INFO};
     end_info.displayTime = g_frame.display_time;
     end_info.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    end_info.layerCount = has_layers ? 1 : 0;
-    const XrCompositionLayerBaseHeader* layers[1] = {
-        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)};
+    // Layers composite back-to-front in array order: the
+    // projection layer first, the panel quad after it, so the
+    // panel sits in front of the world.
+    const bool with_quad = has_layers && quad != nullptr;
+    end_info.layerCount = has_layers ? (with_quad ? 2 : 1) : 0;
+    const XrCompositionLayerBaseHeader* layers[2] = {
+        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer),
+        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad_layer)};
     end_info.layers = has_layers ? layers : nullptr;
     const XrResult rc =
         xrEndFrame(xr_session_handles().session, &end_info);
@@ -563,7 +629,8 @@ FrameViewsResult locate_xr_views(int64_t /* display_time_ns */) {
 
 FrameCallResult end_xr_frame(int32_t /* left_image_index */,
                              int32_t /* right_image_index */,
-                             bool /* has_layers */) {
+                             bool /* has_layers */,
+                             const XrQuadLayer* /* quad */) {
     FrameCallResult out;
     out.kind = FrameKind::kLoaderMissing;
     out.reason =

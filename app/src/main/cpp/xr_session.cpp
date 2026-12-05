@@ -22,6 +22,7 @@
 
 #include "xr_copy.h"
 #include "xr_frame.h"
+#include "xr_quad.h"
 #include "xr_sample.h"
 #include "xr_swapchain.h"
 
@@ -96,14 +97,17 @@ SessionState g_state;
 // spaces / trackers / reference space must never outlive the
 // session they were created against (destroy_xr_capture() is a
 // no-op when none exists) — then the frame spaces, then the
-// swapchains, before the Vulkan device they were created on is
-// destroyed (destroy_xr_frame_spaces() / destroy_xr_swapchains()
-// are no-ops when none exist; destroy_xr_copy() is a no-op when
-// no copy ever ran).
+// swapchains, then the quad swapchain (its fill state lives on the
+// same Vulkan device), before the Vulkan device they were created
+// on is destroyed (destroy_xr_frame_spaces() /
+// destroy_xr_swapchains() / destroy_xr_quad_swapchain() are
+// no-ops when none exist; destroy_xr_copy() is a no-op when no
+// copy ever ran).
 void cleanup_state() {
     destroy_xr_capture();
     destroy_xr_frame_spaces();
     destroy_xr_swapchains();
+    destroy_xr_quad_swapchain();
     destroy_xr_copy();
     if (g_state.session != XR_NULL_HANDLE) {
         xrDestroySession(g_state.session);

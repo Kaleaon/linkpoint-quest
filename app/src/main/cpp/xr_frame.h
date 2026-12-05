@@ -164,17 +164,41 @@ FrameCallResult begin_xr_frame();
 // spaces and a begun frame. Never throws.
 FrameViewsResult locate_xr_views(int64_t display_time_ns);
 
+// One quad layer for xrEndFrame: the login panel's quad
+// swapchain image (already acquired, filled, and released — the
+// spec requires release before xrEndFrame), its pose in the LOCAL
+// reference space (position xyz + orientation xyzw), and its
+// physical size in metres. The pose + size come from the Kotlin
+// panel controller (VrPanel.kt); the image index from the quad
+// module's acquire-fill-release call. The quad layer is submitted
+// after the projection layer, so it composites in front of the
+// world. image_index -1 means "no quad" and is only valid when
+// the caller passes no quad at all (nullptr) — a non-null quad
+// with an out-of-range index is an error, never a skipped layer.
+struct XrQuadLayer {
+    int32_t image_index = -1;
+    double position[3] = {0.0, 0.0, 0.0};
+    double orientation[4] = {0.0, 0.0, 0.0, 1.0};
+    double width_m = 0.0;
+    double height_m = 0.0;
+};
+
 // One xrEndFrame call. Requires a begun frame. With has_layers
 // true it submits the projection layer built from the located
 // views of this frame's display time, with the swapchain images
 // the driver acquired (left_image_index / right_image_index are
 // the indices acquire returned; -1 means "no image" and is an
-// error when layers are wanted). With has_layers false it submits
-// an empty frame — the path for shouldRender == false and for a
-// skipped frame. Either way the frame is no longer begun
-// afterwards. Never throws.
+// error when layers are wanted) — and, when quad is non-null, the
+// login panel's quad layer after it (projection first, quad
+// second: the layers composite back-to-front in array order, so
+// the panel sits in front of the world). With has_layers false it
+// submits an empty frame — the path for shouldRender == false and
+// for a skipped frame — and a quad is ignored there (an empty
+// frame carries no layers at all). Either way the frame is no
+// longer begun afterwards. Never throws.
 FrameCallResult end_xr_frame(int32_t left_image_index,
-                             int32_t right_image_index, bool has_layers);
+                             int32_t right_image_index, bool has_layers,
+                             const XrQuadLayer* quad = nullptr);
 
 // Drains the runtime's event queue (bounded: at most 32 events
 // per call) and reports the latest session state seen. Unknown

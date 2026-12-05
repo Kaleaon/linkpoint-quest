@@ -1,0 +1,340 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M4 step 5 — the VR keyboard (docs/M4-TOUCH-LOCOMOTION.md,
+ * step 5).
+ *
+ * Pure Kotlin, no Android imports: the wearer types the login
+ * form's text fields with the Touch controllers instead of the
+ * system keyboard (unverified on-device) or the flat form.
+ * Tapping a text field on the login panel switches the panel
+ * to the keyboard view — the same quad swapchain, the same
+ * panel geometry, the same laser + trigger-click pointer
+ * (PanelPointer), so no native change rides this step — and
+ * DONE returns to the form.
+ *
+ * The layout is the single source of truth for both the pixels
+ * and the hit test, the same discipline as the form: [VrKeyboardLayout]
+ * owns the key rects in panel fractions, the rasterizer draws
+ * them, and [VrKeyboardLayout.keyAt] maps a click's UV to the
+ * key — so the drawn keyboard and the clickable keyboard can
+ * never drift. The keys share the panel palette + the 5×7 font
+ * with the form (PanelPixels.kt).
+ *
+ * The keyboard covers the characters the login fields plausibly
+ * need: letters (shift for one capital), digits, space, ".",
+ * "-", "_", "@". It does NOT cover the rest of the symbol set —
+ * a password with other symbols still needs the flat form (or
+ * the system keyboard, unverified). The keyboard edits at the
+ * end of the field: every key appends after the last character,
+ * backspace deletes the last character — the cursor the flat
+ * form had is not honoured, and the activity moves it to the
+ * end when it applies an edit.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest
+ * runs it.
+ */
+
+/** What a key does. */
+enum class VrKeyboardKeyKind {
+    /** A character key (a letter, a digit, ".", "-", "_", "@"). */
+    CHAR,
+
+    /** Deletes the last character. */
+    BACKSPACE,
+
+    /** One-shot shift: the next letter capitalises, then shift clears. */
+    SHIFT,
+
+    /** A space. */
+    SPACE,
+
+    /** Leaves the keyboard and returns to the form. */
+    DONE,
+}
+
+/** One key: its kind, the label drawn on it, its character (CHAR keys only), its rect in panel fractions. */
+data class VrKeyboardKey(
+    val kind: VrKeyboardKeyKind,
+    val label: String,
+    val char: Char?,
+    val rect: PanelRect,
+)
+
+/** One key press's edit — what the activity applies to the focused field. */
+sealed interface VrKeyboardEdit {
+    /** Append this character at the end of the field. */
+    data class Char(val ch: kotlin.Char) : VrKeyboardEdit
+
+    /** Delete the last character (nothing when the field is empty). */
+    data object Backspace : VrKeyboardEdit
+
+    /** Leave the keyboard and return to the form. */
+    data object Done : VrKeyboardEdit
+}
+
+/**
+ * The keyboard's layout in panel fractions — the one definition
+ * the rasterizer draws and [keyAt] hit-tests. The panel is
+ * 1024×512 by default (VrPanelGeometry.DEFAULT); the fractions
+ * are the 1024×512 pixel layout (title at y 20, the value box at
+ * y 51..102, five key rows at y 123 / 193 / 263 / 333 / 404,
+ * the status line at y 477), so the layout survives any panel
+ * size. Ten columns; the bottom row is SPACE (cols 0–5), "_"
+ * (col 6), "@" (col 7), DONE (cols 8–9).
+ */
+object VrKeyboardLayout {
+    /** The value box: the field's current text, masked for the password. */
+    val valueBox = PanelRect(0.0469f, 0.10f, 0.9062f, 0.10f)
+
+    private const val COL_W = 0.092f
+    private const val COL_GAP = 0.008f
+    private const val COL_X0 = 0.004f
+    private const val ROW_H = 0.125f
+    private const val ROW_GAP = 0.0125f
+    private const val ROW_Y0 = 0.24f
+
+    private fun keyRect(row: Int, col: Int, span: Int = 1): PanelRect =
+        PanelRect(
+            COL_X0 + col * (COL_W + COL_GAP),
+            ROW_Y0 + row * (ROW_H + ROW_GAP),
+            span * COL_W + (span - 1) * COL_GAP,
+            ROW_H,
+        )
+
+    private fun charKey(row: Int, col: Int, c: Char): VrKeyboardKey =
+        VrKeyboardKey(VrKeyboardKeyKind.CHAR, c.toString(), c, keyRect(row, col))
+
+    val keys: List<VrKeyboardKey> = buildList {
+        // Row 0: the digits.
+        "1234567890".forEachIndexed { i, c -> add(charKey(0, i, c)) }
+        // Row 1: QWERTYUIOP.
+        "QWERTYUIOP".forEachIndexed { i, c -> add(charKey(1, i, c.lowercaseChar())) }
+        // Row 2: ASDFGHJKL + DEL.
+        "ASDFGHJKL".forEachIndexed { i, c -> add(charKey(2, i, c.lowercaseChar())) }
+        add(
+            VrKeyboardKey(
+                VrKeyboardKeyKind.BACKSPACE, "DEL", null, keyRect(2, 9),
+            ),
+        )
+        // Row 3: SHIFT + ZXCVBNM + "." + "-".
+        add(
+            VrKeyboardKey(
+                VrKeyboardKeyKind.SHIFT, "SHIFT", null, keyRect(3, 0),
+            ),
+        )
+        "ZXCVBNM".forEachIndexed { i, c -> add(charKey(3, 1 + i, c.lowercaseChar())) }
+        add(charKey(3, 8, '.'))
+        add(charKey(3, 9, '-'))
+        // Row 4: SPACE + "_" + "@" + DONE.
+        add(
+            VrKeyboardKey(
+                VrKeyboardKeyKind.SPACE, "SPACE", null, keyRect(4, 0, 6),
+            ),
+        )
+        add(charKey(4, 6, '_'))
+        add(charKey(4, 7, '@'))
+        add(
+            VrKeyboardKey(
+                VrKeyboardKeyKind.DONE, "DONE", null, keyRect(4, 8, 2),
+            ),
+        )
+    }
+
+    /**
+     * The key at a click's UV, or null when the click lands on
+     * no key (title, value box, gaps, status line). The rects
+     * do not overlap, so the first hit is the hit. A non-finite
+     * UV is no key, never a crash.
+     */
+    fun keyAt(u: Float, v: Float): VrKeyboardKey? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        return keys.firstOrNull { it.rect.contains(u, v) }
+    }
+}
+
+/**
+ * One snapshot of the keyboard view, as the panel draws it.
+ * [field] is the field being typed; [value] is its current
+ * text — the rasterizer draws only one filled square per
+ * character when it is the password, never the text, and the
+ * state is never logged. [hover] is the loop thread's live
+ * hover (the pointer's hit, when a hand hovers a key).
+ */
+data class VrKeyboardState(
+    val field: LoginFormField,
+    val value: String = "",
+    val shift: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** The field's current text, from the form snapshot. */
+fun LoginFormState.valueOf(field: LoginFormField): String = when (field) {
+    LoginFormField.USERNAME -> username
+    LoginFormField.PASSWORD -> password
+    LoginFormField.GRID -> grid
+    LoginFormField.START -> start
+    LoginFormField.MFA -> mfa
+    else -> ""
+}
+
+/**
+ * The keyboard's state machine. One instance per VR session
+ * (owned by the activity); [press] is called once per panel
+ * click with the key the click hit. Never throws for a bad key
+ * — a CHAR key with no character is no edit, never a crash.
+ *
+ * Shift is one-shot, the mobile-keyboard rule: pressing SHIFT
+ * arms it; the next letter capitalises and clears it; digits,
+ * symbols, space, and backspace neither use it nor clear it,
+ * so the wearer can arm shift, then delete, then type the
+ * capital. Pressing SHIFT while armed disarms it.
+ */
+class VrKeyboard {
+    /** Whether shift is armed for the next letter. */
+    var shift: Boolean = false
+        private set
+
+    /** Forget the shift state — the harness / re-enter path. */
+    fun reset() {
+        shift = false
+    }
+
+    /**
+     * One key press becomes its edit, or null when the press
+     * is state only (SHIFT toggles). DONE ends the keyboard;
+     * the activity exits keyboard mode on it, and the edit
+     * carries no text change.
+     */
+    fun press(key: VrKeyboardKey): VrKeyboardEdit? = when (key.kind) {
+        VrKeyboardKeyKind.SHIFT -> {
+            shift = !shift
+            null
+        }
+        VrKeyboardKeyKind.BACKSPACE -> VrKeyboardEdit.Backspace
+        VrKeyboardKeyKind.SPACE -> VrKeyboardEdit.Char(' ')
+        VrKeyboardKeyKind.DONE -> VrKeyboardEdit.Done
+        VrKeyboardKeyKind.CHAR -> {
+            val c = key.char ?: return null
+            val out = if (shift && c in 'a'..'z') c.uppercaseChar() else c
+            if (c in 'a'..'z') shift = false
+            VrKeyboardEdit.Char(out)
+        }
+    }
+}
+
+/**
+ * Applies one keyboard edit to a field's text — the pure half
+ * of what the activity does on the UI thread (it sets the
+ * EditText's text to the result and moves the cursor to the
+ * end). Returns null for DONE (no text change — the activity
+ * exits keyboard mode instead). Backspace on an empty field is
+ * the empty field, never a crash.
+ */
+fun applyKeyboardEdit(text: String, edit: VrKeyboardEdit): String? = when (edit) {
+    is VrKeyboardEdit.Char -> text + edit.ch
+    VrKeyboardEdit.Backspace -> text.dropLast(1)
+    VrKeyboardEdit.Done -> null
+}
+
+/**
+ * Renders the keyboard view into RGBA8 pixels, top row first —
+ * the same convention as the form, so the upload swizzles R↔B
+ * for a BGRA runtime exactly like the copy does. [width] /
+ * [height] must be positive (a programming error throws); any
+ * size works — the layout is fractional, the font scales with
+ * the height. A value longer than the box clips at the box edge
+ * (no spill, no scroll); a status longer than the panel clips
+ * to its centred prefix. The font has no lowercase, so the
+ * value renders uppercased — the flat form still shows the true
+ * case. A small panel can spill a long key label ("SHIFT") past
+ * its key — the real panel is 1024×512, where every label fits.
+ */
+fun renderKeyboardPixels(
+    state: VrKeyboardState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val keyScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred: which field is being typed.
+    drawTextCentred(
+        pixels, width, height, "TYPE ${LoginFormLayout.label(state.field)}", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The value box: the field's current text — or the password
+    // squares, never the text.
+    val (vx, vy, vw, vh) = intArrayOf(
+        (VrKeyboardLayout.valueBox.x * width).toInt(),
+        (VrKeyboardLayout.valueBox.y * height).toInt(),
+        (VrKeyboardLayout.valueBox.w * width).toInt(),
+        (VrKeyboardLayout.valueBox.h * height).toInt(),
+    )
+    fillRect(pixels, width, height, vx, vy, vw, vh, BOX_FILL)
+    drawRectOutline(pixels, width, height, vx, vy, vw, vh, pxScale(1, height), BOX_BORDER)
+    val padding = max(2, (8 * width + 512) / 1024)
+    val valueY = vy + (vh - 7 * valueScale) / 2
+    val maxChars = max(0, (vw - 2 * padding) / (6 * valueScale))
+    if (state.field == LoginFormField.PASSWORD) {
+        val count = minOf(state.value.length, maxChars)
+        drawPasswordMask(pixels, width, height, count, valueScale, vx + padding, valueY, VALUE_TEXT)
+    } else if (state.value.isNotEmpty()) {
+        drawText(pixels, width, height, state.value.uppercase().take(maxChars), valueScale, vx + padding, valueY, VALUE_TEXT)
+    }
+
+    // The keys: hover lightens the fill; the armed SHIFT key
+    // and DONE wear the teal button fill.
+    for (key in VrKeyboardLayout.keys) {
+        val (x0, y0, w, h) = intArrayOf(
+            (key.rect.x * width).toInt(),
+            (key.rect.y * height).toInt(),
+            (key.rect.w * width).toInt(),
+            (key.rect.h * height).toInt(),
+        )
+        val isHovered = state.hover?.let { key.rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            key.kind == VrKeyboardKeyKind.DONE -> BUTTON_FILL
+            key.kind == VrKeyboardKeyKind.SHIFT && state.shift -> BUTTON_FILL
+            isHovered -> BOX_FILL_HOVER
+            else -> BOX_FILL
+        }
+        val textColor = when {
+            key.kind == VrKeyboardKeyKind.DONE -> BUTTON_TEXT
+            key.kind == VrKeyboardKeyKind.SHIFT && state.shift -> BUTTON_TEXT
+            else -> VALUE_TEXT
+        }
+        fillRect(pixels, width, height, x0, y0, w, h, fill)
+        drawRectOutline(pixels, width, height, x0, y0, w, h, pxScale(1, height), BOX_BORDER)
+        if (isHovered) {
+            drawRectOutline(pixels, width, height, x0, y0, w, h, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val textY = y0 + (h - 7 * keyScale) / 2
+        drawTextCentred(pixels, width, height, key.label, keyScale, x0 + w / 2, textY, textColor)
+    }
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

@@ -296,25 +296,92 @@ on-device typing route, unverified), toggles the checkbox, or
 logs in from the button. A click while a login is in flight is
 ignored — the button is disabled then.
 
-## What a click does (honestly, after step 4)
+## Step 5 — the VR keyboard
 
-A click on a text field focuses it; a click on a checkbox
-toggles it; a click on LOG IN logs in. The panel shows the
-live form's pixels, so the click lands where the form says —
-the layout the rasterizer draws is the layout the hit test
-uses. Typing is still the open item: there is no VR keyboard
-in this chunk. Clicking a field focuses the real EditText,
-which asks for the system keyboard (Meta's VR keyboard on a
-Quest — unverified on-device); typing on the flat form still
-works, and the panel follows the snapshot as text arrives.
-The password the snapshot carries is only ever a length — the
-panel draws squares, and the snapshot is never logged.
+Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). Steps 1–4 gave the
+wearer locomotion, a turning body, a laser + click, and the live
+form's pixels — but typing still meant the system keyboard
+(unverified on-device) or the flat form. This step is the
+keyboard itself: tapping a text field on the login panel switches
+the panel to a keyboard view, and DONE returns to the form.
+
+**The mode, not a second panel** — the keyboard is a view of the
+existing login panel, not a second quad layer: the same quad
+swapchain, the same panel geometry, the same laser + trigger-click
+pointer, the same pixels provider. A second quad panel would
+need a second native quad swapchain (the native quad side owns
+exactly one), so the mode switch is the design, not a shortcut:
+the wearer types with the field's label and current value above
+the keys, so the context the form gave is still there, one tap
+away.
+
+**The layout** (`VrKeyboardLayout`, `app/linkpoint/quest/xr/VrKeyboard.kt`,
+pure Kotlin): ten columns, five key rows, in panel fractions —
+the one definition the rasterizer draws and `keyAt` hit-tests,
+the same discipline as the form. Row 0 is the digits; row 1
+QWERTYUIOP; row 2 ASDFGHJKL + DEL; row 3 SHIFT + ZXCVBNM + "."
++ "-"; row 4 SPACE (six columns wide) + "_" + "@" + DONE (two
+columns). The value box above the keys shows the field's current
+text — squares for the password, never the text.
+
+**The state machine** (`VrKeyboard`, same file): SHIFT is
+one-shot, the mobile-keyboard rule — it arms, the next letter
+capitalises and clears it; digits, symbols, space, and backspace
+neither use it nor clear it, so the wearer can arm shift, delete,
+then type the capital; pressing SHIFT while armed disarms it.
+A press becomes a `VrKeyboardEdit` — Char, Backspace, or Done —
+and `applyKeyboardEdit` is the pure half of the application: a
+character appends at the end, backspace drops the last character
+(nothing on an empty field), DONE carries no text change.
+
+**The rasterizer** (`renderKeyboardPixels`, same file): the
+shared panel palette + 5×7 font with the form (the drawing
+helpers now live in `PanelPixels.kt`, extracted from
+`LoginFormPixels.kt` so the two rasterizers share one font, one
+palette, one background — the form's render is unchanged by the
+move, and the harness's form checks still pass). The title reads
+"TYPE <field>" centred; the value box shows the value (or the
+password squares, clipped at the box edge); the hovered key
+lightens and outlines; the armed SHIFT key and DONE wear the
+teal button fill. The font has no lowercase, so the value renders
+uppercased — the flat form still shows the true case.
+
+**Wiring** (`QuestVrActivity.kt`): `keyboardField` is the field
+being typed, or null when the panel shows the form (volatile,
+the same discipline as `formSnapshot` — the pixels provider
+reads it on the loop thread). The provider renders keyboard
+pixels while it is set, with its own unchanged-state cache, so
+a static keyboard costs no re-render. `onPanelClick` routes the
+click to the keys while the keyboard is up: a character or
+backspace edits the focused field's real EditText on the UI
+thread (the TextWatcher refreshes the snapshot, so the value
+line follows; the cursor moves to the end — the keyboard edits
+at the end of the field, it does not honour the flat form's
+cursor), DONE closes the keyboard and returns to the form, and
+a click on no key does nothing. A click on a text field in the
+form view focuses it and opens the keyboard on the next frame.
+The keyboard resets wherever the panel dies: Enter VR, login
+success (the panel hides — the world is the UI then), and
+session teardown — a re-enter never inherits a stale keyboard.
+
+## What a click does (honestly, after step 5)
+
+A click on a text field focuses it and opens the VR keyboard;
+a click on a key types it (or deletes, or closes the keyboard
+on DONE); a click on a checkbox toggles it; a click on LOG IN
+logs in. The panel shows the keyboard while typing, so the
+wearer types what they see — the layout the rasterizer draws
+is the layout the hit test uses. Typing is still the open item
+in one respect: the keyboard covers letters, digits, space, ".",
+"-", "_", "@" — a password with other symbols still needs the
+flat form (or the system keyboard, unverified).
 
 ## What does NOT ride this path
 
-- **A VR keyboard is not here.** Text entry in VR is the
-  system keyboard (unverified) or the flat form. A
-  purpose-built VR keyboard is the follow-up, not this step.
+- **The rest of the symbol set is not here.** The keyboard
+  covers the characters the login fields plausibly need; the
+  full symbol set (a second symbols page) is a follow-up, not
+  this step — the flat form still takes any character.
 - **Calibration is not here.** The avatar root is still the
   LOCAL origin (docs/M3-SAMPLING.md) — the pose's yaw is
   relative to the play-space origin, not calibrated to the
@@ -370,7 +437,56 @@ panel draws squares, and the snapshot is never logged.
 - **The system keyboard is unverified.** Clicking a field
   focuses the real EditText and asks for the keyboard; whether
   Meta's VR keyboard appears, and whether it types into the
-  field, is a first-run-on-hardware item.
+  field, is a first-run-on-hardware item. The VR keyboard
+  (step 5) is the in-VR typing route that does not need it.
+- **The keyboard covers the login charset, not the full symbol
+  set.** Letters, digits, space, ".", "-", "_", "@" are the
+  keys; a password with other symbols still needs the flat
+  form (or the system keyboard, unverified). A symbols page is
+  the follow-up.
+- **The keyboard edits at the end of the field.** Every key
+  appends after the last character and backspace drops the last
+  one — the cursor the flat form had is not honoured, and the
+  activity moves it to the end when it applies an edit. Editing
+  in the middle of a value still needs the flat form.
+- **A long key label can spill past its key at very small panel
+  sizes.** "SHIFT" fits the real 1024×512 panel; at a 256-wide
+  render it is wider than its key. The real panel is the size
+  that matters; the spill is cosmetic, never a crash.
+
+## Verification — step 5 (host — no runtime, no headset)
+
+- ProbeHarness section 39 (21 checks): the layout rects are
+  inside the panel and do not overlap; `keyAt` hits each key's
+  centre and misses the gaps / title / value box / status /
+  edges / a NaN UV; the rows are in order (digits above letters
+  above the bottom row); shift is one-shot (the next letter
+  capitalises, then shift clears); shift does not change digits
+  or symbols; shift toggles off on a second press, and space
+  and backspace do not clear it; backspace removes the last
+  character and is empty on an empty field; DONE returns the
+  Done edit and applies no text change; char edits append at
+  the end; a char key with no character is no edit; `valueOf`
+  reads each text field and nothing for the rest; the render
+  returns width × height × 4 RGBA bytes at any size; the corner
+  is the accent border and the gradient matches the
+  placeholder's; the title draws TYPE USERNAME centred; the
+  value line draws the username text; the password value draws
+  squares, never glyphs (exactly two 6×6 squares for a
+  two-character password); the hover lightens the hovered key;
+  the armed SHIFT key wears the teal fill, disarmed it does
+  not; the DONE key wears the teal fill and SPACE is wide; a
+  small render keeps the border and the title.
+- Harness total: 683 checks (was 662). Android compile clean,
+  NDK compile clean (real + stub), host probe 5/5 + 4/4,
+  session 20/20 + 22/22, swapchain 17/17 + 18/18, copy 22/22 +
+  23/23, frame 19/19 + 20/20, sample 18/18 + 19/19, filament
+  13/13 + 19/19, quad 36/36 + 37/37.
+- One fix between verify runs: the first run failed to compile
+  — `VrKeyboardKey` was not imported in the harness (the other
+  keyboard types were); the import was added, no source change.
+  The shared-helper extraction (PanelPixels.kt) changed no
+  form behaviour: the section-38 form checks pass unaltered.
 
 ## Verification — step 4 (host — no runtime, no headset)
 

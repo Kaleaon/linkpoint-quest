@@ -69,7 +69,14 @@ import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.PanelClick
+import app.linkpoint.quest.xr.VrKeyboard
+import app.linkpoint.quest.xr.VrKeyboardEdit
+import app.linkpoint.quest.xr.VrKeyboardLayout
+import app.linkpoint.quest.xr.VrKeyboardState
+import app.linkpoint.quest.xr.applyKeyboardEdit
+import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
+import app.linkpoint.quest.xr.valueOf
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrFilamentEngine
@@ -359,6 +366,34 @@ class QuestVrActivity : Activity() {
     private var lastFormPixels: ByteArray? = null
     private var lastFormPixelsState: LoginFormState? = null
 
+    /**
+     * The VR keyboard (M4 step 5): the text field the keyboard
+     * is typing into, or null when the panel shows the form.
+     * Volatile: the frame loop thread reads it (the pixels
+     * provider) while the UI thread writes it; the loop thread
+     * also writes it (a click's field) so the next frame's
+     * pixels show the keyboard at once, and the UI thread
+     * overwrites it consistently when it refreshes. The
+     * keyboard's own state machine ([keyboard]) is stepped on
+     * the loop thread (panel clicks) and read on the loop
+     * thread (the pixels provider) — the same thread, so no
+     * cross-thread write races it.
+     */
+    @Volatile
+    var keyboardField: LoginFormField? = null
+        private set
+
+    /** The keyboard's shift state (M4 step 5) — loop-thread only, like the field above. */
+    private val keyboard = VrKeyboard()
+
+    /**
+     * The last keyboard pixels rendered for the panel + the
+     * state they were rendered from (M4 step 5) — loop-thread
+     * only, the keyboard half of the form's cache above.
+     */
+    private var lastKeyboardPixels: ByteArray? = null
+    private var lastKeyboardState: VrKeyboardState? = null
+
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
     private val regionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -584,7 +619,10 @@ class QuestVrActivity : Activity() {
      * a hand hovers); an unchanged state returns the cached
      * frame, so a static form costs no re-render. Null when no
      * panel is up — the controller then falls back to the
-     * placeholder fill.
+     * placeholder fill. While the VR keyboard is up (M4 step 5)
+     * the panel shows the keyboard's pixels instead of the form's
+     * — same panel, same swapchain, same provider — with the
+     * keyboard's own cache.
      */
     private fun formPixelsForFrame(): ByteArray? {
         val panel = panelController ?: return null
@@ -594,6 +632,26 @@ class QuestVrActivity : Activity() {
             } else {
                 null
             }
+        }
+        val keyboardField = keyboardField
+        if (keyboardField != null) {
+            val snapshot = formSnapshot
+            val state = VrKeyboardState(
+                field = keyboardField,
+                value = snapshot.valueOf(keyboardField),
+                shift = keyboard.shift,
+                hover = hover,
+                status = snapshot.status,
+                statusError = snapshot.statusError,
+            )
+            val cached = lastKeyboardPixels
+            if (cached != null && lastKeyboardState == state) return cached
+            val pixels = renderKeyboardPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastKeyboardPixels = pixels
+            lastKeyboardState = state
+            return pixels
         }
         val state = formSnapshot.copy(hover = hover)
         val cached = lastFormPixels
@@ -612,12 +670,39 @@ class QuestVrActivity : Activity() {
      * the next frame's pixels show the focus ring at once; the
      * real View work runs on the UI thread. A click on a text
      * field focuses it (the system keyboard is the on-device
-     * typing route — unverified on a Quest); a checkbox toggles;
-     * the LOG IN button logs in. A click while a login is in
-     * flight is ignored — the button is disabled then — and a
-     * click on no field does nothing.
+     * typing route — unverified on a Quest) and opens the VR
+     * keyboard (M4 step 5); a checkbox toggles; the LOG IN button
+     * logs in. A click while a login is in flight is ignored —
+     * the button is disabled then — and a click on no field does
+     * nothing. While the keyboard is up, the click goes to its
+     * keys instead: a character / backspace edits the focused
+     * field's text (at the end — the cursor moves there when the
+     * edit is applied), DONE closes the keyboard and returns to
+     * the form, and a click on no key does nothing.
      */
     private fun onPanelClick(click: PanelClick) {
+        val keyboardField = keyboardField
+        if (keyboardField != null) {
+            val key = VrKeyboardLayout.keyAt(click.u, click.v) ?: return
+            when (val edit = keyboard.press(key)) {
+                null -> return
+                VrKeyboardEdit.Done -> {
+                    this.keyboardField = null
+                    keyboard.reset()
+                }
+                is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace -> {
+                    val field = fieldForTyping(keyboardField) ?: return
+                    runOnUiThread {
+                        val current = field.text.toString()
+                        val updated = applyKeyboardEdit(current, edit) ?: return@runOnUiThread
+                        field.setText(updated)
+                        field.setSelection(updated.length)
+                        refreshFormSnapshot()
+                    }
+                }
+            }
+            return
+        }
         val field = LoginFormLayout.fieldAt(click.u, click.v) ?: return
         if (field == LoginFormField.LOGIN && loggingIn) return
         formSnapshot = formSnapshot.copy(focused = field)
@@ -634,6 +719,31 @@ class QuestVrActivity : Activity() {
             }
             refreshFormSnapshot()
         }
+        // A text field opens the VR keyboard on the next frame —
+        // the panel switches from the form to the keyboard view.
+        if (field in TEXT_FIELDS) {
+            this.keyboardField = field
+            keyboard.reset()
+        }
+    }
+
+    /** The five text fields — the ones the VR keyboard types into. */
+    private val TEXT_FIELDS = setOf(
+        LoginFormField.USERNAME,
+        LoginFormField.PASSWORD,
+        LoginFormField.GRID,
+        LoginFormField.START,
+        LoginFormField.MFA,
+    )
+
+    /** The flat EditText for a keyboard field, or null when the field is not a text field. */
+    private fun fieldForTyping(field: LoginFormField): EditText? = when (field) {
+        LoginFormField.USERNAME -> userField
+        LoginFormField.PASSWORD -> passwordField
+        LoginFormField.GRID -> gridField
+        LoginFormField.START -> startField
+        LoginFormField.MFA -> mfaField
+        else -> null
     }
 
     /** Focuses a field for typing and asks for the system keyboard (best-effort on-device — the focus still happened if the keyboard call fails). */
@@ -980,6 +1090,8 @@ class QuestVrActivity : Activity() {
                     // with the projection swapchains; the panel
                     // controller dies with it.
                     panelController = null
+                    keyboardField = null
+                    keyboard.reset()
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -1030,6 +1142,11 @@ class QuestVrActivity : Activity() {
                                 null
                             }
                             panelController = panel
+                            // A fresh panel is a fresh keyboard (M4
+                            // step 5) — a re-enter never inherits a
+                            // stale keyboard view.
+                            keyboardField = null
+                            keyboard.reset()
                             if (panel != null && viewerSession == null) {
                                 panel.show()
                             }
@@ -1265,6 +1382,11 @@ class QuestVrActivity : Activity() {
                         // the panel is never shown in the first
                         // place.)
                         panelController?.hide()
+                        // The keyboard goes with the panel (M4
+                        // step 5) — the world is the UI now, and a
+                        // later re-enter starts on the form.
+                        keyboardField = null
+                        keyboard.reset()
                         regionConnect?.disconnect()
                         wornMeshAttachments = null
                         bakedTextures = null

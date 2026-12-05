@@ -28,9 +28,10 @@ import kotlin.math.abs
  * activity, which focuses the field under it, toggles the
  * checkbox, or logs in from the button (see LoginFormPixels.kt
  * + QuestVrActivity.onPanelClick). The panel shows the live form
- * now, so a click on a field does what the field says; there is
- * still no VR keyboard — typing is the system keyboard
- * on-device (unverified) or the flat form.
+ * now, so a click on a field does what the field says; a click
+ * on a text field also opens the VR keyboard (VrKeyboard.kt,
+ * M4 step 5) — typing is the keyboard, the system keyboard
+ * on-device (unverified), or the flat form.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */

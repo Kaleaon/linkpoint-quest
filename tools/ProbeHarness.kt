@@ -236,6 +236,15 @@ import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.renderLoginFormPixels
+import app.linkpoint.quest.xr.VrKeyboard
+import app.linkpoint.quest.xr.VrKeyboardEdit
+import app.linkpoint.quest.xr.VrKeyboardKey
+import app.linkpoint.quest.xr.VrKeyboardKeyKind
+import app.linkpoint.quest.xr.VrKeyboardLayout
+import app.linkpoint.quest.xr.VrKeyboardState
+import app.linkpoint.quest.xr.applyKeyboardEdit
+import app.linkpoint.quest.xr.renderKeyboardPixels
+import app.linkpoint.quest.xr.valueOf
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
 import app.linkpoint.quest.xr.panelRayHit
 import app.linkpoint.quest.xr.placePanelInFrontOfHead
@@ -7921,6 +7930,204 @@ fun main(args: Array<String>) {
     }
     check("form render at a small size keeps the border and the title") {
         val pixels = renderLoginFormPixels(LoginFormState(), 256, 128)
+        formIs(formPx(pixels, 256, 0, 0), 45, 212, 191) &&
+            formCount(pixels, 256, 0, 4, 256, 8, 235, 240, 245) > 0
+    }
+
+    // --- 39. M4 Touch input + thumbstick locomotion, step 5: the
+    // VR keyboard (docs/M4-TOUCH-LOCOMOTION.md, step 5). The
+    // pure-Kotlin keyboard model (layout + one-shot shift +
+    // backspace + DONE) and its rasterizer share the panel
+    // palette + font with the form; the layout is the single
+    // source of truth for the pixels and the hit test.
+    fun kbKey(c: Char) = VrKeyboardLayout.keys.first { it.char == c }
+    fun kbKeyByLabel(label: String) = VrKeyboardLayout.keys.first { it.label == label }
+    fun kbKeyCentre(key: VrKeyboardKey) =
+        (key.rect.x + key.rect.w / 2f) to (key.rect.y + key.rect.h / 2f)
+    fun kbValueBoxPx() = formRectPx(VrKeyboardLayout.valueBox, 1024, 512)
+    check("keyboard layout rects are inside the panel and do not overlap") {
+        val rects = VrKeyboardLayout.keys.map { it.rect } + VrKeyboardLayout.valueBox
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("keyboard keyAt hits each key centre") {
+        VrKeyboardLayout.keys.all { key ->
+            val (u, v) = kbKeyCentre(key)
+            VrKeyboardLayout.keyAt(u, v) == key
+        }
+    }
+    check("keyboard keyAt misses the gaps, the title, the value box, and the edges") {
+        VrKeyboardLayout.keyAt(0.5f, 0.05f) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.15f) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.371f) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.23f) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.96f) == null &&
+            VrKeyboardLayout.keyAt(0.01f, 0.01f) == null &&
+            VrKeyboardLayout.keyAt(-0.1f, 0.5f) == null &&
+            VrKeyboardLayout.keyAt(1.2f, 0.5f) == null &&
+            VrKeyboardLayout.keyAt(Float.NaN, 0.5f) == null
+    }
+    check("keyboard rows are in order, digits above letters above the bottom row") {
+        val digit = kbKey('1').rect
+        val letter = kbKey('q').rect
+        val bottom = kbKeyByLabel("SPACE").rect
+        digit.y < letter.y && letter.y < bottom.y &&
+            kbKey('a').rect.y > letter.y && kbKey('z').rect.y > kbKey('a').rect.y
+    }
+    check("keyboard shift is one-shot: the next letter capitalises, then shift clears") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        val armed = kb.shift
+        val first = kb.press(kbKey('a'))
+        val cleared = !kb.shift
+        val second = kb.press(kbKey('b'))
+        armed && first == VrKeyboardEdit.Char('A') &&
+            cleared && second == VrKeyboardEdit.Char('b')
+    }
+    check("keyboard shift does not change digits or symbols") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbKey('1')) == VrKeyboardEdit.Char('1') && kb.shift &&
+            kb.press(kbKey('.')) == VrKeyboardEdit.Char('.') && kb.shift
+    }
+    check("keyboard shift toggles off on a second press, and space and backspace do not clear it") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbKeyByLabel("SHIFT"))
+        val off = !kb.shift
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbKeyByLabel("SPACE"))
+        val spaceKept = kb.shift
+        kb.press(kbKeyByLabel("DEL"))
+        val backspaceKept = kb.shift
+        off && spaceKept && backspaceKept
+    }
+    check("keyboard backspace removes the last character and is empty on an empty field") {
+        applyKeyboardEdit("abc", VrKeyboardEdit.Backspace) == "ab" &&
+            applyKeyboardEdit("", VrKeyboardEdit.Backspace) == ""
+    }
+    check("keyboard DONE returns the Done edit and applies no text change") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("DONE")) == VrKeyboardEdit.Done &&
+            applyKeyboardEdit("abc", VrKeyboardEdit.Done) == null
+    }
+    check("keyboard char edits append at the end") {
+        applyKeyboardEdit("jo", VrKeyboardEdit.Char('e')) == "joe" &&
+            applyKeyboardEdit("", VrKeyboardEdit.Char('a')) == "a"
+    }
+    check("keyboard press on a char key with no character is no edit") {
+        val kb = VrKeyboard()
+        val bad = VrKeyboardKey(
+            VrKeyboardKeyKind.CHAR, "?", null, PanelRect(0f, 0f, 0.1f, 0.1f),
+        )
+        kb.press(bad) == null
+    }
+    check("keyboard valueOf reads each text field and nothing for the rest") {
+        val snapshot = LoginFormState(
+            username = "joe", password = "secret", grid = "agni",
+            start = "last", mfa = "123456",
+        )
+        snapshot.valueOf(LoginFormField.USERNAME) == "joe" &&
+            snapshot.valueOf(LoginFormField.PASSWORD) == "secret" &&
+            snapshot.valueOf(LoginFormField.GRID) == "agni" &&
+            snapshot.valueOf(LoginFormField.START) == "last" &&
+            snapshot.valueOf(LoginFormField.MFA) == "123456" &&
+            snapshot.valueOf(LoginFormField.LOGIN) == "" &&
+            snapshot.valueOf(LoginFormField.TOS) == ""
+    }
+    check("keyboard render returns width*height*4 RGBA bytes at any size") {
+        renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512).size ==
+            1024 * 512 * 4 &&
+            renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 256, 128).size ==
+            256 * 128 * 4
+    }
+    check("keyboard render corner is the accent border and the gradient matches the placeholder") {
+        val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512)
+        formIs(formPx(pixels, 1024, 0, 0), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, 1023, 511), 45, 212, 191) &&
+            run {
+                val top = formPx(pixels, 1024, 100, 5)
+                top[0] in 25..26 && top[1] in 33..34 && top[2] in 50..51 && top[3] == 255
+            } &&
+            run {
+                val bottom = formPx(pixels, 1024, 100, 506)
+                bottom[0] in 13..14 && bottom[1] in 17..18 &&
+                    bottom[2] in 23..24 && bottom[3] == 255
+            }
+    }
+    check("keyboard title draws TYPE USERNAME centred") {
+        val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512)
+        formCount(pixels, 1024, 0, 19, 1024, 28, 235, 240, 245) > 0
+    }
+    check("keyboard value line draws the username text") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, "joe"), 1024, 512,
+        )
+        val (x, y, w, h) = kbValueBoxPx()
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("keyboard password value draws squares, never glyphs") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.PASSWORD, "ab"), 1024, 512,
+        )
+        val (x, y, w, h) = kbValueBoxPx()
+        // Two filled 6x6 squares (value scale 3) — and nothing else
+        // in the value colour inside the box.
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) == 72
+    }
+    check("keyboard hover lightens the hovered key") {
+        val q = kbKey('q')
+        val (u, v) = kbKeyCentre(q)
+        val hovered = renderKeyboardPixels(
+            VrKeyboardState(
+                LoginFormField.USERNAME, hover = LoginFormHover(u, v),
+            ), 1024, 512,
+        )
+        val plain = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME), 1024, 512,
+        )
+        val x0 = (q.rect.x * 1024).toInt()
+        val y0 = (q.rect.y * 512).toInt()
+        formIs(formPx(hovered, 1024, x0 + 3, y0 + 3), 44, 58, 84) &&
+            formIs(formPx(plain, 1024, x0 + 3, y0 + 3), 30, 41, 59)
+    }
+    check("keyboard armed SHIFT key wears the teal fill, disarmed it does not") {
+        val shiftKey = kbKeyByLabel("SHIFT")
+        val x0 = (shiftKey.rect.x * 1024).toInt()
+        val y0 = (shiftKey.rect.y * 512).toInt()
+        val armed = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, shift = true), 1024, 512,
+        )
+        val plain = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME), 1024, 512,
+        )
+        formIs(formPx(armed, 1024, x0 + 3, y0 + 3), 45, 212, 191) &&
+            formIs(formPx(plain, 1024, x0 + 3, y0 + 3), 30, 41, 59)
+    }
+    check("keyboard DONE key wears the teal fill and SPACE is wide") {
+        val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512)
+        val done = kbKeyByLabel("DONE")
+        val space = kbKeyByLabel("SPACE")
+        val x0 = (done.rect.x * 1024).toInt()
+        val y0 = (done.rect.y * 512).toInt()
+        formIs(formPx(pixels, 1024, x0 + 3, y0 + 3), 45, 212, 191) &&
+            space.rect.w > 5f * kbKey('q').rect.w
+    }
+    check("keyboard render at a small size keeps the border and the title") {
+        val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 256, 128)
         formIs(formPx(pixels, 256, 0, 0), 45, 212, 191) &&
             formCount(pixels, 256, 0, 4, 256, 8, 235, 240, 245) > 0
     }

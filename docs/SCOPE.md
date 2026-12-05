@@ -305,8 +305,20 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   checkbox, log in). The panel shows the form now; the
   placeholder is only the fallback. Host-verified by
   ProbeHarness section 38 (20 checks, harness 662 total).
-  Still owed: a VR keyboard (typing is the system keyboard,
-  unverified, or the flat form), first run on a Quest.
+  Still owed: a VR keyboard, first run on a Quest.
+- [x] The VR keyboard (landed Dec 5, 2026 —
+  docs/M4-TOUCH-LOCOMOTION.md, step 5): the pure-Kotlin
+  `VrKeyboard` model (layout + one-shot shift + backspace +
+  DONE) and its rasterizer share the panel palette + 5×7 font
+  with the form (the drawing helpers now live in
+  `PanelPixels.kt`); tapping a text field switches the panel to
+  the keyboard view on the same quad swapchain, DONE returns to
+  the form, and key presses edit the focused field's real
+  EditText (at the end — the cursor moves there). The keyboard
+  covers letters, digits, space, ".", "-", "_", "@"; other
+  symbols still need the flat form. Host-verified by
+  ProbeHarness section 39 (21 checks, harness 683 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

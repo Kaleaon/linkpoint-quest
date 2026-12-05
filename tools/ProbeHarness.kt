@@ -66,6 +66,8 @@ import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
+import app.linkpoint.quest.session.AttachmentFaceTextures
+import app.linkpoint.quest.session.AttachmentFaceTextureState
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.BakedTextureState
 import app.linkpoint.quest.session.EnvironmentFetch
@@ -6639,6 +6641,269 @@ fun main(args: Array<String>) {
         val clearedOk = rc.textureCapability == null && rc.textureFetcher == null
         scope.cancel()
         createdOk && clearedOk
+    }
+
+    // --- 34. M3 attachment-face textures: each ready worn-mesh
+    // attachment's faces resolved from its TextureEntry through
+    // AvatarAppearanceResolver.resolveTexture (BoM sentinels
+    // become the baked UUIDs), fetched over GetTexture, applied
+    // per face with the entry's own appearance.
+    // A session with our avatar, the given baked slots in its
+    // AvatarAppearance, and one worn mesh attachment (local id
+    // 2, point 1) whose TextureEntry carries [defaultId] as the
+    // default and [explicit] as the explicit faces.
+    fun attachFaceSession(
+        defaultId: UUID = FaceAppearance.NULL_ID,
+        explicit: Map<Int, UUID> = emptyMap(),
+        bakedSlots: Map<Int, UUID> = emptyMap(),
+    ): ViewerSession {
+        val s = bakedSession(bakedSlots)
+        val face = { id: UUID -> FaceAppearance(id, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f) }
+        val te = TextureEntry(face(defaultId), explicit.mapValues { (_, id) -> face(id) })
+        s.store.putForTest(meshAttachment(2, 1, meshAssetId).copy(textures = te))
+        return s
+    }
+    // The worn-mesh state for the canned attachment, READY with
+    // its single decoded face (face index 0), fetched through a
+    // live fake mesh fetcher on the caller's scope.
+    fun readyAttachmentState(s: ViewerSession, scope: kotlinx.coroutines.CoroutineScope): WornMeshState {
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        runBlocking { fetcher.request(meshAssetId)?.await() }
+        return worn.update(restBridged().pose)
+    }
+    val plainFaceTexture = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    check("attachment face BoM sentinel resolves to the baked UUID") {
+        val s = attachFaceSession(
+            explicit = mapOf(0 to AvatarTextureSlots.BOM_HEAD),
+            bakedSlots = mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead),
+        )
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == bakedHead && !face.hidden &&
+            face.appearance.textureId == AvatarTextureSlots.BOM_HEAD &&
+            resolved.pendingCount == 1 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face plain texture passes through unchanged") {
+        val s = attachFaceSession(explicit = mapOf(0 to plainFaceTexture))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == plainFaceTexture && !face.hidden &&
+            resolved.pendingCount == 1 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face default applies when no explicit face") {
+        val s = attachFaceSession(defaultId = plainFaceTexture)
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == plainFaceTexture && !face.hidden &&
+            resolved.pendingCount == 1 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face BoM sentinel without a baked texture keeps the placeholder") {
+        val s = attachFaceSession(explicit = mapOf(0 to AvatarTextureSlots.BOM_HEAD))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == null && !face.hidden &&
+            resolved.pendingCount == 0 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face IMG_INVISIBLE hides the face instead of fetching") {
+        val s = attachFaceSession(explicit = mapOf(0 to AvatarTextureSlots.IMG_INVISIBLE))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == null && face.hidden &&
+            resolved.pendingCount == 0 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face blank keeps the placeholder, never fetches") {
+        val s = attachFaceSession(explicit = mapOf(0 to FaceAppearance.BLANK_ID))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == null && !face.hidden &&
+            resolved.pendingCount == 0 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face fetch goes READY over GetTexture") {
+        val s = attachFaceSession(
+            explicit = mapOf(0 to AvatarTextureSlots.BOM_HEAD),
+            bakedSlots = mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead),
+        )
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val j2k = File(seed, "tools/j2k/tiny.j2k").readBytes()
+        val http = GatedTextureHttp(HttpResponse(200, j2k))
+        val fetcher = TextureFetcher(http, scope, { "http://127.0.0.1:9000/texture" })
+        val faces = AttachmentFaceTextures(s) { fetcher }
+        val first = faces.update(state)
+        // The first update starts the download; the gate holds
+        // the GET open, so the face is deterministically PENDING
+        // (a live fake's instant response can win the race to
+        // READY inside the first update — the section-31 lesson).
+        val started = first.faces[2L]?.get(0)?.textureId == bakedHead &&
+            first.pendingCount == 1 && first.failedCount == 0
+        http.gate.complete(Unit)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.peek(bakedHead) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val data = fetcher.peek(bakedHead)
+        val fetched = http.textureCalls == 1 &&
+            http.lastTextureUrl?.contains("texture_id=$bakedHead") == true &&
+            http.lastTextureHeaders?.get("Accept") == "image/x-j2c"
+        val second = faces.update(state)
+        val done = data != null && data.width > 0 && data.height > 0 && data.levels.isNotEmpty() &&
+            second.pendingCount == 0 && second.failedCount == 0 &&
+            second.faces[2L]?.get(0)?.textureId == bakedHead
+        scope.cancel()
+        started && fetched && done
+    }
+    check("attachment face fetch failure is FAILED with the error kept") {
+        val s = attachFaceSession(explicit = mapOf(0 to plainFaceTexture))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val http = FakeTextureHttp(HttpResponse(404, byteArrayOf()))
+        val fetcher = TextureFetcher(http, scope, { "http://127.0.0.1:9000/texture" })
+        val faces = AttachmentFaceTextures(s) { fetcher }
+        faces.update(state)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.failure(plainFaceTexture) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val second = faces.update(state)
+        val ok = second.faces[2L]?.get(0)?.textureId == plainFaceTexture &&
+            second.failedCount == 1 && second.pendingCount == 0 &&
+            fetcher.failure(plainFaceTexture) != null
+        scope.cancel()
+        ok
+    }
+    check("attachment faces without our avatar are empty") {
+        val s = feedSession()
+        AttachmentFaceTextures(s) { null }.update(WornMeshState.EMPTY) == AttachmentFaceTextureState.EMPTY
+    }
+    check("attachment faces without a fetcher stay PENDING, never FAILED") {
+        val s = attachFaceSession(explicit = mapOf(0 to plainFaceTexture))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val resolved = AttachmentFaceTextures(s) { null }.update(state)
+        val face = resolved.faces[2L]?.get(0)
+        val ok = face != null && face.textureId == plainFaceTexture &&
+            resolved.pendingCount == 1 && resolved.failedCount == 0
+        scope.cancel()
+        ok
+    }
+    check("attachment face re-bake changes the id the draw rebuilds on") {
+        val s = attachFaceSession(
+            explicit = mapOf(0 to AvatarTextureSlots.BOM_HEAD),
+            bakedSlots = mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead),
+        )
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val faces = AttachmentFaceTextures(s) { null }
+        val first = faces.update(state)
+        val newHead = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val te = TextureEntry(
+            FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f),
+            mapOf(AvatarTextureSlots.HEAD_BAKED to bakedFace(newHead)),
+        )
+        s.store.applyAvatarAppearance(s.agentUuid!!, te.serialize(), ByteArray(0), 0, 0, Vec3.ZERO)
+        val second = faces.update(state)
+        val ok = first.faces[2L]?.get(0)?.textureId == bakedHead &&
+            second.faces[2L]?.get(0)?.textureId == newHead
+        scope.cancel()
+        ok
+    }
+    check("draw plan carries the resolved attachment face texture") {
+        val s = attachFaceSession(
+            explicit = mapOf(0 to AvatarTextureSlots.BOM_HEAD),
+            bakedSlots = mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead),
+        )
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val faceState = AttachmentFaceTextures(s) { null }.update(state)
+        val bridged = restBridged()
+        val plan = planWornMeshDraw(
+            state, bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale, faceState,
+        )
+        val d = plan.singleOrNull()
+        val ok = d != null && d.faceTextures[0]?.textureId == bakedHead &&
+            !d.faceTextures[0]!!.hidden
+        scope.cancel()
+        ok
+    }
+    check("draw plan carries the hidden attachment face") {
+        val s = attachFaceSession(explicit = mapOf(0 to AvatarTextureSlots.IMG_INVISIBLE))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val faceState = AttachmentFaceTextures(s) { null }.update(state)
+        val bridged = restBridged()
+        val plan = planWornMeshDraw(
+            state, bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale, faceState,
+        )
+        val d = plan.singleOrNull()
+        val ok = d != null && d.faceTextures[0]?.hidden == true &&
+            d.faceTextures[0]?.textureId == null
+        scope.cancel()
+        ok
+    }
+    check("draw plan without a face state keeps the placeholder") {
+        val s = attachFaceSession(explicit = mapOf(0 to plainFaceTexture))
+        val scope = connectScope()
+        val state = readyAttachmentState(s, scope)
+        val bridged = restBridged()
+        val plan = planWornMeshDraw(
+            state, bridged.anchorFor(Vec3(0f, 0f, 1.7f)), bridged.heightScale,
+        )
+        val d = plan.singleOrNull()
+        val ok = d != null && d.faceTextures.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("attachment faces ignore PENDING entries and entries without a TextureEntry") {
+        val s = attachFaceSession(explicit = mapOf(0 to plainFaceTexture))
+        val scope = connectScope()
+        val ready = readyAttachmentState(s, scope)
+        val pending = WornMeshEntry(
+            localId = 3, pointId = 1, assetId = meshAssetId,
+            status = WornMeshStatus.PENDING, decoded = null,
+            anchorPosition = null, anchorRotation = null, error = null,
+        )
+        // A second READY attachment with no TextureEntry at all.
+        s.store.putForTest(meshAttachment(4, 1, meshAssetId))
+        val withPending = readyAttachmentState(s, scope)
+        val mixed = WornMeshState(
+            ready.entries + withPending.entries.filter { it.localId == 4L } + pending,
+            setOf(2L, 4L), 1, 0,
+        )
+        val resolved = AttachmentFaceTextures(s) { null }.update(mixed)
+        val ok = resolved.faces.keys == setOf(2L) &&
+            resolved.pendingCount == 1 && resolved.failedCount == 0
+        scope.cancel()
+        ok
     }
 
     println()

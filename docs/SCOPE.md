@@ -229,8 +229,22 @@ this milestone, under the same privacy family.
   instances are caller-owned now (`WorldMaterials
   .unsharedFace`), so a promoted or evicted texture never
   leaves a face bound to a dead texture. Host-verified by
-  ProbeHarness section 33. Still owed: attachment-face
-  textures, Layer 2, first run on a Quest.
+  ProbeHarness section 33. Still owed: Layer 2, first run on
+  a Quest.
+- [x] Attachment-face textures (landed Dec 5, 2026 —
+  docs/M3-ATTACHMENT-TEXTURES.md): each ready worn-mesh
+  attachment's faces resolved from the attachment object's
+  TextureEntry through `AvatarAppearanceResolver
+  .resolveTexture` (BoM sentinels → the baked UUIDs, shared
+  with the baked body faces so the texture downloads once),
+  fetched through the trunk's `TextureFetcher` over
+  GetTexture, uploaded through the same `GpuTextures`, and
+  applied per face with the entry's own appearance — one
+  caller-owned material instance per face, rebuilt when the
+  face map or the uploaded textures change; `IMG_INVISIBLE`
+  hides the face instead of drawing it. Host-verified by
+  ProbeHarness section 34. Still owed: Layer 2, first run
+  on a Quest.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

@@ -8,6 +8,7 @@ import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.core.tracking.JointId
+import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.WornMeshAttachments
 import app.linkpoint.quest.session.WornMeshState
@@ -87,6 +88,14 @@ class SyncedWorldScene(
      */
     private val bakedTextures: BakedTextures? = null,
     /**
+     * The attachment-face-texture resolver (null before login
+     * — the activity builds it with the region connect's
+     * texture fetcher). Tickled once per frame from
+     * [updateAvatar] with the worn-mesh state; its ids feed
+     * the same [GpuTextures] upload as the baked textures.
+     */
+    private val attachmentFaceTextures: AttachmentFaceTextures? = null,
+    /**
      * The region's [TextureFetcher] (null before the caps
      * land — the upload is created lazily on the first
      * non-null fetcher, so a scene built before the caps
@@ -132,13 +141,18 @@ class SyncedWorldScene(
     /**
      * The wearer's ready worn-mesh attachments (docs/M3-MESH-DRAW.md):
      * one entity per READY entry, uploaded + skinned from the
-     * driven pose, in the avatar placeholder appearance — the
-     * baked textures land on the system body first
-     * (docs/M3-BAKED-TEXTURES.md); attachment faces keep the
-     * placeholder until the attachment-face texture chunk.
+     * driven pose, one caller-owned material instance per face
+     * (docs/M3-ATTACHMENT-TEXTURES.md): the face's appearance
+     * from the attachment object's TextureEntry and its texture
+     * from the resolver's ids, uploaded through the trunk's
+     * `GpuTextures` — a face with no resolved texture yet wears
+     * the avatar placeholder appearance, a hidden face is not
+     * uploaded at all. A face whose texture changes (landing,
+     * preview promotion, re-texture) rebuilds its entry, so no
+     * frame renders a face bound to a destroyed texture.
      */
-    private val wornMeshDraw = WornMeshDraw(engine, scene) {
-        materials.face(AVATAR_APPEARANCE, null, false, lighting)
+    private val wornMeshDraw = WornMeshDraw(engine, scene) { _, app, texture ->
+        materials.unsharedFace(app, texture, app.color[3] < 0.99f, lighting)
     }
 
     /** Attachments currently drawn by [wornMeshDraw]. */
@@ -330,6 +344,29 @@ class SyncedWorldScene(
         baked?.faceIds?.forEachIndexed { faceIndex, id ->
             if (id != null) gpu?.get(id)?.let { faceTextures[faceIndex] = it.texture }
         }
+        // The attachment-face-texture tick
+        // (docs/M3-ATTACHMENT-TEXTURES.md): once per frame, the
+        // resolver's ids become Filament textures through the
+        // same GpuTextures upload (six uploads a frame at most
+        // across both resolvers, so a burst of arrivals never
+        // stalls one frame). A preview mip shows while the full
+        // decode runs and is promoted in place — the draw
+        // rebuilds the entry on the new texture reference the
+        // same frame, so no frame renders a face bound to a
+        // destroyed texture. An invisible face hides instead of
+        // texturing (the plan carries the hidden flag; the draw
+        // skips the face). A null gpu (no GetTexture cap yet)
+        // leaves every face on the placeholder, never a failure.
+        val attachmentFaces = attachmentFaceTextures?.update(wornMeshState)
+        val attachmentTextures = HashMap<Long, Map<Int, Texture>>()
+        attachmentFaces?.faces?.forEach { (localId, perFace) ->
+            val up = HashMap<Int, Texture>()
+            for ((faceIndex, face) in perFace) {
+                val id = face.textureId ?: continue
+                gpu?.get(id)?.let { up[faceIndex] = it.texture }
+            }
+            if (up.isNotEmpty()) attachmentTextures[localId] = up
+        }
         val hiddenFaces = hiddenBodyFaceIndices(wornMeshState.hiddenClassicSlots) +
             (baked?.hiddenFaceIndices ?: emptySet())
         if (!avatarMeshFailed) {
@@ -344,14 +381,16 @@ class SyncedWorldScene(
         }
         // The worn-mesh draw (docs/M3-MESH-DRAW.md): the plan
         // from this frame's resolver state, anchored on the
-        // bridged pose. A null bridged pose plans nothing, so
-        // the draw clears until a pose exists.
+        // bridged pose, with this frame's resolved face
+        // textures (docs/M3-ATTACHMENT-TEXTURES.md). A null
+        // bridged pose plans nothing, so the draw clears until
+        // a pose exists.
         val drawPlan = if (bridged != null) {
-            planWornMeshDraw(wornMeshState, bridged.anchorFor(rigHead), bridged.heightScale)
+            planWornMeshDraw(wornMeshState, bridged.anchorFor(rigHead), bridged.heightScale, attachmentFaces)
         } else {
             emptyList()
         }
-        wornMeshDraw.update(drawPlan, bridged?.pose)
+        wornMeshDraw.update(drawPlan, bridged?.pose, attachmentTextures)
         if (avatarMesh.drawn) {
             if (avatarEntities.isNotEmpty()) clearAvatar()
             return

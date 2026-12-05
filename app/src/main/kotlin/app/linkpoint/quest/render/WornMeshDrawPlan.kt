@@ -4,6 +4,8 @@ import app.linkpoint.core.scene.AvatarBodyMesh
 import app.linkpoint.core.scene.AvatarPose
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
+import app.linkpoint.quest.session.AttachmentFace
+import app.linkpoint.quest.session.AttachmentFaceTextureState
 import app.linkpoint.quest.session.WornMeshEntry
 import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.session.WornMeshStatus
@@ -35,6 +37,15 @@ data class DrawnAttachment(
     val rigged: Boolean,
     /** Bone count for `setBonesAsMatrices` (0 when unrigged). */
     val boneCount: Int,
+    /**
+     * Resolved per-face appearance + texture id, by decoded
+     * face index (docs/M3-ATTACHMENT-TEXTURES.md) — empty
+     * when the resolver has not run for this entry, in which
+     * case the draw falls back to the avatar placeholder
+     * appearance with no texture. A face whose [AttachmentFace]
+     * is hidden never draws.
+     */
+    val faceTextures: Map<Int, AttachmentFace> = emptyMap(),
 )
 
 /**
@@ -45,12 +56,16 @@ data class DrawnAttachment(
  * has nowhere to go — it is skipped, never placed at the
  * origin. A null [avatarAnchor] (no bridged pose) plans
  * nothing, so the draw clears until a pose exists. The plan
- * keeps the state's order (sorted by local id).
+ * keeps the state's order (sorted by local id). [faceState]
+ * (docs/M3-ATTACHMENT-TEXTURES.md) carries the resolved
+ * per-face appearance + texture id for each entry; null (the
+ * resolver has not run) plans every face with the placeholder.
  */
 fun planWornMeshDraw(
     state: WornMeshState,
     avatarAnchor: Vec3?,
     heightScale: Float,
+    faceState: AttachmentFaceTextureState? = null,
 ): List<DrawnAttachment> {
     if (avatarAnchor == null) return emptyList()
     val out = ArrayList<DrawnAttachment>()
@@ -67,6 +82,7 @@ fun planWornMeshDraw(
             scale = heightScale,
             rigged = decoded.hasSkin && skin != null,
             boneCount = skin?.jointNames?.size ?: 0,
+            faceTextures = faceState?.faces?.get(e.localId).orEmpty(),
         )
     }
     return out

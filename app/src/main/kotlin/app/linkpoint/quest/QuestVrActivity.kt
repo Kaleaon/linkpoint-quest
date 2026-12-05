@@ -32,6 +32,7 @@ import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
 import app.linkpoint.quest.render.ZeroCopySession
+import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
@@ -299,6 +300,19 @@ class QuestVrActivity : Activity() {
      * placeholder.
      */
     var bakedTextures: BakedTextures? = null
+        private set
+
+    /**
+     * The attachment-face-texture resolver (M3
+     * attachment-face-textures step): the wearer's worn-mesh
+     * attachment face textures, fetched through the region
+     * connect's [TextureFetcher], ticked once per frame by
+     * the world scene. Built with the session + region
+     * connect at login, null before login; the scene gets a
+     * null resolver then and every attachment face wears the
+     * placeholder.
+     */
+    var attachmentFaceTextures: AttachmentFaceTextures? = null
         private set
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -817,7 +831,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -1007,6 +1021,7 @@ class QuestVrActivity : Activity() {
                         regionConnect?.disconnect()
                         wornMeshAttachments = null
                         bakedTextures = null
+                        attachmentFaceTextures = null
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
@@ -1038,6 +1053,13 @@ class QuestVrActivity : Activity() {
                             // once the connect stores the caps
                             // map.
                             bakedTextures = BakedTextures(viewerSession!!) { rc.textureFetcher }
+                            // The attachment-face-texture resolver
+                            // (docs/M3-ATTACHMENT-TEXTURES.md):
+                            // the wearer's worn-mesh attachment
+                            // face textures, fetched through this
+                            // region's GetTexture capability once
+                            // the connect stores the caps map.
+                            attachmentFaceTextures = AttachmentFaceTextures(viewerSession!!) { rc.textureFetcher }
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {
                                     is RegionConnectResult.Connected ->

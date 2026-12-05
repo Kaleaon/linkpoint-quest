@@ -289,11 +289,24 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   login panel is up, mirrored by the frame loop, with the
   laser beam drawn in the world scene as one thin teal box
   and the hover / click reported on the status line. A click
-  is an event, not an action, until the View → texture chunk
-  wires it to the form's fields. Host-verified by
+  was an event, not an action, until the View → texture chunk
+  wired it to the form's fields. Host-verified by
   ProbeHarness section 37 (20 checks, harness 642 total).
-  Still owed: the live login form's pixels (View → texture),
-  first run on a Quest.
+  Still owed: first run on a Quest.
+- [x] The live login form's pixels — View → texture (landed
+  Dec 5, 2026 — docs/M4-TOUCH-LOCOMOTION.md, step 4): the
+  pure-Kotlin `LoginFormPixels` rasterizer draws the live
+  form (fields, focus ring, hover highlight, checkboxes,
+  LOG IN button, status line) into RGBA8 from the activity's
+  UI-thread snapshot, the native quad fill uploads caller
+  pixels, the controller falls back to the placeholder when
+  the pixel path fails, and the frame loop delivers panel
+  clicks to the form's fields (focus the field, toggle the
+  checkbox, log in). The panel shows the form now; the
+  placeholder is only the fallback. Host-verified by
+  ProbeHarness section 38 (20 checks, harness 662 total).
+  Still owed: a VR keyboard (typing is the system keyboard,
+  unverified, or the flat form), first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

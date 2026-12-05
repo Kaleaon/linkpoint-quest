@@ -29,9 +29,11 @@ import app.linkpoint.core.scene.Vec3
  *
  * Content: this step draws a placeholder (gradient + border +
  * "LINKPOINT / LOGIN" text, rendered natively — see
- * docs/M2-VR-PANELS.md). The live login form's pixels
- * (View → texture) are the follow-up; the panel must never imply
- * the placeholder is the form.
+ * docs/M2-VR-PANELS.md) when no live pixels are supplied; M4
+ * step 4 supplies the live login form's pixels through the
+ * controller's pixels provider (see LoginFormPixels.kt), and the
+ * placeholder is only the fallback then. The panel must never
+ * imply the placeholder is the form.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -146,9 +148,18 @@ fun placePanelInFrontOfHead(
  * index returns — the native call does acquire + wait + fill +
  * release in one, so the layer the frame loop submits never holds
  * an unreleased image.
+ *
+ * [acquireFilledImageWithPixels] fills the image with the
+ * caller's RGBA8 pixels (width × height × 4, top row first — the
+ * live login form's, from [renderLoginFormPixels]); a source
+ * that does not know the pixel path falls back to the
+ * placeholder fill, so the panel never goes dark for want of a
+ * pixel source.
  */
 interface QuadImageSource {
     fun acquireFilledImage(): Int?
+
+    fun acquireFilledImageWithPixels(pixels: ByteArray): Int? = acquireFilledImage()
 }
 
 /**
@@ -163,10 +174,18 @@ interface QuadImageSource {
  * the UI then. A failed acquire never fails the frame: the layer
  * is null, the frame renders without the panel, and the failure
  * is counted ([framesPanelFailed]).
+ *
+ * Content: [pixelsProvider] (M4 step 4) supplies the live login
+ * form's RGBA8 pixels per frame — the panel shows the form, with
+ * its fields, focus ring, and hover highlight. When it returns
+ * null (no form snapshot yet) the placeholder fill runs instead,
+ * and when the pixel fill fails the layer falls back to the
+ * placeholder too — a bad pixel buffer never blanks the panel.
  */
 class VrPanelController(
     val geometry: VrPanelGeometry,
     private val quad: QuadImageSource,
+    private val pixelsProvider: (() -> ByteArray?)? = null,
 ) {
     /** Whether the panel is shown. Volatile: set from the UI thread, read by the loop thread. */
     @Volatile
@@ -201,7 +220,16 @@ class VrPanelController(
         headOrientation: DoubleArray,
     ): VrPanelLayer? {
         if (!visible) return null
-        val imageIndex = quad.acquireFilledImage()
+        val pixels = pixelsProvider?.invoke()
+        val imageIndex = if (pixels != null) {
+            // The live form's pixels; a failed pixel fill falls
+            // back to the placeholder rather than blanking the
+            // panel for the frame.
+            quad.acquireFilledImageWithPixels(pixels)
+                ?: quad.acquireFilledImage()
+        } else {
+            quad.acquireFilledImage()
+        }
         if (imageIndex == null) {
             framesPanelFailed++
             return null
@@ -222,6 +250,11 @@ class QuadImageSourceAdapter(
 ) : QuadImageSource {
     override fun acquireFilledImage(): Int? {
         val facts = nativeQuad.acquireFilledImage()
+        return if (facts.ok) facts.imageIndex else null
+    }
+
+    override fun acquireFilledImageWithPixels(pixels: ByteArray): Int? {
+        val facts = nativeQuad.acquireFilledImageWithPixels(pixels)
         return if (facts.ok) facts.imageIndex else null
     }
 }

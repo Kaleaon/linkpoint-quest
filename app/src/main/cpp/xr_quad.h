@@ -5,9 +5,9 @@
 // the headset. The Kotlin side (VrPanel.kt) owns the panel's
 // placement + show / hide state machine; this module owns the
 // swapchain, the acquire / fill / release cycle, and the
-// placeholder pixels the panel shows until the live login form's
-// pixels land (View -> texture, the follow-up — see
-// docs/M2-VR-PANELS.md).
+// placeholder pixels the panel shows when no live form pixels
+// are supplied (M4 step 4 fills it with the live form's pixels
+// instead — see docs/M4-TOUCH-LOCOMOTION.md).
 //
 // Same honesty rules as the probe / session / swapchain / copy /
 // frame modules: a result returns a kind, never crashes, and never
@@ -107,6 +107,18 @@ QuadResult create_xr_quad_swapchain(uint32_t width, uint32_t height);
 // unreleased image. A failed wait or fill still releases the
 // image. Requires a created quad swapchain. Never throws.
 QuadCallResult acquire_fill_release_quad_image();
+
+// Acquires the next quad image, waits for it (bounded 1 s),
+// fills it with the caller's RGBA8 pixels (width × height × 4,
+// top row first — the live login form's, M4 step 4), and releases
+// it — the same one-call discipline as the placeholder entry.
+// [pixels] must hold exactly width × height × 4 bytes for the
+// created swapchain's size; a null pointer means the placeholder
+// (the entry above calls this with null), a wrong size is an
+// error, never a torn upload. Requires a created quad swapchain.
+// Never throws.
+QuadCallResult acquire_fill_release_quad_image_with_pixels(
+    const uint8_t* pixels, size_t size);
 
 // Destroys the quad swapchain (and its fill state — the staging
 // buffer + command pool + fence on the session's Vulkan device).

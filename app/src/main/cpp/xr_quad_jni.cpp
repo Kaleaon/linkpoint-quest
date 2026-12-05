@@ -18,6 +18,13 @@
 //     [3] xrResult     (decimal, "" when none)
 //     [4] vkResult     (decimal VkResult code, "" when no Vulkan call produced one)
 //
+//   nativeAcquireFilledImageWithPixelsRaw(byte[]) -> String[5]:
+//     the same shape — the acquire / fill / release cycle with the
+//     caller's RGBA8 pixels (width × height × 4, top row first —
+//     the live login form's, M4 step 4) instead of the placeholder.
+//     A null array or a buffer of the wrong size is an ERROR with
+//     a reason, never a crash and never a torn upload.
+//
 //   nativeDestroyRaw() -> String[5]: same shape, imageIndex always
 //   "" (only acquire reports an index).
 //
@@ -125,6 +132,33 @@ Java_app_linkpoint_quest_xr_JniXrQuadBridge_nativeAcquireFilledImageRaw(
     JNIEnv* env, jobject /* this */) {
     return call_result_array(env,
                              lpquest::acquire_fill_release_quad_image());
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_app_linkpoint_quest_xr_JniXrQuadBridge_nativeAcquireFilledImageWithPixelsRaw(
+    JNIEnv* env, jobject /* this */, jbyteArray pixels) {
+    if (pixels == nullptr) {
+        lpquest::QuadCallResult err;
+        err.kind = lpquest::QuadKind::kError;
+        err.reason = "No panel pixels supplied — a null pixel buffer";
+        return call_result_array(env, err);
+    }
+    const jsize length = env->GetArrayLength(pixels);
+    jbyte* data = env->GetByteArrayElements(pixels, nullptr);
+    if (data == nullptr) {
+        lpquest::QuadCallResult err;
+        err.kind = lpquest::QuadKind::kError;
+        err.reason = "Could not access the panel pixel buffer";
+        return call_result_array(env, err);
+    }
+    const lpquest::QuadCallResult result =
+        lpquest::acquire_fill_release_quad_image_with_pixels(
+            reinterpret_cast<const uint8_t*>(data),
+            static_cast<size_t>(length));
+    // JNI_ABORT: the pixels are read-only here — the copy back is
+    // skipped, so a 2 MB round-trip costs nothing extra.
+    env->ReleaseByteArrayElements(pixels, data, JNI_ABORT);
+    return call_result_array(env, result);
 }
 
 extern "C" JNIEXPORT jlong JNICALL

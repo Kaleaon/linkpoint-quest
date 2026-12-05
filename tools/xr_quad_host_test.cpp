@@ -175,6 +175,26 @@ int main() {
     check(acquire_first.kind == QuadKind::kError &&
               !acquire_first.reason.empty(),
           "acquire without a quad swapchain is an error, with a reason");
+    // The with-pixels entry (M4 step 4 — the live form's pixels):
+    // without a swapchain it answers the same error, whether the
+    // buffer is null or a full frame — the swapchain check fires
+    // first, so a sized buffer never reaches the upload.
+    const QuadCallResult acquire_pixels_null =
+        acquire_fill_release_quad_image_with_pixels(nullptr, 0);
+    check(acquire_pixels_null.kind == QuadKind::kError &&
+              !acquire_pixels_null.reason.empty(),
+          "acquire with pixels but without a quad swapchain is an "
+          "error, with a reason");
+    {
+        std::vector<uint8_t> pixels(1024u * 512u * 4u, 0);
+        const QuadCallResult acquire_pixels_sized =
+            acquire_fill_release_quad_image_with_pixels(pixels.data(),
+                                                        pixels.size());
+        check(acquire_pixels_sized.kind == QuadKind::kError &&
+                  !acquire_pixels_sized.reason.empty(),
+              "acquire with a sized pixel buffer but no quad swapchain "
+              "is an error, with a reason");
+    }
     const AttachResult attach = attach_xr_session();
     std::printf("attach kind=%d reason='%s'\n",
                 static_cast<int>(attach.kind), attach.reason.c_str());

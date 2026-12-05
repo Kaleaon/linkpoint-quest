@@ -30,6 +30,12 @@ package app.linkpoint.quest.xr
  * acquired) and reports the failure; the frame renders without
  * the panel instead of holding a wedged image.
  *
+ * [acquireFilledImageWithPixels] is the same cycle with the
+ * caller's pixels (M4 step 4 — the live login form's RGBA8,
+ * width × height × 4, top row first): the native side uploads
+ * them instead of generating the placeholder. A buffer of the
+ * wrong size is rejected in Kotlin without a native call.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -73,6 +79,7 @@ interface XrQuadBridge {
     fun create(width: Int, height: Int): XrQuadFacts
     fun destroy(): XrQuadCallFacts
     fun acquireFilledImage(): XrQuadCallFacts
+    fun acquireFilledImageWithPixels(pixels: ByteArray): XrQuadCallFacts
 
     /**
      * The raw `XrSwapchain` handle of the created quad swapchain,
@@ -108,6 +115,14 @@ object LoaderMissingXrQuadBridge : XrQuadBridge {
     )
 
     override fun acquireFilledImage(): XrQuadCallFacts = XrQuadCallFacts(
+        ok = false,
+        reason = "No quad swapchain created — the loader stub never creates one",
+        imageIndex = null,
+        xrResult = null,
+        vkResult = null,
+    )
+
+    override fun acquireFilledImageWithPixels(pixels: ByteArray): XrQuadCallFacts = XrQuadCallFacts(
         ok = false,
         reason = "No quad swapchain created — the loader stub never creates one",
         imageIndex = null,
@@ -332,6 +347,46 @@ class NativeXrQuad(private val bridge: XrQuadBridge) {
             return facts
         }
         val facts = bridge.acquireFilledImage()
+        lastCall = facts
+        return facts
+    }
+
+    /**
+     * Acquires one quad image filled with the caller's RGBA8
+     * pixels (width × height × 4, top row first — the live login
+     * form's, from [renderLoginFormPixels]) and returns its index
+     * — or the failure facts. Rejected in Kotlin without a native
+     * call when no quad swapchain is created, or when the buffer
+     * is not exactly the swapchain's size (a short buffer would
+     * upload a torn image; a long one would read past the
+     * staging buffer — neither is uploaded).
+     */
+    fun acquireFilledImageWithPixels(pixels: ByteArray): XrQuadCallFacts {
+        if (!created) {
+            val facts = XrQuadCallFacts(
+                ok = false,
+                reason = "No quad swapchain created — create it first",
+                imageIndex = null,
+                xrResult = null,
+                vkResult = null,
+            )
+            lastCall = facts
+            return facts
+        }
+        val expected = width * height * 4
+        if (pixels.size != expected) {
+            val facts = XrQuadCallFacts(
+                ok = false,
+                reason = "Panel pixel buffer is ${pixels.size} bytes, " +
+                    "expected $expected for ${width}x$height",
+                imageIndex = null,
+                xrResult = null,
+                vkResult = null,
+            )
+            lastCall = facts
+            return facts
+        }
+        val facts = bridge.acquireFilledImageWithPixels(pixels)
         lastCall = facts
         return facts
     }

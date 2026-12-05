@@ -229,6 +229,13 @@ import app.linkpoint.quest.xr.VrPanelGeometry
 import app.linkpoint.quest.xr.PanelLaser
 import app.linkpoint.quest.xr.PanelPointer
 import app.linkpoint.quest.xr.PanelPointerHand
+import app.linkpoint.quest.xr.PanelClick
+import app.linkpoint.quest.xr.PanelRect
+import app.linkpoint.quest.xr.LoginFormField
+import app.linkpoint.quest.xr.LoginFormHover
+import app.linkpoint.quest.xr.LoginFormLayout
+import app.linkpoint.quest.xr.LoginFormState
+import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
 import app.linkpoint.quest.xr.panelRayHit
 import app.linkpoint.quest.xr.placePanelInFrontOfHead
@@ -5008,9 +5015,21 @@ fun main(args: Array<String>) {
     // --- 27. M2 VR panels (quad layers) for the login form.
     class FakeQuadSource(var next: Int? = 3) : QuadImageSource {
         var calls = 0
+        var pixelCalls = 0
+        var lastPixels: ByteArray? = null
+        var nextPixels: Int? = 3
         override fun acquireFilledImage(): Int? {
             calls++
             return next
+        }
+        override fun acquireFilledImageWithPixels(pixels: ByteArray): Int? {
+            pixelCalls++
+            lastPixels = pixels
+            // The real adapter rejects a buffer that is not exactly
+            // one 1024x512 RGBA frame — the fake keeps that guard,
+            // so the controller's placeholder fallback is testable.
+            if (pixels.size != 1024 * 512 * 4) return null
+            return nextPixels
         }
     }
     check("panel geometry defaults are 1024x512 at 0.9m by 0.45m, 1.2m out") {
@@ -7610,6 +7629,302 @@ fun main(args: Array<String>) {
         pointer.clicks == 1 && state.clicks == 1 && state.lastClick != null
     }
 
+    // --- 38. M4 Touch input + thumbstick locomotion, step 4: the
+    // live login form's pixels (View → texture,
+    // docs/M4-TOUCH-LOCOMOTION.md, step 4). The pure-Kotlin form
+    // rasterizer draws the live form (fields, focus ring, hover
+    // highlight, checkboxes, LOG IN button, status line) into
+    // RGBA8; the layout is the single source of truth for the
+    // pixels and the click hit-test; the native quad fill uploads
+    // caller pixels, and the controller falls back to the
+    // placeholder when the pixel path fails.
+    fun formPx(pixels: ByteArray, width: Int, x: Int, y: Int): IntArray {
+        val o = (y * width + x) * 4
+        return intArrayOf(
+            pixels[o].toInt() and 0xFF, pixels[o + 1].toInt() and 0xFF,
+            pixels[o + 2].toInt() and 0xFF, pixels[o + 3].toInt() and 0xFF,
+        )
+    }
+    fun formIs(p: IntArray, r: Int, g: Int, b: Int, a: Int = 255) =
+        p[0] == r && p[1] == g && p[2] == b && p[3] == a
+    fun formCount(
+        pixels: ByteArray, width: Int, x0: Int, y0: Int, w: Int, h: Int,
+        r: Int, g: Int, b: Int,
+    ): Int {
+        var n = 0
+        for (y in y0 until y0 + h) {
+            for (x in x0 until x0 + w) {
+                if (formIs(formPx(pixels, width, x, y), r, g, b)) n++
+            }
+        }
+        return n
+    }
+    fun formRectPx(rect: PanelRect, width: Int, height: Int) = intArrayOf(
+        (rect.x * width).toInt(), (rect.y * height).toInt(),
+        (rect.w * width).toInt(), (rect.h * height).toInt(),
+    )
+    fun formHeadPose() = doubleArrayOf(0.0, 0.0, 0.0) to
+        doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+    check("form layout rects are inside the panel and do not overlap") {
+        val rects = LoginFormField.entries.map { LoginFormLayout.rect(it) }
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("form fieldAt hits each field centre") {
+        LoginFormField.entries.all { field ->
+            val r = LoginFormLayout.rect(field)
+            LoginFormLayout.fieldAt(r.x + r.w / 2f, r.y + r.h / 2f) == field
+        }
+    }
+    check("form fieldAt misses the gaps, the title, and the edges") {
+        LoginFormLayout.fieldAt(0.5f, 0.05f) == null &&
+            LoginFormLayout.fieldAt(0.5f, 0.265f) == null &&
+            LoginFormLayout.fieldAt(0.5f, 0.95f) == null &&
+            LoginFormLayout.fieldAt(0.01f, 0.01f) == null &&
+            LoginFormLayout.fieldAt(-0.1f, 0.5f) == null &&
+            LoginFormLayout.fieldAt(1.2f, 0.5f) == null &&
+            LoginFormLayout.fieldAt(Float.NaN, 0.5f) == null
+    }
+    check("form render returns width*height*4 RGBA bytes at any size") {
+        renderLoginFormPixels(LoginFormState(), 1024, 512).size == 1024 * 512 * 4 &&
+            renderLoginFormPixels(LoginFormState(), 256, 128).size == 256 * 128 * 4
+    }
+    check("form render corner is the accent border and the gradient matches the placeholder") {
+        val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        formIs(formPx(pixels, 1024, 0, 0), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, 1023, 511), 45, 212, 191) &&
+            run {
+                val top = formPx(pixels, 1024, 100, 5)
+                top[0] in 25..26 && top[1] in 33..34 && top[2] in 50..51 && top[3] == 255
+            } &&
+            run {
+                val bottom = formPx(pixels, 1024, 100, 506)
+                bottom[0] in 13..14 && bottom[1] in 17..18 &&
+                    bottom[2] in 23..24 && bottom[3] == 255
+            }
+    }
+    check("form title draws LINKPOINT centred") {
+        val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val count = formCount(pixels, 1024, 0, 19, 1024, 28, 235, 240, 245)
+        var leftmost = Int.MAX_VALUE
+        for (x in 0 until 1024) {
+            for (y in 19 until 47) {
+                if (formIs(formPx(pixels, 1024, x, y), 235, 240, 245)) {
+                    if (x < leftmost) leftmost = x
+                }
+            }
+        }
+        count > 100 && leftmost in 400..412
+    }
+    check("form labels draw next to their boxes") {
+        val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val (_, y, _, h) = formRectPx(LoginFormLayout.usernameBox, 1024, 512)
+        formCount(pixels, 1024, 48, y, 200, h, 203, 213, 225) > 20
+    }
+    check("form username value draws, and lower case renders uppercased") {
+        val lower = renderLoginFormPixels(LoginFormState(username = "joe"), 1024, 512)
+        val upper = renderLoginFormPixels(LoginFormState(username = "JOE"), 1024, 512)
+        val empty = renderLoginFormPixels(LoginFormState(username = ""), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.usernameBox, 1024, 512)
+        lower.contentEquals(upper) &&
+            formCount(lower, 1024, x, y, w, h, 235, 240, 245) > 0 &&
+            formCount(empty, 1024, x, y, w, h, 235, 240, 245) == 0
+    }
+    check("form password renders as filled squares, never glyphs") {
+        val masked = renderLoginFormPixels(LoginFormState(password = "A"), 1024, 512)
+        val plain = renderLoginFormPixels(LoginFormState(username = "A"), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.passwordBox, 1024, 512)
+        val valueY = y + (h - 21) / 2
+        val squareX = x + 8
+        val squareY = valueY + 7
+        // The 6x6 square is solid — a glyph always has a clear cell.
+        var solid = true
+        for (dy in 0 until 6) {
+            for (dx in 0 until 6) {
+                if (!formIs(formPx(masked, 1024, squareX + dx, squareY + dy), 235, 240, 245)) solid = false
+            }
+        }
+        solid && formCount(plain, 1024, x, y, w, h, 235, 240, 245) == 0 &&
+            !masked.contentEquals(plain)
+    }
+    check("form focus ring is teal around the focused field only") {
+        val focused = renderLoginFormPixels(
+            LoginFormState(focused = LoginFormField.USERNAME), 1024, 512,
+        )
+        val plain = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.usernameBox, 1024, 512)
+        formIs(formPx(focused, 1024, x + w / 2, y - 2), 45, 212, 191) &&
+            !formIs(formPx(plain, 1024, x + w / 2, y - 2), 45, 212, 191)
+    }
+    check("form hover lightens the hovered field and outlines it") {
+        val rect = LoginFormLayout.passwordBox
+        val hover = LoginFormState(
+            hover = LoginFormHover(rect.x + rect.w / 2f, rect.y + rect.h / 2f),
+        )
+        val hovered = renderLoginFormPixels(hover, 1024, 512)
+        val plain = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(rect, 1024, 512)
+        formIs(formPx(hovered, 1024, x + w / 2, y + h / 2), 44, 58, 84) &&
+            formIs(formPx(plain, 1024, x + w / 2, y + h / 2), 30, 41, 59) &&
+            formIs(formPx(hovered, 1024, x, y + h / 2), 148, 163, 184)
+    }
+    check("form checkbox check draws inside the box when checked") {
+        val checked = renderLoginFormPixels(LoginFormState(tosAccepted = true), 1024, 512)
+        val unchecked = renderLoginFormPixels(LoginFormState(tosAccepted = false), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.tosBox, 1024, 512)
+        formCount(checked, 1024, x, y, w, h, 45, 212, 191) > 0 &&
+            formCount(unchecked, 1024, x, y, w, h, 45, 212, 191) == 0
+    }
+    check("form button is teal with dark text, dimmed while logging in") {
+        val idle = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val busy = renderLoginFormPixels(LoginFormState(loggingIn = true), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.loginButton, 1024, 512)
+        formIs(formPx(idle, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(idle, 1024, x, y, w, h, 13, 17, 23) > 0 &&
+            formIs(formPx(busy, 1024, x + 3, y + 2), 24, 90, 84) &&
+            !idle.contentEquals(busy)
+    }
+    check("form status draws when set and nothing when empty") {
+        val set = renderLoginFormPixels(LoginFormState(status = "HELLO"), 1024, 512)
+        val empty = renderLoginFormPixels(LoginFormState(status = ""), 1024, 512)
+        val y = (0.8867f * 512).toInt()
+        formCount(set, 1024, 0, y, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, 0, y, 1024, 14, 203, 213, 225) == 0
+    }
+    check("form status error is red, info is grey") {
+        val error = renderLoginFormPixels(
+            LoginFormState(status = "BAD", statusError = true), 1024, 512,
+        )
+        val info = renderLoginFormPixels(
+            LoginFormState(status = "BAD", statusError = false), 1024, 512,
+        )
+        val y = (0.8867f * 512).toInt()
+        formCount(error, 1024, 0, y, 1024, 14, 248, 113, 113) > 0 &&
+            formCount(error, 1024, 0, y, 1024, 14, 203, 213, 225) == 0 &&
+            formCount(info, 1024, 0, y, 1024, 14, 248, 113, 113) == 0 &&
+            formCount(info, 1024, 0, y, 1024, 14, 203, 213, 225) > 0
+    }
+    check("form value clips at the box edge, never spills") {
+        val long = renderLoginFormPixels(
+            LoginFormState(username = "A".repeat(60)), 1024, 512,
+        )
+        val empty = renderLoginFormPixels(LoginFormState(username = ""), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.usernameBox, 1024, 512)
+        var spilled = false
+        for (py in y until y + h) {
+            for (px in x + w + 2 until x + w + 22) {
+                if (!formPx(long, 1024, px, py).contentEquals(formPx(empty, 1024, px, py))) spilled = true
+            }
+        }
+        !spilled && formCount(long, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("form controller uses supplied pixels and falls back to the placeholder") {
+        val (headPos, headOri) = formHeadPose()
+        val pixels = ByteArray(1024 * 512 * 4) { 7 }
+        val source = FakeQuadSource()
+        val panel = VrPanelController(
+            VrPanelGeometry.DEFAULT, source,
+            pixelsProvider = { pixels },
+        )
+        panel.show()
+        val layer = panel.layerForFrame(headPos, headOri)
+        val usedPixels = layer != null && layer.imageIndex == 3 &&
+            source.pixelCalls == 1 && source.calls == 0 &&
+            source.lastPixels === pixels
+        val wrong = FakeQuadSource()
+        val wrongPanel = VrPanelController(
+            VrPanelGeometry.DEFAULT, wrong,
+            pixelsProvider = { ByteArray(10) },
+        )
+        wrongPanel.show()
+        val wrongLayer = wrongPanel.layerForFrame(headPos, headOri)
+        val fellBack = wrongLayer != null && wrongLayer.imageIndex == 3 &&
+            wrong.pixelCalls == 1 && wrong.calls == 1
+        val plain = FakeQuadSource()
+        val plainPanel = VrPanelController(VrPanelGeometry.DEFAULT, plain)
+        plainPanel.show()
+        val plainLayer = plainPanel.layerForFrame(headPos, headOri)
+        val placeholder = plainLayer != null && plain.pixelCalls == 0 && plain.calls == 1
+        val failing = FakeQuadSource(next = null)
+        failing.nextPixels = null
+        val failingPanel = VrPanelController(
+            VrPanelGeometry.DEFAULT, failing,
+            pixelsProvider = { pixels },
+        )
+        failingPanel.show()
+        val failedLayer = failingPanel.layerForFrame(headPos, headOri)
+        val failed = failedLayer == null && failingPanel.framesPanelFailed == 1 &&
+            failing.pixelCalls == 1 && failing.calls == 1
+        usedPixels && fellBack && placeholder && failed
+    }
+    check("form native quad rejects a wrong-size pixel buffer without a native call") {
+        val bridge = FakeQuadBridge()
+        val native = NativeXrQuad(bridge)
+        native.create(1024, 512)
+        val wrong = native.acquireFilledImageWithPixels(ByteArray(10))
+        val wrongRejected = !wrong.ok && bridge.acquireWithPixelsCalls == 0
+        val right = native.acquireFilledImageWithPixels(ByteArray(1024 * 512 * 4))
+        val rightCalled = right.ok && right.imageIndex == 1 &&
+            bridge.acquireWithPixelsCalls == 1 &&
+            bridge.lastPixelsSize == 1024 * 512 * 4
+        val uncreatedBridge = FakeQuadBridge()
+        val uncreated = NativeXrQuad(uncreatedBridge)
+        val uncreatedCall = uncreated.acquireFilledImageWithPixels(ByteArray(1024 * 512 * 4))
+        val uncreatedRejected = !uncreatedCall.ok && uncreatedBridge.acquireWithPixelsCalls == 0
+        wrongRejected && rightCalled && uncreatedRejected
+    }
+    check("form frame loop delivers a panel click to the handler once") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedPointerSampler(
+            goodSampleFacts(
+                rightAimPosition = doubleArrayOf(0.2, 0.0, 0.0),
+                rightTrigger = 1.0f,
+            ),
+            active = true,
+        )
+        val delivered = ArrayList<PanelClick>()
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+            onPanelClick = { delivered.add(it) },
+        )
+        val result = loop.runOnce()
+        val first = result == FrameLoopResult.RENDERED && delivered.size == 1 &&
+            loop.panelClicksDelivered == 1 &&
+            approx(delivered[0].u.toDouble(), (0.2 + 0.45) / 0.9, 1e-4) &&
+            approx(delivered[0].v.toDouble(), 0.5, 1e-4)
+        loop.runOnce()
+        first && delivered.size == 1
+    }
+    check("form render at a small size keeps the border and the title") {
+        val pixels = renderLoginFormPixels(LoginFormState(), 256, 128)
+        formIs(formPx(pixels, 256, 0, 0), 45, 212, 191) &&
+            formCount(pixels, 256, 0, 4, 256, 8, 235, 240, 245) > 0
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -7880,6 +8195,8 @@ private class FakeQuadBridge(
     var createCalls = 0
     var destroyCalls = 0
     var acquireCalls = 0
+    var acquireWithPixelsCalls = 0
+    var lastPixelsSize: Int? = null
     var lastCreateWidth: Int? = null
     var lastCreateHeight: Int? = null
 
@@ -7897,6 +8214,12 @@ private class FakeQuadBridge(
 
     override fun acquireFilledImage(): XrQuadCallFacts {
         acquireCalls++
+        return acquireFacts
+    }
+
+    override fun acquireFilledImageWithPixels(pixels: ByteArray): XrQuadCallFacts {
+        acquireWithPixelsCalls++
+        lastPixelsSize = pixels.size
         return acquireFacts
     }
 

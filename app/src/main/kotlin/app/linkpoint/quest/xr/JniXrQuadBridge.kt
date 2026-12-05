@@ -3,7 +3,8 @@ package app.linkpoint.quest.xr
 /**
  * The JNI bridge for the native OpenXR quad-layer swapchain: one
  * native call per operation ([create], [destroy],
- * [acquireFilledImage], [swapchainHandle]), parsed by
+ * [acquireFilledImage], [acquireFilledImageWithPixels],
+ * [swapchainHandle]), parsed by
  * [parseNativeQuad] / [parseNativeQuadCall].
  *
  * The library load is the failure point, not the call: if
@@ -39,6 +40,11 @@ class JniXrQuadBridge : XrQuadBridge {
 
     override fun acquireFilledImage(): XrQuadCallFacts =
         call("acquire filled image") { nativeAcquireFilledImageRaw() }
+
+    override fun acquireFilledImageWithPixels(pixels: ByteArray): XrQuadCallFacts =
+        call("acquire filled image with pixels") {
+            nativeAcquireFilledImageWithPixelsRaw(pixels)
+        }
 
     override fun swapchainHandle(): Long {
         return try {
@@ -78,6 +84,13 @@ class JniXrQuadBridge : XrQuadBridge {
 
     /** One native acquire-fill-release call. Returns the String[5] from xr_quad_jni.cpp. */
     private external fun nativeAcquireFilledImageRaw(): Array<String>
+
+    /**
+     * One native acquire-fill-release call with the caller's
+     * pixels (RGBA8, width × height × 4, top row first — the live
+     * login form's). Returns the String[5] from xr_quad_jni.cpp.
+     */
+    private external fun nativeAcquireFilledImageWithPixelsRaw(pixels: ByteArray): Array<String>
 
     /**
      * One native swapchain-handle call. Returns the raw

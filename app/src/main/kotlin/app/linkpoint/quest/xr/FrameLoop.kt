@@ -100,6 +100,14 @@ private val STOPPING_STATES = setOf(
  * acquire submits no quad layer, and the frame still renders —
  * a panel failure never fails the frame.
  *
+ * [onPanelClick] is the M4 step 4 panel-click delivery: when the
+ * sampler's pointer fires a new click, the loop hands it here
+ * (loop thread) — the activity wires it to the form's fields.
+ * Null when unwired — clicks are then only mirrored in
+ * [lastPanelPointer], as before. A handler failure never fails
+ * the frame: it is counted ([panelClickFailures]) and the loop
+ * continues.
+ *
  * Lifecycle: `run()` on a worker thread (it blocks in
  * `xrWaitFrame` between frames), `requestStop()` from the UI
  * thread to end it. `run(maxFrames)` runs at most that many
@@ -116,6 +124,7 @@ class FrameLoop(
     private val capture: CaptureSampler? = null,
     private val zeroCopy: ZeroCopyImageIndices? = null,
     private val panel: VrPanelController? = null,
+    private val onPanelClick: ((PanelClick) -> Unit)? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -197,6 +206,21 @@ class FrameLoop(
     @Volatile
     var lastPanelPointer: PanelPointerState? = null
         private set
+
+    /** Panel clicks delivered to [onPanelClick] so far (M4 step 4). */
+    var panelClicksDelivered: Int = 0
+        private set
+
+    /** Panel-click handler failures — the frame rendered on, the click was lost, never a crash. */
+    var panelClickFailures: Int = 0
+        private set
+
+    /** The latest panel-click handler failure's reason, null when none has failed. */
+    var lastPanelClickFailure: String? = null
+        private set
+
+    /** Clicks seen so far — the dispatch fires once per new click, never twice for a mirrored state. */
+    private var lastSeenPanelClicks: Int = 0
 
     /** The latest per-frame failure's reason, null when none has failed. */
     var lastFailure: String? = null
@@ -332,6 +356,27 @@ class FrameLoop(
                 // pointer state rides the activity's status line
                 // (hover UV + clicks) + the world scene's laser.
                 lastPanelPointer = capture.lastPointer
+                // M4 step 4: a new click is delivered to the
+                // activity's form handler (loop thread) — once per
+                // click, never twice for a state the loop merely
+                // mirrors again. A handler failure never fails the
+                // frame: it is counted and the click is lost.
+                val pointer = capture.lastPointer
+                if (pointer != null && pointer.clicks > lastSeenPanelClicks) {
+                    lastSeenPanelClicks = pointer.clicks
+                    val click = pointer.lastClick
+                    if (click != null && onPanelClick != null) {
+                        try {
+                            onPanelClick(click)
+                            panelClicksDelivered++
+                        } catch (t: Throwable) {
+                            panelClickFailures++
+                            lastPanelClickFailure =
+                                "panel click handler failed: " +
+                                    (t.message ?: t::class.simpleName)
+                        }
+                    }
+                }
                 // M3 local avatar drive: the solved frame becomes
                 // the wearer's own Bento avatar. A drive failure
                 // never fails the frame — it is counted and the

@@ -500,25 +500,38 @@ void record_barrier(VkCommandBuffer cmd, VkImage image,
                          nullptr, 1, &barrier);
 }
 
-// Uploads the placeholder pixels into one acquired quad image:
-// generate into the staging buffer (swizzling when the runtime
-// picked BGRA), then record UNDEFINED -> TRANSFER_DST_OPTIMAL,
-// the buffer->image copy, then TRANSFER_DST_OPTIMAL ->
-// COLOR_ATTACHMENT_OPTIMAL — the layout the OpenXR spec requires
-// at release. Submits and fence-waits (bounded 1 s): the fill
-// must be done before the image is released back to the runtime.
+// Uploads pixels into one acquired quad image: the caller's
+// pixels when supplied (M4 step 4 — the live login form's),
+// else the placeholder pixels generated in software. Either way
+// the bytes go through the staging buffer (swizzling when the
+// runtime picked BGRA), then record UNDEFINED ->
+// TRANSFER_DST_OPTIMAL, the buffer->image copy, then
+// TRANSFER_DST_OPTIMAL -> COLOR_ATTACHMENT_OPTIMAL — the layout
+// the OpenXR spec requires at release. Submits and fence-waits
+// (bounded 1 s): the fill must be done before the image is
+// released back to the runtime.
 QuadCallResult upload_quad_pixels(const XrVulkanHandles& vk,
                                   VkImage dst_image, uint32_t width,
-                                  uint32_t height, int64_t dst_format) {
+                                  uint32_t height, int64_t dst_format,
+                                  const uint8_t* caller_pixels,
+                                  size_t caller_size) {
     const QuadCallResult ready =
         ensure_quad_fill_state(vk, width, height);
     if (ready.kind != QuadKind::kCreated) {
         return ready;
     }
+    // A caller buffer must be exactly one frame — a short buffer
+    // would upload a torn image, a long one would read past the
+    // staging buffer. The acquire entry checks this too; the
+    // upload checks again, because it is the last line of defence.
+    if (caller_pixels != nullptr &&
+        caller_size != static_cast<size_t>(width) * height * 4) {
+        return call_error(
+            "Panel pixel buffer size does not match the quad "
+            "swapchain image");
+    }
     const VkDeviceSize size =
         static_cast<VkDeviceSize>(width) * height * 4;
-    std::vector<uint8_t> pixels(static_cast<size_t>(size));
-    quad_panel_pixels(width, height, pixels.data());
     void* mapped = nullptr;
     VkResult rc = vkMapMemory(vk.device, g_quad.staging_memory, 0, size, 0,
                               &mapped);
@@ -527,9 +540,22 @@ QuadCallResult upload_quad_pixels(const XrVulkanHandles& vk,
             "vkMapMemory failed for the quad fill staging", rc);
     }
     if (dst_format == kCopyFormatBgraSrgb) {
-        swizzle_rgba_to_bgra(static_cast<uint8_t*>(mapped), pixels.data(),
-                             static_cast<size_t>(width) * height);
+        if (caller_pixels != nullptr) {
+            swizzle_rgba_to_bgra(static_cast<uint8_t*>(mapped),
+                                 caller_pixels,
+                                 static_cast<size_t>(width) * height);
+        } else {
+            std::vector<uint8_t> pixels(static_cast<size_t>(size));
+            quad_panel_pixels(width, height, pixels.data());
+            swizzle_rgba_to_bgra(static_cast<uint8_t*>(mapped),
+                                 pixels.data(),
+                                 static_cast<size_t>(width) * height);
+        }
+    } else if (caller_pixels != nullptr) {
+        std::memcpy(mapped, caller_pixels, static_cast<size_t>(size));
     } else {
+        std::vector<uint8_t> pixels(static_cast<size_t>(size));
+        quad_panel_pixels(width, height, pixels.data());
         std::memcpy(mapped, pixels.data(), static_cast<size_t>(size));
     }
     vkUnmapMemory(vk.device, g_quad.staging_memory);
@@ -718,9 +744,17 @@ QuadResult create_xr_quad_swapchain(uint32_t width, uint32_t height) {
     return out;
 }
 
-QuadCallResult acquire_fill_release_quad_image() {
+QuadCallResult acquire_fill_release_quad_image_with_pixels(
+    const uint8_t* pixels, size_t size) {
     if (g_quad.swapchain == XR_NULL_HANDLE) {
         return call_error("No quad swapchain created — create first");
+    }
+    if (pixels != nullptr &&
+        size != static_cast<size_t>(g_quad.view.width) *
+                      g_quad.view.height * 4) {
+        return call_error(
+            "Panel pixel buffer size does not match the quad "
+            "swapchain image");
     }
     if (g_quad.acquired >= 0) {
         return call_error(
@@ -762,7 +796,7 @@ QuadCallResult acquire_fill_release_quad_image() {
     const VkImage dst_image = g_quad.images[image_index].image;
     const QuadCallResult filled = upload_quad_pixels(
         vk, dst_image, g_quad.view.width, g_quad.view.height,
-        g_quad.view.format);
+        g_quad.view.format, pixels, size);
     // The image is released either way — a failed fill must not
     // leave it acquired.
     const QuadCallResult released = release_acquired();
@@ -776,6 +810,12 @@ QuadCallResult acquire_fill_release_quad_image() {
     out.kind = QuadKind::kCreated;
     out.image_index = static_cast<int32_t>(image_index);
     return out;
+}
+
+QuadCallResult acquire_fill_release_quad_image() {
+    // A null pixel buffer means the placeholder pixels — the
+    // entry above generates them when no caller pixels arrive.
+    return acquire_fill_release_quad_image_with_pixels(nullptr, 0);
 }
 
 QuadCallResult destroy_xr_quad_swapchain() {
@@ -828,6 +868,15 @@ QuadResult create_xr_quad_swapchain(uint32_t /* width */,
 }
 
 QuadCallResult acquire_fill_release_quad_image() {
+    QuadCallResult out;
+    out.kind = QuadKind::kError;
+    out.reason = "No quad swapchain created — the loader stub never "
+                 "creates one";
+    return out;
+}
+
+QuadCallResult acquire_fill_release_quad_image_with_pixels(
+    const uint8_t* /* pixels */, size_t /* size */) {
     QuadCallResult out;
     out.kind = QuadKind::kError;
     out.reason = "No quad swapchain created — the loader stub never "

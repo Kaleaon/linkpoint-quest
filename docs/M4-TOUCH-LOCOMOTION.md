@@ -209,23 +209,112 @@ default the panel controller is built with — and
 activity gates it on the panel's visibility); the status line
 gains `pointerLine`.
 
-## What a click does (honestly)
+## Step 4 — the live login form's pixels (View → texture)
 
-The panel still shows the M2 placeholder pixels — it has no
-fields yet — so a click is an event, not an action: it is
-recorded and reported, and the View → texture chunk wires clicks
-to the form's fields. Clicking the placeholder does not log in,
-focus anything, or type — the status line reports the click, it
-does not claim a login. The laser + hover + click plumbing is the
-interaction layer; the form content is the follow-up that gives
-clicks a target.
+Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). Steps 1–3 gave the
+wearer locomotion, a turning body, and a laser + click on the
+login panel — but the panel still showed the M2 placeholder, and
+a click was an event with no target. This step is the form's
+pixels: the panel shows the live login form, and a click does
+what the form says.
+
+**The rasterizer** (`LoginFormPixels.kt`, `app/linkpoint/quest/xr/`,
+pure Kotlin): the live form drawn into RGBA8 at the panel's
+pixel size, top row first — the same convention as the native
+placeholder, so the upload swizzles R↔B for a BGRA runtime
+exactly like the copy does. The layout is the single source of
+truth for the pixels and the hit test: `LoginFormLayout` owns
+the eight field rects in panel fractions (five text fields,
+two checkboxes, the LOG IN button), the rasterizer draws them,
+and `fieldAt(u, v)` maps a click's UV to the field — the drawn
+form and the clickable form can never drift. The palette is the
+placeholder's (dark slate gradient, teal border) so the panel
+keeps its look; the font is the shared 5×7 bitmap font, ported
+verbatim from `xr_quad.cpp` kFont (A–Z, 0–9, space — anything
+else renders as a space), so the two fonts never disagree. It
+has no lowercase, so values render uppercased — the flat form
+still shows the true case. The password is never drawn as text:
+one filled square per character, so the pixel buffer contains
+no password glyphs. Values longer than their box clip at the
+box edge (no spill, no scroll); the status line clips to its
+centred prefix. A focused field gets a 3 px teal ring; a hovered
+field lightens its fill and gains a light outline — the hover
+highlight step 3 noted the placeholder could not give. The
+button reads LOG IN, or LOGGING IN (dimmed) while a login is in
+flight; the status line is grey, red when it is an error.
+
+**The native pixel path** (`xr_quad.cpp` / `xr_quad_jni.cpp`):
+`acquire_fill_release_quad_image_with_pixels` is the same
+acquire + wait + fill + release cycle with the caller's pixels
+instead of the placeholder — the upload (`upload_quad_pixels`)
+memcpys them into the staging buffer (swizzling when the
+runtime picked BGRA) or generates the placeholder when no
+pixels arrive. A buffer that is not exactly one frame is an
+error at both layers (the Kotlin guard rejects it without a
+native call; the upload checks again as the last line of
+defence) — never a torn upload, never a read past the staging
+buffer. The JNI takes the byte array (`GetByteArrayElements` +
+`JNI_ABORT` — the pixels are read-only, so no copy back) and a
+null array is an error, never a crash. The stub build answers
+the same honest error as the placeholder entry. The Kotlin
+side (`NativeXrQuad.acquireFilledImageWithPixels`,
+`XrQuadBridge`, `JniXrQuadBridge`) mirrors the existing
+placeholder path, including the loader-missing bridge and the
+caller-bug guards (no swapchain, wrong-size buffer).
+
+**The controller** (`VrPanel.kt`): `VrPanelController` takes
+an optional `pixelsProvider` — the activity's per-frame form
+pixels. When it returns pixels, the controller fills the image
+with them; when it returns null (no snapshot yet) the
+placeholder runs; when the pixel fill fails, the layer falls
+back to the placeholder rather than blanking the panel for the
+frame. Only when both fail is the frame counted
+(`framesPanelFailed`) and the layer null. `QuadImageSource`
+gains `acquireFilledImageWithPixels` with a default that
+delegates to the placeholder fill, so sources that do not know
+the pixel path keep working.
+
+**The activity** (`QuestVrActivity.kt`): the flat form is
+snapshotted into a volatile `LoginFormState` on the UI thread
+— one shared `TextWatcher` on the five fields, checked-change
+listeners on the two checkboxes, and the login state (logging
+in, status text, status error) at every site that sets them.
+The panel controller's provider (`formPixelsForFrame`, loop
+thread) merges the live hover from the frame loop's latest
+pointer state and renders the snapshot — cached while the
+state is unchanged, so a static form costs no re-render (a
+1024×512 RGBA frame is 2 MB of writes). The frame loop gains
+an optional `onPanelClick` (`FrameLoop.kt`): when the sampler's
+pointer fires a new click, the loop delivers it once (tracked
+by click count, so a mirrored state never re-fires) and a
+handler failure never fails the frame — it is counted and the
+click is lost. The activity's handler maps the click's UV to
+the field, updates the snapshot's focus at once (the next
+frame's pixels show the ring), and on the UI thread focuses
+the real EditText (asking for the system keyboard — the
+on-device typing route, unverified), toggles the checkbox, or
+logs in from the button. A click while a login is in flight is
+ignored — the button is disabled then.
+
+## What a click does (honestly, after step 4)
+
+A click on a text field focuses it; a click on a checkbox
+toggles it; a click on LOG IN logs in. The panel shows the
+live form's pixels, so the click lands where the form says —
+the layout the rasterizer draws is the layout the hit test
+uses. Typing is still the open item: there is no VR keyboard
+in this chunk. Clicking a field focuses the real EditText,
+which asks for the system keyboard (Meta's VR keyboard on a
+Quest — unverified on-device); typing on the flat form still
+works, and the panel follows the snapshot as text arrives.
+The password the snapshot carries is only ever a length — the
+panel draws squares, and the snapshot is never logged.
 
 ## What does NOT ride this path
 
-- **The live login form's pixels (View → texture) are not
-  here.** The panel shows the placeholder until that lands; a
-  click is an event the form-content chunk wires to fields,
-  not an action today (see "What a click does" above).
+- **A VR keyboard is not here.** Text entry in VR is the
+  system keyboard (unverified) or the flat form. A
+  purpose-built VR keyboard is the follow-up, not this step.
 - **Calibration is not here.** The avatar root is still the
   LOCAL origin (docs/M3-SAMPLING.md) — the pose's yaw is
   relative to the play-space origin, not calibrated to the
@@ -266,12 +355,58 @@ clicks a target.
   guess at the trigger's travel.** A real Quest confirms a
   full squeeze crosses 0.75 and a relaxed finger falls under
   0.25; the constants are the knob.
-- **The laser is a beam, not a cursor.** It ends at the hit
-  point (or 3 m off-panel) with no hover highlight on the
-  panel itself — the placeholder pixels cannot change per
-  frame, so a hovered panel looks the same as an unhovered
-  one until the View → texture chunk lands. The status line
-  is the only hover readout today.
+- **The form's font is uppercase-only.** The shared 5×7 font
+  has no lowercase, so the panel shows "JOE RESIDENT" where
+  the flat form shows "Joe Resident". The values are the same;
+  the case is the panel's. A lowercase font is a follow-up,
+  not this step.
+- **The panel re-renders on every form change, and the native
+  upload is 2 MB per frame either way.** The placeholder
+  already uploaded a full frame per rendered frame; the live
+  pixels cost the same upload plus a Kotlin render that the
+  unchanged-state cache skips. While the wearer points, the
+  hover moves every frame and the render runs every frame —
+  the cost is the same order as the fill it replaces.
+- **The system keyboard is unverified.** Clicking a field
+  focuses the real EditText and asks for the keyboard; whether
+  Meta's VR keyboard appears, and whether it types into the
+  field, is a first-run-on-hardware item.
+
+## Verification — step 4 (host — no runtime, no headset)
+
+- ProbeHarness section 38 (20 checks): the layout rects are
+  inside the panel and do not overlap; `fieldAt` hits each
+  field's centre and misses the gaps / title / edges / a NaN
+  UV; the render returns width × height × 4 RGBA bytes at any
+  size; the corner is the accent border and the gradient
+  matches the placeholder's; the title draws LINKPOINT centred;
+  the labels draw next to their boxes; the username value draws
+  and lower case renders uppercased; the password renders as
+  filled squares, never glyphs; the focus ring is teal around
+  the focused field only; the hover lightens the hovered field
+  and outlines it; the checkbox check draws inside the box when
+  checked; the button is teal with dark text, dimmed while
+  logging in; the status draws when set and nothing when empty;
+  the status error is red, info is grey; the value clips at the
+  box edge, never spills; the controller uses supplied pixels
+  and falls back to the placeholder (wrong-size pixels, no
+  provider, both paths failing); the native quad rejects a
+  wrong-size pixel buffer without a native call; the frame loop
+  delivers a panel click to the handler once (and never
+  repeats a held trigger); a small render keeps the border and
+  the title.
+- Harness total: 662 checks (was 642). Android compile clean,
+  NDK compile clean (real + stub), host probe 5/5 + 4/4,
+  session 20/20 + 22/22, swapchain 17/17 + 18/18, copy 22/22 +
+  23/23, frame 19/19 + 20/20, sample 18/18 + 19/19, filament
+  13/13 + 19/19, quad 36/36 + 37/37 (was 34/34 + 35/35).
+- One fix between verify runs: the first run failed one check —
+  the password-square check expected the squares at x + 8, but
+  the renderer's padding is width-proportional (16 px at 1024
+  wide — it scaled by width through `pxScale`, which reads
+  misleadingly). The renderer now computes the padding
+  explicitly as 8 px at 1024 wide, and the check's x + 8 is
+  right; no check change.
 
 ## Verification — step 3 (host — no runtime, no headset)
 

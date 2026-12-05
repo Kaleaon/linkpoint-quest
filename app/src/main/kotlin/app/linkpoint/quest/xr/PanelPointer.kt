@@ -23,13 +23,14 @@ import kotlin.math.abs
  * reports is the hit against the quad layer the frame loop submits
  * for the same head pose.
  *
- * What a click does (honestly): the panel still shows the M2
- * placeholder pixels — it has no fields yet — so a click is an
- * event, not an action: it is recorded ([PanelPointer.clicks] +
- * [PanelPointerState.lastClick]) and reported on the status line,
- * and the View → texture chunk wires clicks to the form's fields.
- * Clicking the placeholder does not log in, focus anything, or
- * type — the doc says so, and the panel must never imply otherwise.
+ * What a click does (honestly): M4 step 4 wires clicks to the
+ * form's fields — the frame loop delivers each click to the
+ * activity, which focuses the field under it, toggles the
+ * checkbox, or logs in from the button (see LoginFormPixels.kt
+ * + QuestVrActivity.onPanelClick). The panel shows the live form
+ * now, so a click on a field does what the field says; there is
+ * still no VR keyboard — typing is the system keyboard
+ * on-device (unverified) or the flat form.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */

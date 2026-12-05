@@ -1,11 +1,15 @@
 package app.linkpoint.quest
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -60,6 +64,12 @@ import app.linkpoint.quest.xr.JniXrQuadBridge
 import app.linkpoint.quest.xr.JniXrSampleBridge
 import app.linkpoint.quest.xr.JniXrSessionBridge
 import app.linkpoint.quest.xr.JniXrSwapchainBridge
+import app.linkpoint.quest.xr.LoginFormField
+import app.linkpoint.quest.xr.LoginFormHover
+import app.linkpoint.quest.xr.LoginFormLayout
+import app.linkpoint.quest.xr.LoginFormState
+import app.linkpoint.quest.xr.PanelClick
+import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrFilamentEngine
@@ -315,6 +325,40 @@ class QuestVrActivity : Activity() {
     var attachmentFaceTextures: AttachmentFaceTextures? = null
         private set
 
+    /**
+     * The live login form's snapshot for the VR panel (M4 step
+     * 4): the panel shows the form's pixels, so the flat form's
+     * state is snapshotted here on the UI thread (text watchers
+     * + checkbox listeners + login state) and rendered into the
+     * quad swapchain image once per frame. Volatile: the frame
+     * loop thread reads it (the pixels provider) while the UI
+     * thread writes it; the loop thread also writes the focus
+     * (a click's field) so the next frame's pixels show the
+     * focus ring at once, and the UI thread overwrites it
+     * consistently when it refreshes. The password rides the
+     * snapshot only as a length — the rasterizer draws squares,
+     * never the text.
+     */
+    @Volatile
+    var formSnapshot: LoginFormState = LoginFormState()
+        private set
+
+    /** Whether a login attempt is in flight (M4 step 4) — the panel button shows LOGGING IN and clicks on it are ignored. Volatile: the frame loop thread reads it (the panel-click guard) while the UI thread writes it. */
+    @Volatile
+    private var loggingIn: Boolean = false
+
+    /** Whether the login status line is an error (M4 step 4) — the panel draws it red. */
+    private var formStatusError: Boolean = false
+
+    /**
+     * The last form pixels rendered for the panel + the state
+     * they were rendered from (M4 step 4) — loop-thread only:
+     * the pixels provider reads them, so a static form costs no
+     * re-render (a 1024×512 RGBA frame is 2 MB of writes).
+     */
+    private var lastFormPixels: ByteArray? = null
+    private var lastFormPixelsState: LoginFormState? = null
+
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
     private val regionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -460,6 +504,24 @@ class QuestVrActivity : Activity() {
         loginStatusView = TextView(this).apply { setPadding(0, 16, 0, 0) }
         root.addView(loginStatusView, fullWidth())
 
+        // The VR panel's form snapshot (M4 step 4): every edit +
+        // checkbox toggle re-snapshots on the UI thread, so the
+        // panel's pixels follow the flat form live. One shared
+        // watcher — it only needs to know something changed.
+        val formWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { refreshFormSnapshot() }
+        }
+        userField.addTextChangedListener(formWatcher)
+        passwordField.addTextChangedListener(formWatcher)
+        gridField.addTextChangedListener(formWatcher)
+        startField.addTextChangedListener(formWatcher)
+        mfaField.addTextChangedListener(formWatcher)
+        tosBox.setOnCheckedChangeListener { _, _ -> refreshFormSnapshot() }
+        criticalBox.setOnCheckedChangeListener { _, _ -> refreshFormSnapshot() }
+        refreshFormSnapshot()
+
         setContentView(root)
         renderStatus()
     }
@@ -476,6 +538,114 @@ class QuestVrActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
     )
+
+    /**
+     * Re-snapshots the flat login form into [formSnapshot] (M4
+     * step 4) — UI thread only. The focus follows the flat focus
+     * when it is on a form field; when it is elsewhere (the VR
+     * button, nothing) the last VR-set focus stands, so the
+     * panel's focus ring does not vanish when the wearer looks
+     * away from the form. The hover is loop-thread state — the
+     * pixels provider overwrites it per frame, so the refresh
+     * keeps the snapshot's (stale) one.
+     */
+    private fun refreshFormSnapshot() {
+        val focusedField = when (currentFocus) {
+            userField -> LoginFormField.USERNAME
+            passwordField -> LoginFormField.PASSWORD
+            gridField -> LoginFormField.GRID
+            startField -> LoginFormField.START
+            mfaField -> LoginFormField.MFA
+            loginButton -> LoginFormField.LOGIN
+            tosBox -> LoginFormField.TOS
+            criticalBox -> LoginFormField.CRITICAL
+            else -> formSnapshot.focused
+        }
+        formSnapshot = LoginFormState(
+            username = userField.text.toString(),
+            password = passwordField.text.toString(),
+            grid = gridField.text.toString(),
+            start = startField.text.toString(),
+            mfa = mfaField.text.toString(),
+            tosAccepted = tosBox.isChecked,
+            criticalRead = criticalBox.isChecked,
+            focused = focusedField,
+            hover = formSnapshot.hover,
+            status = loginStatusView.text.toString(),
+            statusError = formStatusError,
+            loggingIn = loggingIn,
+        )
+    }
+
+    /**
+     * The panel's pixels for this frame (M4 step 4) — loop thread
+     * only (the panel controller calls it from `layerForFrame`).
+     * The live hover rides the snapshot (the pointer's hit, when
+     * a hand hovers); an unchanged state returns the cached
+     * frame, so a static form costs no re-render. Null when no
+     * panel is up — the controller then falls back to the
+     * placeholder fill.
+     */
+    private fun formPixelsForFrame(): ByteArray? {
+        val panel = panelController ?: return null
+        val hover = frameLoop?.lastPanelPointer?.let { pointer ->
+            if (pointer.hovering && pointer.hit != null) {
+                LoginFormHover(pointer.hit.u, pointer.hit.v)
+            } else {
+                null
+            }
+        }
+        val state = formSnapshot.copy(hover = hover)
+        val cached = lastFormPixels
+        if (cached != null && lastFormPixelsState == state) return cached
+        val pixels = renderLoginFormPixels(
+            state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+        )
+        lastFormPixels = pixels
+        lastFormPixelsState = state
+        return pixels
+    }
+
+    /**
+     * A VR panel click (M4 step 4) — the frame loop delivers it
+     * on the loop thread. The snapshot's focus updates here so
+     * the next frame's pixels show the focus ring at once; the
+     * real View work runs on the UI thread. A click on a text
+     * field focuses it (the system keyboard is the on-device
+     * typing route — unverified on a Quest); a checkbox toggles;
+     * the LOG IN button logs in. A click while a login is in
+     * flight is ignored — the button is disabled then — and a
+     * click on no field does nothing.
+     */
+    private fun onPanelClick(click: PanelClick) {
+        val field = LoginFormLayout.fieldAt(click.u, click.v) ?: return
+        if (field == LoginFormField.LOGIN && loggingIn) return
+        formSnapshot = formSnapshot.copy(focused = field)
+        runOnUiThread {
+            when (field) {
+                LoginFormField.USERNAME -> focusForTyping(userField)
+                LoginFormField.PASSWORD -> focusForTyping(passwordField)
+                LoginFormField.GRID -> focusForTyping(gridField)
+                LoginFormField.START -> focusForTyping(startField)
+                LoginFormField.MFA -> focusForTyping(mfaField)
+                LoginFormField.TOS -> tosBox.toggle()
+                LoginFormField.CRITICAL -> criticalBox.toggle()
+                LoginFormField.LOGIN -> onLoginClicked()
+            }
+            refreshFormSnapshot()
+        }
+    }
+
+    /** Focuses a field for typing and asks for the system keyboard (best-effort on-device — the focus still happened if the keyboard call fails). */
+    private fun focusForTyping(field: EditText) {
+        field.requestFocus()
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(field, 0)
+        } catch (_: Throwable) {
+            // The keyboard is best-effort — the focus still happened.
+        }
+    }
 
     /**
      * The Horizon OS eye-tracking permission, read at probe time.
@@ -641,10 +811,9 @@ class QuestVrActivity : Activity() {
      * have fired — or "" before the first sampled frame and
      * whenever no panel is up (docs/M4-TOUCH-LOCOMOTION.md,
      * step 3). The hover UV is the live one; the click is the
-     * latest, with its count. A click is an event, not an
-     * action, until the View → texture chunk wires it to the
-     * form's fields — the status line reports it, it does not
-     * claim a login.
+     * latest, with its count. A click is wired to the form's
+     * fields (M4 step 4) — the status line reports it alongside
+     * the focus it sets.
      */
     private fun pointerLine(loop: FrameLoop): String {
         val pointer = loop.lastPanelPointer ?: return ""
@@ -852,6 +1021,10 @@ class QuestVrActivity : Activity() {
                                 VrPanelController(
                                     VrPanelGeometry.DEFAULT,
                                     QuadImageSourceAdapter(nativeQuad),
+                                    // The live login form's pixels
+                                    // (M4 step 4) — the panel shows
+                                    // the form, not the placeholder.
+                                    pixelsProvider = { formPixelsForFrame() },
                                 )
                             } else {
                                 null
@@ -1004,6 +1177,9 @@ class QuestVrActivity : Activity() {
                                         // then. Shown while the login
                                         // form is up; hidden on login.
                                         panel = panel,
+                                        // A panel click reaches the
+                                        // form's fields (M4 step 4).
+                                        onPanelClick = { click -> onPanelClick(click) },
                                     )
                                     frameLoop = loop
                                     val loopThread = Thread { loop.run() }
@@ -1049,10 +1225,15 @@ class QuestVrActivity : Activity() {
         val problem = validateLoginRequest(request)
         if (problem != null) {
             loginStatusView.text = problem
+            formStatusError = true
+            refreshFormSnapshot()
             return
         }
         loginButton.isEnabled = false
         loginStatusView.text = "Logging in…"
+        loggingIn = true
+        formStatusError = false
+        refreshFormSnapshot()
         Thread {
             val result = try {
                 coreLogin.login(request)
@@ -1068,6 +1249,8 @@ class QuestVrActivity : Activity() {
             }
             runOnUiThread {
                 loginButton.isEnabled = true
+                loggingIn = false
+                formStatusError = result !is CoreLoginResult.LoggedIn
                 loginStatusView.text = when (result) {
                     is CoreLoginResult.LoggedIn -> {
                         // The session feed starts here: the login
@@ -1139,6 +1322,7 @@ class QuestVrActivity : Activity() {
                                                 "Logged in as ${result.avatarName} — connected to " +
                                                     connected.region.name +
                                                     " (region ${connected.region.regionHandle})."
+                                            refreshFormSnapshot()
                                         }
                                     is RegionConnectResult.Failed ->
                                         runOnUiThread {
@@ -1146,6 +1330,8 @@ class QuestVrActivity : Activity() {
                                                 "Logged in as ${result.avatarName} — region connect failed: " +
                                                     connected.reason +
                                                     " (the world feed stays empty; try logging in again)."
+                                            formStatusError = true
+                                            refreshFormSnapshot()
                                         }
                                 }
                             }
@@ -1163,6 +1349,8 @@ class QuestVrActivity : Activity() {
                         "binding lands in the next M1 step. Nothing was sent."
                     is CoreLoginResult.Failed -> result.message
                 }
+                // The panel's status line follows the flat one.
+                refreshFormSnapshot()
             }
         }.start()
     }

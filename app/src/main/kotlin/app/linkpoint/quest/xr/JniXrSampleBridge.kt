@@ -33,8 +33,8 @@ class JniXrSampleBridge : XrSampleBridge {
         )
     }
 
-    override fun sample(displayTimeNs: Long): XrSampleFacts = try {
-        parseNativeSample(nativeSampleRaw(displayTimeNs))
+    override fun sample(displayTimeNs: Long, sampleEye: Boolean): XrSampleFacts = try {
+        parseNativeSample(nativeSampleRaw(displayTimeNs, sampleEye))
     } catch (t: Throwable) {
         XrSampleFacts(
             kind = XrSampleKind.LOADER_MISSING,
@@ -69,7 +69,7 @@ class JniXrSampleBridge : XrSampleBridge {
     private external fun nativeDestroyRaw(): Array<String>
 
     /** One native per-frame sample call. Returns the String[377] from xr_sample_jni.cpp. */
-    private external fun nativeSampleRaw(displayTimeNs: Long): Array<String>
+    private external fun nativeSampleRaw(displayTimeNs: Long, sampleEye: Boolean): Array<String>
 
     companion object {
         /** Loads `libquest_xr.so` and returns the JNI bridge, or the loader-missing bridge. */

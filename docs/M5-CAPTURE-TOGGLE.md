@@ -181,10 +181,10 @@ the indicator while the panel is up.
   hides on login; the capture state is glanceable only while the
   panel is up (capture view + Enter VR status message). A world
   HUD element is the follow-up.
-- **The native sample still polls the eye-gaze action** as part
-  of the shared per-frame call when the eye toggle is off — the
-  gaze is dropped in the solver before it becomes a pose, but a
-  native-side skip of the action is owed.
+- **The native sample no longer polls the eye-gaze action**
+  when both eye toggles are off — the native-side skip landed
+  Dec 5, 2026 (docs/M5-EYE-GAZE-SKIP.md): the gaze is skipped
+  at the locate, not merely dropped in the solver.
 - **Social (the other half of M5) is not started.** Presence,
   nameplates and the face-driven social cues in-world are
   separate chunks after the capture pipeline proves out.

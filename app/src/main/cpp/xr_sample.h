@@ -239,8 +239,13 @@ SampleCallResult destroy_xr_capture();
 
 // Samples every set-up source at display_time_ns (the frame
 // loop's predicted display time). Requires a created capture.
-// Never throws.
-SampleResult sample_xr_capture(int64_t display_time_ns);
+// [sample_eye] is the eye-capture gate (docs/M5-EYE-GAZE-SKIP.md):
+// false skips the eye-gaze action locate entirely — the gaze
+// fields stay invalid and no gaze data is read from the runtime
+// at all — while the controllers / hands / body sample exactly as
+// before. The action-set sync still runs (the controllers need
+// it); only the gaze locate is skipped. Never throws.
+SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye);
 
 // Whether a capture is currently created (for the host test and
 // for the JNI layer's own bookkeeping; the Kotlin side does not

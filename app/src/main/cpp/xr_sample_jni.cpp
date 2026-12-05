@@ -17,9 +17,13 @@
 //     [1] reason       ("" on success)
 //     [2] xrResult     (decimal, "" when none)
 //
-//   nativeSampleRaw(displayTimeNs) -> String[377] on success
+//   nativeSampleRaw(displayTimeNs, sampleEye) -> String[377] on success
 //   (kSampleWireFieldCount), String[4] on failure
 //   ([kind, reason, xrResult, "0"]):
+//     sampleEye false (docs/M5-EYE-GAZE-SKIP.md) skips the eye-gaze
+//     action locate on the native side — the gaze fields still
+//     arrive, as invalid zeros, so the wire shape never changes
+//     and the Kotlin parser needs no special case.
 //     [0] kind:        "OK" | "ABSENT" | "LOADER_MISSING" | "ERROR"
 //     [1] reason       ("" on success)
 //     [2] xrResult     (decimal, "" when none)
@@ -182,9 +186,9 @@ Java_app_linkpoint_quest_xr_JniXrSampleBridge_nativeDestroyRaw(
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_app_linkpoint_quest_xr_JniXrSampleBridge_nativeSampleRaw(
-    JNIEnv* env, jobject /* this */, jlong display_time_ns) {
-    const lpquest::SampleResult result =
-        lpquest::sample_xr_capture(static_cast<int64_t>(display_time_ns));
+    JNIEnv* env, jobject /* this */, jlong display_time_ns, jboolean sample_eye) {
+    const lpquest::SampleResult result = lpquest::sample_xr_capture(
+        static_cast<int64_t>(display_time_ns), sample_eye == JNI_TRUE);
     if (result.kind != lpquest::SampleKind::kOk) {
         const std::vector<std::string> fields = {
             sample_kind_name(result.kind),

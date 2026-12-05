@@ -204,11 +204,15 @@ class CaptureSampler(
      * throws: a failed sample or a solver failure is counted and
      * returns null — the previous pose stands.
      *
-     * [captureEye] is the eye-bones toggle's effective value
-     * (docs/M5-CAPTURE-TOGGLE.md): false drops the gaze in the
+     * [captureEye] is the eye-capture gate
+     * ([CaptureToggles.capturesEye] — either eye toggle on, see
+     * docs/M5-EYE-GAZE-SKIP.md): false drops the gaze in the
      * solver, the same frame the toggle flips — the solved frame
      * carries no gaze, so the drive reverts to head-gaze — and
-     * resets the gaze filters so a re-enable starts clean.
+     * resets the gaze filters so a re-enable starts clean. It
+     * also tells the native sample to skip the eye-gaze action
+     * entirely, so no gaze data is read from the runtime at all
+     * that frame.
      */
     fun sampleFrame(
         headPosition: DoubleArray,
@@ -238,7 +242,7 @@ class CaptureSampler(
                 wrapAngle(headYaw - (previousHeadYaw ?: headYaw)) / dt
             }
 
-            val facts = nativeSample.sample(displayTimeNs)
+            val facts = nativeSample.sample(displayTimeNs, captureEye)
             if (facts.kind != XrSampleKind.OK) {
                 return failed("sample failed: ${facts.reason}")
             }
@@ -370,11 +374,10 @@ class CaptureSampler(
             // the solver the same frame the toggle flips and resets
             // the filters, so a re-enable starts clean instead of
             // resuming a stale filtered value. The native sample
-            // still polls the eye-gaze action as part of the shared
-            // per-frame call (body + hands ride the same call) —
-            // the gaze is dropped before it becomes a pose, never
-            // consumed, never logged; a native-side skip of the
-            // action is a follow-up.
+            // skips the eye-gaze action entirely when [captureEye]
+            // is false (docs/M5-EYE-GAZE-SKIP.md) — no gaze data is
+            // read from the runtime at all that frame, not merely
+            // dropped after the fact.
             val gaze = if (captureEye) {
                 gazePose(facts, headRot, displayTimeNs)
             } else {

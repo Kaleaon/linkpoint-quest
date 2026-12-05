@@ -192,10 +192,19 @@ const val SAMPLE_WIRE_FIELD_COUNT: Int =
 /** The touch tail's first field: the left controller's thumbstick X (see xr_sample_jni.cpp). */
 const val SAMPLE_TOUCH_TAIL_BASE: Int = 371
 
-/** The capture-sampling surface the JNI bridge implements. */
+/**
+ * The capture-sampling surface the JNI bridge implements.
+ *
+ * [sample]'s [sampleEye] is the eye-capture gate
+ * (docs/M5-EYE-GAZE-SKIP.md): false tells the native side to skip
+ * the eye-gaze action locate entirely, so no gaze data is read
+ * from the runtime at all this frame — the gaze fields still
+ * arrive, as invalid, so the wire shape never changes. True is
+ * the default: existing callers sample the eye exactly as before.
+ */
 interface XrSampleBridge {
     fun create(): XrSampleCreateFacts
-    fun sample(displayTimeNs: Long): XrSampleFacts
+    fun sample(displayTimeNs: Long, sampleEye: Boolean = true): XrSampleFacts
     fun destroy(): XrFrameCallFacts
 }
 
@@ -215,7 +224,7 @@ object LoaderMissingXrSampleBridge : XrSampleBridge {
         bodyJointSet = null,
     )
 
-    override fun sample(displayTimeNs: Long): XrSampleFacts = XrSampleFacts(
+    override fun sample(displayTimeNs: Long, sampleEye: Boolean): XrSampleFacts = XrSampleFacts(
         kind = XrSampleKind.LOADER_MISSING,
         reason = REASON,
         xrResult = null,
@@ -507,7 +516,7 @@ class NativeXrSample(private val bridge: XrSampleBridge) {
         return facts
     }
 
-    fun sample(displayTimeNs: Long): XrSampleFacts {
+    fun sample(displayTimeNs: Long, sampleEye: Boolean = true): XrSampleFacts {
         if (!created) {
             val facts = XrSampleFacts(
                 kind = XrSampleKind.ERROR,
@@ -524,7 +533,7 @@ class NativeXrSample(private val bridge: XrSampleBridge) {
             lastSample = facts
             return facts
         }
-        val facts = bridge.sample(displayTimeNs)
+        val facts = bridge.sample(displayTimeNs, sampleEye)
         lastSample = facts
         return facts
     }

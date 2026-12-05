@@ -386,7 +386,7 @@ capture the same frame.
   Host-verified by ProbeHarness section 43 (27 checks, harness
   773 total). Still owed: the persistent in-world indicator after
   login (now landed — see below), the native-side eye-gaze action
-  skip, first run on a Quest Pro.
+  skip (now landed — see below), first run on a Quest Pro.
 - [x] Persistent in-world capture indicator (step 5, landed
   Dec 5, 2026 — docs/M5-CAPTURE-INDICATOR.md): the pure-Kotlin
   `CaptureIndicator` plan — two head-locked dots in the
@@ -397,8 +397,19 @@ capture the same frame.
   loop (new step 6e) and drawn by the world scene after login,
   with the flat status line naming the same state. Host-verified
   by ProbeHarness section 44 (13 checks, harness 786 total).
-  Still owed: the native-side eye-gaze action skip, first run on
-  a Quest Pro.
+  Still owed: first run on a Quest Pro.
+- [x] Native-side eye-gaze action skip (step 6, landed Dec 5,
+  2026 — docs/M5-EYE-GAZE-SKIP.md): `CaptureToggles
+  .capturesEye` (either eye toggle on) rides the sample path
+  from the frame loop to the native locate — when both eye
+  toggles are off the native sample skips the eye-gaze action
+  entirely, so no gaze data is read from the runtime at all;
+  the wire stays 377 fields (the gaze fields arrive as invalid
+  zeros) and the controllers / hands / body sample exactly as
+  before. LookAt on alone still samples the gaze while the
+  local eyes stay identity. Host-verified by ProbeHarness
+  section 45 (13 checks, harness 799 total). Still owed: the
+  social half, first run on a Quest Pro.
 - [ ] Social (the other half of M5): presence, nameplates and the
   face-driven social cues in-world.
 - [ ] First run on a Quest Pro.

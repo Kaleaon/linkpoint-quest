@@ -704,7 +704,7 @@ SampleCallResult destroy_xr_capture() {
     return out;
 }
 
-SampleResult sample_xr_capture(int64_t display_time_ns) {
+SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye) {
     if (!g_sample.created) {
         return sample_error("Capture is not created — create it first");
     }
@@ -736,7 +736,12 @@ SampleResult sample_xr_capture(int64_t display_time_ns) {
         }
     }
 
-    if (g_sample.gaze_created) {
+    // Eye gaze (docs/M5-EYE-GAZE-SKIP.md): the locate is skipped
+    // entirely when the wearer has no eye consumer on — the gaze
+    // fields stay at their default (invalid, zeros), so no gaze
+    // data is read from the runtime at all this frame. The sync
+    // above still ran: the controllers ride the same call.
+    if (sample_eye && g_sample.gaze_created) {
         locate_action_pose(handles.session, g_sample.gaze_action,
                            g_sample.gaze_subaction, g_sample.gaze_space,
                            g_sample.local_space, time, &out.gaze);
@@ -879,7 +884,7 @@ SampleCallResult destroy_xr_capture() {
     return out;
 }
 
-SampleResult sample_xr_capture(int64_t /* display_time_ns */) {
+SampleResult sample_xr_capture(int64_t /* display_time_ns */, bool /* sample_eye */) {
     SampleResult out;
     out.kind = SampleKind::kLoaderMissing;
     out.reason =

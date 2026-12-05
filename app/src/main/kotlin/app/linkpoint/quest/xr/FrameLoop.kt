@@ -391,16 +391,19 @@ class FrameLoop(
         //
         // The capture toggles (M5 step 4) are read once per
         // iteration, before any sampling, so a flip takes effect
-        // the same frame: the eye toggle gates the gaze in the
-        // sampler, the face toggle gates the face sample below,
-        // and both gate the drive at 6d. No provider means no
-        // policy — every output on.
+        // the same frame: the eye toggles gate the gaze in the
+        // sampler (either one on captures it — bones drive the
+        // local eyes, LookAt feeds the grid — and both off skips
+        // the native eye-gaze action entirely,
+        // docs/M5-EYE-GAZE-SKIP.md), the face toggle gates the
+        // face sample below, and both gate the drive at 6d. No
+        // provider means no policy — every output on.
         val toggles = togglesProvider?.invoke() ?: CaptureToggles.ALL_ON
         var solvedThisFrame: SolvedFrame? = null
         if (capture != null) {
             val solved = capture.sampleFrame(
                 pose.position, pose.orientation, wait.predictedDisplayTimeNs,
-                captureEye = toggles.eyeBones,
+                captureEye = toggles.capturesEye,
             )
             if (solved != null) {
                 framesSampled++

@@ -9322,6 +9322,145 @@ fun main(args: Array<String>) {
             !INDICATOR_EYE_APPEARANCE.color.contentEquals(INDICATOR_FACE_APPEARANCE.color)
     }
 
+    // --- 45. M5 face-tracking evaluation, part 6: the native-side
+    // eye-gaze action skip (docs/M5-EYE-GAZE-SKIP.md) — when no
+    // eye consumer is on (both eye toggles off) the native sample
+    // skips the eye-gaze action locate entirely, so no gaze data
+    // is read from the runtime at all; the wire shape never
+    // changes (the gaze fields arrive as invalid zeros) and the
+    // controllers / hands / body sample exactly as before. The
+    // gaze is captured when either eye toggle is on — bones drive
+    // the local eyes, LookAt feeds the grid — and the drive still
+    // gates the eye bones on eyeBones alone, so a LookAt-only
+    // gaze never moves the local eyes.
+    fun samplerWithBridge(facts: XrSampleFacts): Pair<FakeSampleBridge, CaptureSampler> {
+        val bridge = FakeSampleBridge(sampleFacts = facts)
+        val native = NativeXrSample(bridge)
+        native.create()
+        return bridge to CaptureSampler(native)
+    }
+    fun gazeSkipLoop(
+        sampler: CaptureSampler,
+        toggles: () -> CaptureToggles,
+    ): FrameLoop {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        return FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, null,
+            togglesProvider = toggles,
+        )
+    }
+    check("gaze skip: capturesEye is true when either eye toggle is on, false when both are off") {
+        !CaptureToggles.DEFAULT.capturesEye &&
+            CaptureToggles(eyeBones = true).capturesEye &&
+            CaptureToggles(eyeLookAt = true).capturesEye &&
+            CaptureToggles.ALL_ON.capturesEye
+    }
+    check("gaze skip: the bridge defaults to sampling the eye") {
+        val bridge = FakeSampleBridge()
+        val native = NativeXrSample(bridge)
+        native.create()
+        native.sample(1_000_000L)
+        bridge.lastSampleEye == true
+    }
+    check("gaze skip: the bridge passes sampleEye through both ways") {
+        val bridge = FakeSampleBridge()
+        val native = NativeXrSample(bridge)
+        native.create()
+        native.sample(1_000_000L, sampleEye = false)
+        val off = bridge.lastSampleEye == false
+        native.sample(2_000_000L, sampleEye = true)
+        off && bridge.lastSampleEye == true
+    }
+    check("gaze skip: sampling without a created capture errors without calling the bridge") {
+        val bridge = FakeSampleBridge()
+        val native = NativeXrSample(bridge)
+        val facts = native.sample(1_000_000L, sampleEye = false)
+        facts.kind == XrSampleKind.ERROR && bridge.sampleCalls == 0
+    }
+    check("gaze skip: the sampler passes captureEye=false to the native sample and the gaze is null") {
+        val (bridge, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L, captureEye = false)
+        bridge.lastSampleEye == false && solved != null && solved.gaze == null &&
+            sampler.samplesOk == 1
+    }
+    check("gaze skip: the sampler passes captureEye=true to the native sample and the gaze stands") {
+        val (bridge, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L, captureEye = true)
+        bridge.lastSampleEye == true && solved?.gaze != null
+    }
+    check("gaze skip: a skipped gaze still solves the body") {
+        val (bridge, sampler) = samplerWithBridge(
+            goodSampleFacts(gazeValid = true, bodyValid = true, bodyPelvisY = 0.85),
+        )
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L, captureEye = false)
+        val pelvis = solved?.pose?.joint(JointId.PELVIS)
+        bridge.lastSampleEye == false && solved != null && solved.gaze == null &&
+            pelvis?.provenance == Provenance.TRACKED &&
+            kotlin.math.abs(pelvis.position.z - 0.85f) < 0.01f
+    }
+    check("gaze skip: a skipped-gaze wire parses to an invalid gaze and the rest stays live") {
+        val wire = goodSampleWire()
+        wire[4] = "0"
+        val parsed = parseNativeSample(wire)
+        parsed.kind == XrSampleKind.OK && !parsed.gaze.valid &&
+            parsed.leftController.grip.valid && parsed.rightController.grip.valid
+    }
+    check("frame loop: both eye toggles off skips the native gaze action") {
+        val (bridge, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        val loop = gazeSkipLoop(sampler) { CaptureToggles.DEFAULT }
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && bridge.lastSampleEye == false &&
+            loop.lastSolved?.gaze == null && loop.lastDriven?.eyesTracked == false
+    }
+    check("frame loop: eye bones on samples the gaze and drives the eyes") {
+        val (bridge, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        val loop = gazeSkipLoop(sampler) { CaptureToggles(eyeBones = true) }
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && bridge.lastSampleEye == true &&
+            loop.lastSolved?.gaze != null && loop.lastDriven?.eyesTracked == true
+    }
+    check("frame loop: LookAt on alone still samples the gaze, but the eyes stay identity") {
+        val (bridge, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        val loop = gazeSkipLoop(sampler) { CaptureToggles(eyeLookAt = true) }
+        val result = loop.runOnce()
+        val driven = loop.lastDriven
+        result == FrameLoopResult.RENDERED && bridge.lastSampleEye == true &&
+            loop.lastSolved?.gaze != null && driven?.eyesTracked == false &&
+            driven?.bone("mEyeLeft")?.rotation == Quat.IDENTITY
+    }
+    check("frame loop: flipping the eye toggles off mid-run skips the gaze the same frame") {
+        val (bridge, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        var toggles = CaptureToggles.ALL_ON
+        val loop = gazeSkipLoop(sampler) { toggles }
+        val first = loop.runOnce()
+        val onOk = first == FrameLoopResult.RENDERED && bridge.lastSampleEye == true &&
+            loop.lastSolved?.gaze != null
+        toggles = CaptureToggles.DEFAULT
+        val second = loop.runOnce()
+        val offOk = second == FrameLoopResult.RENDERED && bridge.lastSampleEye == false &&
+            loop.lastSolved?.gaze == null && loop.lastDriven?.eyesTracked == false
+        onOk && offOk
+    }
+    check("frame loop: the indicator stays dark when the gaze is skipped") {
+        val (_, sampler) = samplerWithBridge(goodSampleFacts(gazeValid = true))
+        val loop = gazeSkipLoop(sampler) { CaptureToggles.DEFAULT }
+        val result = loop.runOnce()
+        val plan = loop.lastCaptureIndicator
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.isEmpty() &&
+            plan.describe() == "Capture off"
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -9805,15 +9944,18 @@ private class FakeSampleBridge(
     var sampleCalls = 0
     var destroyCalls = 0
     var lastSampleTime: Long? = null
+    /** The eye-capture gate the last sample call carried (docs/M5-EYE-GAZE-SKIP.md). */
+    var lastSampleEye: Boolean? = null
 
     override fun create(): XrSampleCreateFacts {
         createCalls++
         return createFacts
     }
 
-    override fun sample(displayTimeNs: Long): XrSampleFacts {
+    override fun sample(displayTimeNs: Long, sampleEye: Boolean): XrSampleFacts {
         sampleCalls++
         lastSampleTime = displayTimeNs
+        lastSampleEye = sampleEye
         return sampleFacts
     }
 

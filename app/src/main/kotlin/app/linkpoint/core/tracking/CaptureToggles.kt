@@ -68,6 +68,18 @@ data class CaptureToggles(
     fun withEyeLookAt(value: Boolean): CaptureToggles = copy(eyeLookAt = value)
     fun withFace(value: Boolean): CaptureToggles = copy(face = value)
 
+    /**
+     * Whether the gaze is needed by any consumer this frame: the
+     * local eye-bone drive or the grid LookAt egress. The sampler
+     * captures the gaze exactly when this is true — when both eye
+     * toggles are off the native sample skips the eye-gaze action
+     * entirely (docs/M5-EYE-GAZE-SKIP.md), so no gaze data is even
+     * read from the runtime. The drive still gates the eye bones
+     * on [eyeBones] alone: a LookAt-only gaze never moves the
+     * local eyes.
+     */
+    val capturesEye: Boolean get() = eyeBones || eyeLookAt
+
     /** The toggles to persist — one boolean per SharedPreferences key. */
     fun toPrefs(): Map<String, Boolean> = mapOf(
         PREFS_EYE_BONES to eyeBones,

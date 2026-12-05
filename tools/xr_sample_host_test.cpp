@@ -114,17 +114,27 @@ int main() {
           "capture_created() is false after a failed create");
 
     // Sample without a created capture is an error / loader-missing
-    // — never a crash, never a fake sample.
-    const SampleResult sample = sample_xr_capture(12345);
+    // — never a crash, never a fake sample. The eye flag changes
+    // nothing on this path (there is no capture to skip the gaze
+    // in); the skip itself is only observable on a live session,
+    // which the Kotlin harness checks through the fake bridge
+    // (docs/M5-EYE-GAZE-SKIP.md) — here both flags must answer
+    // the same way.
+    const SampleResult sample = sample_xr_capture(12345, true);
+    const SampleResult sample_no_eye = sample_xr_capture(12345, false);
     std::printf("sample kind=%d reason='%s'\n",
                 static_cast<int>(sample.kind), sample.reason.c_str());
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
     check(sample.kind == SampleKind::kError && !sample.reason.empty(),
           "real build: sample without a created capture is an error with a reason");
+    check(sample_no_eye.kind == SampleKind::kError,
+          "real build: sample with the eye skipped answers the same error");
 #else
     check(sample.kind == SampleKind::kLoaderMissing,
           "stub sample is LoaderMissing");
     check(!sample.has_xr_result, "stub sample invents no XrResult code");
+    check(sample_no_eye.kind == SampleKind::kLoaderMissing,
+          "stub sample with the eye skipped is LoaderMissing too");
 #endif
     check(sample.timestamp_ns == 0, "a failed sample carries no timestamp");
     check(!sample.gaze.valid && !sample.left_hand.valid &&

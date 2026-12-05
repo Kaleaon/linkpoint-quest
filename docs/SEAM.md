@@ -561,18 +561,29 @@ verify — those files were not re-vendored).
   (the base skeleton name list; Bento extras are unknown to
   it — informational, never a rejection)
 - `core/src/main/kotlin/app/linkpoint/core/scene/AvatarRig.kt`
-  — blob `7f54b711172f8c06be9482ef8076132029a6d072`
+  — blob `2fa5a99efefe67e829a2494c35cd87c52f84f810`
   (the full Bento skeleton: 157 joints, `REST_POSITIONS`,
   `computePose`, `MeshSkinner`) — re-vendored at trunk head
-  `b5d51ec9` with the draw chunk (docs/M3-MESH-DRAW.md); the
-  `0f7a0472` pin (`baf46fe5…`) is superseded.
+  `e62cc9fb` with the `.anim` joint-constraint chunk
+  (docs/M3-ANIM-CONSTRAINTS.md); the `b5d51ec9` pin
+  (`7f54b711…`) is superseded.
 - `core/src/main/kotlin/app/linkpoint/core/scene/AvatarBodyMesh.kt`
   — blob `34bca6877034a70d66306c12151a0012b456623d`
   (the procedural system body: four faces, `SKIN`,
   `skinFor`)
 - `core/src/main/kotlin/app/linkpoint/core/scene/AnimationPlayer.kt`
-  — blob `ddf8feeb8c2258fae6f7fac974bd4a4974e41587`
-  (home of `BlendedPose`, which `computePose` layers)
+  — blob `7581e381954b35f1c8977b0c728b59b4f3e5db40`
+  (home of `BlendedPose`, which `computePose` layers) —
+  re-vendored at trunk head `e62cc9fb` with the `.anim`
+  joint-constraint chunk (docs/M3-ANIM-CONSTRAINTS.md); the
+  `b5d51ec9` pin (`ddf8feeb…`) is superseded.
+- `core/src/main/kotlin/app/linkpoint/core/scene/AnimConstraints.kt`
+  — blob `f1e912a8192983b3c473906b90045badc09671cc`
+  (the `.anim` joint-constraint solver `computePose` runs
+  after its first FK pass: POINT / PLANE chains, the
+  chainLength-0 positional move, the ease-window weight) —
+  new at trunk head `e62cc9fb`
+  (docs/M3-ANIM-CONSTRAINTS.md).
 - `core/src/main/kotlin/app/linkpoint/core/scene/VisualParams.kt`
   — blob `6f3c5b263fabc17ac9b21b61703200843737f0c1`
   (home of `AvatarShapeMorph`)
@@ -588,7 +599,7 @@ verify — those files were not re-vendored).
   (`AnimDecoder`'s capability-asset-cache half)
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
-paths as the trunk). The harness asserts all nine blob SHAs.
+paths as the trunk). The harness asserts all ten blob SHAs.
 
 **The discovery this vendor set carries:** the wearer's
 classic system body needs NO grid fetch — it is procedural

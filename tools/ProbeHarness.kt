@@ -7,12 +7,17 @@ import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
+import app.linkpoint.core.scene.AnimConstraints
+import app.linkpoint.core.scene.AnimDecoder
+import app.linkpoint.core.scene.AnimationPlayer
 import app.linkpoint.core.scene.AvatarBodyMesh
 import app.linkpoint.core.scene.AvatarMotionPose
 import app.linkpoint.core.scene.AvatarRig
 import app.linkpoint.core.scene.AvatarSkeleton
 import app.linkpoint.core.scene.AvatarTextureSlots
+import app.linkpoint.core.scene.BlendedPose
 import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.KeyframeAnim
 import app.linkpoint.core.scene.LlMesh
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.MeshSkinner
@@ -319,6 +324,7 @@ import app.linkpoint.quest.xr.parseNativeSwapchainCall
 import app.linkpoint.quest.xr.parseNativeSwapchains
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -2500,7 +2506,7 @@ fun main(args: Array<String>) {
     }
     check("mesh AvatarRig blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarRig.kt").readBytes()
-        gitBlobSha(bytes) == "7f54b711172f8c06be9482ef8076132029a6d072"
+        gitBlobSha(bytes) == "2fa5a99efefe67e829a2494c35cd87c52f84f810"
     }
     check("mesh AvatarBodyMesh blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AvatarBodyMesh.kt").readBytes()
@@ -2508,7 +2514,11 @@ fun main(args: Array<String>) {
     }
     check("mesh AnimationPlayer blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AnimationPlayer.kt").readBytes()
-        gitBlobSha(bytes) == "ddf8feeb8c2258fae6f7fac974bd4a4974e41587"
+        gitBlobSha(bytes) == "7581e381954b35f1c8977b0c728b59b4f3e5db40"
+    }
+    check("mesh AnimConstraints blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AnimConstraints.kt").readBytes()
+        gitBlobSha(bytes) == "f1e912a8192983b3c473906b90045badc09671cc"
     }
     check("mesh VisualParams blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/VisualParams.kt").readBytes()
@@ -10071,6 +10081,246 @@ fun main(args: Array<String>) {
     check("a cursor outside the value clamps in the render") {
         caretStripCount("joe", 99) == 63 &&
             caretStripCount("joe", -5) == 63
+    }
+
+    // --- 50. M3 .anim joint constraints (trunk Phase 1 solver,
+    // docs/M3-ANIM-CONSTRAINTS.md). The trunk's AnimConstraintsTest
+    // ported as harness checks: the solver was parsed-but-unconsumed
+    // until trunk e62cc9fb, and the skinned Bento mesh now honours
+    // it through AvatarRig.computePose.
+    fun approxF1(a: Float, b: Float, eps: Float = 1e-4f) = kotlin.math.abs(a - b) <= eps
+    fun constraint50(
+        chainLength: Int = 1,
+        type: Int = AnimConstraints.CONSTRAINT_TYPE_POINT,
+        sourceVolume: String = "B",
+        sourceOffset: Vec3 = Vec3.ZERO,
+        targetVolume: String = "R",
+        targetOffset: Vec3 = Vec3.ZERO,
+        easeInStart: Float = 0f,
+        easeInStop: Float = 1f,
+        easeOutStart: Float = 9f,
+        easeOutStop: Float = 10f,
+    ) = KeyframeAnim.AnimConstraint(
+        chainLength = chainLength,
+        constraintType = type,
+        sourceVolume = sourceVolume,
+        sourceOffset = sourceOffset,
+        targetVolume = targetVolume,
+        targetOffset = targetOffset,
+        targetDir = Vec3.ZERO,
+        easeInStart = easeInStart,
+        easeInStop = easeInStop,
+        easeOutStart = easeOutStart,
+        easeOutStop = easeOutStop,
+    )
+    // A straight 3-joint chain on the X axis: R at the origin, A at
+    // x=1, B at x=2.
+    val chainJoints50 = listOf(
+        AvatarRig.JointDef("R", null, Vec3.ZERO),
+        AvatarRig.JointDef("A", "R", Vec3(1f, 0f, 0f)),
+        AvatarRig.JointDef("B", "A", Vec3(1f, 0f, 0f)),
+    )
+    val chainOffsets50 = Array(chainJoints50.size) { chainJoints50[it].pos }
+    fun fk50(
+        joints: List<AvatarRig.JointDef>,
+        offsets: Array<Vec3>,
+        rotations: Map<String, Quat>,
+        extraPositions: Map<String, Vec3> = emptyMap(),
+    ): Pair<Array<Vec3>, Array<Quat>> {
+        val idx = joints.withIndex().associate { it.value.name to it.index }
+        val pos = Array(joints.size) { Vec3.ZERO }
+        val rot = Array(joints.size) { Quat.IDENTITY }
+        for ((i, j) in joints.withIndex()) {
+            val lr = rotations[j.name] ?: Quat.IDENTITY
+            val off = offsets[i] + (extraPositions[j.name] ?: Vec3.ZERO)
+            val p = j.parent?.let { idx[it] }
+            if (p == null) {
+                pos[i] = off
+                rot[i] = lr
+            } else {
+                pos[i] = pos[p] + rot[p].rotate(off)
+                rot[i] = rot[p] * lr
+            }
+        }
+        return pos to rot
+    }
+    fun solve50(
+        joints: List<AvatarRig.JointDef>,
+        offsets: Array<Vec3>,
+        rotations: Map<String, Quat>,
+        applications: List<AnimConstraints.ConstraintApplication>,
+    ): AnimConstraints.SolvedConstraints {
+        val (worldPos, worldRot) = fk50(joints, offsets, rotations)
+        return AnimConstraints.apply(joints, offsets, rotations, worldPos, worldRot, applications) { rots, extras ->
+            fk50(joints, offsets, rots, extras)
+        }
+    }
+    fun dist50(a: Vec3, b: Vec3): Float = (a - b).length()
+    check("constraint weight follows the ease windows") {
+        val c = constraint50(easeInStart = 1f, easeInStop = 2f, easeOutStart = 8f, easeOutStop = 9f)
+        approxF1(AnimConstraints.constraintWeight(c, 0.5f), 0f, 1e-6f) &&
+            approxF1(AnimConstraints.constraintWeight(c, 1.5f), 0.5f, 1e-6f) &&
+            approxF1(AnimConstraints.constraintWeight(c, 5f), 1f, 1e-6f) &&
+            approxF1(AnimConstraints.constraintWeight(c, 8.5f), 0.5f, 1e-6f) &&
+            approxF1(AnimConstraints.constraintWeight(c, 9.5f), 0f, 1e-6f)
+    }
+    check("constraint weight with easeOutStop == 0 matches the viewer quirk") {
+        val c = constraint50(easeInStart = 0f, easeInStop = 0f, easeOutStart = 0f, easeOutStop = 0f)
+        approxF1(AnimConstraints.constraintWeight(c, 0.5f), 0f, 1e-6f) &&
+            approxF1(AnimConstraints.constraintWeight(c, 0f), 1f, 1e-6f)
+    }
+    check("shortest arc is a quarter turn about Z") {
+        val q = AnimConstraints.shortestArc(Vec3(1f, 0f, 0f), Vec3(0f, 1f, 0f))
+        approxF1(q.z, 0.70710677f, 1e-5f) && approxF1(q.w, 0.70710677f, 1e-5f) &&
+            approxV(q.rotate(Vec3(1f, 0f, 0f)), Vec3(0f, 1f, 0f), 1e-5f)
+    }
+    check("shortest arc is identity for parallel vectors and flips opposite ones") {
+        AnimConstraints.shortestArc(Vec3(1f, 0f, 0f), Vec3(2f, 0f, 0f)) == Quat.IDENTITY &&
+            approxV(
+                AnimConstraints.shortestArc(Vec3(1f, 0f, 0f), Vec3(-1f, 0f, 0f)).rotate(Vec3(1f, 0f, 0f)),
+                Vec3(-1f, 0f, 0f), 1e-5f,
+            )
+    }
+    check("a chain constraint rotates the root and preserves the end joint's world orientation") {
+        val app = AnimConstraints.ConstraintApplication(
+            constraint50(easeInStart = 0f, easeInStop = 1f, easeOutStart = 9f, easeOutStop = 10f).copy(
+                sourceVolume = "B",
+                targetVolume = "R",
+                targetOffset = Vec3(0f, 2f, 0f),
+            ),
+            sampleTimeSec = 5f,
+        )
+        val solved = solve50(chainJoints50, chainOffsets50, emptyMap(), listOf(app))
+        val rootRot = solved.rotations.getValue("R")
+        val endRot = solved.rotations.getValue("A")
+        val (finalPos, finalRot) = fk50(chainJoints50, chainOffsets50, solved.rotations, solved.positions)
+        approxF1(rootRot.z, 0.70710677f) && approxF1(rootRot.w, 0.70710677f) &&
+            approxF1(endRot.z, -0.70710677f) && approxF1(endRot.w, 0.70710677f) &&
+            approxF1(finalRot[1].x, 0f) && approxF1(finalRot[1].y, 0f) &&
+            approxF1(finalRot[1].z, 0f) && approxF1(finalRot[1].w, 1f) &&
+            approxF1(dist50(finalPos[2], Vec3(0f, 2f, 0f)), sqrt(2f), 1e-3f) &&
+            dist50(finalPos[2], Vec3(0f, 2f, 0f)) < 2f
+    }
+    check("a chainLength-0 constraint moves the source joint by the exact delta") {
+        val app = AnimConstraints.ConstraintApplication(
+            constraint50(chainLength = 0, sourceVolume = "A", targetVolume = "B"),
+            sampleTimeSec = 5f,
+        )
+        val solved = solve50(chainJoints50, chainOffsets50, emptyMap(), listOf(app))
+        solved.positions.getValue("A") == Vec3(1f, 0f, 0f) && solved.rotations.isEmpty()
+    }
+    check("a chainLength-0 delta is converted to the parent space") {
+        val rots = mapOf("R" to Quat(0f, 0f, 0.70710677f, 0.70710677f))
+        val app = AnimConstraints.ConstraintApplication(
+            constraint50(chainLength = 0, sourceVolume = "A", targetVolume = "B"),
+            sampleTimeSec = 5f,
+        )
+        val solved = solve50(chainJoints50, chainOffsets50, rots, listOf(app))
+        val (finalPos, _) = fk50(chainJoints50, chainOffsets50, solved.rotations, solved.positions)
+        approxF1(solved.positions.getValue("A").x, 1f) &&
+            approxF1(solved.positions.getValue("A").y, 0f) &&
+            approxF1(finalPos[1].x, 0f) && approxF1(finalPos[1].y, 2f)
+    }
+    check("an unreachable target applies nothing") {
+        val app = AnimConstraints.ConstraintApplication(
+            constraint50(sourceVolume = "B", targetVolume = "R", targetOffset = Vec3(0f, 10f, 0f)),
+            sampleTimeSec = 5f,
+        )
+        val solved = solve50(chainJoints50, chainOffsets50, emptyMap(), listOf(app))
+        solved.rotations.isEmpty() && solved.positions.isEmpty()
+    }
+    check("invalid constraints are skipped without touching the pose") {
+        val apps = listOf(
+            AnimConstraints.ConstraintApplication(constraint50(sourceVolume = "NOPE"), 5f),
+            AnimConstraints.ConstraintApplication(constraint50(targetVolume = "NOPE"), 5f),
+            AnimConstraints.ConstraintApplication(constraint50(type = 2), 5f),
+            AnimConstraints.ConstraintApplication(constraint50(chainLength = 4), 5f),
+            AnimConstraints.ConstraintApplication(constraint50(targetVolume = "GROUND"), 5f),
+            AnimConstraints.ConstraintApplication(constraint50(easeInStart = 6f), 5f),
+        )
+        val solved = solve50(chainJoints50, chainOffsets50, emptyMap(), apps)
+        solved.rotations.isEmpty() && solved.positions.isEmpty()
+    }
+    check("the decoder reads one constraint record") {
+        val base = KeyframeAnim(
+            version = 1, subVersion = 0, basePriority = 4, duration = 10f,
+            emoteName = "", loopInPoint = 0f, loopOutPoint = 10f, loop = false,
+            easeInDuration = 0f, easeOutDuration = 0f, handPose = 0, joints = emptyList(),
+        )
+        val encoded = AnimDecoder.encode(base)
+        val buf = ByteBuffer.allocate(encoded.size + 86).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(encoded, 0, encoded.size - 4)
+        buf.putInt(1)
+        buf.put(2)
+        buf.put(1)
+        val srcVol = ByteArray(16)
+        "L_HAND".toByteArray(Charsets.UTF_8).copyInto(srcVol)
+        buf.put(srcVol)
+        buf.putFloat(0.01f); buf.putFloat(0.05f); buf.putFloat(0f)
+        val tgtVol = ByteArray(16)
+        "R_HAND".toByteArray(Charsets.UTF_8).copyInto(tgtVol)
+        buf.put(tgtVol)
+        buf.putFloat(0.01f); buf.putFloat(-0.05f); buf.putFloat(0f)
+        buf.putFloat(0f); buf.putFloat(0f); buf.putFloat(1f)
+        buf.putFloat(0f); buf.putFloat(1f); buf.putFloat(9f); buf.putFloat(10f)
+        val decoded = AnimDecoder.decode(buf.array())
+        decoded.constraints.size == 1 &&
+            decoded.constraints[0].let { c ->
+                c.chainLength == 2 &&
+                    c.constraintType == AnimConstraints.CONSTRAINT_TYPE_PLANE &&
+                    c.sourceVolume == "L_HAND" && c.targetVolume == "R_HAND" &&
+                    approxF1(c.sourceOffset.x, 0.01f, 1e-6f) &&
+                    approxF1(c.sourceOffset.y, 0.05f, 1e-6f) &&
+                    approxF1(c.targetOffset.y, -0.05f, 1e-6f) &&
+                    approxF1(c.easeInStop, 1f, 1e-6f) &&
+                    approxF1(c.easeOutStop, 10f, 1e-6f)
+            }
+    }
+    check("the player collects live constraints with their sample time") {
+        val anim = KeyframeAnim(
+            version = 1, subVersion = 0, basePriority = 4, duration = 10f,
+            emoteName = "", loopInPoint = 0f, loopOutPoint = 10f, loop = false,
+            easeInDuration = 0f, easeOutDuration = 0f, handPose = 0,
+            joints = emptyList(),
+            constraints = listOf(constraint50(sourceVolume = "L_HAND", targetVolume = "CHEST")),
+        )
+        val id = UUID.randomUUID()
+        val player = AnimationPlayer()
+        player.syncActive(listOf(id), 0f)
+        val pose = player.evaluate(5f) { if (it == id) anim else null }
+        pose.constraints.size == 1 &&
+            approxF1(pose.constraints[0].sampleTimeSec, 5f, 1e-6f) &&
+            pose.constraints[0].constraint.sourceVolume == "L_HAND"
+    }
+    check("computePose moves a constrained hand toward its target, deterministically") {
+        val c = constraint50(
+            chainLength = 2,
+            sourceVolume = "L_HAND",
+            targetVolume = "CHEST",
+        )
+        val withConstraint = AvatarRig.computePose(
+            avatarScaleZ = AvatarRig.REST_HEIGHT,
+            motion = AvatarMotionPose.STAND,
+            blendedPose = BlendedPose(
+                constraints = listOf(AnimConstraints.ConstraintApplication(c, 5f)),
+            ),
+        )
+        val without = AvatarRig.computePose(
+            avatarScaleZ = AvatarRig.REST_HEIGHT,
+            motion = AvatarMotionPose.STAND,
+        )
+        val chest = without.jointPosition("CHEST")
+        val before = dist50(without.jointPosition("L_HAND"), chest)
+        val after = dist50(withConstraint.jointPosition("L_HAND"), chest)
+        val again = AvatarRig.computePose(
+            avatarScaleZ = AvatarRig.REST_HEIGHT,
+            motion = AvatarMotionPose.STAND,
+            blendedPose = BlendedPose(
+                constraints = listOf(AnimConstraints.ConstraintApplication(c, 5f)),
+            ),
+        )
+        after < before && before != after &&
+            again.jointPosition("L_HAND") == withConstraint.jointPosition("L_HAND")
     }
 
     println()

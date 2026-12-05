@@ -245,6 +245,17 @@ this milestone, under the same privacy family.
   hides the face instead of drawing it. Host-verified by
   ProbeHarness section 34. Still owed: Layer 2, first run
   on a Quest.
+- [x] `.anim` joint constraints (landed Dec 5, 2026 —
+  docs/M3-ANIM-CONSTRAINTS.md): the trunk's Phase 1 solver
+  re-vendored at trunk head `e62cc9fb` (`AnimConstraints.kt`
+  new, `AnimationPlayer.kt` + `AvatarRig.kt` re-vendored) —
+  POINT / PLANE chains, the chainLength-0 positional move,
+  and the ease-window weight with the `easeOutStop == 0`
+  quirk, solved after `computePose`'s first FK pass and
+  re-run, so a constrained hand now lands on its target
+  instead of the constraint playing silently ignored.
+  Host-verified by ProbeHarness section 50 (883 checks
+  total). Still owed: Layer 2, first run on a Quest.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

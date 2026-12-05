@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.xr.XrCameraRig
 
 /**
@@ -131,6 +132,16 @@ class FrameLoop(
     private val zeroCopy: ZeroCopyImageIndices? = null,
     private val panel: VrPanelController? = null,
     private val onPanelClick: ((PanelClick) -> Unit)? = null,
+    /**
+     * The wearer's effective capture toggles (docs/M5-CAPTURE-TOGGLE.md):
+     * read once per iteration, so a flip takes effect the same
+     * frame it happens. Null means no policy — every output on
+     * ([CaptureToggles.ALL_ON]), the behaviour callers that
+     * predate the toggle keep. The activity passes a provider
+     * that resolves the stored toggles against the probed
+     * capabilities.
+     */
+    private val togglesProvider: (() -> CaptureToggles)? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -367,10 +378,19 @@ class FrameLoop(
         // frame: it is counted and the previous pose stands. The
         // drive itself runs after the face sample (6d), so the
         // driven pose uses the fresh face, not last frame's.
+        //
+        // The capture toggles (M5 step 4) are read once per
+        // iteration, before any sampling, so a flip takes effect
+        // the same frame: the eye toggle gates the gaze in the
+        // sampler, the face toggle gates the face sample below,
+        // and both gate the drive at 6d. No provider means no
+        // policy — every output on.
+        val toggles = togglesProvider?.invoke() ?: CaptureToggles.ALL_ON
         var solvedThisFrame: SolvedFrame? = null
         if (capture != null) {
             val solved = capture.sampleFrame(
                 pose.position, pose.orientation, wait.predictedDisplayTimeNs,
+                captureEye = toggles.eyeBones,
             )
             if (solved != null) {
                 framesSampled++
@@ -416,7 +436,12 @@ class FrameLoop(
         // even on a frame the driver then skips, so the face never
         // jumps when rendering resumes. A failed sample never fails
         // the frame: it is counted and the previous face stands.
-        if (face != null) {
+        // The face toggle gates the sample itself
+        // (docs/M5-CAPTURE-TOGGLE.md): off means the tracker is
+        // not read at all this frame, and any in-flight face is
+        // dropped — so nothing stale can drive the face while the
+        // toggle is off. Not a failure: nothing is counted.
+        if (face != null && toggles.face) {
             val faceFrame = face.sampleFrame(wait.predictedDisplayTimeNs)
             if (faceFrame != null) {
                 framesFaceSampled++
@@ -424,6 +449,8 @@ class FrameLoop(
             } else {
                 framesFaceSampleFailed++
             }
+        } else if (!toggles.face) {
+            lastFace = null
         }
 
         // 6d. M3 local avatar drive (+ M5 face drive): the solved
@@ -432,9 +459,12 @@ class FrameLoop(
         // iteration (otherwise the previous face stands, as the
         // sampler keeps it). A drive failure never fails the
         // frame — it is counted and the previous driven pose stands.
+        // The toggles gate the drive too (docs/M5-CAPTURE-TOGGLE.md):
+        // an eye toggle off leaves the eyes identity, a face toggle
+        // off leaves the face neutral, the same frame the flip lands.
         if (solvedThisFrame != null) {
             try {
-                lastDriven = LocalAvatarDrive.drive(solvedThisFrame, lastFace)
+                lastDriven = LocalAvatarDrive.drive(solvedThisFrame, lastFace, toggles)
                 framesDriven++
             } catch (t: Throwable) {
                 lastDriveFailure =

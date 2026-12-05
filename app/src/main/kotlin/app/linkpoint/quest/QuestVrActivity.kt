@@ -16,6 +16,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkpoint.core.net.UrlConnectionHttp
+import app.linkpoint.core.tracking.CapabilityState
+import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrCameraRig
 import app.linkpoint.core.xr.XrProbeResult
@@ -51,9 +53,12 @@ import kotlinx.coroutines.launch
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CapturePermissions
+import app.linkpoint.quest.xr.CaptureSampler
+import app.linkpoint.quest.xr.CaptureSettingsItem
+import app.linkpoint.quest.xr.CaptureSettingsLayout
+import app.linkpoint.quest.xr.CaptureSettingsState
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
-import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.FaceSampler
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
@@ -77,8 +82,13 @@ import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
 import app.linkpoint.quest.xr.VrKeyboardState
 import app.linkpoint.quest.xr.applyKeyboardEdit
+import app.linkpoint.quest.xr.captureUnavailableReason
+import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
+import app.linkpoint.quest.xr.toggleEyeBones
+import app.linkpoint.quest.xr.toggleEyeLookAt
+import app.linkpoint.quest.xr.toggleFace
 import app.linkpoint.quest.xr.valueOf
 import app.linkpoint.quest.xr.NativeXrCopy
 import app.linkpoint.quest.xr.NativeXrFace
@@ -412,6 +422,84 @@ class QuestVrActivity : Activity() {
     private var lastKeyboardPixels: ByteArray? = null
     private var lastKeyboardState: VrKeyboardState? = null
 
+    /**
+     * The wearer's stored capture toggles (M5 step 4): loaded
+     * from SharedPreferences at startup, flipped from the
+     * capture view, persisted on every flip. Volatile: the frame
+     * loop reads them (through the effective-toggles provider)
+     * while the UI / loop thread writes them. Default all off —
+     * the proposed default (EYE-TRACKING.md open question #1,
+     * Joe to confirm). Only booleans are stored — no gaze or
+     * face data ever leaves the frame that produced it.
+     */
+    @Volatile
+    private var captureToggles: CaptureToggles = CaptureToggles.DEFAULT
+
+    /**
+     * Whether the panel shows the capture-settings view instead
+     * of the form (M5 step 4). Volatile: the frame loop thread
+     * reads it (the pixels provider) while the UI thread writes
+     * it; the loop thread also writes it (a click's item) so the
+     * next frame's pixels switch at once, and the UI thread
+     * overwrites it consistently when it refreshes. The capture
+     * view's own state (the toggles) is stepped on the loop
+     * thread (panel clicks) and read on the loop thread (the
+     * pixels provider) — the same thread, so no cross-thread
+     * write races it.
+     */
+    @Volatile
+    var captureOpen: Boolean = false
+        private set
+
+    /** The capture view's status line (M5 step 4) — loop-thread only, like the view flag above. */
+    private var captureStatus: String = ""
+    private var captureStatusError: Boolean = false
+
+    /**
+     * The last capture pixels rendered for the panel + the state
+     * they were rendered from (M5 step 4) — loop-thread only, the
+     * capture half of the form's cache above.
+     */
+    private var lastCapturePixels: ByteArray? = null
+    private var lastCaptureState: CaptureSettingsState? = null
+
+    /**
+     * The wearer's effective capture toggles: the stored toggles
+     * resolved against the probed capabilities, fresh on every
+     * call — so a flip (or a permission change) takes effect the
+     * same frame. Before attach the capabilities are NONE, so
+     * everything resolves off; the frame loop only runs after
+     * attach.
+     */
+    fun effectiveCaptureToggles(): CaptureToggles =
+        captureToggles.effective(session.captureCapabilities)
+
+    /** Loads the stored capture toggles (SharedPreferences — booleans only). */
+    private fun loadCaptureToggles(): CaptureToggles {
+        val prefs = getSharedPreferences(CAPTURE_PREFS, Context.MODE_PRIVATE)
+        return CaptureToggles.fromPrefs(
+            mapOf(
+                CaptureToggles.PREFS_EYE_BONES to prefs.getBoolean(CaptureToggles.PREFS_EYE_BONES, false),
+                CaptureToggles.PREFS_EYE_LOOK_AT to prefs.getBoolean(CaptureToggles.PREFS_EYE_LOOK_AT, false),
+                CaptureToggles.PREFS_FACE to prefs.getBoolean(CaptureToggles.PREFS_FACE, false),
+            ),
+        )
+    }
+
+    /** Persists the stored capture toggles (booleans only). */
+    private fun saveCaptureToggles(toggles: CaptureToggles) {
+        getSharedPreferences(CAPTURE_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(CaptureToggles.PREFS_EYE_BONES, toggles.eyeBones)
+            .putBoolean(CaptureToggles.PREFS_EYE_LOOK_AT, toggles.eyeLookAt)
+            .putBoolean(CaptureToggles.PREFS_FACE, toggles.face)
+            .apply()
+    }
+
+    companion object {
+        /** SharedPreferences file for the capture toggles (booleans only). */
+        private const val CAPTURE_PREFS = "linkpoint_quest_capture"
+    }
+
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
     private val regionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -475,6 +563,12 @@ class QuestVrActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // The wearer's stored capture toggles (M5 step 4): the
+        // panel's capture view flips them, the frame loop
+        // consumes the effective value. A first run loads all
+        // off — the proposed default, Joe to confirm.
+        captureToggles = loadCaptureToggles()
 
         // The real M1 login binding: trunk LoginClient over plain
         // java.net HTTP, per-install device id, this shell's version.
@@ -641,7 +735,10 @@ class QuestVrActivity : Activity() {
      * placeholder fill. While the VR keyboard is up (M4 step 5)
      * the panel shows the keyboard's pixels instead of the form's
      * — same panel, same swapchain, same provider — with the
-     * keyboard's own cache.
+     * keyboard's own cache. While the capture view is up (M5 step
+     * 4) it shows the capture settings' pixels instead, with
+     * their own cache. The capture view wins over the keyboard:
+     * opening it closes the keyboard, and vice versa.
      */
     private fun formPixelsForFrame(): ByteArray? {
         val panel = panelController ?: return null
@@ -651,6 +748,25 @@ class QuestVrActivity : Activity() {
             } else {
                 null
             }
+        }
+        if (captureOpen) {
+            val caps = session.captureCapabilities
+            val state = CaptureSettingsState(
+                toggles = captureToggles,
+                eyeCapability = caps.eyeTracking,
+                faceCapability = caps.faceTracking,
+                hover = hover,
+                status = captureStatus,
+                statusError = captureStatusError,
+            )
+            val cached = lastCapturePixels
+            if (cached != null && lastCaptureState == state) return cached
+            val pixels = renderCaptureSettingsPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastCapturePixels = pixels
+            lastCaptureState = state
+            return pixels
         }
         val keyboardField = keyboardField
         if (keyboardField != null) {
@@ -691,15 +807,69 @@ class QuestVrActivity : Activity() {
      * field focuses it (the system keyboard is the on-device
      * typing route — unverified on a Quest) and opens the VR
      * keyboard (M4 step 5); a checkbox toggles; the LOG IN button
-     * logs in. A click while a login is in flight is ignored —
+     * logs in; the CAPTURE button opens the capture-settings view
+     * (M5 step 4). A click while a login is in flight is ignored —
      * the button is disabled then — and a click on no field does
      * nothing. While the keyboard is up, the click goes to its
      * keys instead: a character / backspace edits the focused
      * field's text (at the end — the cursor moves there when the
      * edit is applied), DONE closes the keyboard and returns to
-     * the form, and a click on no key does nothing.
+     * the form, and a click on no key does nothing. While the
+     * capture view is up, the click goes to its rows instead: a
+     * toggle row flips its toggle (or refuses, with the reason on
+     * the status line, when the capability is not PRESENT), DONE
+     * closes the view and returns to the form.
      */
     private fun onPanelClick(click: PanelClick) {
+        if (captureOpen) {
+            val item = CaptureSettingsLayout.itemAt(click.u, click.v) ?: return
+            if (item == CaptureSettingsItem.DONE) {
+                captureOpen = false
+                captureStatus = ""
+                return
+            }
+            val caps = session.captureCapabilities
+            val before = captureToggles
+            val after = when (item) {
+                CaptureSettingsItem.EYE_BONES -> toggleEyeBones(before, caps.eyeTracking)
+                CaptureSettingsItem.EYE_LOOK_AT -> toggleEyeLookAt(before, caps.eyeTracking)
+                CaptureSettingsItem.FACE -> toggleFace(before, caps.faceTracking)
+                CaptureSettingsItem.DONE -> before // unreachable — DONE returns above
+            }
+            if (after == before) {
+                // Refused: the capability is not PRESENT — say why
+                // on the view's status line, so the wearer is never
+                // left wondering why the row did not move.
+                val capability = when (item) {
+                    CaptureSettingsItem.FACE -> caps.faceTracking
+                    else -> caps.eyeTracking
+                }
+                captureStatus = when (capability) {
+                    CapabilityState.ABSENT -> "NOT AVAILABLE ON THIS HEADSET"
+                    CapabilityState.PERMISSION_DENIED -> "ENABLE IT IN HORIZON OS SETTINGS"
+                    CapabilityState.PRESENT -> "NOT CHANGED"
+                }
+                captureStatusError = capability == CapabilityState.PERMISSION_DENIED
+            } else {
+                captureToggles = after
+                saveCaptureToggles(after)
+                val name = when (item) {
+                    CaptureSettingsItem.EYE_BONES -> "EYE BONES"
+                    CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
+                    CaptureSettingsItem.FACE -> "FACE"
+                    CaptureSettingsItem.DONE -> ""
+                }
+                val on = when (item) {
+                    CaptureSettingsItem.EYE_BONES -> after.eyeBones
+                    CaptureSettingsItem.EYE_LOOK_AT -> after.eyeLookAt
+                    CaptureSettingsItem.FACE -> after.face
+                    CaptureSettingsItem.DONE -> false
+                }
+                captureStatus = "$name ${if (on) "ON" else "OFF"}"
+                captureStatusError = false
+            }
+            return
+        }
         val keyboardField = keyboardField
         if (keyboardField != null) {
             val key = VrKeyboardLayout.keyAt(click.u, click.v) ?: return
@@ -735,6 +905,9 @@ class QuestVrActivity : Activity() {
                 LoginFormField.TOS -> tosBox.toggle()
                 LoginFormField.CRITICAL -> criticalBox.toggle()
                 LoginFormField.LOGIN -> onLoginClicked()
+                // CAPTURE does its work below, on the loop thread
+                // — the view switch shows on the next frame.
+                LoginFormField.CAPTURE -> {}
             }
             refreshFormSnapshot()
         }
@@ -743,6 +916,15 @@ class QuestVrActivity : Activity() {
         if (field in TEXT_FIELDS) {
             this.keyboardField = field
             keyboard.reset()
+        }
+        // CAPTURE opens the capture-settings view on the next
+        // frame (M5 step 4) — the panel switches from the form to
+        // the toggle rows, and the keyboard closes if it was up.
+        if (field == LoginFormField.CAPTURE) {
+            this.captureOpen = true
+            this.keyboardField = null
+            keyboard.reset()
+            captureStatus = ""
         }
     }
 
@@ -1122,6 +1304,10 @@ class QuestVrActivity : Activity() {
                     panelController = null
                     keyboardField = null
                     keyboard.reset()
+                    // The capture view goes with the panel (M5 step
+                    // 4) — the toggles stand, the view just closes.
+                    captureOpen = false
+                    captureStatus = ""
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -1177,6 +1363,11 @@ class QuestVrActivity : Activity() {
                             // stale keyboard view.
                             keyboardField = null
                             keyboard.reset()
+                            // A fresh panel is a fresh capture view
+                            // too (M5 step 4) — a re-enter starts
+                            // on the form, the toggles stand.
+                            captureOpen = false
+                            captureStatus = ""
                             if (panel != null && viewerSession == null) {
                                 panel.show()
                             }
@@ -1345,25 +1536,46 @@ class QuestVrActivity : Activity() {
                                         // A panel click reaches the
                                         // form's fields (M4 step 4).
                                         onPanelClick = { click -> onPanelClick(click) },
+                                        // The capture toggles (M5
+                                        // step 4): the loop reads
+                                        // the effective toggles
+                                        // once per iteration, so a
+                                        // flip takes effect the
+                                        // same frame.
+                                        togglesProvider = { effectiveCaptureToggles() },
                                     )
                                     frameLoop = loop
                                     val loopThread = Thread { loop.run() }
                                     loopThread.isDaemon = true
                                     loopThread.start()
                                     frameLoopThread = loopThread
+                                    // The live indicator (M5 step
+                                    // 4): "Face live." only when the
+                                    // face sampler exists AND the
+                                    // face toggle is effectively
+                                    // on — a sampler with the toggle
+                                    // off says so, not "live". The
+                                    // toggle summary closes the
+                                    // line, so the flat status view
+                                    // always shows what is actually
+                                    // driving the avatar.
+                                    val effectiveToggles = effectiveCaptureToggles()
                                     "VR session running on ${attach.systemName ?: "headset"}." +
                                         if (captureSampler != null) {
                                             " Capture live."
                                         } else {
                                             " Capture unavailable: ${captureFacts.reason}"
                                         } +
-                                        if (faceSampler != null) {
+                                        if (faceSampler != null && effectiveToggles.face) {
                                             " Face live."
+                                        } else if (faceSampler != null) {
+                                            " Face off (toggle)."
                                         } else if (faceFacts.reason.isNotEmpty()) {
                                             " Face unavailable: ${faceFacts.reason}"
                                         } else {
                                             " Face unavailable."
                                         } +
+                                        " Toggles: ${effectiveToggles.describe()}." +
                                         if (panel != null) {
                                             " Panel live."
                                         } else {
@@ -1442,6 +1654,12 @@ class QuestVrActivity : Activity() {
                         // later re-enter starts on the form.
                         keyboardField = null
                         keyboard.reset()
+                        // The capture view goes with the panel too
+                        // (M5 step 4) — the toggles stand (they
+                        // are stored, not panel state), the view
+                        // just closes.
+                        captureOpen = false
+                        captureStatus = ""
                         regionConnect?.disconnect()
                         wornMeshAttachments = null
                         bakedTextures = null

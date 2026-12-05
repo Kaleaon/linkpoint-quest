@@ -50,6 +50,8 @@ enum class LoginFormField {
     TOS,
     CRITICAL,
     LOGIN,
+    /** Opens the capture-settings view (M5 step 4) — the in-viewer eye/face toggles. */
+    CAPTURE,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -95,8 +97,9 @@ data class PanelRect(
  * 1024×512 by default (VrPanelGeometry.DEFAULT); the fractions
  * are the 1024×512 pixel layout (title at y 20, five field rows
  * at y 90 / 142 / 194 / 246 / 298, checkboxes at y 354, the
- * button at y 398..442, the status line at y 454), so the
- * layout survives any panel size.
+ * button at y 398..442, the status line at y 454, the CAPTURE
+ * button top-right at y 12..44), so the layout survives any panel
+ * size.
  */
 object LoginFormLayout {
     val usernameBox = PanelRect(0.3125f, 0.1758f, 0.6406f, 0.0781f)
@@ -107,6 +110,8 @@ object LoginFormLayout {
     val tosBox = PanelRect(0.0469f, 0.6914f, 0.0234f, 0.0469f)
     val criticalBox = PanelRect(0.5078f, 0.6914f, 0.0234f, 0.0469f)
     val loginButton = PanelRect(0.3828f, 0.7773f, 0.2344f, 0.0859f)
+    /** The CAPTURE button (M5 step 4): top-right, clear of the centred title. */
+    val captureButton = PanelRect(0.8594f, 0.0234f, 0.1172f, 0.0625f)
 
     /** The label drawn next to a field ("" for the button — it carries its own text). */
     fun label(field: LoginFormField): String = when (field) {
@@ -118,6 +123,7 @@ object LoginFormLayout {
         LoginFormField.TOS -> "I ACCEPT THE TERMS OF SERVICE"
         LoginFormField.CRITICAL -> "I HAVE READ THE CRITICAL MESSAGE"
         LoginFormField.LOGIN -> ""
+        LoginFormField.CAPTURE -> "CAPTURE"
     }
 
     fun rect(field: LoginFormField): PanelRect = when (field) {
@@ -129,6 +135,7 @@ object LoginFormLayout {
         LoginFormField.TOS -> tosBox
         LoginFormField.CRITICAL -> criticalBox
         LoginFormField.LOGIN -> loginButton
+        LoginFormField.CAPTURE -> captureButton
     }
 
     /**
@@ -188,6 +195,10 @@ fun renderLoginFormPixels(
 
     // The LOG IN button (LOGGING IN while a login is in flight).
     drawButton(pixels, width, height, state, valueScale)
+
+    // The CAPTURE button (M5 step 4): opens the capture-settings
+    // view — the in-viewer eye/face toggles.
+    drawCaptureButton(pixels, width, height, state, labelScale)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {
@@ -304,5 +315,23 @@ private fun drawButton(
     val text = if (state.loggingIn) "LOGGING IN" else "LOG IN"
     val textY = y0 + (h - 7 * textScale) / 2
     drawTextCentred(pixels, width, height, text, textScale, x0 + w / 2, textY, BUTTON_TEXT)
+}
+
+/** The CAPTURE button (M5 step 4): the small teal button top-right that opens the capture view. */
+private fun drawCaptureButton(
+    pixels: ByteArray, width: Int, height: Int,
+    state: LoginFormState, textScale: Int,
+) {
+    val rect = LoginFormLayout.captureButton
+    val (x0, y0, w, h) = rectPx(rect, width, height)
+    val isHovered = hovered(state, LoginFormField.CAPTURE)
+    val isFocused = state.focused == LoginFormField.CAPTURE
+    fillRect(pixels, width, height, x0, y0, w, h, if (isHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (isFocused) {
+        val ring = pxScale(3, height)
+        drawRectOutline(pixels, width, height, x0 - ring, y0 - ring, w + 2 * ring, h + 2 * ring, ring, TITLE_TEXT)
+    }
+    val textY = y0 + (h - 7 * textScale) / 2
+    drawTextCentred(pixels, width, height, "CAPTURE", textScale, x0 + w / 2, textY, BUTTON_TEXT)
 }
 

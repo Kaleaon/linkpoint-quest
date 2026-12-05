@@ -30,6 +30,7 @@ import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.AvatarShape
 import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.CapabilityState
+import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.tracking.FaceDataSource
 import app.linkpoint.core.tracking.FaceDrive
 import app.linkpoint.core.tracking.FaceExpression
@@ -263,6 +264,14 @@ import app.linkpoint.quest.xr.VrKeyboardState
 import app.linkpoint.quest.xr.applyKeyboardEdit
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.valueOf
+import app.linkpoint.quest.xr.CaptureSettingsItem
+import app.linkpoint.quest.xr.CaptureSettingsLayout
+import app.linkpoint.quest.xr.CaptureSettingsState
+import app.linkpoint.quest.xr.captureUnavailableReason
+import app.linkpoint.quest.xr.renderCaptureSettingsPixels
+import app.linkpoint.quest.xr.toggleEyeBones
+import app.linkpoint.quest.xr.toggleEyeLookAt
+import app.linkpoint.quest.xr.toggleFace
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
 import app.linkpoint.quest.xr.panelRayHit
 import app.linkpoint.quest.xr.placePanelInFrontOfHead
@@ -8839,6 +8848,266 @@ fun main(args: Array<String>) {
         ) && approx(
             pitchOf(bridged.pose.jointRotation("mHead")).toDouble(), 0.0, 1e-3,
         )
+    }
+
+    // --- 43. M5 face-tracking evaluation, part 4: the in-viewer
+    // capture toggle + live indicator (docs/M5-CAPTURE-TOGGLE.md) —
+    // three separate toggles (eye bones, LookAt, face), default
+    // all off, effective only when the capability is PRESENT;
+    // the drive, the sampler and the frame loop all gate on the
+    // effective toggles the same frame; the capture view on the
+    // login panel flips them with the laser, and refuses a row
+    // whose capability is not PRESENT.
+    fun capsFor(eye: CapabilityState, face: CapabilityState) = TrackingCapabilities(
+        bodyTracking = CapabilityState.PRESENT,
+        handTracking = CapabilityState.PRESENT,
+        controllers = CapabilityState.PRESENT,
+        eyeTracking = eye,
+        faceTracking = face,
+    )
+    check("toggles: the proposed default is all off") {
+        CaptureToggles.DEFAULT == CaptureToggles(false, false, false)
+    }
+    check("toggles: ALL_ON is all on") {
+        CaptureToggles.ALL_ON == CaptureToggles(true, true, true)
+    }
+    check("toggles: effective gates the eye toggles on absent eye capability") {
+        val effective = CaptureToggles.ALL_ON.effective(capsFor(CapabilityState.ABSENT, CapabilityState.PRESENT))
+        !effective.eyeBones && !effective.eyeLookAt && effective.face
+    }
+    check("toggles: effective gates the face toggle on absent face capability") {
+        val effective = CaptureToggles.ALL_ON.effective(capsFor(CapabilityState.PRESENT, CapabilityState.ABSENT))
+        effective.eyeBones && effective.eyeLookAt && !effective.face
+    }
+    check("toggles: effective gates on permission-denied, both sources") {
+        val eyeDenied = CaptureToggles.ALL_ON.effective(capsFor(CapabilityState.PERMISSION_DENIED, CapabilityState.PRESENT))
+        val faceDenied = CaptureToggles.ALL_ON.effective(capsFor(CapabilityState.PRESENT, CapabilityState.PERMISSION_DENIED))
+        !eyeDenied.eyeBones && !eyeDenied.eyeLookAt && eyeDenied.face &&
+            faceDenied.eyeBones && faceDenied.eyeLookAt && !faceDenied.face
+    }
+    check("toggles: effective keeps all three on when both capabilities are PRESENT") {
+        CaptureToggles.ALL_ON.effective(capsFor(CapabilityState.PRESENT, CapabilityState.PRESENT)) ==
+            CaptureToggles.ALL_ON
+    }
+    check("toggles: prefs round-trip both ways") {
+        CaptureToggles.fromPrefs(CaptureToggles.ALL_ON.toPrefs()) == CaptureToggles.ALL_ON &&
+            CaptureToggles.fromPrefs(CaptureToggles.DEFAULT.toPrefs()) == CaptureToggles.DEFAULT
+    }
+    check("toggles: fromPrefs defaults missing keys to off") {
+        CaptureToggles.fromPrefs(emptyMap()) == CaptureToggles.DEFAULT &&
+            CaptureToggles.fromPrefs(mapOf(CaptureToggles.PREFS_FACE to true)) ==
+            CaptureToggles(face = true)
+    }
+    check("toggles: describe names the three states") {
+        CaptureToggles(true, false, true).describe() == "Eye on · LookAt off · Face on" &&
+            CaptureToggles.DEFAULT.describe() == "Eye off · LookAt off · Face off"
+    }
+    check("drive: eye toggle off leaves identity eyes, DEFAULT provenance, eyesTracked false") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(emptyMap(), GazePose(0.34907f, 0.17453f)),
+            toggles = CaptureToggles.DEFAULT,
+        )
+        driven.bone("mEyeLeft")!!.rotation == Quat.IDENTITY &&
+            driven.bone("mEyeLeft")!!.provenance == Provenance.DEFAULT && !driven.eyesTracked
+    }
+    check("drive: eye toggle on drives the gaze eye bones") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(emptyMap(), GazePose(0.34907f, 0.17453f)),
+            toggles = CaptureToggles.ALL_ON,
+        )
+        approxF(
+            eyeForward(driven.bone("mEyeLeft")!!.rotation),
+            floatArrayOf(0.92542f, 0.33682f, 0.17365f), 1e-3f,
+        ) && driven.bone("mEyeLeft")!!.provenance == Provenance.TRACKED && driven.eyesTracked
+    }
+    check("drive: face toggle off drives no face bones even with a face frame") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(TrackedPose.restPose(AvatarShape())),
+            faceFrameOf(FaceExpression.JAW_DROP to 1f, lower = 1f, upper = 1f),
+            toggles = CaptureToggles.DEFAULT,
+        )
+        !driven.faceDriven && driven.bone("mFaceJaw") == null
+    }
+    check("drive: LookAt toggle off does not change the local eye drive") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(emptyMap(), GazePose(0.34907f, 0.17453f)),
+            toggles = CaptureToggles(eyeBones = true, eyeLookAt = false, face = false),
+        )
+        driven.eyesTracked && driven.bone("mEyeLeft")!!.provenance == Provenance.TRACKED
+    }
+    check("feed: eye toggle off drops the gaze, body still solves") {
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L, captureEye = false)
+        solved != null && solved.gaze == null && sampler.samplesOk == 1
+    }
+    check("feed: eye toggle on keeps the gaze") {
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val solved = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L, captureEye = true)
+        solved?.gaze != null
+    }
+    check("feed: re-enabling the eye toggle after off starts the gaze filter clean") {
+        val sampler = feedSampler(
+            goodSampleFacts(
+                gazeValid = true,
+                gazeOrientation = doubleArrayOf(0.0, 0.5, 0.0, 0.8660254037844386),
+            ),
+        )
+        val off = sampler.sampleFrame(standingHead, headIdentity, 1_000_000L, captureEye = false)
+        val on = sampler.sampleFrame(standingHead, headIdentity, 2_000_000L, captureEye = true)
+        off?.gaze == null && on?.gaze != null &&
+            kotlin.math.abs(on.gaze.yaw - GAZE_MAX_YAW_RAD) < 1e-4f
+    }
+    check("frame loop: flipping the toggles off mid-run drops the face and reverts the eyes the same frame") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(
+            goodSampleFacts(
+                gazeValid = true,
+                gazeOrientation = doubleArrayOf(0.0, 0.5, 0.0, 0.8660254037844386),
+            ),
+        )
+        val faceSampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        var toggles = CaptureToggles.ALL_ON
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, faceSampler,
+            togglesProvider = { toggles },
+        )
+        val first = loop.runOnce()
+        val on = loop.lastDriven
+        val onOk = first == FrameLoopResult.RENDERED && on != null && on.eyesTracked &&
+            on.faceDriven && loop.lastFace != null &&
+            approx(yawOf(on.bone("mEyeLeft")!!.rotation).toDouble(), GAZE_MAX_YAW_RAD.toDouble(), 1e-3)
+        toggles = CaptureToggles.DEFAULT
+        val second = loop.runOnce()
+        val off = loop.lastDriven
+        val offOk = second == FrameLoopResult.RENDERED && off != null && !off.eyesTracked &&
+            !off.faceDriven && loop.lastFace == null &&
+            off.bone("mEyeLeft")!!.rotation == Quat.IDENTITY &&
+            off.bone("mEyeLeft")!!.provenance == Provenance.DEFAULT
+        toggles = CaptureToggles.ALL_ON
+        val third = loop.runOnce()
+        val back = loop.lastDriven
+        val backOk = third == FrameLoopResult.RENDERED && back != null && back.eyesTracked &&
+            back.faceDriven && loop.lastFace != null
+        onOk && offOk && backOk
+    }
+    check("capture layout rects are inside the panel and do not overlap") {
+        val rects = listOf(
+            CaptureSettingsLayout.eyeBonesRow,
+            CaptureSettingsLayout.eyeLookAtRow,
+            CaptureSettingsLayout.faceRow,
+            CaptureSettingsLayout.doneButton,
+        )
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("capture itemAt hits each row centre and DONE") {
+        CaptureSettingsItem.entries.all { item ->
+            val r = CaptureSettingsLayout.rect(item)
+            CaptureSettingsLayout.itemAt(r.x + r.w / 2f, r.y + r.h / 2f) == item
+        }
+    }
+    check("capture itemAt misses the gaps, the title, the hint, and the edges") {
+        CaptureSettingsLayout.itemAt(0.5f, 0.05f) == null &&
+            CaptureSettingsLayout.itemAt(0.5f, 0.125f) == null &&
+            CaptureSettingsLayout.itemAt(0.5f, 0.37f) == null &&
+            CaptureSettingsLayout.itemAt(0.5f, 0.96f) == null &&
+            CaptureSettingsLayout.itemAt(0.01f, 0.01f) == null &&
+            CaptureSettingsLayout.itemAt(-0.1f, 0.5f) == null &&
+            CaptureSettingsLayout.itemAt(1.2f, 0.5f) == null &&
+            CaptureSettingsLayout.itemAt(Float.NaN, 0.5f) == null
+    }
+    check("capture toggle flips are refused without PRESENT, and the three toggles are separate") {
+        toggleEyeBones(CaptureToggles.DEFAULT, CapabilityState.ABSENT) == CaptureToggles.DEFAULT &&
+            toggleEyeBones(CaptureToggles.DEFAULT, CapabilityState.PERMISSION_DENIED) == CaptureToggles.DEFAULT &&
+            toggleFace(CaptureToggles.DEFAULT, CapabilityState.ABSENT) == CaptureToggles.DEFAULT &&
+            toggleEyeBones(CaptureToggles.DEFAULT, CapabilityState.PRESENT) ==
+            CaptureToggles(eyeBones = true) &&
+            toggleEyeLookAt(CaptureToggles.DEFAULT, CapabilityState.PRESENT) ==
+            CaptureToggles(eyeLookAt = true) &&
+            toggleFace(CaptureToggles.DEFAULT, CapabilityState.PRESENT) ==
+            CaptureToggles(face = true) &&
+            toggleEyeBones(
+                toggleEyeBones(CaptureToggles.DEFAULT, CapabilityState.PRESENT),
+                CapabilityState.PRESENT,
+            ) == CaptureToggles.DEFAULT
+    }
+    check("capture unavailable reason names the state") {
+        captureUnavailableReason(CapabilityState.PRESENT) == null &&
+            captureUnavailableReason(CapabilityState.ABSENT) == "NO HEADSET" &&
+            captureUnavailableReason(CapabilityState.PERMISSION_DENIED) == "NO PERMISSION"
+    }
+    check("capture render returns width*height*4 RGBA bytes at any size") {
+        renderCaptureSettingsPixels(CaptureSettingsState(), 1024, 512).size ==
+            1024 * 512 * 4 &&
+            renderCaptureSettingsPixels(CaptureSettingsState(), 256, 128).size ==
+            256 * 128 * 4
+    }
+    check("capture render title draws CAPTURE SETTINGS centred") {
+        val pixels = renderCaptureSettingsPixels(CaptureSettingsState(), 1024, 512)
+        formCount(pixels, 1024, 0, 19, 1024, 28, 235, 240, 245) > 0
+    }
+    check("capture render ON row wears the teal X, OFF row wears the box fill") {
+        val on = renderCaptureSettingsPixels(
+            CaptureSettingsState(
+                toggles = CaptureToggles(eyeBones = true),
+                eyeCapability = CapabilityState.PRESENT,
+                faceCapability = CapabilityState.PRESENT,
+            ), 1024, 512,
+        )
+        val off = renderCaptureSettingsPixels(
+            CaptureSettingsState(
+                eyeCapability = CapabilityState.PRESENT,
+                faceCapability = CapabilityState.PRESENT,
+            ), 1024, 512,
+        )
+        // The eye row's box centre (72, 155): the X crosses it when on.
+        formIs(formPx(on, 1024, 72, 155), 45, 212, 191) &&
+            formIs(formPx(off, 1024, 72, 155), 30, 41, 59)
+    }
+    check("capture render unavailable row names the reason and draws no box fill") {
+        val pixels = renderCaptureSettingsPixels(
+            CaptureSettingsState(
+                eyeCapability = CapabilityState.ABSENT,
+                faceCapability = CapabilityState.PERMISSION_DENIED,
+            ), 1024, 512,
+        )
+        // "NO HEADSET" at the eye row's right edge, "NO PERMISSION" at the face row's.
+        formCount(pixels, 1024, 856, 148, 120, 14, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 820, 288, 156, 14, 248, 113, 113) > 0 &&
+            // The eye box interior is the background gradient, not the box fill.
+            !formIs(formPx(pixels, 1024, 72, 155), 30, 41, 59)
+    }
+    check("form fieldAt hits the CAPTURE button and the form draws it teal") {
+        LoginFormLayout.fieldAt(0.918f, 0.0547f) == LoginFormField.CAPTURE &&
+            LoginFormLayout.fieldAt(0.5f, 0.0547f) == null &&
+            run {
+                val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
+                formIs(formPx(pixels, 1024, 885, 16), 45, 212, 191)
+            }
     }
 
     println()

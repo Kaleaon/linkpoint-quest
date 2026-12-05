@@ -95,13 +95,14 @@ for a face that actually moves.
 - Weights are consumed immediately and never stored beyond the
   frame that smooths them; they are never logged or reported —
   the same redaction rule as gaze (EYE-TRACKING.md rule 5).
-- The in-viewer toggle is still Joe's open question #1 (the same
-  question as eye tracking): the drive follows the same rule as
-  the eye drive today — it drives whenever a valid tracked face
-  frame exists — and the toggle, when it lands, gates this same
-  call. The live indicator is the status line's existing
-  "Face live." + the driven bone count, which now includes the
-  facial bones.
+- The in-viewer toggle landed Dec 5, 2026 (docs/M5-CAPTURE-TOGGLE.md):
+  the face drive now runs only when the face toggle is on and
+  face tracking is PRESENT; the eye drive is gated the same way
+  by the eye toggle. The default is all off (Joe's open question
+  #1 — he still rules on the default). The live indicator is the
+  capture view on the login panel plus the status line's "Face
+  live." / "Face off (toggle)." + the driven bone count, which
+  includes the facial bones.
 
 ## Confidence gating
 
@@ -113,9 +114,10 @@ tongue. At confidence 0 the region is neutral; at 1 it is full.
 
 ## Wiring
 
-- `LocalAvatarDrive.drive(frame, face)` takes the optional face
-  frame (default null — every existing caller is unchanged) and
-  merges the facial bones; `LocalAvatarPose.faceDriven` reports
+- `LocalAvatarDrive.drive(frame, face, toggles = CaptureToggles.ALL_ON)`
+  takes the optional face frame (default null — every existing
+  caller is unchanged) and merges the facial bones only when the
+  face toggle is on; `LocalAvatarPose.faceDriven` reports
   whether a face frame drove bones this drive.
 - `FrameLoop` drives after the face sample now (new step 6d):
   the capture sample still runs first (6b), the face sample
@@ -123,9 +125,11 @@ tongue. At confidence 0 the region is neutral; at 1 it is full.
   fresh face, not last frame's. A failed face sample still never
   fails the frame: the drive runs with the previous face (or no
   face), the body still drives, and the face stays neutral.
-- No activity change was needed: the status line's "Face live."
-  is the live indicator, and the driven bone count already
-  includes the facial bones.
+- The activity change landed with the toggle (Dec 5, 2026 —
+  docs/M5-CAPTURE-TOGGLE.md): the capture view on the login panel
+  is the live indicator, and the status line's "Face live." now
+  means the sampler exists *and* the face toggle is effectively
+  on ("Face off (toggle)." otherwise).
 
 ## Verification (host — no runtime, no headset)
 
@@ -145,10 +149,10 @@ tongue. At confidence 0 the region is neutral; at 1 it is full.
 
 ## Honest gaps (owed, not hidden)
 
-- **The toggle is still Joe's call.** Default off is proposed
-  (SCOPE.md open question #1, shared with eye tracking); until
-  he rules, the drive runs whenever a valid tracked face frame
-  exists — the same rule the eye drive runs under today.
+- **The toggle is built; the default is still Joe's call.**
+  Default off is proposed (SCOPE.md open question #1, shared
+  with eye tracking) and implemented — until he rules, the drive
+  runs only when the wearer turns the face toggle on.
 - **Signs are pinned, not proven.** Every rotation sign was
   derived from the rig-space definitions, not observed on a
   headset. A Quest Pro run may flip a brow, a lid, or the jaw —

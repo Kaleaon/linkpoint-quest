@@ -3,6 +3,7 @@ package app.linkpoint.quest.xr
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.AvatarKinematics
+import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.tracking.FaceDrive
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.Provenance
@@ -67,6 +68,17 @@ import app.linkpoint.core.tracking.yawQuat
  * through [AvatarPoseBridge] onto the rig like any other bone,
  * so the skinned system body moves with them.
  *
+ * The toggles (docs/M5-CAPTURE-TOGGLE.md) gate the two capture
+ * outputs here: the eye bones drive only when [CaptureToggles.eyeBones]
+ * is on (off = identity eyes, DEFAULT provenance — the head-gaze
+ * fallback, eyes neutral), and the face bones merge only when
+ * [CaptureToggles.face] is on (off = no face bones at all, the
+ * face stays neutral). The LookAt toggle does not change this
+ * call — LookAt is grid egress, not a local bone. The default
+ * [CaptureToggles.ALL_ON] keeps the old behaviour for callers
+ * that predate the toggle; the frame loop passes the wearer's
+ * effective toggles.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -114,12 +126,17 @@ object LocalAvatarDrive {
 
     /**
      * Drive [frame] into Bento bones, plus the face frame's
-     * facial bones when [face] is given (docs/M5-FACE-DRIVE.md).
+     * facial bones when [face] is given (docs/M5-FACE-DRIVE.md)
+     * and the toggles allow it (docs/M5-CAPTURE-TOGGLE.md).
      * Never throws for a well-formed frame — an empty pose drives
      * only the (identity) eyes — but the frame loop still guards
      * the call, because a drive failure must never fail a frame.
      */
-    fun drive(frame: SolvedFrame, face: FaceFrame? = null): LocalAvatarPose {
+    fun drive(
+        frame: SolvedFrame,
+        face: FaceFrame? = null,
+        toggles: CaptureToggles = CaptureToggles.ALL_ON,
+    ): LocalAvatarPose {
         val joints = frame.pose.joints
         val bones = mutableMapOf<String, BoneDrive>()
 
@@ -138,16 +155,23 @@ object LocalAvatarDrive {
             )
         }
 
+        // The gaze eye bones (docs/EYE-TRACKING.md), gated by the
+        // eye-bones toggle (docs/M5-CAPTURE-TOGGLE.md): off is the
+        // head-gaze fallback — identity eyes, DEFAULT provenance —
+        // never a driven eye from a sample the wearer did not
+        // opt into. The clamp still applies when on, so no caller
+        // can over-rotate an eye even if a future feed skips the
+        // sampler's clamp.
         val gaze = frame.gaze
-        val eyesTracked = gaze != null
-        val eyeRotation = if (gaze != null) {
+        val eyesTracked = gaze != null && toggles.eyeBones
+        val eyeRotation = if (gaze != null && toggles.eyeBones) {
             val yaw = gaze.yaw.coerceIn(-GAZE_MAX_YAW_RAD, GAZE_MAX_YAW_RAD)
             val pitch = gaze.pitch.coerceIn(-GAZE_MAX_PITCH_RAD, GAZE_MAX_PITCH_RAD)
             (yawQuat(yaw) * pitchQuat(pitch)).normalizedQuat()
         } else {
             Quat.IDENTITY
         }
-        val eyeProvenance = if (gaze != null) Provenance.TRACKED else Provenance.DEFAULT
+        val eyeProvenance = if (eyesTracked) Provenance.TRACKED else Provenance.DEFAULT
         bones[EYE_LEFT_BONE] = BoneDrive(eyeRotation, eyeProvenance)
         bones[EYE_RIGHT_BONE] = BoneDrive(eyeRotation, eyeProvenance)
 
@@ -160,9 +184,11 @@ object LocalAvatarDrive {
 
         // The face: the latest face frame's facial bones merge
         // into the same map — a refused frame drives nothing, so
-        // the face stays neutral. Face bone names never collide
-        // with body bones.
-        val faceBones = if (face != null) {
+        // the face stays neutral — and only when the face toggle
+        // is on (docs/M5-CAPTURE-TOGGLE.md): off drives no face
+        // bones at all, whatever frame the loop hands in. Face
+        // bone names never collide with body bones.
+        val faceBones = if (face != null && toggles.face) {
             FaceDrive.driveFace(face.weights, face.confidences)
         } else {
             emptyMap()

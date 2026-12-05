@@ -203,11 +203,18 @@ class CaptureSampler(
      * (OpenXR convention, as the frame loop reports it). Never
      * throws: a failed sample or a solver failure is counted and
      * returns null — the previous pose stands.
+     *
+     * [captureEye] is the eye-bones toggle's effective value
+     * (docs/M5-CAPTURE-TOGGLE.md): false drops the gaze in the
+     * solver, the same frame the toggle flips — the solved frame
+     * carries no gaze, so the drive reverts to head-gaze — and
+     * resets the gaze filters so a re-enable starts clean.
      */
     fun sampleFrame(
         headPosition: DoubleArray,
         headOrientation: DoubleArray,
         displayTimeNs: Long,
+        captureEye: Boolean = true,
     ): SolvedFrame? {
         try {
             if (headPosition.size != 3 || headOrientation.size != 4 ||
@@ -357,8 +364,24 @@ class CaptureSampler(
             val rightHand = handPose(facts, HandSide.RIGHT)
 
             // Gaze: the gaze ray in head space, clamped + filtered.
-            // Null when the gaze is not valid — head-gaze fallback.
-            val gaze = gazePose(facts, headRot, displayTimeNs)
+            // Null when the gaze is not valid — head-gaze fallback —
+            // and null when the eye-bones toggle is off
+            // (docs/M5-CAPTURE-TOGGLE.md): off drops the gaze in
+            // the solver the same frame the toggle flips and resets
+            // the filters, so a re-enable starts clean instead of
+            // resuming a stale filtered value. The native sample
+            // still polls the eye-gaze action as part of the shared
+            // per-frame call (body + hands ride the same call) —
+            // the gaze is dropped before it becomes a pose, never
+            // consumed, never logged; a native-side skip of the
+            // action is a follow-up.
+            val gaze = if (captureEye) {
+                gazePose(facts, headRot, displayTimeNs)
+            } else {
+                gazeYawFilter.reset()
+                gazePitchFilter.reset()
+                null
+            }
 
             val pose = TrackedPose(
                 timestampNanos = displayTimeNs,

@@ -68,7 +68,7 @@
 
 - [x] Design pinned: docs/EYE-TRACKING.md — Quest Pro first, Bento eye bones + grid LookAt, privacy rules (double opt-in, local-only, never logged/reported), head-gaze fallback for Quest 2/3/3S.
 - [ ] Base work (lands in linkpoint-base first): gaze → LookAt core surface with grid-rate throttling owned by the core.
-- [ ] Shell work: OpenXR eye-gaze capture, clamp/smoothing, eye-bone drive, indicator + toggles.
+- [ ] Shell work: OpenXR eye-gaze capture, clamp/smoothing, eye-bone drive — the indicator + toggles landed Dec 5, 2026 as the M5 capture toggle (docs/M5-CAPTURE-TOGGLE.md), shared with face tracking; the LookAt half still waits on the base surface.
 
 ## M3 full tracked avatar (Joe's order, Dec 4, 2026)
 
@@ -346,8 +346,7 @@ capture the same frame.
   expression channels the drive will consume, and the honesty
   rule that the eye-look weights are not gaze (no channel reads
   them). Host-verified by ProbeHarness section 40 (19 checks,
-  harness 703 total). Still owed: the avatar drive (step 3), the
-  in-viewer toggle + live indicator, first run on a Quest Pro.
+  harness 703 total). Still owed: first run on a Quest Pro.
 - [x] Per-frame face sampling (step 2, landed Dec 5, 2026 —
   docs/M5-FACE-SAMPLING.md): one visual-only
   `XR_FB_face_tracker2FB` created at session begin, read once per
@@ -358,8 +357,7 @@ capture the same frame.
   activity wiring best-effort, so a headset without face cameras
   builds no sampler and reports no error. Host-verified by
   ProbeHarness section 41 (22 checks, harness 725 total) + the
-  host face test (stub + real). Still owed: the avatar drive
-  (step 3), the in-viewer toggle + live indicator, first run on a
+  host face test (stub + real). Still owed: first run on a
   Quest Pro.
 - [x] Avatar face drive (step 3, landed Dec 5, 2026 —
   docs/M5-FACE-DRIVE.md): the pure-Kotlin `FaceDrive` maps the
@@ -371,9 +369,24 @@ capture the same frame.
   the frame loop drives it the same frame it was sampled — so
   the skinned system body wears the face through the bridge.
   Host-verified by ProbeHarness section 42 (21 checks, harness
-  746 total). Still owed: the in-viewer toggle (Joe's open
-  question #1, shared with eye tracking), first run on a Quest
-  Pro.
+  746 total). Still owed: first run on a Quest Pro.
+- [x] In-viewer capture toggle + live indicator (step 4, landed
+  Dec 5, 2026 — docs/M5-CAPTURE-TOGGLE.md): the pure-Kotlin
+  `CaptureToggles` model (eye bones / eye LookAt / face, proposed
+  default all off, resolved against the probed three-state
+  capabilities so an absent or permission-denied source forces
+  its toggle off) gates the drive, the sampler (gaze dropped +
+  filters reset on disable) and the frame loop (face tracker not
+  read, in-flight face dropped) the same frame it flips; the
+  capture view on the login panel (CAPTURE button, same quad
+  swapchain + pointer as the VR keyboard, DONE returns) flips
+  and persists the three toggles with refusal reasons, and the
+  Enter VR status message reports "Face live." only when the
+  face toggle is effectively on plus the toggle summary.
+  Host-verified by ProbeHarness section 43 (27 checks, harness
+  773 total). Still owed: the persistent in-world indicator after
+  login, the native-side eye-gaze action skip, first run on a
+  Quest Pro.
 - [ ] Social (the other half of M5): presence, nameplates and the
   face-driven social cues in-world.
 - [ ] First run on a Quest Pro.
@@ -387,7 +400,7 @@ capture the same frame.
 
 ## Open questions for Joe (do not decide unilaterally)
 
-1. Eye-tracking toggle default (doc proposes opt-in, default off) and whether local eye bones vs LookAt are separately toggleable — see EYE-TRACKING.md.
+1. Eye-tracking toggle default (doc proposes opt-in, default off) and whether local eye bones vs LookAt are separately toggleable — the toggle is built (Dec 5, 2026, docs/M5-CAPTURE-TOGGLE.md) with the proposed default all off and the three toggles split; Joe confirms the default and whether the split stays — see EYE-TRACKING.md.
 2. Is a Quest Pro in reach for M3 verification? Which Quest models are the test targets?
 3. Does linkpoint-quest join the 30-minute mirror rotation (a seventh surface), get its own loop, or stay manual?
 4. Distribution when there's a build: sideload first, SideQuest, or straight at the Meta store review?

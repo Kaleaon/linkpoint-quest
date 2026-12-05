@@ -95,3 +95,18 @@ path, not an error state.
    split; Joe's call.
 3. Quest Pro access: is there a Pro in reach for M3 verification,
    or does M3 land UNVERIFIED-ON-PRO until one is?
+
+## Status (Dec 5, 2026 — docs/M5-CAPTURE-TOGGLE.md)
+
+The in-viewer toggle is built: three toggles (eye bones, eye
+LookAt, face) on the login panel's capture view, proposed default
+all off, each resolved against the probed capability so an absent
+or permission-denied source forces its toggle off. Open questions
+#1 and #2 above are still Joe's to rule on — the build
+implements the proposal, it does not decide it. The LookAt toggle
+has nothing to gate yet (the LookAt half of Layer 1 egress still
+waits on the base gaze→LookAt surface), and the persistent
+in-world indicator (rule 2 above) is still owed — the capture
+view + the Enter VR status message are the indicator while the
+panel is up; after login the panel hides and the wearer has no
+glanceable capture state in-world yet.

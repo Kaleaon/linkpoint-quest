@@ -321,6 +321,43 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
+## M5 social + face-tracking evaluation
+
+Started Dec 5, 2026 — M4 is complete except first run on a Quest,
+Layer 2 is still blocked on the base surface (linkpoint-base
+remote main unchanged at `f251ca87`, no gaze→LookAt surface yet)
+and Layer 3 is Joe's call after Layer 2, so M5 is the next
+genuinely workable step. Face tracking is evaluated under the same
+privacy rules as eye tracking (docs/EYE-TRACKING.md): OS
+permission + in-viewer opt-in (default off proposed, Joe to
+confirm), on-device only, never logged/reported, off stops
+capture the same frame.
+
+- [x] Face-tracking evaluation, part 1 — capability probe + core
+  model (landed Dec 5, 2026 — docs/M5-FACE-TRACKING.md): the
+  attach instance enables `XR_FB_face_tracking2` (the v2
+  70-weight API; v1 is never enabled) when the runtime enumerates
+  it, reads the *visual* support flag only (audio face tracking
+  is never enabled or queried), and resolves the three-state face
+  capability (Quest Pro only) through the same resolver as the
+  other capture sources; the JNI attach wire grew `String[13]` →
+  `String[15]`; the pure-Kotlin `FaceTracking` model carries the
+  70 `XrFaceExpression2FB` weights in SDK order, the eight
+  expression channels the drive will consume, and the honesty
+  rule that the eye-look weights are not gaze (no channel reads
+  them). Host-verified by ProbeHarness section 40 (19 checks,
+  harness 703 total). Still owed: per-frame sampling (step 2),
+  the avatar drive (step 3), the in-viewer toggle + live
+  indicator, first run on a Quest Pro.
+- [ ] Per-frame face sampling (step 2): the face tracker +
+  per-frame weights into the frame loop.
+- [ ] Avatar face drive (step 3): Bento facial bones / blendshapes
+  from the weights, blink joining the eye-bone drive, toggles +
+  indicator.
+- [ ] Social (the other half of M5): presence, nameplates and the
+  face-driven social cues in-world.
+- [ ] First run on a Quest Pro.
+
 ## Explicitly NOT in this repo
 
 - PC VR (Rift, or Quest-over-Link) — that is `linkpoint-oculus`.

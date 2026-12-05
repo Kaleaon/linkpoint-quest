@@ -30,6 +30,9 @@ import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.AvatarShape
 import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.CapabilityState
+import app.linkpoint.core.tracking.FaceDataSource
+import app.linkpoint.core.tracking.FaceExpression
+import app.linkpoint.core.tracking.FaceWeights
 import app.linkpoint.core.tracking.Finger
 import app.linkpoint.core.tracking.FingerBone
 import app.linkpoint.core.tracking.HandMapper
@@ -170,9 +173,12 @@ import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.BODY_TRACKING_EXTENSION
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CapturePermissions
+import app.linkpoint.quest.xr.FACE_TRACKING_EXTENSION
+import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.HAND_TRACKING_EXTENSION
 import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.hasBodyTrackingHardware
+import app.linkpoint.quest.xr.hasFaceTrackingHardware
 import app.linkpoint.quest.xr.hasHandTrackingHardware
 import app.linkpoint.quest.xr.isKnownQuestModel
 import app.linkpoint.quest.xr.resolveTrackingCapabilities
@@ -518,22 +524,24 @@ fun main(args: Array<String>) {
         XrSessionAttachKind.ATTACHED, "Meta XR", "Quest 3", "", 0, null, "PRIMARY_STEREO",
     )
     check("attach parse attached") {
-        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO", "1", "1", "0", "1", "1", "0"))
+        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO", "1", "1", "0", "1", "1", "0", "1", "1"))
         f.kind == XrSessionAttachKind.ATTACHED && f.runtimeName == "Meta XR" &&
             f.systemName == "Quest 3" && f.reason == "" && f.xrResult == 0 &&
             f.vkResult == null && f.viewConfig == "PRIMARY_STEREO" &&
             f.eyeGazeEnabled == true && f.handTrackingEnabled == true &&
             f.bodyTrackingEnabled == false && f.eyeGazeSupported == true &&
-            f.handTrackingSupported == true && f.bodyTrackingSupported == false
+            f.handTrackingSupported == true && f.bodyTrackingSupported == false &&
+            f.faceTrackingEnabled == true && f.faceTrackingSupported == true
     }
     check("attach parse absent keeps real code") {
-        val f = parseNativeAttach(arrayOf("ABSENT", "", "", "xrCreateInstance failed", "-51", "", "", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("ABSENT", "", "", "xrCreateInstance failed", "-51", "", "", "", "", "", "", "", "", "", ""))
         f.kind == XrSessionAttachKind.ABSENT && f.xrResult == -51 &&
             f.vkResult == null && f.reason == "xrCreateInstance failed" &&
-            f.eyeGazeEnabled == null && f.handTrackingSupported == null
+            f.eyeGazeEnabled == null && f.handTrackingSupported == null &&
+            f.faceTrackingEnabled == null && f.faceTrackingSupported == null
     }
     check("attach parse error keeps vk code") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "xrCreateVulkanDeviceKHR failed", "-1", "-3", "", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "xrCreateVulkanDeviceKHR failed", "-1", "-3", "", "", "", "", "", "", "", "", ""))
         f.kind == XrSessionAttachKind.ERROR && f.xrResult == -1 && f.vkResult == -3
     }
     check("attach parse malformed degrades loader-missing") {
@@ -541,23 +549,30 @@ fun main(args: Array<String>) {
         f.kind == XrSessionAttachKind.LOADER_MISSING && f.xrResult == null && f.vkResult == null
     }
     check("attach parse unknown kind is error") {
-        val f = parseNativeAttach(arrayOf("BOGUS", "", "", "", "", "", "", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("BOGUS", "", "", "", "", "", "", "", "", "", "", "", "", "", ""))
         f.kind == XrSessionAttachKind.ERROR && "BOGUS" in f.reason
     }
     check("attach parse garbage code is null not invented") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", "", "maybe", "yes", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", "", "maybe", "yes", "", "", "", "", "", ""))
         f.xrResult == null && f.vkResult == null && f.kind == XrSessionAttachKind.ERROR &&
-            f.eyeGazeEnabled == null && f.handTrackingEnabled == null
+            f.eyeGazeEnabled == null && f.handTrackingEnabled == null &&
+            f.faceTrackingEnabled == null
     }
     check("attach parse empty reason on error gets one") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "", "", "", "", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "", "", "", "", "", "", "", "", "", "", "", ""))
         f.reason.isNotEmpty()
     }
     check("attach parse old 7-field array degrades loader-missing") {
-        // The wire grew 7 -> 13 fields with the M3 capture flags;
-        // an array from an older native library is malformed, never
-        // trusted as a partial answer.
+        // The wire grew 7 -> 13 fields with the M3 capture flags and
+        // 13 -> 15 with the M5 face flags; an array from an older
+        // native library is malformed, never trusted as a partial answer.
         val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO"))
+        f.kind == XrSessionAttachKind.LOADER_MISSING && f.runtimeName == null
+    }
+    check("attach parse old 13-field array degrades loader-missing") {
+        // A pre-M5 native library sends 13 fields (no face flags) —
+        // same rule as the 7-field array: malformed, never a partial answer.
+        val f = parseNativeAttach(arrayOf("ATTACHED", "Meta XR", "Quest 3", "", "0", "", "PRIMARY_STEREO", "1", "1", "0", "1", "1", "0"))
         f.kind == XrSessionAttachKind.LOADER_MISSING && f.runtimeName == null
     }
     check("session call parse ok") {
@@ -8130,6 +8145,201 @@ fun main(args: Array<String>) {
         val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 256, 128)
         formIs(formPx(pixels, 256, 0, 0), 45, 212, 191) &&
             formCount(pixels, 256, 0, 4, 256, 8, 235, 240, 245) > 0
+    }
+
+    // --- 40. M5 face-tracking evaluation, part 1: the attach probe
+    // (XR_FB_face_tracking2 enablement + visual support flag +
+    // three-state capability) + the core 70-weight model
+    // (docs/M5-FACE-TRACKING.md).
+    fun faceFacts(
+        faceEnabled: Boolean?, faceSupported: Boolean?,
+    ) = XrSessionAttachFacts(
+        XrSessionAttachKind.ATTACHED, "Meta XR", "Quest Pro", "", null, null, "PRIMARY_STEREO",
+        faceTrackingEnabled = faceEnabled, faceTrackingSupported = faceSupported,
+    )
+    fun allLiveFaceFacts() = XrSessionAttachFacts(
+        XrSessionAttachKind.ATTACHED, "Meta XR", "Quest Pro", "", null, null, "PRIMARY_STEREO",
+        eyeGazeEnabled = true, handTrackingEnabled = true, bodyTrackingEnabled = true,
+        eyeGazeSupported = true, handTrackingSupported = true, bodyTrackingSupported = true,
+        faceTrackingEnabled = true, faceTrackingSupported = true,
+    )
+    val allFaceGranted = CapturePermissions(true, true, true, true)
+    fun faceRaw(vararg set: Pair<FaceExpression, Float>): FloatArray {
+        val raw = FloatArray(FaceExpression.COUNT)
+        for ((expr, v) in set) raw[expr.index] = v
+        return raw
+    }
+    check("face hardware is Quest Pro only") {
+        hasFaceTrackingHardware("Quest Pro") && hasFaceTrackingHardware("quest pro") &&
+            !hasFaceTrackingHardware("Quest 3") && !hasFaceTrackingHardware("Quest 3S") &&
+            !hasFaceTrackingHardware("Quest 2") && !hasFaceTrackingHardware("Unknown Headset") &&
+            !hasFaceTrackingHardware("")
+    }
+    check("face extension and permission are the Meta names") {
+        FACE_TRACKING_EXTENSION == "XR_FB_face_tracking2" &&
+            FACE_TRACKING_EXTENSION != "XR_FB_face_tracking" &&
+            FACE_TRACKING_PERMISSION == "com.oculus.permission.FACE_TRACKING"
+    }
+    check("face resolve: Quest Pro with everything live is PRESENT") {
+        val caps = resolveTrackingCapabilities("Quest Pro", allLiveFaceFacts(), allFaceGranted)
+        caps.faceTracking == CapabilityState.PRESENT &&
+            caps.eyeTracking == CapabilityState.PRESENT &&
+            caps.handTracking == CapabilityState.PRESENT &&
+            caps.bodyTracking == CapabilityState.PRESENT
+    }
+    check("face resolve: Quest 3 has no face cameras") {
+        val caps = resolveTrackingCapabilities("Quest 3", allLiveFaceFacts(), allFaceGranted)
+        caps.faceTracking == CapabilityState.ABSENT &&
+            caps.handTracking == CapabilityState.PRESENT
+    }
+    check("face resolve: refused face permission is its own state") {
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro", allLiveFaceFacts(),
+            CapturePermissions(
+                eyeTracking = true, handTracking = true,
+                bodyTracking = true, faceTracking = false,
+            ),
+        )
+        caps.faceTracking == CapabilityState.PERMISSION_DENIED &&
+            caps.eyeTracking == CapabilityState.PRESENT
+    }
+    check("face resolve: extension not enumerated is absent") {
+        val caps = resolveTrackingCapabilities("Quest Pro", faceFacts(false, false), allFaceGranted)
+        caps.faceTracking == CapabilityState.ABSENT
+    }
+    check("face resolve: enabled but visually unsupported is absent") {
+        val caps = resolveTrackingCapabilities("Quest Pro", faceFacts(true, false), allFaceGranted)
+        caps.faceTracking == CapabilityState.ABSENT
+    }
+    check("face resolve: no face facts is unknown-absent") {
+        val caps = resolveTrackingCapabilities(
+            "Quest Pro",
+            XrSessionAttachFacts(
+                XrSessionAttachKind.ATTACHED, "Meta XR", "Quest Pro", "", null, null, "PRIMARY_STEREO",
+            ),
+            allFaceGranted,
+        )
+        caps.faceTracking == CapabilityState.ABSENT
+    }
+    check("face expressions: 70 entries in SDK order") {
+        FaceExpression.COUNT == 70 && FaceExpression.entries.size == 70 &&
+            FaceExpression.BROW_LOWERER_L.index == 0 &&
+            FaceExpression.EYES_LOOK_LEFT_L.index == 16 &&
+            FaceExpression.JAW_DROP.index == 24 &&
+            FaceExpression.TONGUE_RETREAT.index == 69 &&
+            FaceExpression.byIndex(0) == FaceExpression.BROW_LOWERER_L &&
+            FaceExpression.byIndex(69) == FaceExpression.TONGUE_RETREAT &&
+            FaceExpression.byIndex(70) == null && FaceExpression.byIndex(-1) == null
+    }
+    check("face weights: wrong size is null, right size clamps") {
+        FaceWeights.fromRaw(FloatArray(63), true, FaceDataSource.VISUAL) == null &&
+            FaceWeights.fromRaw(FloatArray(71), true, FaceDataSource.VISUAL) == null &&
+            run {
+                val w = FaceWeights.fromRaw(
+                    faceRaw(
+                        FaceExpression.JAW_DROP to 1.5f,
+                        FaceExpression.LIP_CORNER_PULLER_L to -0.5f,
+                    ),
+                    true, FaceDataSource.VISUAL,
+                )
+                w != null && w.weight(FaceExpression.JAW_DROP) == 1f &&
+                    w.weight(FaceExpression.LIP_CORNER_PULLER_L) == 0f &&
+                    w.provenance == Provenance.TRACKED && w.isValid
+            }
+    }
+    check("face weights: invalid frame carries DEFAULT provenance") {
+        val w = FaceWeights.fromRaw(FloatArray(FaceExpression.COUNT), false, FaceDataSource.VISUAL)
+        w != null && !w.isValid && w.provenance == Provenance.DEFAULT
+    }
+    check("face weights: neutral is all zeros, DEFAULT provenance") {
+        FaceWeights.NEUTRAL.weights.all { it == 0f } &&
+            FaceWeights.NEUTRAL.provenance == Provenance.DEFAULT &&
+            FaceWeights.NEUTRAL.expressionState().let {
+                it.browRaise == 0f && it.browLower == 0f && it.eyesClosed == 0f &&
+                    it.jawDrop == 0f && it.smile == 0f && it.lipPucker == 0f &&
+                    it.cheekPuff == 0f && it.tongueOut == 0f
+            }
+    }
+    check("face channels: smile, jaw and blink come from the right weights") {
+        val w = FaceWeights.fromRaw(
+            faceRaw(
+                FaceExpression.LIP_CORNER_PULLER_L to 0.8f,
+                FaceExpression.LIP_CORNER_PULLER_R to 0.6f,
+                FaceExpression.JAW_DROP to 0.5f,
+                FaceExpression.EYES_CLOSED_L to 1f,
+                FaceExpression.EYES_CLOSED_R to 0f,
+            ),
+            true, FaceDataSource.VISUAL,
+        )!!
+        val s = w.expressionState()
+        // Float32 means: (0.8f + 0.6f) / 2 is 0.70000005, not 0.7f —
+        // the mean is right, exact equality is the wrong assertion.
+        approx(s.smile.toDouble(), 0.7, 1e-6) && s.jawDrop == 0.5f &&
+            s.eyesClosed == 0.5f && s.browRaise == 0f && s.tongueOut == 0f
+    }
+    check("face channels: eye-look weights move no channel — they are not gaze") {
+        val w = FaceWeights.fromRaw(
+            faceRaw(
+                FaceExpression.EYES_LOOK_LEFT_L to 1f,
+                FaceExpression.EYES_LOOK_RIGHT_R to 1f,
+                FaceExpression.EYES_LOOK_UP_L to 1f,
+                FaceExpression.EYES_LOOK_DOWN_R to 1f,
+            ),
+            true, FaceDataSource.VISUAL,
+        )!!
+        w.expressionState().let {
+            it.browRaise == 0f && it.browLower == 0f && it.eyesClosed == 0f &&
+                it.jawDrop == 0f && it.smile == 0f && it.lipPucker == 0f &&
+                it.cheekPuff == 0f && it.tongueOut == 0f
+        }
+    }
+    check("face channels: brow raise averages inner and outer raisers") {
+        val w = FaceWeights.fromRaw(
+            faceRaw(
+                FaceExpression.INNER_BROW_RAISER_L to 1f,
+                FaceExpression.INNER_BROW_RAISER_R to 1f,
+                FaceExpression.OUTER_BROW_RAISER_L to 0f,
+                FaceExpression.OUTER_BROW_RAISER_R to 0f,
+            ),
+            true, FaceDataSource.VISUAL,
+        )!!
+        w.expressionState().browRaise == 0.5f
+    }
+    check("face smoothing: blends toward the new frame and caps provenance") {
+        val prev = FaceWeights.fromRaw(faceRaw(FaceExpression.JAW_DROP to 0f), true, FaceDataSource.VISUAL)!!
+        val cur = FaceWeights.fromRaw(faceRaw(FaceExpression.JAW_DROP to 1f), true, FaceDataSource.VISUAL)!!
+        val smoothed = cur.smoothedFrom(prev, 0.5f)
+        smoothed.weight(FaceExpression.JAW_DROP) == 0.5f &&
+            smoothed.provenance == Provenance.TRACKED &&
+            cur.smoothedFrom(FaceWeights.NEUTRAL, 0.5f).provenance == Provenance.DEFAULT
+    }
+    check("face smoothing: a source change does not blend") {
+        val visual = FaceWeights.fromRaw(faceRaw(FaceExpression.JAW_DROP to 0f), true, FaceDataSource.VISUAL)!!
+        val audio = FaceWeights.fromRaw(faceRaw(FaceExpression.JAW_DROP to 1f), true, FaceDataSource.AUDIO)!!
+        val blended = audio.smoothedFrom(visual, 0.5f)
+        blended.weight(FaceExpression.JAW_DROP) == 1f && blended.dataSource == FaceDataSource.AUDIO
+    }
+    check("face audio source is labelled, never mistaken for visual") {
+        val w = FaceWeights.fromRaw(FloatArray(FaceExpression.COUNT), true, FaceDataSource.AUDIO)
+        w != null && w.dataSource == FaceDataSource.AUDIO && w.dataSource != FaceDataSource.VISUAL
+    }
+    check("quest session attach resolves the face capability") {
+        val bridge = FakeSessionBridge(allLiveFaceFacts())
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            capturePermissions = { allFaceGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession().kind == XrSessionAttachKind.ATTACHED &&
+            session.captureCapabilities.faceTracking == CapabilityState.PRESENT &&
+            run {
+                session.beginSession()
+                session.endSession()
+                session.reset()
+                session.captureCapabilities == TrackingCapabilities.NONE
+            }
     }
 
     println()

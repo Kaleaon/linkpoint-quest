@@ -17,6 +17,12 @@
 // facts say which ones those were (capture_known false when the
 // attach never got far enough to report them).
 //
+// M5 face tracking (docs/M5-FACE-TRACKING.md): the same seam, one
+// more extension — face tracking (XR_FB_face_tracking2, the v2
+// 70-weight API; the v1 63-weight API is not enabled). The support
+// flag is the *visual* one (the face cameras); audio face tracking
+// (microphone-inferred motion) is never enabled and never queried.
+//
 // Same honesty rules as the probe (xr_probe.h): a result returns a
 // kind, never crashes, and never invents a native result code.
 // has_xr_result is 1 only when a real OpenXR call produced the
@@ -83,9 +89,11 @@ struct AttachResult {
     bool eye_gaze_enabled = false;
     bool hand_tracking_enabled = false;
     bool body_tracking_enabled = false;
+    bool face_tracking_enabled = false;
     bool eye_gaze_supported = false;
     bool hand_tracking_supported = false;
     bool body_tracking_supported = false;
+    bool face_tracking_supported = false;
 };
 
 // The capture extensions the M3 attach enables (plain strings so
@@ -98,11 +106,13 @@ inline const char* kCaptureHandTrackingExtensionName =
     "XR_EXT_hand_tracking";
 inline const char* kCaptureBodyTrackingExtensionName =
     "XR_FB_body_tracking";
+inline const char* kCaptureFaceTrackingExtensionName =
+    "XR_FB_face_tracking2";
 
 // The attach's extension-selection rule, pure and host-testable:
 // the capture extensions from the pinned list above that appear
 // in `enumerated`, in pinned order (eye gaze, hand tracking, body
-// tracking). An extension the runtime did not enumerate is never
+// tracking, face tracking). An extension the runtime did not enumerate is never
 // enabled — and never claimed. No OpenXR dependency, so the host
 // test calls it in both builds.
 std::vector<std::string> select_capture_extensions(
@@ -185,9 +195,11 @@ struct XrCaptureFacts {
     bool eye_gaze_enabled = false;
     bool hand_tracking_enabled = false;
     bool body_tracking_enabled = false;
+    bool face_tracking_enabled = false;
     bool eye_gaze_supported = false;
     bool hand_tracking_supported = false;
     bool body_tracking_supported = false;
+    bool face_tracking_supported = false;
 };
 
 XrCaptureFacts xr_session_capture_facts();

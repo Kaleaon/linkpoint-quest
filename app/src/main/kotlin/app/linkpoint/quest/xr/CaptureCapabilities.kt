@@ -23,8 +23,8 @@ import app.linkpoint.core.tracking.resolveCapability
  * Touch presence is a runtime interaction-profile fact, probed
  * when the action sets are created (the per-frame sampling chunk,
  * next) — until then they resolve ABSENT with an "unknown"
- * wording, never PRESENT on a guess. Eye / hand / body resolve
- * fully here.
+ * wording, never PRESENT on a guess. Eye / hand / body / face
+ * resolve fully here.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -34,6 +34,13 @@ const val HAND_TRACKING_EXTENSION = "XR_EXT_hand_tracking"
 
 /** The OpenXR body-tracking extension (XR_FB_body_tracking, Meta). */
 const val BODY_TRACKING_EXTENSION = "XR_FB_body_tracking"
+
+/**
+ * The OpenXR face-tracking extension (XR_FB_face_tracking2, Meta —
+ * the v2 70-weight API; the v1 63-weight XR_FB_face_tracking is not
+ * enabled by this shell, docs/M5-FACE-TRACKING.md).
+ */
+const val FACE_TRACKING_EXTENSION = "XR_FB_face_tracking2"
 
 /**
  * The Horizon OS hand-tracking runtime permission (Meta docs:
@@ -51,6 +58,18 @@ const val HAND_TRACKING_PERMISSION = "com.oculus.permission.HAND_TRACKING"
  * is the authority, not the assumption).
  */
 const val BODY_TRACKING_PERMISSION = "com.oculus.permission.BODY_TRACKING"
+
+/**
+ * The Horizon OS face-tracking permission (Meta docs:
+ * `com.oculus.permission.FACE_TRACKING`, declared in
+ * AndroidManifest.xml). A runtime permission like eye tracking —
+ * the OS prompt is separate from the in-viewer toggle
+ * (docs/M5-FACE-TRACKING.md). The feature spelling in the manifest
+ * (`oculus.software.face_tracking`) is Meta's face-tracking setup
+ * spelling, advisory, unverified on-device — same honesty as the
+ * hand/body spellings (docs/M3-CAPTURE.md).
+ */
+const val FACE_TRACKING_PERMISSION = "com.oculus.permission.FACE_TRACKING"
 
 /**
  * Headsets this shell knows by model string. The check is a
@@ -82,11 +101,21 @@ fun hasHandTrackingHardware(model: String): Boolean = isKnownQuestModel(model)
  */
 fun hasBodyTrackingHardware(model: String): Boolean = isKnownQuestModel(model)
 
+/**
+ * Face tracking hardware: Quest Pro only — the face-tracking
+ * cameras are Pro hardware, the same gate as eye tracking
+ * (docs/EYE-TRACKING.md hardware table). Quest 2/3/3S have no
+ * face cameras; the runtime's `supportsVisualFaceTracking` flag
+ * is the final truth on a Pro.
+ */
+fun hasFaceTrackingHardware(model: String): Boolean = hasEyeTrackingHardware(model)
+
 /** The Horizon OS capture permissions, read by the activity at attach time. Null = not read / unknown. */
 data class CapturePermissions(
     val eyeTracking: Boolean? = null,
     val handTracking: Boolean? = null,
     val bodyTracking: Boolean? = null,
+    val faceTracking: Boolean? = null,
 )
 
 /**
@@ -153,6 +182,14 @@ fun resolveTrackingCapabilities(
         "body tracking", hasBodyTrackingHardware(model),
         BODY_TRACKING_EXTENSION, bodyPresent, permissions.bodyTracking, bodyDetail,
     )
+    val (facePresent, faceDetail) = extensionFact(
+        attach.faceTrackingEnabled, attach.faceTrackingSupported,
+        FACE_TRACKING_EXTENSION, "face tracking",
+    )
+    val (faceTracking, _) = resolveCapability(
+        "face tracking", hasFaceTrackingHardware(model),
+        FACE_TRACKING_EXTENSION, facePresent, permissions.faceTracking, faceDetail,
+    )
     val (controllers, _) = resolveCapability(
         "controllers", true, null, null, null,
     )
@@ -161,5 +198,6 @@ fun resolveTrackingCapabilities(
         handTracking = handTracking,
         controllers = controllers,
         eyeTracking = eyeTracking,
+        faceTracking = faceTracking,
     )
 }

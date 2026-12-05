@@ -104,10 +104,13 @@ data class TrackingCapabilities(
     val handTracking: CapabilityState,
     val controllers: CapabilityState,
     val eyeTracking: CapabilityState,
+    /** Face tracking (M5, docs/M5-FACE-TRACKING.md): Quest Pro only, visual source only. */
+    val faceTracking: CapabilityState = CapabilityState.ABSENT,
 ) {
     companion object {
         /** Nothing probed yet: every source honestly ABSENT. */
         val NONE = TrackingCapabilities(
+            CapabilityState.ABSENT,
             CapabilityState.ABSENT,
             CapabilityState.ABSENT,
             CapabilityState.ABSENT,

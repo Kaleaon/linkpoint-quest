@@ -17,7 +17,9 @@
 // enables XR_EXT_eye_gaze_interaction, XR_EXT_hand_tracking and
 // XR_FB_body_tracking alongside XR_KHR_vulkan_enable2 — only the
 // ones the runtime enumerated — and reads each one's
-// system-properties support flag at attach time.
+// system-properties support flag at attach time. M5 face tracking
+// (docs/M5-FACE-TRACKING.md) rides the same seam with
+// XR_FB_face_tracking2, visual support only.
 #include "xr_session.h"
 
 #include "xr_copy.h"
@@ -44,8 +46,8 @@
 namespace lpquest {
 
 // The pinned capture-extension order (eye gaze, hand tracking,
-// body tracking): the order they are enabled on the instance and
-// reported on the wire. Pure std:: — no OpenXR dependency, so
+// body tracking, face tracking): the order they are enabled on the
+// instance and reported on the wire. Pure std:: — no OpenXR dependency, so
 // both builds define it and the host test exercises the rule.
 std::vector<std::string> select_capture_extensions(
     const std::vector<std::string>& enumerated) {
@@ -53,6 +55,7 @@ std::vector<std::string> select_capture_extensions(
         kCaptureEyeGazeExtensionName,
         kCaptureHandTrackingExtensionName,
         kCaptureBodyTrackingExtensionName,
+        kCaptureFaceTrackingExtensionName,
     };
     std::vector<std::string> out;
     for (const char* name : kCaptureExtensions) {
@@ -348,10 +351,15 @@ AttachResult attach_xr_session() {
         std::find(capture_extensions.begin(), capture_extensions.end(),
                   std::string(kCaptureBodyTrackingExtensionName)) !=
         capture_extensions.end();
+    const bool face_tracking_enabled =
+        std::find(capture_extensions.begin(), capture_extensions.end(),
+                  std::string(kCaptureFaceTrackingExtensionName)) !=
+        capture_extensions.end();
     bool capture_known = false;
     bool eye_gaze_supported = false;
     bool hand_tracking_supported = false;
     bool body_tracking_supported = false;
+    bool face_tracking_supported = false;
     {
         XrSystemEyeGazeInteractionPropertiesEXT eye_props{
             XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
@@ -359,9 +367,20 @@ AttachResult attach_xr_session() {
             XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
         XrSystemBodyTrackingPropertiesFB body_props{
             XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_FB};
+        // M5 face tracking (docs/M5-FACE-TRACKING.md): the v2
+        // properties carry two support flags — visual (the face
+        // cameras) and audio (microphone-inferred motion). Only
+        // the visual one is read: this shell never wants audio
+        // face tracking, and the extension is never asked for it.
+        XrSystemFaceTrackingProperties2FB face_props{
+            XR_TYPE_SYSTEM_FACE_TRACKING_PROPERTIES2_FB};
         // Chain head first: each struct's next points at the
         // previous head, so the last enabled one leads.
         void* chain = nullptr;
+        if (face_tracking_enabled) {
+            face_props.next = chain;
+            chain = &face_props;
+        }
         if (body_tracking_enabled) {
             body_props.next = chain;
             chain = &body_props;
@@ -385,6 +404,9 @@ AttachResult attach_xr_session() {
                 hand_tracking_enabled && hand_props.supportsHandTracking != 0;
             body_tracking_supported =
                 body_tracking_enabled && body_props.supportsBodyTracking != 0;
+            face_tracking_supported =
+                face_tracking_enabled &&
+                face_props.supportsVisualFaceTracking != 0;
         }
         XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
         if (XR_SUCCEEDED(xrGetInstanceProperties(instance, &instance_props))) {
@@ -596,9 +618,11 @@ AttachResult attach_xr_session() {
     g_state.capture_facts.eye_gaze_enabled = eye_gaze_enabled;
     g_state.capture_facts.hand_tracking_enabled = hand_tracking_enabled;
     g_state.capture_facts.body_tracking_enabled = body_tracking_enabled;
+    g_state.capture_facts.face_tracking_enabled = face_tracking_enabled;
     g_state.capture_facts.eye_gaze_supported = eye_gaze_supported;
     g_state.capture_facts.hand_tracking_supported = hand_tracking_supported;
     g_state.capture_facts.body_tracking_supported = body_tracking_supported;
+    g_state.capture_facts.face_tracking_supported = face_tracking_supported;
 
     AttachResult out;
     out.kind = AttachKind::kAttached;
@@ -608,9 +632,11 @@ AttachResult attach_xr_session() {
     out.eye_gaze_enabled = eye_gaze_enabled;
     out.hand_tracking_enabled = hand_tracking_enabled;
     out.body_tracking_enabled = body_tracking_enabled;
+    out.face_tracking_enabled = face_tracking_enabled;
     out.eye_gaze_supported = eye_gaze_supported;
     out.hand_tracking_supported = hand_tracking_supported;
     out.body_tracking_supported = body_tracking_supported;
+    out.face_tracking_supported = face_tracking_supported;
     return out;
 }
 

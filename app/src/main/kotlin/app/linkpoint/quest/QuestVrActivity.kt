@@ -52,6 +52,7 @@ import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CapturePermissions
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
@@ -479,6 +480,7 @@ class QuestVrActivity : Activity() {
                     eyeTracking = eyeTrackingPermissionGranted(this),
                     handTracking = handTrackingPermissionGranted(this),
                     bodyTracking = bodyTrackingPermissionGranted(this),
+                    faceTracking = faceTrackingPermissionGranted(this),
                 )
             },
         )
@@ -792,6 +794,16 @@ class QuestVrActivity : Activity() {
         activity.checkSelfPermission(BODY_TRACKING_PERMISSION) ==
             PackageManager.PERMISSION_GRANTED
 
+    /**
+     * The Horizon OS face-tracking permission, read at attach time
+     * (M5, docs/M5-FACE-TRACKING.md). Same `checkSelfPermission`
+     * discipline as eye tracking; the in-viewer toggle is a later
+     * M5 item and the OS permission alone never starts capture.
+     */
+    private fun faceTrackingPermissionGranted(activity: Activity): Boolean =
+        activity.checkSelfPermission(FACE_TRACKING_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+
     /** The probe result, as plain lines. Unknown values show "—", never invented. */
     private fun renderStatus() {
         val report = session.report
@@ -828,7 +840,8 @@ class QuestVrActivity : Activity() {
             val caps = session.captureCapabilities
             lines.append(
                 "Capture: eyes ${caps.eyeTracking} · hands ${caps.handTracking} · " +
-                    "body ${caps.bodyTracking} · controllers ${caps.controllers} " +
+                    "body ${caps.bodyTracking} · face ${caps.faceTracking} · " +
+                    "controllers ${caps.controllers} " +
                     "(controllers probed at action-set creation, next chunk)\n",
             )
         }

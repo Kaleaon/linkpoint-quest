@@ -79,7 +79,7 @@ int main() {
     // M3 capture seams: the extension-selection rule is pure, so
     // it is unit-checked in both builds. Only the extensions the
     // runtime enumerated are enabled, in the pinned order (eye
-    // gaze, hand, body); duplicates in the input never double an
+    // gaze, hand, body, face); duplicates in the input never double an
     // entry; an empty enumeration enables nothing.
     check(select_capture_extensions({}) == std::vector<std::string>{},
           "capture selection: empty enumeration enables nothing");
@@ -98,6 +98,26 @@ int main() {
                 "XR_FB_body_tracking",
             },
           "capture selection: all three, in pinned order regardless of input order");
+    check(select_capture_extensions({
+                "XR_FB_face_tracking2",
+                "XR_FB_body_tracking",
+                "XR_EXT_eye_gaze_interaction",
+                "XR_EXT_hand_tracking",
+            }) == std::vector<std::string>{
+                "XR_EXT_eye_gaze_interaction",
+                "XR_EXT_hand_tracking",
+                "XR_FB_body_tracking",
+                "XR_FB_face_tracking2",
+            },
+          "capture selection: all four, face tracking last in pinned order");
+    check(select_capture_extensions({
+                "XR_FB_face_tracking2",
+            }) == std::vector<std::string>{"XR_FB_face_tracking2"},
+          "capture selection: only the enumerated face extension");
+    check(select_capture_extensions({
+                "XR_FB_face_tracking",
+            }) == std::vector<std::string>{},
+          "capture selection: the v1 face extension is not enabled — v2 only");
     check(select_capture_extensions({
                 "XR_EXT_hand_tracking",
                 "XR_EXT_hand_tracking",
@@ -120,10 +140,10 @@ int main() {
     // what this VM can prove. UNVERIFIED-ON-DEVICE.)
     check(!a.capture_known, "failed attach reports no capture facts");
     check(!a.eye_gaze_enabled && !a.hand_tracking_enabled &&
-              !a.body_tracking_enabled,
+              !a.body_tracking_enabled && !a.face_tracking_enabled,
           "failed attach enables no capture extension");
     check(!a.eye_gaze_supported && !a.hand_tracking_supported &&
-              !a.body_tracking_supported,
+              !a.body_tracking_supported && !a.face_tracking_supported,
           "failed attach supports no capture source");
 
     // begin / end without an attach are errors, never a crash.

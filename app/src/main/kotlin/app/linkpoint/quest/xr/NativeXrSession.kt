@@ -11,8 +11,8 @@ package app.linkpoint.quest.xr
  *
  * The attach is the native session: instance (with
  * `XR_KHR_vulkan_enable2` + the capture extensions the runtime
- * offers — eye gaze, hand tracking, body tracking, M3, see
- * docs/M3-CAPTURE.md) + Vulkan instance/device through the
+ * offers — eye gaze, hand tracking, body tracking, face tracking
+ * (M5, see docs/M5-FACE-TRACKING.md)) + Vulkan instance/device through the
  * loader's enable2 helpers + `xrCreateSession` with a Vulkan
  * graphics binding. Begin binds `PRIMARY_STEREO`; the swapchain
  * and the frame loop are the next M2 steps. One session at a time,
@@ -63,6 +63,8 @@ data class XrSessionAttachFacts(
     val eyeGazeSupported: Boolean? = null,
     val handTrackingSupported: Boolean? = null,
     val bodyTrackingSupported: Boolean? = null,
+    val faceTrackingEnabled: Boolean? = null,
+    val faceTrackingSupported: Boolean? = null,
 )
 
 /** One native begin / end / detach call: success or the honest failure. */
@@ -120,13 +122,13 @@ object LoaderMissingXrSessionBridge : XrSessionBridge {
  * guessed boolean.
  */
 fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
-    if (raw.size != 13) {
+    if (raw.size != 15) {
         return XrSessionAttachFacts(
             kind = XrSessionAttachKind.LOADER_MISSING,
             runtimeName = null,
             systemName = null,
             reason = "Malformed native attach result " +
-                "(expected 13 fields, got ${raw.size})",
+                "(expected 15 fields, got ${raw.size})",
             xrResult = null,
             vkResult = null,
             viewConfig = "",
@@ -164,6 +166,8 @@ fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
         eyeGazeSupported = parseFlag(raw[10]),
         handTrackingSupported = parseFlag(raw[11]),
         bodyTrackingSupported = parseFlag(raw[12]),
+        faceTrackingEnabled = parseFlag(raw[13]),
+        faceTrackingSupported = parseFlag(raw[14]),
     )
 }
 

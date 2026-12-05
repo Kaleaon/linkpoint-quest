@@ -2,7 +2,7 @@
 //
 // Four entry points on JniXrSessionBridge:
 //
-//   nativeAttachRaw()  -> String[13]:
+//   nativeAttachRaw()  -> String[15]:
 //     [0] kind:        "ATTACHED" | "ABSENT" | "LOADER_MISSING" | "ERROR"
 //     [1] runtimeName  ("" when none)
 //     [2] systemName   ("" when none)
@@ -16,6 +16,8 @@
 //     [10] eyeGazeSupported    "1" | "0" ("")
 //     [11] handTrackingSupported "1" | "0" ("")
 //     [12] bodyTrackingSupported "1" | "0" ("")
+//     [13] faceTrackingEnabled  "1" | "0" ("") — M5, docs/M5-FACE-TRACKING.md
+//     [14] faceTrackingSupported "1" | "0" ("") — the visual support flag only
 //   The capture fields (M3, docs/M3-CAPTURE.md) ride the attach
 //   result because the extensions are enabled at instance creation:
 //   "1"/"0" only when the native attach reached the
@@ -89,7 +91,7 @@ Java_app_linkpoint_quest_xr_JniXrSessionBridge_nativeAttachRaw(
     JNIEnv* env, jobject /* this */) {
     const lpquest::AttachResult result = lpquest::attach_xr_session();
 
-    const std::string fields[13] = {
+    const std::string fields[15] = {
         attach_kind_name(result.kind),
         result.runtime_name,
         result.system_name,
@@ -105,9 +107,11 @@ Java_app_linkpoint_quest_xr_JniXrSessionBridge_nativeAttachRaw(
         flag_string(result.capture_known, result.eye_gaze_supported),
         flag_string(result.capture_known, result.hand_tracking_supported),
         flag_string(result.capture_known, result.body_tracking_supported),
+        flag_string(result.capture_known, result.face_tracking_enabled),
+        flag_string(result.capture_known, result.face_tracking_supported),
     };
-    jobjectArray out = new_string_array(env, 13);
-    if (!fill_string_array(env, out, fields, 13)) return nullptr;
+    jobjectArray out = new_string_array(env, 15);
+    if (!fill_string_array(env, out, fields, 15)) return nullptr;
     return out;
 }
 

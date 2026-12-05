@@ -731,9 +731,17 @@ class RegionConnect(
                 cameraPosition = m.position.copyOf()
                 // Complete once: a duplicate movement-complete
                 // (teleport echo) must not re-send the wearables.
-                if (movementDone?.complete(RegionConnectResult.Connected(info)) == true) {
+                // The wearables request goes out BEFORE the
+                // deferred completes: connect() returns as soon as
+                // the deferred completes, so completing first let
+                // the caller observe Connected before the request
+                // was sent — a race the harness caught twice under
+                // load (Dec 5, 2026). Connected now guarantees the
+                // wearables request is already on the wire.
+                if (movementDone?.isCompleted == false) {
                     sendAgentUpdate()
                     circuit?.send(Messages.agentWearablesRequest(agentId(), sessionId()))
+                    movementDone?.complete(RegionConnectResult.Connected(info))
                 }
             }
             is Incoming.CrossedRegion -> {

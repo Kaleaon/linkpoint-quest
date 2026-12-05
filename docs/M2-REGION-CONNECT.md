@@ -109,6 +109,16 @@ test-expectation fixes — see below):
 
 ## Verification fixes
 
+- The "sends AgentWearablesRequest after movement complete"
+  check failed twice under load (Dec 5, 2026): `connect()`
+  returns as soon as the movement deferred completes, and the
+  wearables request was sent after `complete()` in the same
+  handler — so the caller could observe Connected before the
+  request was on the wire. The handler now sends the idle
+  AgentUpdate + the wearables request BEFORE completing the
+  deferred (same once-only guard, `isCompleted == false`);
+  Connected now guarantees the request is sent. Production
+  fix, evidenced by the existing check.
 - The "CompleteAgentMovement second" check asserted an exact
   sent index, but the fake answers UseCircuitCode on another
   thread, so the handshake reply can interleave before the

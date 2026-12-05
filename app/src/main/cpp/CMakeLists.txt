@@ -10,10 +10,11 @@
 # + creates an instance.
 #
 # Gradle invokes this through externalNativeBuild in
-# app/build.gradle.kts; it is never run on the dev VM (Gradle does
-# not run there). The NDK compile check in hidden_files/verify.sh
-# compiles the same sources directly against the vendored OpenXR
-# 1.1.65 headers in ~/workspace/tools/openxr.
+# app/build.gradle.kts (first build attempted Dec 5, 2026 — see
+# docs/GRADLE-BUILD.md). The NDK compile check in
+# hidden_files/verify.sh compiles the same sources directly
+# against the vendored OpenXR 1.1.65 headers in
+# ~/workspace/tools/openxr.
 cmake_minimum_required(VERSION 3.18.1)
 project(linkpoint-quest-xr)
 
@@ -64,8 +65,9 @@ endif()
 # FILAMENT_NATIVE_DIR at its root (it holds filament/include +
 # filament/lib/<abi>). Without it the platform builds as the honest
 # stub (kLoaderMissing) — the app still builds and VR still runs on
-# the host-staging copy path. The dev VM never runs Gradle, so this
-# link is UNVERIFIED until a real Gradle build runs it.
+# the host-staging copy path. The Gradle build runs on the dev VM
+# since Dec 5, 2026 (see docs/GRADLE-BUILD.md); the link itself is
+# UNVERIFIED until a build passes the dir.
 set(FILAMENT_NATIVE_DIR "" CACHE PATH
     "Filament android-native root (filament/include + filament/lib/<abi>)")
 if(FILAMENT_NATIVE_DIR
@@ -91,9 +93,9 @@ endif()
 # holding the AAR's extracted jni/<abi>/libfilament-jni.so (unzip
 # filament-v1.81.0-android.aar). Without it the Engine step builds
 # as the honest stub (LoaderMissing) — the app still builds and VR
-# still runs on the host-staging copy path. The dev VM never runs
-# Gradle, so this link is UNVERIFIED until a real Gradle build
-# runs it.
+# still runs on the host-staging copy path. The Gradle build runs
+# on the dev VM since Dec 5, 2026 (see docs/GRADLE-BUILD.md); the
+# link itself is UNVERIFIED until a build passes the dir.
 set(FILAMENT_JNI_DIR "" CACHE PATH
     "Directory holding the filament AAR's jni/<abi>/libfilament-jni.so")
 if(FILAMENT_JNI_DIR

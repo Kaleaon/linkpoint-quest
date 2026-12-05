@@ -6,8 +6,10 @@ The first code in this repo. A working skeleton, not a viewer yet.
 
 ```
 settings.gradle.kts / build.gradle.kts / gradle/libs.versions.toml
-    Gradle files (AGP 8.6.0 / Kotlin 2.1.21, trunk's verified set).
-    Written, not built — Gradle does not run on the dev VM.
+    Gradle files (AGP 9.1.1 / Kotlin 2.4.0, trunk's verified set).
+    First build completed on the dev VM Dec 5, 2026 (BUILD
+    SUCCESSFUL, 15m 58s; APK gitignored, on the VM only) — see
+    docs/GRADLE-BUILD.md.
 app/build.gradle.kts        namespace app.linkpoint.quest, minSdk 29 (Quest 2 floor)
 app/src/main/AndroidManifest.xml
     Launcher activity only; VR flags land with M2.

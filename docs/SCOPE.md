@@ -511,10 +511,11 @@ capture the same frame.
 - Gradle was fixed on the dev VM Dec 4, 2026 (the "daemon never
   accepts connections" bug was Java dual-stack sockets; the fix is
   `-Djava.net.preferIPv4Stack=true`, verified end-to-end on the
-  Linkpoint-Android build) — a local quest Gradle build is no
-  longer ruled out, just not yet attempted by this job; until one
-  runs, builds verify by kotlinc checks here and real builds on a
-  proper machine / CI; nothing is claimed built that wasn't.
+  Linkpoint-Android build). The first quest Gradle build completed
+  Dec 5, 2026 (docs/GRADLE-BUILD.md): BUILD SUCCESSFUL in 15m 58s,
+  APK on the dev VM only (gitignored). Until one runs on a Quest,
+  builds verify by kotlinc checks here and real builds on a proper
+  machine / CI; nothing is claimed built that wasn't.
 - Meta's eye-tracking permission and data policies for store distribution are strict and change; M3 includes a policy re-check before any store submission.
 - Disk on the dev VM is 62 GB free (Dec 4, 2026), above the 55 GB floor
   — no SDK downloads were needed for this work (everything used was

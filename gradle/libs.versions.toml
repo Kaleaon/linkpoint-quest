@@ -1,9 +1,13 @@
 [versions]
-# Matches the Linkpoint-Android trunk's verified set (android-seed,
-# gradle/libs.versions.toml) at the M1 landing. Filament / Compose
+# Matches the Linkpoint-Android trunk's verified set (remote main,
+# read Dec 5, 2026): AGP 9.1.1 / Kotlin 2.4.0 / Gradle 9.3.1.
+# AGP 9.1.1 is the minimum AGP that supports compileSdk 37
+# (developer.android.com: API 37.0 needs AGP 9.1.1) — AGP 8.6.0
+# failed :app:checkDebugAarMetadata even at compileSdk 37, because
+# 8.6.0 itself was only tested up to 35. Filament / Compose
 # versions join this file when their steps land.
-agp = "8.6.0"
-kotlin = "2.1.21"
+agp = "9.1.1"
+kotlin = "2.4.0"
 # Coroutines + serialization landed with the M1 core-login binding:
 # the vendored trunk Login.kt needs kotlinx-serialization-json
 # (Grid custom-list encode/decode) and Http.kt needs

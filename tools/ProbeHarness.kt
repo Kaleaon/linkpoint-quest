@@ -80,6 +80,8 @@ import app.linkpoint.core.net.WireReader
 import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
+import app.linkpoint.quest.GradleDaemonConfig
+import app.linkpoint.quest.GradleSdkLevels
 import app.linkpoint.quest.QuestBuildInfo
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.DisplayNameCache
@@ -10708,6 +10710,64 @@ fun main(args: Array<String>) {
         val ok = result is RegionConnectResult.Connected && changes.isEmpty()
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 54. Gradle build groundwork (docs/GRADLE-BUILD.md) —
+    // the pinned SDK levels against the platforms installed on
+    // this VM, and the daemon flags carrying the Dec 4 IPv4-stack
+    // fix without which the daemon never accepts connections.
+    check("gradle pinned levels buildable on this VM") {
+        GradleSdkLevels(37, 35, 29, setOf(34, 36, 37)).buildable
+    }
+    check("gradle compileSdk 35 not installed fails") {
+        val levels = GradleSdkLevels(35, 35, 29, setOf(34, 36, 37))
+        !levels.buildable && levels.problems().size == 2 &&
+            levels.problems().all { "35" in it }
+    }
+    check("gradle lower targetSdk than compileSdk is legal") {
+        GradleSdkLevels(36, 34, 29, setOf(34, 36, 37)).buildable
+    }
+    check("gradle targetSdk newer than compileSdk fails") {
+        val levels = GradleSdkLevels(36, 37, 29, setOf(34, 36, 37))
+        !levels.buildable && levels.problems().any { "newer than compileSdk" in it }
+    }
+    check("gradle minSdk newer than targetSdk fails") {
+        val levels = GradleSdkLevels(36, 36, 37, setOf(34, 36, 37))
+        !levels.buildable && levels.problems().any { "minSdk" in it }
+    }
+    check("gradle compileSdk below the AGP floor fails") {
+        val levels = GradleSdkLevels(33, 33, 29, setOf(33, 34, 36, 37))
+        !levels.buildable && levels.problems().any { "floor" in it }
+    }
+    check("gradle daemon flags carry the IPv4-stack fix") {
+        GradleDaemonConfig("-Xmx2g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true").prefersIPv4
+    }
+    check("gradle daemon flags without the fix do not prefer IPv4") {
+        !GradleDaemonConfig("-Xmx2g -Dfile.encoding=UTF-8").prefersIPv4
+    }
+    check("gradle daemon heap parses -Xmx2g as 2048 MiB") {
+        GradleDaemonConfig("-Xmx2g -Djava.net.preferIPv4Stack=true").maxHeapMb == 2048
+    }
+    check("gradle daemon heap parses -Xmx512m and absent as 512 and null") {
+        GradleDaemonConfig("-Xmx512m").maxHeapMb == 512 &&
+            GradleDaemonConfig("-Djava.net.preferIPv4Stack=true").maxHeapMb == null
+    }
+    check("gradle seed pins compileSdk 37 targetSdk 35 minSdk 29") {
+        val build = File(seed, "app/build.gradle.kts").readText()
+        Regex("compileSdk = 37").containsMatchIn(build) &&
+            Regex("targetSdk = 35").containsMatchIn(build) &&
+            Regex("minSdk = 29").containsMatchIn(build)
+    }
+    check("gradle seed gradle.properties carries the IPv4-stack fix") {
+        val props = File(seed, "gradle.properties").readText()
+        "-Djava.net.preferIPv4Stack=true" in props
+    }
+    check("gradle pinned compileSdk is an installed platform on this VM") {
+        val platforms = File("/home/hatch/workspace/tools/android-build/sdk/platforms")
+            .listFiles()?.mapNotNull { it.name.removePrefix("android-").toIntOrNull() }?.toSet()
+            ?: emptySet()
+        37 in platforms &&
+            GradleSdkLevels(37, 35, 29, platforms).buildable
     }
 
     println()

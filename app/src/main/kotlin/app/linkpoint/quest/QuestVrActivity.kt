@@ -1085,7 +1085,7 @@ class QuestVrActivity : Activity() {
         }
     }
 
-    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line + the locomotion line + the panel pointer line, or "" when no loop. */
+    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line + the locomotion line + the panel pointer line + the capture indicator line, or "" when no loop. */
     private fun loopLine(): String {
         val loop = frameLoop ?: return ""
         return " — loop ${loop.framesRendered} rendered" +
@@ -1095,6 +1095,7 @@ class QuestVrActivity : Activity() {
             driveLine(loop) +
             locomotionLine(loop) +
             pointerLine(loop) +
+            indicatorLine(loop) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -1153,6 +1154,20 @@ class QuestVrActivity : Activity() {
         }
         if (parts.isEmpty()) return ""
         return " — panel " + parts.joinToString(", ")
+    }
+
+    /**
+     * " — capture: Eye live · Face live" while a capture source is
+     * actually driving the avatar, or "" when nothing is live (or
+     * before the first rendered frame) — the in-world dots are the
+     * indicator in VR; the flat status line names the same state
+     * (docs/M5-CAPTURE-INDICATOR.md). A plan with no dots is not
+     * a live source, so it reads as nothing, never as "off".
+     */
+    private fun indicatorLine(loop: FrameLoop): String {
+        val plan = loop.lastCaptureIndicator ?: return ""
+        if (plan.dots.isEmpty()) return ""
+        return " — capture: ${plan.describe()}"
     }
 
     /**
@@ -1389,7 +1404,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,

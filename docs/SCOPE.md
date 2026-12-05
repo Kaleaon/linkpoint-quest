@@ -385,8 +385,20 @@ capture the same frame.
   face toggle is effectively on plus the toggle summary.
   Host-verified by ProbeHarness section 43 (27 checks, harness
   773 total). Still owed: the persistent in-world indicator after
-  login, the native-side eye-gaze action skip, first run on a
-  Quest Pro.
+  login (now landed — see below), the native-side eye-gaze action
+  skip, first run on a Quest Pro.
+- [x] Persistent in-world capture indicator (step 5, landed
+  Dec 5, 2026 — docs/M5-CAPTURE-INDICATOR.md): the pure-Kotlin
+  `CaptureIndicator` plan — two head-locked dots in the
+  lower-right of the view (teal eye, amber face, 12 mm at 0.9 m)
+  drawn only for sources actually live this frame (eye live =
+  toggle on + a real gaze in the solved frame; face live =
+  toggle on + a face frame standing) — mirrored by the frame
+  loop (new step 6e) and drawn by the world scene after login,
+  with the flat status line naming the same state. Host-verified
+  by ProbeHarness section 44 (13 checks, harness 786 total).
+  Still owed: the native-side eye-gaze action skip, first run on
+  a Quest Pro.
 - [ ] Social (the other half of M5): presence, nameplates and the
   face-driven social cues in-world.
 - [ ] First run on a Quest Pro.

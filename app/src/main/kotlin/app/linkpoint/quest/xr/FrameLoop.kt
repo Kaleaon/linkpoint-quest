@@ -233,6 +233,16 @@ class FrameLoop(
         private set
 
     /**
+     * The latest capture-indicator plan, null before the first
+     * rendered frame. Volatile: the world scene reads it while the
+     * loop thread writes it (M5 step 5 — the persistent in-world
+     * capture indicator). An empty plan means nothing is live.
+     */
+    @Volatile
+    var lastCaptureIndicator: CaptureIndicatorPlan? = null
+        private set
+
+    /**
      * The latest panel-pointer state, null before the first good
      * sample or while no panel is up. Volatile: the activity reads
      * it for the status line (and the world scene for the laser)
@@ -472,6 +482,21 @@ class FrameLoop(
                 framesDriveFailed++
             }
         }
+
+        // 6e. Capture indicator (M5 step 5): what is actually
+        // driving the avatar this frame — eye live means the eye
+        // toggle is on AND the solved frame carries a real gaze
+        // (a dropped gaze is head-gaze, never live); face live
+        // means the face toggle is on AND a face frame stands.
+        // The plan is head-locked from this frame's located head
+        // pose; a malformed pose plans nothing and the previous
+        // plan stands. It is mirrored even on a frame the driver
+        // then skips, so the dots never flicker on a skipped frame.
+        lastCaptureIndicator = planCaptureIndicator(
+            pose.position, pose.orientation,
+            eyeLive = toggles.eyeBones && solvedThisFrame?.gaze != null,
+            faceLive = toggles.face && lastFace != null,
+        ) ?: lastCaptureIndicator
 
         val stereoFrame = driver.beginFrame(pose)
         if (stereoFrame == null) {

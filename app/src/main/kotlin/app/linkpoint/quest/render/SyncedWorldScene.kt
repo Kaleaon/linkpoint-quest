@@ -13,6 +13,9 @@ import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.WornMeshAttachments
 import app.linkpoint.quest.session.WornMeshState
+import app.linkpoint.quest.xr.CaptureIndicatorDot
+import app.linkpoint.quest.xr.CaptureIndicatorKind
+import app.linkpoint.quest.xr.CaptureIndicatorPlan
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.quest.xr.PanelLaser
 import app.linkpoint.quest.xr.planPanelLaser
@@ -123,6 +126,16 @@ class SyncedWorldScene(
      * so the laser vanishes with the panel.
      */
     private val panelLaserProvider: (() -> PanelLaser?)? = null,
+    /**
+     * The capture indicator's plan (M5 step 5,
+     * docs/M5-CAPTURE-INDICATOR.md): the frame loop's mirrored
+     * plan (`FrameLoop.lastCaptureIndicator`), read once per
+     * frame. Null (or no dots) draws nothing. The activity gates
+     * this on login, so the dots only show in-world after the
+     * panel hides — the panel shows the capture state while it
+     * is up.
+     */
+    private val captureIndicatorProvider: (() -> CaptureIndicatorPlan?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -216,6 +229,17 @@ class SyncedWorldScene(
 
     /** Whether the laser beam is currently drawn. */
     val laserDrawn: Boolean get() = laserEntity != null
+
+    /** The capture indicator's eye-dot entity — null while the eye dot is not drawn. */
+    private var indicatorEyeEntity: Int? = null
+
+    /** The capture indicator's face-dot entity — null while the face dot is not drawn. */
+    private var indicatorFaceEntity: Int? = null
+
+    /** Capture-indicator dots currently drawn (0, 1, or 2). */
+    val captureIndicatorDrawn: Int
+        get() = (if (indicatorEyeEntity != null) 1 else 0) +
+            (if (indicatorFaceEntity != null) 1 else 0)
 
     /** Proxy parts currently drawn (0 when no driven pose is up). */
     var avatarParts: Int = 0
@@ -351,6 +375,12 @@ class SyncedWorldScene(
         // when there is no driven pose yet, and the laser matters
         // most then.
         updateLaser()
+        // The capture indicator (M5 step 5): the dots draw before
+        // anything that can early-return below, like the laser —
+        // they matter in-world after login, when there may be no
+        // driven pose yet, and they must never flicker on a frame
+        // the avatar update skips.
+        updateCaptureIndicator()
         val pose = avatarPoseProvider?.invoke()
         val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
         // The snap-turn yaw offset (M4 step 2): the frame
@@ -578,6 +608,81 @@ class SyncedWorldScene(
         laserEntity = null
     }
 
+    /**
+     * Draws the capture indicator (docs/M5-CAPTURE-INDICATOR.md):
+     * one small dot per live capture source, in the plan's
+     * head-locked positions, each sharing the proxy's unit cube
+     * with its own appearance (teal eye, amber face). The two
+     * slots are fixed — the eye slot always wears the eye
+     * appearance, the face slot the face appearance — so a dot
+     * never needs a material swap; a dot that is not live this
+     * frame has its entity removed. This path does no I/O; if it
+     * throws, the renderer's eye render fails that eye (counted)
+     * and the loop continues — the indicator never wedges a frame.
+     */
+    private fun updateCaptureIndicator() {
+        val plan = captureIndicatorProvider?.invoke()
+        val eyeDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.EYE }
+        val faceDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.FACE }
+        indicatorEyeEntity =
+            updateIndicatorDot(indicatorEyeEntity, eyeDot, INDICATOR_EYE_APPEARANCE)
+        indicatorFaceEntity =
+            updateIndicatorDot(indicatorFaceEntity, faceDot, INDICATOR_FACE_APPEARANCE)
+    }
+
+    /**
+     * Ensures one indicator dot's entity exists with the given
+     * appearance and carries the dot's transform, or removes the
+     * entity when there is no dot this frame. Returns the entity
+     * to keep in the slot (or null when there is none).
+     */
+    private fun updateIndicatorDot(
+        entity: Int?,
+        dot: CaptureIndicatorDot?,
+        appearance: FaceAppearance,
+    ): Int? {
+        if (dot == null) {
+            if (entity != null) {
+                scene.remove(entity)
+                engine.destroyEntity(entity)
+                EntityManager.get().destroy(entity)
+            }
+            return null
+        }
+        if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
+        val cube = avatarCube!!
+        var kept = entity
+        if (kept == null) {
+            val created = EntityManager.get().create()
+            tm.create(created)
+            RenderableManager.Builder(1)
+                .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
+                .material(0, materials.face(appearance, null, false, lighting))
+                .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
+                .culling(true).castShadows(false).receiveShadows(false)
+                .build(engine, created)
+            scene.addEntity(created)
+            kept = created
+        }
+        tm.setTransform(
+            tm.getInstance(kept),
+            Geometry.transform(
+                dot.center.x, dot.center.y, dot.center.z,
+                dot.rotation.x, dot.rotation.y, dot.rotation.z, dot.rotation.w,
+                dot.scale.x, dot.scale.y, dot.scale.z,
+            ),
+        )
+        return kept
+    }
+
+    /** Removes both indicator dots' entities, if any are drawn. */
+    private fun clearCaptureIndicator() {
+        indicatorEyeEntity =
+            updateIndicatorDot(indicatorEyeEntity, null, INDICATOR_EYE_APPEARANCE)
+        indicatorFaceEntity =
+            updateIndicatorDot(indicatorFaceEntity, null, INDICATOR_FACE_APPEARANCE)
+    }
+
     private fun destroyDrawn(localId: Long) {
         val d = drawn.remove(localId) ?: return
         // Filament 1.81.0's Scene removes by `remove(int)` — there
@@ -594,6 +699,7 @@ class SyncedWorldScene(
         destroyed = true
         clearAvatar()
         clearLaser()
+        clearCaptureIndicator()
         avatarMesh.destroy()
         wornMeshDraw.destroy()
         // The body and the draw hold material instances bound

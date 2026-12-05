@@ -142,6 +142,14 @@ val AVATAR_APPEARANCE =
 val LASER_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)
 
+/** The capture indicator's eye dot (teal — the laser's colour, docs/M5-CAPTURE-INDICATOR.md). */
+val INDICATOR_EYE_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)
+
+/** The capture indicator's face dot (amber — distinct from the eye dot at a glance). */
+val INDICATOR_FACE_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 0.65f, 0.2f, 1f), 1f, 1f, 0f)
+
 /**
  * The face appearance for one face of an object, or null when the
  * object carries no appearance for it (avatars, and objects with

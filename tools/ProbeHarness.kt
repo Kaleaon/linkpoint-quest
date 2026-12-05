@@ -99,6 +99,8 @@ import app.linkpoint.quest.login.QuestLoginRequest
 import app.linkpoint.quest.login.TrunkCoreLogin
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.AVATAR_APPEARANCE
+import app.linkpoint.quest.render.INDICATOR_EYE_APPEARANCE
+import app.linkpoint.quest.render.INDICATOR_FACE_APPEARANCE
 import app.linkpoint.quest.render.WHITE_APPEARANCE
 import app.linkpoint.quest.render.attachmentPalette
 import app.linkpoint.quest.render.faceIsRigged
@@ -120,7 +122,9 @@ import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.FrameLoopResult
 import app.linkpoint.quest.xr.GazePose
 import app.linkpoint.quest.xr.LocalAvatarDrive
+import app.linkpoint.quest.xr.CaptureIndicatorKind
 import app.linkpoint.quest.xr.CaptureSampler
+import app.linkpoint.quest.xr.planCaptureIndicator
 import app.linkpoint.quest.xr.GAZE_MAX_PITCH_RAD
 import app.linkpoint.quest.xr.GAZE_MAX_YAW_RAD
 import app.linkpoint.quest.xr.HAND_JOINT_COUNT
@@ -9108,6 +9112,214 @@ fun main(args: Array<String>) {
                 val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
                 formIs(formPx(pixels, 1024, 885, 16), 45, 212, 191)
             }
+    }
+
+    // --- 44. M5 face-tracking evaluation, part 5: the persistent
+    // in-world capture indicator (docs/M5-CAPTURE-INDICATOR.md) —
+    // the pure-Kotlin CaptureIndicator plan (two head-locked dots,
+    // teal eye / amber face, drawn only for sources actually live
+    // this frame) mirrored by the frame loop and drawn by the world
+    // scene after login.
+    check("indicator: plan is null on a malformed head pose") {
+        planCaptureIndicator(doubleArrayOf(0.0, 1.66), headIdentity, true, true) == null &&
+            planCaptureIndicator(standingHead, doubleArrayOf(0.0, 0.0, 0.0), true, true) == null &&
+            planCaptureIndicator(
+                doubleArrayOf(0.0, Double.NaN, 0.0), headIdentity, true, true,
+            ) == null &&
+            planCaptureIndicator(
+                standingHead,
+                doubleArrayOf(0.0, 0.0, 0.0, Double.POSITIVE_INFINITY), true, true,
+            ) == null
+    }
+    check("indicator: plan is empty when nothing is live, and describes Capture off") {
+        val plan = planCaptureIndicator(standingHead, headIdentity, false, false)
+        plan != null && plan.dots.isEmpty() && plan.describe() == "Capture off"
+    }
+    check("indicator: eye-only plan has one EYE dot, face-only one FACE dot, both live two dots eye first") {
+        val eye = planCaptureIndicator(standingHead, headIdentity, true, false)!!
+        val face = planCaptureIndicator(standingHead, headIdentity, false, true)!!
+        val both = planCaptureIndicator(standingHead, headIdentity, true, true)!!
+        eye.dots.size == 1 && eye.dots[0].kind == CaptureIndicatorKind.EYE &&
+            face.dots.size == 1 && face.dots[0].kind == CaptureIndicatorKind.FACE &&
+            both.dots.size == 2 &&
+            both.dots[0].kind == CaptureIndicatorKind.EYE &&
+            both.dots[1].kind == CaptureIndicatorKind.FACE
+    }
+    check("indicator: eye dot sits 0.9 m ahead, 0.30 m right, 0.22 m down of the head at identity") {
+        val dot = planCaptureIndicator(standingHead, headIdentity, true, false)!!.dots[0]
+        approxF(
+            floatArrayOf(dot.center.x, dot.center.y, dot.center.z),
+            floatArrayOf(0.30f, 1.44f, -0.90f), 1e-5f,
+        ) && dot.rotation == Quat.IDENTITY &&
+            approxF(
+                floatArrayOf(dot.scale.x, dot.scale.y, dot.scale.z),
+                floatArrayOf(0.012f, 0.012f, 0.003f), 1e-6f,
+            )
+    }
+    check("indicator: face dot sits 0.03 m right of the eye dot, same height and depth") {
+        val both = planCaptureIndicator(standingHead, headIdentity, true, true)!!.dots
+        approx((both[1].center.x - both[0].center.x).toDouble(), 0.03, 1e-6) &&
+            approx((both[1].center.y - both[0].center.y).toDouble(), 0.0, 1e-6) &&
+            approx((both[1].center.z - both[0].center.z).toDouble(), 0.0, 1e-6) &&
+            both[1].rotation == both[0].rotation && both[1].scale == both[0].scale
+    }
+    check("indicator: dots follow a head turned 90 degrees — same offsets in head space") {
+        // +90° about Y: the head's forward is world -X, its right is world -Z.
+        val turned = doubleArrayOf(0.0, 0.7071067811865476, 0.0, 0.7071067811865476)
+        val plan = planCaptureIndicator(standingHead, turned, true, true)!!
+        val headQuat = Quat(0f, 0.70710678f, 0f, 0.70710678f)
+        val forward = headQuat.rotate(Vec3(0f, 0f, -1f))
+        val right = headQuat.rotate(Vec3(1f, 0f, 0f))
+        val up = headQuat.rotate(Vec3(0f, 1f, 0f))
+        val head = Vec3(0f, 1.66f, 0f)
+        plan.dots.all { dot ->
+            val rel = dot.center - head
+            approx(rel.dot(forward).toDouble(), 0.9, 1e-5) &&
+                approx(rel.dot(up).toDouble(), -0.22, 1e-5) &&
+                approxF(
+                    floatArrayOf(dot.rotation.x, dot.rotation.y, dot.rotation.z, dot.rotation.w),
+                    floatArrayOf(0f, 0.70710678f, 0f, 0.70710678f), 1e-6f,
+                )
+        } &&
+            approx((plan.dots[0].center - head).dot(right).toDouble(), 0.30, 1e-5) &&
+            approx((plan.dots[1].center - head).dot(right).toDouble(), 0.33, 1e-5)
+    }
+    check("indicator: describe names the live sources") {
+        planCaptureIndicator(standingHead, headIdentity, true, false)!!.describe() == "Eye live" &&
+            planCaptureIndicator(standingHead, headIdentity, false, true)!!.describe() == "Face live" &&
+            planCaptureIndicator(standingHead, headIdentity, true, true)!!.describe() ==
+            "Eye live · Face live"
+    }
+    check("frame loop: mirrors both indicator dots after a frame with gaze + face live") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val faceSampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, faceSampler,
+            togglesProvider = { CaptureToggles.ALL_ON },
+        )
+        val result = loop.runOnce()
+        val plan = loop.lastCaptureIndicator
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 2 &&
+            plan.dots[0].kind == CaptureIndicatorKind.EYE &&
+            plan.dots[1].kind == CaptureIndicatorKind.FACE
+    }
+    check("frame loop: mirrors only the eye dot when no face sampler is wired") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, null,
+            togglesProvider = { CaptureToggles.ALL_ON },
+        )
+        val result = loop.runOnce()
+        val plan = loop.lastCaptureIndicator
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 1 &&
+            plan.dots[0].kind == CaptureIndicatorKind.EYE
+    }
+    check("frame loop: mirrors only the face dot when the gaze is invalid — head-gaze is never live") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = false))
+        val faceSampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, faceSampler,
+            togglesProvider = { CaptureToggles.ALL_ON },
+        )
+        val result = loop.runOnce()
+        val plan = loop.lastCaptureIndicator
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 1 &&
+            plan.dots[0].kind == CaptureIndicatorKind.FACE
+    }
+    check("frame loop: flipping the toggles off mid-run empties the indicator the same frame") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val faceSampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        var toggles = CaptureToggles.ALL_ON
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, faceSampler,
+            togglesProvider = { toggles },
+        )
+        val first = loop.runOnce()
+        val onOk = first == FrameLoopResult.RENDERED &&
+            loop.lastCaptureIndicator?.dots?.size == 2
+        toggles = CaptureToggles.DEFAULT
+        val second = loop.runOnce()
+        val offOk = second == FrameLoopResult.RENDERED &&
+            loop.lastCaptureIndicator?.dots?.isEmpty() == true
+        toggles = CaptureToggles.ALL_ON
+        val third = loop.runOnce()
+        val backOk = third == FrameLoopResult.RENDERED &&
+            loop.lastCaptureIndicator?.dots?.size == 2
+        onOk && offOk && backOk
+    }
+    check("frame loop: no capture sampler means an empty indicator plan, never a null") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, null, null,
+        )
+        val result = loop.runOnce()
+        val plan = loop.lastCaptureIndicator
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.isEmpty() &&
+            plan.describe() == "Capture off"
+    }
+    check("indicator appearances are distinct — teal eye, amber face") {
+        INDICATOR_EYE_APPEARANCE.color.contentEquals(floatArrayOf(0.2f, 0.8f, 0.8f, 1f)) &&
+            INDICATOR_FACE_APPEARANCE.color.contentEquals(floatArrayOf(1f, 0.65f, 0.2f, 1f)) &&
+            !INDICATOR_EYE_APPEARANCE.color.contentEquals(INDICATOR_FACE_APPEARANCE.color)
     }
 
     println()

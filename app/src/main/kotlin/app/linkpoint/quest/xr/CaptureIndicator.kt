@@ -1,0 +1,136 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.Vec3
+
+/**
+ * M5 persistent in-world capture indicator — the glanceable
+ * capture state after login (docs/M5-CAPTURE-INDICATOR.md).
+ *
+ * Pure Kotlin, no Android imports: the frame loop mirrors one
+ * [CaptureIndicatorPlan] per rendered frame, and the world scene
+ * draws it as small head-locked dots in the lower-right of the
+ * view. A dot shows only for a capture source that is actually
+ * live this frame — eye live means the eye-bones toggle is on
+ * AND the solved frame carries a real gaze (a dropped gaze is
+ * head-gaze, never live); face live means the face toggle is on
+ * AND a face frame stands. No dots means nothing is capturing:
+ * the indicator never implies a source is live when it is not,
+ * and it never shows a source the headset does not have (the
+ * toggles already force those off — docs/M5-CAPTURE-TOGGLE.md).
+ *
+ * Placement: head-locked, like the login panel
+ * ([placePanelInFrontOfHead]) — the dots sit
+ * [CAPTURE_INDICATOR_DISTANCE_M] in front of the head, offset to
+ * the lower-right, and their rotation IS the head orientation, so
+ * each dot's +Z faces the wearer and the flat square reads
+ * unmirrored. The eye dot is the anchor; the face dot sits
+ * [CAPTURE_INDICATOR_DOT_GAP_M] to its right. The panel shows
+ * the capture state while it is up; the activity gates the
+ * indicator on login, so the dots only draw in-world after the
+ * panel hides.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** Which capture source one indicator dot stands for. */
+enum class CaptureIndicatorKind {
+    EYE,
+    FACE,
+}
+
+/** One dot: centre + rotation + scale for the shared unit cube, and which source it stands for. */
+data class CaptureIndicatorDot(
+    val center: Vec3,
+    val rotation: Quat,
+    val scale: Vec3,
+    val kind: CaptureIndicatorKind,
+)
+
+/** The indicator plan for one frame: the dots to draw, in eye-then-face order. Empty means nothing is live. */
+data class CaptureIndicatorPlan(
+    val dots: List<CaptureIndicatorDot>,
+) {
+    /** "Eye live", "Eye live · Face live", "Face live" — or "Capture off" when no dot is live. */
+    fun describe(): String =
+        if (dots.isEmpty()) {
+            "Capture off"
+        } else {
+            dots.joinToString(" · ") { dot ->
+                when (dot.kind) {
+                    CaptureIndicatorKind.EYE -> "Eye live"
+                    CaptureIndicatorKind.FACE -> "Face live"
+                }
+            }
+        }
+}
+
+/** How far in front of the head the dots sit (0.9 m — inside the panel's depth, clear of the world). */
+const val CAPTURE_INDICATOR_DISTANCE_M: Float = 0.9f
+
+/** How far right of the head's forward axis the eye dot sits (lower-right of view). */
+const val CAPTURE_INDICATOR_RIGHT_M: Float = 0.30f
+
+/** How far below the head's forward axis the dots sit. */
+const val CAPTURE_INDICATOR_DOWN_M: Float = 0.22f
+
+/** One dot's edge in metres (12 mm — a glanceable dot, not a panel). */
+const val CAPTURE_INDICATOR_DOT_SIZE_M: Float = 0.012f
+
+/** The face dot's offset right of the eye dot. */
+const val CAPTURE_INDICATOR_DOT_GAP_M: Float = 0.03f
+
+/**
+ * Plans the indicator for one frame from the located head pose.
+ * [headPosition] is xyz, [headOrientation] xyzw, both in the
+ * LOCAL reference space, as `locateViews` reports them. Returns
+ * null for a malformed pose (wrong array sizes, a non-finite
+ * entry) — never throws, because the frame loop must never die
+ * on a bad pose; a frame with no plan draws nothing. An empty
+ * plan (no live source) is a real plan, not a null — the scene
+ * clears the dots, and the status line can still say "Capture
+ * off".
+ */
+fun planCaptureIndicator(
+    headPosition: DoubleArray,
+    headOrientation: DoubleArray,
+    eyeLive: Boolean,
+    faceLive: Boolean,
+): CaptureIndicatorPlan? {
+    if (headPosition.size != 3 || headOrientation.size != 4) return null
+    if (!headPosition.all { it.isFinite() } || !headOrientation.all { it.isFinite() }) return null
+    val headQuat = Quat(
+        headOrientation[0].toFloat(),
+        headOrientation[1].toFloat(),
+        headOrientation[2].toFloat(),
+        headOrientation[3].toFloat(),
+    )
+    val head = Vec3(
+        headPosition[0].toFloat(),
+        headPosition[1].toFloat(),
+        headPosition[2].toFloat(),
+    )
+    val forward = headQuat.rotate(Vec3(0f, 0f, -1f))
+    val right = headQuat.rotate(Vec3(1f, 0f, 0f))
+    val up = headQuat.rotate(Vec3(0f, 1f, 0f))
+    val anchor = head + forward * CAPTURE_INDICATOR_DISTANCE_M +
+        right * CAPTURE_INDICATOR_RIGHT_M - up * CAPTURE_INDICATOR_DOWN_M
+    // A dot is a flat square facing the wearer: the cube's +Z is
+    // the head's forward, so its z scale is thin.
+    val scale = Vec3(
+        CAPTURE_INDICATOR_DOT_SIZE_M,
+        CAPTURE_INDICATOR_DOT_SIZE_M,
+        CAPTURE_INDICATOR_DOT_SIZE_M * 0.25f,
+    )
+    val dots = ArrayList<CaptureIndicatorDot>(2)
+    if (eyeLive) {
+        dots += CaptureIndicatorDot(anchor, headQuat, scale, CaptureIndicatorKind.EYE)
+    }
+    if (faceLive) {
+        dots += CaptureIndicatorDot(
+            anchor + right * CAPTURE_INDICATOR_DOT_GAP_M,
+            headQuat, scale, CaptureIndicatorKind.FACE,
+        )
+    }
+    return CaptureIndicatorPlan(dots)
+}

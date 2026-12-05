@@ -156,17 +156,18 @@ counters on the loop).
 
 ## Honest gaps (owed, not hidden)
 
-- **The avatar drive is NOT here (step 3).** No Bento facial
-  bone or blendshape on the wearer's avatar moves from face
-  weights yet — blink / lid state joining the eye-bone drive
-  (the EYE-TRACKING.md promise) rides that chunk, with the same
-  opt-in + indicator + off-means-off privacy rules as eye
-  tracking. The confidences ride the frame for the drive to use.
+- **The avatar drive is HERE (step 3, landed Dec 5, 2026 —
+  docs/M5-FACE-DRIVE.md).** Bento facial bones from the weights,
+  blink joining the eye-bone drive, confidence-gated per region,
+  driven the same frame the face was sampled, and the skinned
+  system body wears the face through the bridge. The confidences
+  ride the frame for the drive to use — and the drive uses them.
 - **No in-viewer toggle yet.** The OS permission is read; the
   in-viewer face-tracking toggle (default off, proposed — Joe to
-  confirm, same open question as eye tracking) and the live
-  indicator are step-3 items, alongside the privacy re-check
-  before any distribution.
+  confirm, same open question as eye tracking) is still owed;
+  the live indicator is the status line's existing "Face live."
+  + the driven bone count, which now includes the facial bones.
+  The privacy re-check before any distribution is still owed.
 - **Social (the other half of M5) is not started.** Presence,
   nameplates and the face-driven social cues in-world are
   separate chunks after the face pipeline proves out.

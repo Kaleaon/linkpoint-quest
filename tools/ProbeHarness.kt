@@ -31,6 +31,7 @@ import app.linkpoint.core.tracking.AvatarShape
 import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.FaceDataSource
+import app.linkpoint.core.tracking.FaceDrive
 import app.linkpoint.core.tracking.FaceExpression
 import app.linkpoint.core.tracking.FaceWeights
 import app.linkpoint.core.tracking.Finger
@@ -111,6 +112,7 @@ import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.BoneDrive
 import app.linkpoint.quest.xr.EyeTrackingCapability
+import app.linkpoint.quest.xr.FaceFrame
 import app.linkpoint.quest.xr.FaceSampler
 import app.linkpoint.quest.xr.FACE_WIRE_FIELD_COUNT
 import app.linkpoint.quest.xr.FrameLoop
@@ -8590,6 +8592,253 @@ fun main(args: Array<String>) {
         val result = loop.runOnce()
         result == FrameLoopResult.RENDERED && loop.framesFaceSampled == 0 &&
             loop.framesFaceSampleFailed == 1 && loop.lastFace == null
+    }
+
+    // --- 42. M5 face-tracking evaluation, part 3: the avatar face
+    // drive (docs/M5-FACE-DRIVE.md) — the smoothed face frame
+    // becomes Bento facial bones in the driven pose (blink joining
+    // the eye-bone drive), confidence-gated per region, refused
+    // for invalid / audio / DEFAULT frames, and the frame loop
+    // drives it the same frame it was sampled.
+    fun faceWeightsOf(vararg set: Pair<FaceExpression, Float>): FaceWeights {
+        val raw = FloatArray(FaceExpression.COUNT)
+        for ((e, v) in set) raw[e.index] = v
+        return FaceWeights.fromRaw(raw, true, FaceDataSource.VISUAL)!!
+    }
+    fun faceFrameOf(
+        vararg set: Pair<FaceExpression, Float>,
+        lower: Float = 0.9f,
+        upper: Float = 0.8f,
+    ): FaceFrame =
+        FaceFrame(faceWeightsOf(*set), floatArrayOf(lower, upper), 1_000_000L)
+    check("face drive: a neutral tracked face drives no bones") {
+        FaceDrive.driveFace(faceWeightsOf(), floatArrayOf(1f, 1f)).isEmpty()
+    }
+    check("face drive: jaw drop pitches the jaw down 25 degrees") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.JAW_DROP to 1f), floatArrayOf(1f, 1f),
+        )
+        bones.size == 1 && approx(
+            pitchOf(bones["mFaceJaw"]!!.rotation).toDouble(),
+            (-25.0 * PI / 180.0), 1e-3,
+        ) && bones["mFaceJaw"]!!.provenance == Provenance.TRACKED
+    }
+    check("face drive: a blink closes the upper lids 18 degrees and lifts the lower lids 8") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.EYES_CLOSED_L to 1f, FaceExpression.EYES_CLOSED_R to 1f),
+            floatArrayOf(1f, 1f),
+        )
+        approx(pitchOf(bones["mFaceEyeLidUpperLeft"]!!.rotation).toDouble(), (-18.0 * PI / 180.0), 1e-3) &&
+            approx(pitchOf(bones["mFaceEyeLidUpperRight"]!!.rotation).toDouble(), (-18.0 * PI / 180.0), 1e-3) &&
+            approx(pitchOf(bones["mFaceEyeLidLowerLeft"]!!.rotation).toDouble(), (8.0 * PI / 180.0), 1e-3) &&
+            approx(pitchOf(bones["mFaceEyeLidLowerRight"]!!.rotation).toDouble(), (8.0 * PI / 180.0), 1e-3)
+    }
+    check("face drive: a smile rolls the lip corners up and out, opposite sides") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(
+                FaceExpression.LIP_CORNER_PULLER_L to 1f,
+                FaceExpression.LIP_CORNER_PULLER_R to 1f,
+            ),
+            floatArrayOf(1f, 1f),
+        )
+        val left = bones["mFaceLipCornerLeft"]!!.rotation
+        val right = bones["mFaceLipCornerRight"]!!.rotation
+        approx(left.x.toDouble(), kotlin.math.sin(7.5 * PI / 180.0), 1e-4) &&
+            approx(right.x.toDouble(), -kotlin.math.sin(7.5 * PI / 180.0), 1e-4) &&
+            left.y == 0f && left.z == 0f && right.y == 0f && right.z == 0f
+    }
+    check("face drive: a brow raise pitches the inner brow up 12 degrees") {
+        // The brow-raise channel is the mean of the inner + outer
+        // raisers (section 40) — all four at 1 make the channel 1.
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(
+                FaceExpression.INNER_BROW_RAISER_L to 1f,
+                FaceExpression.INNER_BROW_RAISER_R to 1f,
+                FaceExpression.OUTER_BROW_RAISER_L to 1f,
+                FaceExpression.OUTER_BROW_RAISER_R to 1f,
+            ),
+            floatArrayOf(1f, 1f),
+        )
+        approx(pitchOf(bones["mFaceEyebrowInnerLeft"]!!.rotation).toDouble(), (12.0 * PI / 180.0), 1e-3) &&
+            approx(pitchOf(bones["mFaceEyebrowInnerRight"]!!.rotation).toDouble(), (12.0 * PI / 180.0), 1e-3)
+    }
+    check("face drive: a brow lower pitches the inner brow down 8 degrees") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.BROW_LOWERER_L to 1f, FaceExpression.BROW_LOWERER_R to 1f),
+            floatArrayOf(1f, 1f),
+        )
+        approx(pitchOf(bones["mFaceEyebrowInnerLeft"]!!.rotation).toDouble(), (-8.0 * PI / 180.0), 1e-3)
+    }
+    check("face drive: jaw sideways left yaws the jaw 10 degrees") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.JAW_SIDEWAYS_LEFT to 1f), floatArrayOf(1f, 1f),
+        )
+        approx(yawOf(bones["mFaceJaw"]!!.rotation).toDouble(), (10.0 * PI / 180.0), 1e-3)
+    }
+    check("face drive: tongue out pitches the tongue down") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.TONGUE_OUT to 1f), floatArrayOf(1f, 1f),
+        )
+        approx(pitchOf(bones["mFaceTongueBase"]!!.rotation).toDouble(), (-15.0 * PI / 180.0), 1e-3) &&
+            approx(pitchOf(bones["mFaceTongueTip"]!!.rotation).toDouble(), (-10.0 * PI / 180.0), 1e-3)
+    }
+    check("face drive: the eye-look weights move no bone") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(
+                FaceExpression.EYES_LOOK_LEFT_L to 1f, FaceExpression.EYES_LOOK_LEFT_R to 1f,
+                FaceExpression.EYES_LOOK_UP_L to 1f, FaceExpression.EYES_LOOK_UP_R to 1f,
+            ),
+            floatArrayOf(1f, 1f),
+        )
+        bones.isEmpty()
+    }
+    check("face drive: upper confidence zero leaves the brows and lids undriven") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(
+                FaceExpression.INNER_BROW_RAISER_L to 1f,
+                FaceExpression.EYES_CLOSED_L to 1f,
+                FaceExpression.JAW_DROP to 1f,
+            ),
+            floatArrayOf(1f, 0f),
+        )
+        bones["mFaceEyebrowInnerLeft"] == null && bones["mFaceEyeLidUpperLeft"] == null &&
+            bones["mFaceJaw"] != null
+    }
+    check("face drive: lower confidence zero leaves the jaw and lips undriven") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(
+                FaceExpression.INNER_BROW_RAISER_L to 1f,
+                FaceExpression.JAW_DROP to 1f,
+                FaceExpression.LIP_CORNER_PULLER_L to 1f,
+            ),
+            floatArrayOf(0f, 1f),
+        )
+        bones["mFaceJaw"] == null && bones["mFaceLipCornerLeft"] == null &&
+            bones["mFaceEyebrowInnerLeft"] != null
+    }
+    check("face drive: half confidence halves the jaw angle") {
+        val bones = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.JAW_DROP to 1f), floatArrayOf(0.5f, 1f),
+        )
+        approx(pitchOf(bones["mFaceJaw"]!!.rotation).toDouble(), (-12.5 * PI / 180.0), 1e-3)
+    }
+    check("face drive: an invalid frame drives nothing") {
+        val raw = FloatArray(FaceExpression.COUNT)
+        raw[FaceExpression.JAW_DROP.index] = 1f
+        val weights = FaceWeights.fromRaw(raw, false, FaceDataSource.VISUAL)!!
+        FaceDrive.driveFace(weights, floatArrayOf(1f, 1f)).isEmpty()
+    }
+    check("face drive: a DEFAULT-provenance frame drives nothing") {
+        val raw = FloatArray(FaceExpression.COUNT)
+        raw[FaceExpression.JAW_DROP.index] = 1f
+        val weights = FaceWeights(raw, true, FaceDataSource.VISUAL, Provenance.DEFAULT)
+        FaceDrive.driveFace(weights, floatArrayOf(1f, 1f)).isEmpty()
+    }
+    check("face drive: audio-sourced weights drive nothing") {
+        val raw = FloatArray(FaceExpression.COUNT)
+        raw[FaceExpression.JAW_DROP.index] = 1f
+        val weights = FaceWeights.fromRaw(raw, true, FaceDataSource.AUDIO)!!
+        FaceDrive.driveFace(weights, floatArrayOf(1f, 1f)).isEmpty()
+    }
+    check("face drive: a short confidences array gates its region to zero") {
+        val withLowerOnly = FaceDrive.driveFace(
+            faceWeightsOf(
+                FaceExpression.INNER_BROW_RAISER_L to 1f,
+                FaceExpression.JAW_DROP to 1f,
+            ),
+            floatArrayOf(1f),
+        )
+        val none = FaceDrive.driveFace(
+            faceWeightsOf(FaceExpression.JAW_DROP to 1f), floatArrayOf(),
+        )
+        withLowerOnly["mFaceEyebrowInnerLeft"] == null &&
+            withLowerOnly["mFaceJaw"] != null && none.isEmpty()
+    }
+    check("drive with a face frame merges the facial bones and reports faceDriven") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(TrackedPose.restPose(AvatarShape())),
+            faceFrameOf(FaceExpression.JAW_DROP to 1f, lower = 1f, upper = 1f),
+        )
+        driven.faceDriven && driven.bone("mFaceJaw") != null &&
+            driven.bone("mFaceJaw")!!.provenance == Provenance.TRACKED &&
+            driven.bone("mPelvis") != null
+    }
+    check("drive without a face frame drives no face bones") {
+        val driven = LocalAvatarDrive.drive(driveFrame(TrackedPose.restPose(AvatarShape())))
+        !driven.faceDriven && driven.bone("mFaceJaw") == null
+    }
+    check("frame loop drives the face the same frame it was sampled") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val faceSampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, faceSampler,
+        )
+        val result = loop.runOnce()
+        val driven = loop.lastDriven
+        result == FrameLoopResult.RENDERED && loop.framesDriven == 1 &&
+            loop.framesFaceSampled == 1 && driven != null && driven.faceDriven &&
+            driven.bone("mFaceJaw") != null &&
+            approx(
+                pitchOf(driven.bone("mFaceJaw")!!.rotation).toDouble(),
+                (-22.5 * PI / 180.0), 1e-3,
+            )
+    }
+    check("frame loop with a failing face sampler still drives the body, face neutral") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val faceBridge = FakeFaceBridge(
+            sampleFacts = goodFaceFacts().copy(kind = XrFaceKind.ERROR, reason = "get failed"),
+        )
+        val nativeFace = NativeXrFace(faceBridge)
+        nativeFace.create()
+        val faceSampler = FaceSampler(nativeFace)
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler, faceSampler,
+        )
+        val result = loop.runOnce()
+        val driven = loop.lastDriven
+        result == FrameLoopResult.RENDERED && loop.framesDriven == 1 &&
+            loop.framesFaceSampleFailed == 1 && driven != null && !driven.faceDriven &&
+            driven.bone("mFaceJaw") == null && driven.bone("mElbowLeft") != null
+    }
+    check("bridge: driven face bones reach the skinned mesh pose") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(TrackedPose.restPose(AvatarShape())),
+            faceFrameOf(FaceExpression.JAW_DROP to 1f, lower = 1f, upper = 1f),
+        )
+        val bridged = AvatarPoseBridge.avatarPoseFromDriven(
+            driven.bones.mapValues { it.value.rotation },
+            driven.rootPosition,
+        )
+        bridged != null && approx(
+            pitchOf(bridged.pose.jointRotation("mFaceJaw")).toDouble(),
+            (-25.0 * PI / 180.0), 1e-3,
+        ) && approx(
+            pitchOf(bridged.pose.jointRotation("mHead")).toDouble(), 0.0, 1e-3,
+        )
     }
 
     println()

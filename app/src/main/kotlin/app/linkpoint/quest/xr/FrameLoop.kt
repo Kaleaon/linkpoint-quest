@@ -82,8 +82,11 @@ private val STOPPING_STATES = setOf(
  * per-frame face feed (null when unwired — the loop renders
  * exactly as before, with no face sampling). Every solved frame is
  * also driven into the local avatar's Bento bones
- * ([LocalAvatarDrive], `lastDriven`) — a drive failure never fails
- * the frame, it is counted and the previous driven pose stands.
+ * ([LocalAvatarDrive], `lastDriven`) — with the fresh face frame
+ * when one was sampled this iteration, so the driven pose's
+ * facial bones move the same frame the face was sampled — and a
+ * drive failure never fails the frame, it is counted and the
+ * previous driven pose stands.
  *
  * [zeroCopy] is the zero-copy mode: when non-null, the loop
  * renders through [StereoFrameDriver.renderFrameZeroCopy] — no
@@ -361,7 +364,10 @@ class FrameLoop(
         // driver then skips, so the torso estimator keeps following
         // the head across skipped frames and the body never jumps
         // when rendering resumes. A failed sample never fails the
-        // frame: it is counted and the previous pose stands.
+        // frame: it is counted and the previous pose stands. The
+        // drive itself runs after the face sample (6d), so the
+        // driven pose uses the fresh face, not last frame's.
+        var solvedThisFrame: SolvedFrame? = null
         if (capture != null) {
             val solved = capture.sampleFrame(
                 pose.position, pose.orientation, wait.predictedDisplayTimeNs,
@@ -369,6 +375,7 @@ class FrameLoop(
             if (solved != null) {
                 framesSampled++
                 lastSolved = solved
+                solvedThisFrame = solved
                 // M4 Touch locomotion: the sampler's latest intent
                 // rides the region connect's AgentUpdate (control
                 // flags) + the posed body yaw (snap-turn offset).
@@ -398,18 +405,6 @@ class FrameLoop(
                         }
                     }
                 }
-                // M3 local avatar drive: the solved frame becomes
-                // the wearer's own Bento avatar. A drive failure
-                // never fails the frame — it is counted and the
-                // previous driven pose stands.
-                try {
-                    lastDriven = LocalAvatarDrive.drive(solved)
-                    framesDriven++
-                } catch (t: Throwable) {
-                    lastDriveFailure =
-                        "avatar drive failed: ${t.message ?: t::class.simpleName}"
-                    framesDriveFailed++
-                }
             } else {
                 framesSampleFailed++
             }
@@ -428,6 +423,23 @@ class FrameLoop(
                 lastFace = faceFrame
             } else {
                 framesFaceSampleFailed++
+            }
+        }
+
+        // 6d. M3 local avatar drive (+ M5 face drive): the solved
+        // frame becomes the wearer's own Bento avatar, driven
+        // with the fresh face frame when one was sampled this
+        // iteration (otherwise the previous face stands, as the
+        // sampler keeps it). A drive failure never fails the
+        // frame — it is counted and the previous driven pose stands.
+        if (solvedThisFrame != null) {
+            try {
+                lastDriven = LocalAvatarDrive.drive(solvedThisFrame, lastFace)
+                framesDriven++
+            } catch (t: Throwable) {
+                lastDriveFailure =
+                    "avatar drive failed: ${t.message ?: t::class.simpleName}"
+                framesDriveFailed++
             }
         }
 

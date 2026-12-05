@@ -361,9 +361,19 @@ capture the same frame.
   host face test (stub + real). Still owed: the avatar drive
   (step 3), the in-viewer toggle + live indicator, first run on a
   Quest Pro.
-- [ ] Avatar face drive (step 3): Bento facial bones / blendshapes
-  from the weights, blink joining the eye-bone drive, toggles +
-  indicator.
+- [x] Avatar face drive (step 3, landed Dec 5, 2026 —
+  docs/M5-FACE-DRIVE.md): the pure-Kotlin `FaceDrive` maps the
+  smoothed face frame into Bento facial bones (brows, lids —
+  blink joining the eye-bone drive — jaw, lips, cheeks, chin,
+  nose, tongue; max angles are starting values to tune
+  on-device), confidence-gated per region, refused for invalid /
+  audio / DEFAULT frames, merged into the local avatar drive and
+  the frame loop drives it the same frame it was sampled — so
+  the skinned system body wears the face through the bridge.
+  Host-verified by ProbeHarness section 42 (21 checks, harness
+  746 total). Still owed: the in-viewer toggle (Joe's open
+  question #1, shared with eye tracking), first run on a Quest
+  Pro.
 - [ ] Social (the other half of M5): presence, nameplates and the
   face-driven social cues in-world.
 - [ ] First run on a Quest Pro.

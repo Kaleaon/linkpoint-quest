@@ -3,6 +3,7 @@ package app.linkpoint.quest.xr
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.AvatarKinematics
+import app.linkpoint.core.tracking.FaceDrive
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.Provenance
 import app.linkpoint.core.tracking.normalizedQuat
@@ -55,6 +56,17 @@ import app.linkpoint.core.tracking.yawQuat
  * wrist bone; the hand pose's wrist orientation is not driven
  * twice.
  *
+ * The face rides the same call (docs/M5-FACE-DRIVE.md): when
+ * the frame loop hands the latest face frame, [FaceDrive]
+ * maps it into the Bento facial bones (blink joins the eye-bone
+ * drive here — the lid bones rotate from the same face frame
+ * that drives the gaze eye bones) and they merge into the bone
+ * map, provenance TRACKED. No face frame — or a frame the drive
+ * refuses (invalid, audio, DEFAULT) — drives no face bones:
+ * the face stays neutral, never guessed. The face bones flow
+ * through [AvatarPoseBridge] onto the rig like any other bone,
+ * so the skinned system body moves with them.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -75,6 +87,8 @@ data class LocalAvatarPose(
     val rootRotation: Quat?,
     /** True when a gaze sample drove the eye bones; false is head-gaze (eyes identity). */
     val eyesTracked: Boolean,
+    /** True when a face frame drove facial bones this drive; false is a neutral face. */
+    val faceDriven: Boolean,
     /** The solved frame's timestamp — the drive is dated by its input. */
     val drivenAtNs: Long,
 ) {
@@ -99,12 +113,13 @@ object LocalAvatarDrive {
     private val PARENT: Map<JointId, JointId> = AvatarKinematics.BENTO_PARENT
 
     /**
-     * Drive [frame] into Bento bones. Never throws for a
-     * well-formed frame — an empty pose drives only the (identity)
-     * eyes — but the frame loop still guards the call, because a
-     * drive failure must never fail a frame.
+     * Drive [frame] into Bento bones, plus the face frame's
+     * facial bones when [face] is given (docs/M5-FACE-DRIVE.md).
+     * Never throws for a well-formed frame — an empty pose drives
+     * only the (identity) eyes — but the frame loop still guards
+     * the call, because a drive failure must never fail a frame.
      */
-    fun drive(frame: SolvedFrame): LocalAvatarPose {
+    fun drive(frame: SolvedFrame, face: FaceFrame? = null): LocalAvatarPose {
         val joints = frame.pose.joints
         val bones = mutableMapOf<String, BoneDrive>()
 
@@ -143,11 +158,23 @@ object LocalAvatarDrive {
             }
         }
 
+        // The face: the latest face frame's facial bones merge
+        // into the same map — a refused frame drives nothing, so
+        // the face stays neutral. Face bone names never collide
+        // with body bones.
+        val faceBones = if (face != null) {
+            FaceDrive.driveFace(face.weights, face.confidences)
+        } else {
+            emptyMap()
+        }
+        bones.putAll(faceBones)
+
         return LocalAvatarPose(
             bones = bones,
             rootPosition = pelvis?.position,
             rootRotation = pelvis?.rotation?.normalizedQuat(),
             eyesTracked = eyesTracked,
+            faceDriven = faceBones.isNotEmpty(),
             drivenAtNs = frame.sampledAtNs,
         )
     }

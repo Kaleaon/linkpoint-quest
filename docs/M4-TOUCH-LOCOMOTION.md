@@ -423,27 +423,83 @@ can see which page they are on at a glance. The activity passes
 `keyboard.symbols` into the state and `keyAt` the page, so the
 hit test and the pixels can never drift apart.
 
-## What a click does (honestly, after step 6)
+## Step 7 — mid-field editing: cursor keys, insert / delete at the cursor
+
+Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). Steps 5–6 gave the
+wearer a keyboard that covered every printable ASCII character —
+but only at the end of the field: a typo in the middle of a
+password meant retyping the whole value, or reaching for the
+flat form. This step is the cursor.
+
+**The keys** (`VrKeyboardLayout`, same file): "<" and ">" join
+the bottom row on both pages — SPACE narrows from five columns
+to three (cols 0–2), the cursor keys take cols 3–4, and the
+SYM / ABC toggle stays at col 5, "_" at 6, "@" at 7, DONE at
+8–9 — so the toggle never moves and the bottom row is still the
+same on both pages. "<" and ">" are ASCII punctuation, so the
+shared 5×7 font already draws their labels; no font change
+rides this step.
+
+**The model** (`VrKeyboard`, `VrKeyboardEdit`, same file): two
+new key kinds (CURSOR_LEFT / CURSOR_RIGHT) press to two new
+edits of the same names. They neither use nor clear shift —
+moving the caret is not typing — so an armed shift survives a
+cursor move and still capitalises the next letter.
+`applyKeyboardEdit` grows a cursor-aware form that returns a
+`KeyboardEditResult` (the new text + the new cursor): a
+character inserts at the cursor and the cursor steps past it,
+backspace deletes the character before the cursor (nothing at
+the start of the field), the cursor keys move the cursor one
+step, clamped at the field's ends, and DONE still carries no
+text change. A cursor outside the text clamps into it first.
+The old end-of-field form stays as a delegating overload — a
+character appends, backspace drops the last character, a cursor
+move returns the text unchanged — so the step-5 checks keep
+passing unchanged.
+
+**The caret** (`renderKeyboardPixels`, same file): the keyboard
+state carries the field's cursor, and the rasterizer draws a
+vertical bar in the value colour at the cursor's slot — between
+characters, or at the start / end — so the wearer always sees
+where typing lands, even for an empty value. When the value is
+longer than the box, the window follows the cursor: the window
+starts at the cursor's slot when the cursor is past the last
+visible slot, and at 0 otherwise — so typing at the end of a
+long password scrolls the value with the caret instead of
+hiding it past the box edge. The password still draws squares,
+never glyphs, with the caret between the squares.
+
+**Wiring** (`QuestVrActivity.kt`, `LoginFormPixels.kt`): the
+form snapshot carries each text field's caret
+(`LoginFormState.cursors`, read from the EditTexts'
+selectionStart on the UI thread — a field with no selection
+reads as the end of its text), and the pixels provider passes
+the keyboard field's cursor into the keyboard state, so the
+caret the panel draws is the flat field's caret. `onPanelClick`
+applies the edit at the field's live cursor on the UI thread
+and sets the selection to the result's cursor — a flat-form
+selection collapses to its start before the edit applies (the
+VR keyboard never creates a selection, so that only fires for
+one the flat form left behind). The keyboard state machine
+itself owns no cursor — the EditText does — so `reset()` is
+unchanged.
+
+## What a click does (honestly, after step 7)
 
 A click on a text field focuses it and opens the VR keyboard;
-a click on a key types it (or deletes, or closes the keyboard
-on DONE, or flips the keyboard's page on SYM / ABC); a click on
-a checkbox toggles it; a click on LOG IN logs in. The panel shows
-the keyboard while typing, so the wearer types what they see —
-the layout the rasterizer draws is the layout the hit test uses.
-Typing is still the open item in one respect: the keyboard edits
-at the end of the field — editing in the middle of a value still
-needs the flat form. Every printable ASCII character is now a
-key on one page or the other, so no character needs the flat
-form anymore.
+a click on a key types it (or deletes, or moves the cursor, or
+closes the keyboard on DONE, or flips the keyboard's page on
+SYM / ABC); a click on a checkbox toggles it; a click on LOG IN
+logs in. The panel shows the keyboard while typing, so the
+wearer types what they see — the layout the rasterizer draws
+is the layout the hit test uses, and the caret in the value box
+is the field's caret. Every printable ASCII character is now a
+key on one page or the other, and every one of them inserts at
+the cursor, so no character and no edit needs the flat form
+anymore.
 
 ## What does NOT ride this path
 
-- **Mid-field editing is not here.** Every key still appends at
-  the end and backspace still drops the last character — the
-  cursor the flat form had is not honoured. Cursor keys and
-  insert / delete at the cursor are the follow-up, not this
-  step.
 - **Calibration is not here.** The avatar root is still the
   LOCAL origin (docs/M3-SAMPLING.md) — the pose's yaw is
   relative to the play-space origin, not calibrated to the
@@ -501,23 +557,57 @@ form anymore.
   Meta's VR keyboard appears, and whether it types into the
   field, is a first-run-on-hardware item. The VR keyboard
   (step 5) is the in-VR typing route that does not need it.
-- **The keyboard covers every printable ASCII character, but
-  edits at the end of the field.** Letters, digits, space, and
-  all 32 punctuation marks are keys on one page or the other;
-  0 lives on the letters page only (the symbols page's row 3
-  holds `~` plus the digits 1–9). A password with any symbol
-  types in VR now; editing in the middle of a value still needs
-  the flat form (or the system keyboard, unverified). A cursor
-  is the follow-up.
-- **The keyboard edits at the end of the field.** Every key
-  appends after the last character and backspace drops the last
-  one — the cursor the flat form had is not honoured, and the
-  activity moves it to the end when it applies an edit. Editing
-  in the middle of a value still needs the flat form.
+- **The keyboard covers every printable ASCII character and
+  edits at the cursor.** Letters, digits, space, and all 32
+  punctuation marks are keys on one page or the other; 0 lives
+  on the letters page only (the symbols page's row 3 holds `~`
+  plus the digits 1–9). A password with any symbol types in VR
+  now, and a typo in the middle of a value is fixed in VR too —
+  the "<" / ">" keys move the caret and characters insert there.
+  A flat-form selection still collapses to its start before a
+  VR edit applies (the VR keyboard never creates a selection).
 - **A long key label can spill past its key at very small panel
   sizes.** "SHIFT" fits the real 1024×512 panel; at a 256-wide
   render it is wider than its key. The real panel is the size
   that matters; the spill is cosmetic, never a crash.
+
+## Verification — step 7 (host — no runtime, no headset)
+
+- ProbeHarness section 49 (17 checks): the "<" / ">" cursor
+  keys sit on the bottom row of both pages (SPACE narrows to
+  three columns, the toggle stays at col 5); `keyAt` hits each
+  cursor key's centre on both pages; the cursor keys press to
+  CursorLeft / CursorRight edits; the cursor keys neither use
+  nor clear shift (an armed shift still capitalises the next
+  letter after a move); a character inserts at the cursor
+  mid-field, at the start, and at the end; backspace deletes
+  the character before the cursor and is a no-op at the start
+  of the field; cursor moves step one and clamp at the ends
+  with the text unchanged; a cursor outside the text clamps
+  into it first; DONE carries no text change at a cursor; the
+  end-of-field overload still appends and drops the last, and
+  cursor moves change nothing through it; `cursorOf` reads the
+  snapshot cursor, defaults to the end, and clamps; the caret
+  draws at the cursor in the value box (start, middle, end);
+  the caret draws for an empty value; the caret draws between
+  the password squares; a long value windows to the caret at
+  the end; a long value with the cursor at the start keeps the
+  caret at the start; a cursor outside the value clamps in the
+  render. Two existing checks moved with the layout: the
+  section-39 SPACE width ("SPACE is wide", five columns → three)
+  and the section-48 bottom-row check (five keys → seven, same
+  rects on both pages); the password-squares check now renders
+  with the cursor at the end (72 squares + the 63-pixel caret).
+- Harness total: 870 checks (was 853). Android compile clean,
+  NDK compile clean (real + stub), host probe 5/5 + 4/4,
+  session 23/23 + 25/25, swapchain 17/17 + 18/18, copy 22/22 +
+  23/23, frame 19/19 + 20/20, sample 19/19 + 20/20, filament
+  13/13 + 19/19, quad 36/36 + 37/37, face 18/18 + 19/19.
+- One fix between verify runs: the harness's new `cursorOf`
+  check failed to compile — the extension needs an explicit
+  import in ProbeHarness.kt (the activity already had it); no
+  source change. The full verify then passed on its first
+  complete pass.
 
 ## Verification — step 6 (host — no runtime, no headset)
 

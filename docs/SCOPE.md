@@ -331,9 +331,15 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   neither uses nor clears shift; the ABC toggle wears the teal
   fill while the symbols page is up. Host-verified by
   ProbeHarness section 48 (22 checks, harness 853 total).
-  Still owed: mid-field editing
-  (cursor keys, insert / delete at the cursor), first run on a
-  Quest.
+- [x] Mid-field editing (landed Dec 5, 2026 —
+  docs/M4-TOUCH-LOCOMOTION.md, step 7): the "<" / ">" cursor
+  keys on the bottom row of both pages (SPACE narrows to three
+  columns), characters insert at the cursor, DEL deletes the
+  character before it, and the value box draws a caret at the
+  cursor — windowed so it stays visible on a long value — with
+  the snapshot carrying each field's caret from its EditText.
+  Host-verified by ProbeHarness section 49 (17 checks, harness
+  870 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## M5 social + face-tracking evaluation

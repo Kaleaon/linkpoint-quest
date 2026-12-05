@@ -63,7 +63,9 @@ data class LoginFormHover(val u: Float, val v: Float)
  * one filled square per character, never the text, and the
  * state is never logged. [hover] is the loop thread's live
  * hover (the snapshot's own hover is stale — the provider
- * overwrites it per frame).
+ * overwrites it per frame). [cursors] is each text field's
+ * caret position (M4 step 7 — the VR keyboard draws it); a
+ * field with no entry reads as the end of its text.
  */
 data class LoginFormState(
     val username: String = "",
@@ -78,7 +80,12 @@ data class LoginFormState(
     val status: String = "",
     val statusError: Boolean = false,
     val loggingIn: Boolean = false,
+    val cursors: Map<LoginFormField, Int> = emptyMap(),
 )
+
+/** The caret position of a text field in this snapshot — the end of its text when unrecorded. */
+fun LoginFormState.cursorOf(field: LoginFormField): Int =
+    cursors[field]?.coerceIn(0, valueOf(field).length) ?: valueOf(field).length
 
 /** One rect in panel fractions (x / y / w / h in [0, 1], y top → bottom). */
 data class PanelRect(

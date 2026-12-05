@@ -33,12 +33,11 @@ import kotlin.math.max
  * one tap away. The 5×7 font grew the 32 punctuation glyphs for
  * this step (PanelPixels.kt) — before it, the ".", "-", "_", "@"
  * keys drew blank labels: the keys worked, the wearer could not
- * see which was which. The keyboard edits at the
- * end of the field: every key appends after the last character,
- * backspace deletes the last character — the cursor the flat
- * form had is not honoured, and the activity moves it to the
- * end when it applies an edit (mid-field editing is the next
- * step, still owed).
+ * see which was which. The keyboard edits at the cursor (M4 step
+ * 7): the "<" / ">" keys on the bottom row move it, characters
+ * insert there, DEL deletes the character before it, and the
+ * value box draws a caret at the cursor — so a typo in the middle
+ * of a password no longer means retyping the whole field.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest
  * runs it.
@@ -49,7 +48,7 @@ enum class VrKeyboardKeyKind {
     /** A character key (a letter, a digit, ".", "-", "_", "@"). */
     CHAR,
 
-    /** Deletes the last character. */
+    /** Deletes the character before the cursor (M4 step 7 — was: the last character). */
     BACKSPACE,
 
     /** One-shot shift: the next letter capitalises, then shift clears. */
@@ -63,6 +62,12 @@ enum class VrKeyboardKeyKind {
 
     /** Flips the keyboard between the letters page and the symbols page. */
     MODE,
+
+    /** Moves the cursor one character left (M4 step 7). */
+    CURSOR_LEFT,
+
+    /** Moves the cursor one character right (M4 step 7). */
+    CURSOR_RIGHT,
 }
 
 /** One key: its kind, the label drawn on it, its character (CHAR keys only), its rect in panel fractions. */
@@ -75,15 +80,24 @@ data class VrKeyboardKey(
 
 /** One key press's edit — what the activity applies to the focused field. */
 sealed interface VrKeyboardEdit {
-    /** Append this character at the end of the field. */
+    /** Insert this character at the cursor (M4 step 7 — was: append at the end). */
     data class Char(val ch: kotlin.Char) : VrKeyboardEdit
 
-    /** Delete the last character (nothing when the field is empty). */
+    /** Delete the character before the cursor (nothing at the start of the field). */
     data object Backspace : VrKeyboardEdit
 
     /** Leave the keyboard and return to the form. */
     data object Done : VrKeyboardEdit
+
+    /** Move the cursor one character left (clamped at the start). */
+    data object CursorLeft : VrKeyboardEdit
+
+    /** Move the cursor one character right (clamped at the end). */
+    data object CursorRight : VrKeyboardEdit
 }
+
+/** The result of applying a keyboard edit at a cursor: the new text and the new cursor. */
+data class KeyboardEditResult(val text: String, val cursor: Int)
 
 /**
  * The keyboard's layout in panel fractions — the one definition
@@ -92,10 +106,10 @@ sealed interface VrKeyboardEdit {
  * are the 1024×512 pixel layout (title at y 20, the value box at
  * y 51..102, five key rows at y 123 / 193 / 263 / 333 / 404,
  * the status line at y 477), so the layout survives any panel
- * size. Ten columns; the bottom row is SPACE (cols 0–4), the
- * SYM / ABC page toggle (col 5), "_" (col 6), "@" (col 7),
- * DONE (cols 8–9) — the same bottom row on both pages, so the
- * toggle never moves.
+ * size. Ten columns; the bottom row is SPACE (cols 0–2), the
+ * cursor keys "<" / ">" (cols 3–4, M4 step 7), the SYM / ABC
+ * page toggle (col 5), "_" (col 6), "@" (col 7), DONE (cols 8–9)
+ * — the same bottom row on both pages, so the toggle never moves.
  *
  * Two pages share the grid: [keys] is the letters page (digits,
  * QWERTY letters, ".", "-"), [symbolKeys] is the symbols page
@@ -128,7 +142,13 @@ object VrKeyboardLayout {
 
     private fun bottomRow(toggleLabel: String): List<VrKeyboardKey> = listOf(
         VrKeyboardKey(
-            VrKeyboardKeyKind.SPACE, "SPACE", null, keyRect(4, 0, 5),
+            VrKeyboardKeyKind.SPACE, "SPACE", null, keyRect(4, 0, 3),
+        ),
+        VrKeyboardKey(
+            VrKeyboardKeyKind.CURSOR_LEFT, "<", null, keyRect(4, 3),
+        ),
+        VrKeyboardKey(
+            VrKeyboardKeyKind.CURSOR_RIGHT, ">", null, keyRect(4, 4),
         ),
         VrKeyboardKey(
             VrKeyboardKeyKind.MODE, toggleLabel, null, keyRect(4, 5),
@@ -204,12 +224,16 @@ object VrKeyboardLayout {
  * [field] is the field being typed; [value] is its current
  * text — the rasterizer draws only one filled square per
  * character when it is the password, never the text, and the
- * state is never logged. [hover] is the loop thread's live
- * hover (the pointer's hit, when a hand hovers a key).
+ * state is never logged. [cursor] is the caret position in
+ * [value] (M4 step 7 — 0 is before the first character,
+ * [value].length is after the last; out of range clamps in the
+ * rasterizer). [hover] is the loop thread's live hover (the
+ * pointer's hit, when a hand hovers a key).
  */
 data class VrKeyboardState(
     val field: LoginFormField,
     val value: String = "",
+    val cursor: Int = 0,
     val shift: Boolean = false,
     val symbols: Boolean = false,
     val hover: LoginFormHover? = null,
@@ -240,7 +264,9 @@ fun LoginFormState.valueOf(field: LoginFormField): String = when (field) {
  * capital. Pressing SHIFT while armed disarms it. Flipping
  * pages (SYM / ABC) neither uses nor clears shift either — the
  * wearer can arm shift, flip to the symbols page for a mark,
- * flip back, and still type the capital.
+ * flip back, and still type the capital. The cursor keys (M4
+ * step 7) neither use nor clear shift either — moving the
+ * caret is not typing.
  */
 class VrKeyboard {
     /** Whether shift is armed for the next letter. */
@@ -275,6 +301,8 @@ class VrKeyboard {
         VrKeyboardKeyKind.BACKSPACE -> VrKeyboardEdit.Backspace
         VrKeyboardKeyKind.SPACE -> VrKeyboardEdit.Char(' ')
         VrKeyboardKeyKind.DONE -> VrKeyboardEdit.Done
+        VrKeyboardKeyKind.CURSOR_LEFT -> VrKeyboardEdit.CursorLeft
+        VrKeyboardKeyKind.CURSOR_RIGHT -> VrKeyboardEdit.CursorRight
         VrKeyboardKeyKind.CHAR -> {
             val c = key.char ?: return null
             val out = if (shift && c in 'a'..'z') c.uppercaseChar() else c
@@ -285,18 +313,39 @@ class VrKeyboard {
 }
 
 /**
- * Applies one keyboard edit to a field's text — the pure half
- * of what the activity does on the UI thread (it sets the
- * EditText's text to the result and moves the cursor to the
- * end). Returns null for DONE (no text change — the activity
- * exits keyboard mode instead). Backspace on an empty field is
- * the empty field, never a crash.
+ * Applies one keyboard edit to a field's text at its cursor —
+ * the pure half of what the activity does on the UI thread (it
+ * sets the EditText's text to the result and the selection to
+ * the result's cursor). Returns null for DONE (no text change —
+ * the activity exits keyboard mode instead). A character inserts
+ * at the cursor and the cursor steps past it; backspace deletes
+ * the character before the cursor (nothing at the start of the
+ * field); the cursor keys move the cursor, clamped at the
+ * field's ends; a cursor outside the text clamps into it first.
+ * The text itself never changes for a cursor move.
  */
-fun applyKeyboardEdit(text: String, edit: VrKeyboardEdit): String? = when (edit) {
-    is VrKeyboardEdit.Char -> text + edit.ch
-    VrKeyboardEdit.Backspace -> text.dropLast(1)
-    VrKeyboardEdit.Done -> null
+fun applyKeyboardEdit(text: String, cursor: Int, edit: VrKeyboardEdit): KeyboardEditResult? {
+    val at = cursor.coerceIn(0, text.length)
+    return when (edit) {
+        is VrKeyboardEdit.Char ->
+            KeyboardEditResult(text.substring(0, at) + edit.ch + text.substring(at), at + 1)
+        VrKeyboardEdit.Backspace ->
+            if (at == 0) KeyboardEditResult(text, 0)
+            else KeyboardEditResult(text.removeRange(at - 1, at), at - 1)
+        VrKeyboardEdit.CursorLeft -> KeyboardEditResult(text, (at - 1).coerceAtLeast(0))
+        VrKeyboardEdit.CursorRight -> KeyboardEditResult(text, (at + 1).coerceAtMost(text.length))
+        VrKeyboardEdit.Done -> null
+    }
 }
+
+/**
+ * Applies one keyboard edit at the end of the field — the
+ * step-5 behaviour, kept for callers that type at the end (a
+ * character appends, backspace drops the last character). A
+ * cursor move returns the text unchanged.
+ */
+fun applyKeyboardEdit(text: String, edit: VrKeyboardEdit): String? =
+    applyKeyboardEdit(text, text.length, edit)?.text
 
 /**
  * Renders the keyboard view into RGBA8 pixels, top row first —
@@ -304,12 +353,13 @@ fun applyKeyboardEdit(text: String, edit: VrKeyboardEdit): String? = when (edit)
  * for a BGRA runtime exactly like the copy does. [width] /
  * [height] must be positive (a programming error throws); any
  * size works — the layout is fractional, the font scales with
- * the height. A value longer than the box clips at the box edge
- * (no spill, no scroll); a status longer than the panel clips
- * to its centred prefix. The font has no lowercase, so the
- * value renders uppercased — the flat form still shows the true
- * case. A small panel can spill a long key label ("SHIFT") past
- * its key — the real panel is 1024×512, where every label fits.
+ * the height. A value longer than the box windows to the cursor
+ * (the window follows the caret so it stays visible); a status
+ * longer than the panel clips to its centred prefix. The font has
+ * no lowercase, so the value renders uppercased — the flat form
+ * still shows the true case. A small panel can spill a long key
+ * label ("SHIFT") past its key — the real panel is 1024×512,
+ * where every label fits.
  */
 fun renderKeyboardPixels(
     state: VrKeyboardState,
@@ -346,12 +396,28 @@ fun renderKeyboardPixels(
     val padding = max(2, (8 * width + 512) / 1024)
     val valueY = vy + (vh - 7 * valueScale) / 2
     val maxChars = max(0, (vw - 2 * padding) / (6 * valueScale))
+    // The caret's window (M4 step 7): when the value is longer
+    // than the box, the window follows the cursor so the caret
+    // stays visible — it starts at the cursor's slot when the
+    // cursor is past the last visible slot, and at 0 otherwise.
+    // A cursor outside the value clamps into it first.
+    val cursor = state.cursor.coerceIn(0, state.value.length)
+    val windowStart = if (maxChars > 0) max(0, cursor - maxChars + 1) else 0
+    val shown = state.value.substring(
+        windowStart, minOf(state.value.length, windowStart + maxChars),
+    )
     if (state.field == LoginFormField.PASSWORD) {
-        val count = minOf(state.value.length, maxChars)
-        drawPasswordMask(pixels, width, height, count, valueScale, vx + padding, valueY, VALUE_TEXT)
-    } else if (state.value.isNotEmpty()) {
-        drawText(pixels, width, height, state.value.uppercase().take(maxChars), valueScale, vx + padding, valueY, VALUE_TEXT)
+        drawPasswordMask(pixels, width, height, shown.length, valueScale, vx + padding, valueY, VALUE_TEXT)
+    } else if (shown.isNotEmpty()) {
+        drawText(pixels, width, height, shown.uppercase(), valueScale, vx + padding, valueY, VALUE_TEXT)
     }
+    // The caret: a vertical bar in the value colour at the
+    // cursor's slot — after the (cursor - windowStart)-th shown
+    // character, so it sits between characters (or at the start
+    // / end). It draws even for an empty value, so the wearer
+    // always sees where typing lands.
+    val caretX = vx + padding + (cursor - windowStart) * 6 * valueScale
+    fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
 
     // The keys of the showing page: hover lightens the fill; the
     // armed SHIFT key, DONE, and the ABC toggle (while the symbols

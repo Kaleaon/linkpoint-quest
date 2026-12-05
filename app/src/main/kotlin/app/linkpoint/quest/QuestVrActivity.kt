@@ -84,6 +84,7 @@ import app.linkpoint.quest.xr.VrKeyboardLayout
 import app.linkpoint.quest.xr.VrKeyboardState
 import app.linkpoint.quest.xr.applyKeyboardEdit
 import app.linkpoint.quest.xr.captureUnavailableReason
+import app.linkpoint.quest.xr.cursorOf
 import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
@@ -733,8 +734,22 @@ class QuestVrActivity : Activity() {
             status = loginStatusView.text.toString(),
             statusError = formStatusError,
             loggingIn = loggingIn,
+            // Each text field's caret (M4 step 7) — the VR
+            // keyboard draws it. A field with no selection
+            // reads as the end of its text, never -1.
+            cursors = mapOf(
+                LoginFormField.USERNAME to caretOf(userField),
+                LoginFormField.PASSWORD to caretOf(passwordField),
+                LoginFormField.GRID to caretOf(gridField),
+                LoginFormField.START to caretOf(startField),
+                LoginFormField.MFA to caretOf(mfaField),
+            ),
         )
     }
+
+    /** A field's caret position for the snapshot — its selection start, or the end when there is none. */
+    private fun caretOf(field: EditText): Int =
+        field.selectionStart.takeIf { it >= 0 } ?: field.text.length
 
     /**
      * The panel's pixels for this frame (M4 step 4) — loop thread
@@ -785,6 +800,7 @@ class QuestVrActivity : Activity() {
             val state = VrKeyboardState(
                 field = keyboardField,
                 value = snapshot.valueOf(keyboardField),
+                cursor = snapshot.cursorOf(keyboardField),
                 shift = keyboard.shift,
                 symbols = keyboard.symbols,
                 hover = hover,
@@ -824,10 +840,11 @@ class QuestVrActivity : Activity() {
      * the button is disabled then — and a click on no field does
      * nothing. While the keyboard is up, the click goes to its
      * keys instead: a character / backspace edits the focused
-     * field's text (at the end — the cursor moves there when the
-     * edit is applied), DONE closes the keyboard and returns to
-     * the form, SYM / ABC flips the keyboard's page (M4 step 6),
-     * and a click on no key does nothing. While the
+     * field's text at its cursor (M4 step 7 — the "<" / ">" keys
+     * move the cursor, the value box draws the caret), DONE closes
+     * the keyboard and returns to the form, SYM / ABC flips the
+     * keyboard's page (M4 step 6), and a click on no key does
+     * nothing. While the
      * capture view is up, the click goes to its rows instead: a
      * toggle row flips its toggle (or refuses, with the reason on
      * the status line, when the capability is not PRESENT), DONE
@@ -892,13 +909,25 @@ class QuestVrActivity : Activity() {
                     this.keyboardField = null
                     keyboard.reset()
                 }
-                is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace -> {
+                is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace,
+                VrKeyboardEdit.CursorLeft, VrKeyboardEdit.CursorRight -> {
                     val field = fieldForTyping(keyboardField) ?: return
                     runOnUiThread {
                         val current = field.text.toString()
-                        val updated = applyKeyboardEdit(current, edit) ?: return@runOnUiThread
-                        field.setText(updated)
-                        field.setSelection(updated.length)
+                        // A flat-form selection collapses to its
+                        // start before the edit applies — the VR
+                        // keyboard never creates a selection, so
+                        // this only fires for one the flat form
+                        // left behind. No selection reads as the
+                        // end of the text, never -1.
+                        val start = field.selectionStart.takeIf { it >= 0 } ?: current.length
+                        val end = field.selectionEnd.takeIf { it >= 0 } ?: start
+                        val lo = minOf(start, end).coerceAtMost(current.length)
+                        val hi = maxOf(start, end).coerceAtMost(current.length)
+                        val base = if (hi > lo) current.removeRange(lo, hi) else current
+                        val result = applyKeyboardEdit(base, lo, edit) ?: return@runOnUiThread
+                        field.setText(result.text)
+                        field.setSelection(result.cursor)
                         refreshFormSnapshot()
                     }
                 }

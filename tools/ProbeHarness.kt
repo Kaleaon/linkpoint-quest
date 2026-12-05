@@ -280,9 +280,12 @@ import app.linkpoint.quest.xr.VrKeyboardKey
 import app.linkpoint.quest.xr.VrKeyboardKeyKind
 import app.linkpoint.quest.xr.VrKeyboardLayout
 import app.linkpoint.quest.xr.VrKeyboardState
+import app.linkpoint.quest.xr.KeyboardEditResult
 import app.linkpoint.quest.xr.applyKeyboardEdit
+import app.linkpoint.quest.xr.pxScale
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.valueOf
+import app.linkpoint.quest.xr.cursorOf
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
@@ -8136,12 +8139,13 @@ fun main(args: Array<String>) {
     }
     check("keyboard password value draws squares, never glyphs") {
         val pixels = renderKeyboardPixels(
-            VrKeyboardState(LoginFormField.PASSWORD, "ab"), 1024, 512,
+            VrKeyboardState(LoginFormField.PASSWORD, "ab", cursor = 2), 1024, 512,
         )
         val (x, y, w, h) = kbValueBoxPx()
-        // Two filled 6x6 squares (value scale 3) — and nothing else
-        // in the value colour inside the box.
-        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) == 72
+        // Two filled 6x6 squares (value scale 3) + the caret at
+        // the end (3 wide x 21 tall, no overlap with the squares)
+        // — and nothing else in the value colour inside the box.
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) == 72 + 63
     }
     check("keyboard hover lightens the hovered key") {
         val q = kbKey('q')
@@ -8179,7 +8183,7 @@ fun main(args: Array<String>) {
         val x0 = (done.rect.x * 1024).toInt()
         val y0 = (done.rect.y * 512).toInt()
         formIs(formPx(pixels, 1024, x0 + 3, y0 + 3), 45, 212, 191) &&
-            space.rect.w > 5f * kbKey('q').rect.w
+            space.rect.w > 3f * kbKey('q').rect.w
     }
     check("keyboard render at a small size keeps the border and the title") {
         val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 256, 128)
@@ -9848,11 +9852,11 @@ fun main(args: Array<String>) {
     check("the bottom row is the same on both pages except the toggle label") {
         val lettersBottom = VrKeyboardLayout.keys.filter { it.rect.y > 0.78f }
         val symbolsBottom = VrKeyboardLayout.symbolKeys.filter { it.rect.y > 0.78f }
-        lettersBottom.size == 5 && symbolsBottom.size == 5 &&
+        lettersBottom.size == 7 && symbolsBottom.size == 7 &&
             lettersBottom.map { it.rect } == symbolsBottom.map { it.rect } &&
             kbKeyByLabel("SYM").label == "SYM" &&
             kbSymKeyByLabel("ABC").label == "ABC" &&
-            kbKeyByLabel("SPACE").rect.w > 4f * kbKey('q').rect.w
+            kbKeyByLabel("SPACE").rect.w > 3f * kbKey('q').rect.w
     }
     check("MODE flips the page and back, and is a state-only press") {
         val kb = VrKeyboard()
@@ -9945,6 +9949,128 @@ fun main(args: Array<String>) {
         val kb = VrKeyboard()
         kb.press(kbKeyByLabel("SYM"))
         kb.press(kbSymKeyByLabel("DONE")) == VrKeyboardEdit.Done
+    }
+
+    // --- 49. M4 VR keyboard, step 7 — mid-field editing
+    // (docs/M4-TOUCH-LOCOMOTION.md, step 7). Cursor keys on the
+    // bottom row, insert / delete at the cursor, and the caret in
+    // the value box (windowed so it stays visible on a long value).
+    fun kbCursorKey(kind: VrKeyboardKeyKind) =
+        VrKeyboardLayout.keys.first { it.kind == kind }
+    fun kbSymCursorKey(kind: VrKeyboardKeyKind) =
+        VrKeyboardLayout.symbolKeys.first { it.kind == kind }
+    // The value-colour count in the caret's strip (3 wide x 21
+    // tall at 1024x512) — 63 when the caret fills it, less when
+    // only a glyph edge falls in it, 0 when it is empty.
+    fun caretStripCount(value: String, cursor: Int, field: LoginFormField = LoginFormField.USERNAME): Int {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(field, value, cursor = cursor), 1024, 512,
+        )
+        val (bx, by, bw, bh) = kbValueBoxPx()
+        val scale = pxScale(3, 512)
+        val padding = maxOf(2, (8 * 1024 + 512) / 1024)
+        val maxChars = maxOf(0, (bw - 2 * padding) / (6 * scale))
+        val at = cursor.coerceIn(0, value.length)
+        val windowStart = maxOf(0, at - maxChars + 1)
+        val caretX = bx + padding + (at - windowStart) * 6 * scale
+        val caretY = by + (bh - 7 * scale) / 2
+        return formCount(pixels, 1024, caretX, caretY, maxOf(2, scale), 7 * scale, 235, 240, 245)
+    }
+    check("cursor keys sit on the bottom row of both pages, SPACE narrows to three columns") {
+        val left = kbCursorKey(VrKeyboardKeyKind.CURSOR_LEFT)
+        val right = kbCursorKey(VrKeyboardKeyKind.CURSOR_RIGHT)
+        val symLeft = kbSymCursorKey(VrKeyboardKeyKind.CURSOR_LEFT)
+        val symRight = kbSymCursorKey(VrKeyboardKeyKind.CURSOR_RIGHT)
+        left.label == "<" && right.label == ">" &&
+            left.rect == symLeft.rect && right.rect == symRight.rect &&
+            kbKeyByLabel("SPACE").rect.w > 3f * kbKey('q').rect.w &&
+            kbKeyByLabel("SPACE").rect.w < 4f * kbKey('q').rect.w &&
+            left.rect.x > kbKeyByLabel("SPACE").rect.x &&
+            right.rect.x > left.rect.x &&
+            kbKeyByLabel("SYM").rect.x > right.rect.x
+    }
+    check("cursor keyAt hits each cursor key centre on both pages") {
+        VrKeyboardLayout.keys.filter {
+            it.kind == VrKeyboardKeyKind.CURSOR_LEFT || it.kind == VrKeyboardKeyKind.CURSOR_RIGHT
+        }.all { key ->
+            val (u, v) = kbKeyCentre(key)
+            VrKeyboardLayout.keyAt(u, v) == key &&
+                VrKeyboardLayout.keyAt(u, v, true) == kbSymCursorKey(key.kind)
+        }
+    }
+    check("cursor keys press to CursorLeft and CursorRight edits") {
+        val kb = VrKeyboard()
+        kb.press(kbCursorKey(VrKeyboardKeyKind.CURSOR_LEFT)) == VrKeyboardEdit.CursorLeft &&
+            kb.press(kbCursorKey(VrKeyboardKeyKind.CURSOR_RIGHT)) == VrKeyboardEdit.CursorRight
+    }
+    check("cursor keys neither use nor clear shift") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbCursorKey(VrKeyboardKeyKind.CURSOR_LEFT)) == VrKeyboardEdit.CursorLeft && kb.shift &&
+            kb.press(kbCursorKey(VrKeyboardKeyKind.CURSOR_RIGHT)) == VrKeyboardEdit.CursorRight && kb.shift &&
+            kb.press(kbKey('a')) == VrKeyboardEdit.Char('A') && !kb.shift
+    }
+    check("a character inserts at the cursor, mid-field") {
+        applyKeyboardEdit("joey", 2, VrKeyboardEdit.Char('e')) == KeyboardEditResult("joeey", 3) &&
+            applyKeyboardEdit("ab", 0, VrKeyboardEdit.Char('x')) == KeyboardEditResult("xab", 1) &&
+            applyKeyboardEdit("ab", 2, VrKeyboardEdit.Char('c')) == KeyboardEditResult("abc", 3) &&
+            applyKeyboardEdit("", 0, VrKeyboardEdit.Char('a')) == KeyboardEditResult("a", 1)
+    }
+    check("backspace deletes the character before the cursor") {
+        applyKeyboardEdit("abc", 2, VrKeyboardEdit.Backspace) == KeyboardEditResult("ac", 1) &&
+            applyKeyboardEdit("abc", 3, VrKeyboardEdit.Backspace) == KeyboardEditResult("ab", 2) &&
+            applyKeyboardEdit("abc", 0, VrKeyboardEdit.Backspace) == KeyboardEditResult("abc", 0) &&
+            applyKeyboardEdit("", 0, VrKeyboardEdit.Backspace) == KeyboardEditResult("", 0)
+    }
+    check("cursor moves step one and clamp at the ends, text unchanged") {
+        applyKeyboardEdit("abc", 1, VrKeyboardEdit.CursorLeft) == KeyboardEditResult("abc", 0) &&
+            applyKeyboardEdit("abc", 0, VrKeyboardEdit.CursorLeft) == KeyboardEditResult("abc", 0) &&
+            applyKeyboardEdit("abc", 2, VrKeyboardEdit.CursorRight) == KeyboardEditResult("abc", 3) &&
+            applyKeyboardEdit("abc", 3, VrKeyboardEdit.CursorRight) == KeyboardEditResult("abc", 3)
+    }
+    check("a cursor outside the text clamps into it first") {
+        applyKeyboardEdit("ab", 99, VrKeyboardEdit.Char('c')) == KeyboardEditResult("abc", 3) &&
+            applyKeyboardEdit("ab", -5, VrKeyboardEdit.Char('c')) == KeyboardEditResult("cab", 1) &&
+            applyKeyboardEdit("ab", 99, VrKeyboardEdit.CursorLeft) == KeyboardEditResult("ab", 1)
+    }
+    check("DONE carries no text change at a cursor") {
+        applyKeyboardEdit("abc", 1, VrKeyboardEdit.Done) == null
+    }
+    check("the end-of-field overload still appends and drops the last, and cursor moves change nothing") {
+        applyKeyboardEdit("jo", VrKeyboardEdit.Char('e')) == "joe" &&
+            applyKeyboardEdit("abc", VrKeyboardEdit.Backspace) == "ab" &&
+            applyKeyboardEdit("abc", VrKeyboardEdit.CursorLeft) == "abc" &&
+            applyKeyboardEdit("abc", VrKeyboardEdit.CursorRight) == "abc"
+    }
+    check("cursorOf reads the snapshot cursor, defaults to the end, and clamps") {
+        val snapshot = LoginFormState(
+            username = "joe",
+            cursors = mapOf(LoginFormField.USERNAME to 1, LoginFormField.PASSWORD to 99),
+        )
+        snapshot.cursorOf(LoginFormField.USERNAME) == 1 &&
+            snapshot.cursorOf(LoginFormField.GRID) == 4 &&
+            snapshot.cursorOf(LoginFormField.PASSWORD) == 0
+    }
+    check("the caret draws at the cursor in the value box") {
+        caretStripCount("joe", 1) == 63 &&
+            caretStripCount("joe", 0) == 63 &&
+            caretStripCount("joe", 3) == 63
+    }
+    check("the caret draws for an empty value") {
+        caretStripCount("", 0) == 63
+    }
+    check("the caret draws between the password squares") {
+        caretStripCount("ab", 1, LoginFormField.PASSWORD) == 63
+    }
+    check("a long value windows to the caret at the end") {
+        caretStripCount("a".repeat(100), 100) == 63
+    }
+    check("a long value with the cursor at the start keeps the caret at the start") {
+        caretStripCount("a".repeat(100), 0) == 63
+    }
+    check("a cursor outside the value clamps in the render") {
+        caretStripCount("joe", 99) == 63 &&
+            caretStripCount("joe", -5) == 63
     }
 
     println()

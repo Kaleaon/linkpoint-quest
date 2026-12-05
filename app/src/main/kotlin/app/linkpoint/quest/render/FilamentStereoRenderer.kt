@@ -1,6 +1,7 @@
 package app.linkpoint.quest.render
 
 import app.linkpoint.core.xr.XrCameraRig
+import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.quest.xr.StereoEyeFrame
 import app.linkpoint.quest.xr.StereoEyeRenderer
 import app.linkpoint.quest.xr.StereoFrame
@@ -581,6 +582,10 @@ class FilamentStereoRenderer(
         }
         engine.flushAndWait()
         engine.destroy()
+        // No upload can run after the Engine is gone: release the
+        // pooled native scratch slabs Geometry.packVertices kept
+        // across mesh / skin updates (docs/M3-RENDER-CORE.md).
+        Geometry.releaseScratchBuffers()
     }
 
     private fun utilsEntityCreate(): Int =

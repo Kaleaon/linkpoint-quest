@@ -20,7 +20,8 @@ docs/SEAM.md):
   (RGBA8, full mip chain — level 0 flipped top-row-first
   for Filament's `flipUV`, GPU mipmaps generated, `Usage`
   `GEN_MIPMAPPABLE` when there is more than one level),
-  bounded to six uploads a frame (`MAX_UPLOADS_PER_FRAME`),
+  bounded to eight uploads a frame (`MAX_UPLOADS_PER_FRAME`)
+  plus a 4 MiB per-frame byte cap (`MAX_UPLOAD_BYTES_PER_FRAME`),
   GPU memory accounted by exact mip-chain bytes
   (`TextureEviction.gpuBytes`) with LRU eviction inside a
   configurable budget (`DEFAULT_BUDGET_BYTES`), a

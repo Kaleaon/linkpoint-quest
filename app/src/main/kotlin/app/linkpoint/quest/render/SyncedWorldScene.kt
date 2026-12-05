@@ -200,7 +200,8 @@ class SyncedWorldScene(
     /**
      * The trunk's texture upload (docs/M3-BAKED-TEXTURES.md):
      * the baked textures' decoded pixels become Filament
-     * textures here, bounded to six uploads a frame. Created
+     * textures here, bounded to eight uploads a frame (plus a
+     * 4 MiB per-frame byte cap). Created
      * lazily on the first non-null texture fetcher — a null
      * fetcher (no GetTexture cap yet) leaves every face on
      * the placeholder, never a failure. Destroyed with the
@@ -488,7 +489,7 @@ class SyncedWorldScene(
         // The baked-texture tick (docs/M3-BAKED-TEXTURES.md):
         // once per frame, the resolver's ids become Filament
         // textures through the trunk's GpuTextures (created
-        // lazily on the first non-null fetcher; six uploads a
+        // lazily on the first non-null fetcher; eight uploads a
         // frame at most, so a burst of arrivals never stalls
         // one frame). A preview mip shows while the full
         // decode runs and is promoted in place — the body
@@ -508,7 +509,7 @@ class SyncedWorldScene(
         // The attachment-face-texture tick
         // (docs/M3-ATTACHMENT-TEXTURES.md): once per frame, the
         // resolver's ids become Filament textures through the
-        // same GpuTextures upload (six uploads a frame at most
+        // same GpuTextures upload (eight uploads a frame at most
         // across both resolvers, so a burst of arrivals never
         // stalls one frame). A preview mip shows while the full
         // decode runs and is promoted in place — the draw

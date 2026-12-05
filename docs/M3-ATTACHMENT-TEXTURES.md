@@ -74,7 +74,7 @@ follow the live pose every frame.
 resolver and ticks it once per frame after the worn-mesh
 tick, maps the resolved ids to Filament textures through
 the same lazily-created `GpuTextures` as the baked
-textures (one six-uploads-a-frame budget across both
+textures (one eight-uploads-a-frame budget across both
 resolvers), and hands the per-entry per-face textures to
 the draw alongside the plan. The activity builds the
 resolver at login (`AttachmentFaceTextures(session) {

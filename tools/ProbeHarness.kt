@@ -119,6 +119,8 @@ import app.linkpoint.quest.render.WorldSnapshot
 import app.linkpoint.quest.render.WorldSync
 import app.linkpoint.quest.render.faceAppearance
 import app.linkpoint.viewer.world.Geometry
+import app.linkpoint.viewer.world.NativeBufferPool
+import app.linkpoint.viewer.world.TextureUploadBudget
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.BoneDrive
@@ -2486,7 +2488,7 @@ fun main(args: Array<String>) {
     }
     check("world Geometry blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/viewer/world/Geometry.kt").readBytes()
-        gitBlobSha(bytes) == "e96b87999da865739381895fbbaf09c2721b27fd"
+        gitBlobSha(bytes) == "24954de187616d994e424f87767b710251b10457"
     }
     check("world prim.filamat blob sha") {
         val bytes = File(seed, "app/src/main/assets/materials/prim.filamat").readBytes()
@@ -6590,7 +6592,7 @@ fun main(args: Array<String>) {
     // uploaded to Filament through the trunk's GpuTextures.
     check("baked GpuTextures blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/viewer/world/GpuTextures.kt").readBytes()
-        gitBlobSha(bytes) == "f59feba20cf4b8898f5aa8a95008cb36ef751c75"
+        gitBlobSha(bytes) == "173cdfa5e2735dd96ce966be1719e8bda8b4dc48"
     }
     check("baked tiny J2K fixture blob sha") {
         val bytes = File(seed, "tools/j2k/tiny.j2k").readBytes()
@@ -10321,6 +10323,102 @@ fun main(args: Array<String>) {
         )
         after < before && before != after &&
             again.jointPosition("L_HAND") == withConstraint.jointPosition("L_HAND")
+    }
+
+    // --- 51. M3 render core: the trunk's 3D-backend-selector
+    // re-vendor (trunk head 98b61e9e, docs/M3-RENDER-CORE.md).
+    // Geometry.packVertices pools its SurfaceOrientation scratch
+    // through the new NativeBufferPool instead of allocating five
+    // direct buffers per mesh/skin update, and GpuTextures paces
+    // uploads through the new TextureUploadBudget (8 uploads +
+    // 4 MiB per frame). The trunk's FilamentSharedCoreTest
+    // assertions ported as harness checks.
+    check("render-core NativeBufferPool blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/viewer/world/NativeBufferPool.kt").readBytes()
+        gitBlobSha(bytes) == "6114538a2642fd4f976e932d03fbd1214cb853d6"
+    }
+    check("pool buckets power-of-two slabs and reuses them") {
+        val pool = NativeBufferPool(
+            minSlabBytes = 1024,
+            maxRetainedSlabBytes = 16 * 1024,
+            maxTotalRetainedBytes = 32 * 1024L,
+        )
+        val first = pool.acquire(1500)
+        val firstDirect = first.isDirect && first.capacity() == 2048 && first.limit() == 1500 &&
+            pool.hitCount == 0L && pool.missCount == 1L
+        pool.release(first)
+        val pooled = pool.pooledCount == 1 && pool.pooledBytes == 2048L
+        val second = pool.acquire(1800)
+        firstDirect && pooled && second === first && second.limit() == 1800 &&
+            pool.hitCount == 1L && pool.missCount == 1L && pool.pooledCount == 0
+    }
+    check("pool bypasses oversized slabs and evicts on cap") {
+        val pool = NativeBufferPool(
+            minSlabBytes = 1024,
+            maxRetainedSlabBytes = 4096,
+            maxTotalRetainedBytes = 4096L,
+        )
+        val oversized = pool.acquire(8192)
+        val oversizedOk = oversized.capacity() == 8192 && pool.oversizedAllocations == 1L
+        pool.release(oversized)
+        val dropped = pool.pooledCount == 0
+        val slabA = pool.acquire(4096)
+        val slabB = pool.acquire(2048)
+        pool.release(slabA)
+        val afterA = pool.pooledBytes == 4096L
+        pool.release(slabB)
+        val evicted = pool.pooledBytes <= 4096L && pool.pooledBytes == 2048L
+        pool.clear()
+        oversizedOk && dropped && afterA && evicted &&
+            pool.pooledCount == 0 && pool.pooledBytes == 0L
+    }
+    check("pool withScratch releases even on exception") {
+        val pool = NativeBufferPool(minSlabBytes = 1024, maxRetainedSlabBytes = 8192, maxTotalRetainedBytes = 16384L)
+        val thrown = runCatching {
+            pool.withScratch(1200) { buf ->
+                if (buf.limit() != 1200) throw AssertionError("limit")
+                throw IllegalStateException("boom")
+            }
+        }.exceptionOrNull()
+        thrown is IllegalStateException && pool.pooledCount == 1 && pool.pooledBytes == 2048L
+    }
+    check("upload budget enforces count and byte caps without starving large textures") {
+        val budget = TextureUploadBudget(
+            maxUploadsPerFrame = 4,
+            maxPreloadUploadsPerFrame = 2,
+            maxBytesPerFrame = 2L * 1024L * 1024L,
+        )
+        budget.beginFrame()
+        // A single 4 MiB texture must still be admitted when
+        // uploadsThisFrame == 0 so it never starves.
+        val firstAdmits = budget.canUpload(4L * 1024L * 1024L)
+        budget.recordUpload(4L * 1024L * 1024L)
+        val afterLarge = !budget.canUpload(1024L) && !budget.canPreload(1024L)
+        budget.markDeferred()
+        val deferred = budget.deferredThisFrame
+        // Reset next frame and verify preload & count caps.
+        budget.beginFrame()
+        val reset = !budget.deferredThisFrame && budget.canPreload(256L * 1024L)
+        budget.recordUpload(256L * 1024L)
+        val preloadOneLeft = budget.canPreload(256L * 1024L)
+        budget.recordUpload(256L * 1024L)
+        val preloadCapped = !budget.canPreload(256L * 1024L)
+        val foregroundStillOpen = budget.canUpload(256L * 1024L)
+        firstAdmits && afterLarge && deferred && reset && preloadOneLeft && preloadCapped && foregroundStillOpen
+    }
+    check("upload budget defaults are 8 uploads and 4 MiB a frame") {
+        TextureUploadBudget.DEFAULT_MAX_UPLOADS_PER_FRAME == 8 &&
+            TextureUploadBudget.DEFAULT_MAX_PRELOAD_UPLOADS_PER_FRAME == 4 &&
+            TextureUploadBudget.DEFAULT_MAX_BYTES_PER_FRAME == 4L * 1024L * 1024L &&
+            TextureUploadBudget().let { budget ->
+                budget.beginFrame()
+                budget.canUpload(4L * 1024L * 1024L)
+            }
+    }
+    check("Geometry.releaseScratchBuffers is a safe no-op when empty") {
+        Geometry.releaseScratchBuffers()
+        Geometry.releaseScratchBuffers()
+        true
     }
 
     println()

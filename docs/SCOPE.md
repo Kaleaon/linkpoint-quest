@@ -221,7 +221,8 @@ this milestone, under the same privacy family.
   TextureEntry (classic fallback for legacy sims) and fetched
   through the trunk's `TextureFetcher` over the region's
   GetTexture capability, uploaded to Filament through the
-  trunk's `GpuTextures` (six uploads a frame, preview mip +
+  trunk's `GpuTextures` (eight uploads a frame plus a 4 MiB
+  per-frame byte cap, preview mip +
   in-place promotion), and applied to the four system-body
   faces — the placeholder skin tone is only the
   before-they-land state. `IMG_INVISIBLE` hides its face;
@@ -256,6 +257,18 @@ this milestone, under the same privacy family.
   instead of the constraint playing silently ignored.
   Host-verified by ProbeHarness section 50 (883 checks
   total). Still owed: Layer 2, first run on a Quest.
+- [x] Render core (landed Dec 5, 2026 —
+  docs/M3-RENDER-CORE.md): the trunk's 3D-backend-selector
+  re-vendor at trunk head `98b61e9e` — `Geometry.kt` +
+  `GpuTextures.kt` re-vendored byte-identical with the new
+  `NativeBufferPool.kt` (`TextureUploadBudget` included):
+  `packVertices` reuses pooled scratch slabs instead of
+  allocating five direct buffers per mesh/skin update, the
+  upload budget is now 8 uploads + 4 MiB per frame (first
+  upload of a frame always admitted), and the renderer
+  releases the pooled slabs at teardown. Host-verified by
+  ProbeHarness section 51 (7 checks, 890 total). Still owed:
+  Layer 2, first run on a Quest.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

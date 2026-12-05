@@ -279,11 +279,16 @@ preview").
 - `core/src/main/kotlin/app/linkpoint/core/llsd/LlsdBinary.kt`
   — blob `cb5b896043111ac82df657755f9b3c7445767588`
 - `app/src/main/kotlin/app/linkpoint/viewer/world/Geometry.kt`
-  — blob `e96b87999da865739381895fbbaf09c2721b27fd`
+  — blob `24954de187616d994e424f87767b710251b10457`
   (`GpuFace` / `Geometry.upload` / `Geometry.transform`; the
   head version also carries mirror/rigged upload helpers the
   sync does not call — `mirrorFace` is unused by the trunk's
-  `WorldRenderer` too)
+  `WorldRenderer` too). Re-vendored at trunk head `98b61e9e`
+  (docs/M3-RENDER-CORE.md): `packVertices` pools its
+  `SurfaceOrientation` scratch through the new
+  `NativeBufferPool` instead of allocating five direct buffers
+  per mesh/skin update; the renderer releases the pooled slabs
+  at teardown via `Geometry.releaseScratchBuffers()`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` and
 `app/src/main/kotlin/app/linkpoint/viewer/world/` (same paths as
@@ -676,22 +681,31 @@ fetch tick. See docs/M3-MESH-FETCH.md.
 
 The upload vendors the trunk's texture-upload seam the same
 way — byte-identical, SHA-pinned, re-sync by re-fetch +
-harness check. Trunk head: `b5d51ec9` (same head as the
-mesh-fetch pin above).
+harness check. Trunk head: `98b61e9e` (same head as the
+render-core pin above).
 
 - `app/src/main/kotlin/app/linkpoint/viewer/world/GpuTextures.kt`
-  — blob `f59feba20cf4b8898f5aa8a95008cb36ef751c75`
+  — blob `173cdfa5e2735dd96ce966be1719e8bda8b4dc48`
   (decoded `TextureData` → Filament `Texture` with the full
-  mip chain, six uploads a frame, GPU-memory budget with LRU
+  mip chain, eight uploads a frame plus a 4 MiB per-frame byte
+  cap, GPU-memory budget with LRU
   eviction, preview-mip show + in-place promotion, and the
   media-texture registry the shell does not use yet; its
   closure — `TextureData` / `TextureFetcher` /
   `TextureEviction` / `ObjectMediaPlayback` — was already
   vendored. The local `android-seed` copy predates the
   budget, the preview mips and the media registry.)
+- `app/src/main/kotlin/app/linkpoint/viewer/world/NativeBufferPool.kt`
+  — blob `6114538a2642fd4f976e932d03fbd1214cb853d6`
+  (new at trunk head `98b61e9e`, docs/M3-RENDER-CORE.md: the
+  pooled native-order direct-`ByteBuffer` slabs
+  `Geometry.packVertices` reuses, plus the
+  `TextureUploadBudget` `GpuTextures` paces uploads through —
+  8 uploads + 4 MiB per frame, first upload of a frame always
+  admitted so a large texture never starves.)
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/viewer/world/`
-(same path as the trunk). The harness asserts the blob SHA.
+(same path as the trunk). The harness asserts both blob SHAs.
 
 **Harness fixture, not a source:** `tools/j2k/tiny.j2k` is
 trunk test data (`core/src/test/resources/j2k/tiny.j2k` at

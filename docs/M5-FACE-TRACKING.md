@@ -117,11 +117,14 @@ the selection rule is what this VM can prove, and the doc says so.
 
 ## Honest gaps (the next chunks)
 
-- **Per-frame sampling is NOT here (step 2).** No face tracker
-  is created (`xrCreateFaceTracker2FB`), no weights are read
-  (`xrGetFaceExpressionWeights2FB`), no `FaceWeights` reaches the
-  frame loop. The capabilities say what *could* be captured;
-  nothing has been captured.
+- **Per-frame sampling is HERE (step 2, landed Dec 5, 2026 —
+  docs/M5-FACE-SAMPLING.md).** One visual-only
+  `XR_FB_face_tracker2FB` is created at session begin and read
+  once per frame at the frame loop's predicted display time; the
+  pure-Kotlin `FaceSampler` smooths the 70 weights (invalid
+  frames dropped, audio refused), and the frame loop mirrors
+  `lastFace`. The capabilities say what *could* be captured;
+  now something is captured — but no face moves yet.
 - **The avatar drive is NOT here (step 3).** No Bento facial bone
   or blendshape on the wearer's avatar moves from face weights
   yet — blink / lid state joining the eye-bone drive (the

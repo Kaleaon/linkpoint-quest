@@ -54,9 +54,11 @@ import app.linkpoint.quest.xr.CapturePermissions
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CaptureSampler
+import app.linkpoint.quest.xr.FaceSampler
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.HAND_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.JniXrCopyBridge
+import app.linkpoint.quest.xr.JniXrFaceBridge
 import app.linkpoint.quest.xr.JniXrFilamentEngineBridge
 import app.linkpoint.quest.xr.JniXrFilamentPlatformBridge
 import app.linkpoint.quest.xr.JniXrFrameBridge
@@ -79,6 +81,7 @@ import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.valueOf
 import app.linkpoint.quest.xr.NativeXrCopy
+import app.linkpoint.quest.xr.NativeXrFace
 import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrFilamentEngine
 import app.linkpoint.quest.xr.NativeXrFilamentPlatform
@@ -97,6 +100,7 @@ import app.linkpoint.quest.xr.VrPanelController
 import app.linkpoint.quest.xr.VrPanelGeometry
 import app.linkpoint.quest.xr.XrFilamentEngineKind
 import app.linkpoint.quest.xr.XrFilamentPlatformKind
+import app.linkpoint.quest.xr.XrFaceKind
 import app.linkpoint.quest.xr.XrQuadKind
 import app.linkpoint.quest.xr.XrSampleKind
 import app.linkpoint.quest.xr.XrSessionAttachKind
@@ -222,6 +226,19 @@ class QuestVrActivity : Activity() {
      */
     var nativeSample: NativeXrSample = NativeXrSample(
         JniXrSampleBridge.tryCreate(),
+    )
+
+    /**
+     * The native face tracker (M5 sampling step): one
+     * XR_FB_face_tracker2FB, created visual-only. Created
+     * best-effort on Enter VR after the capture (a failure never
+     * aborts Enter VR — the frame loop renders without a face
+     * sampler then) and destroyed by the session end. If
+     * `libquest_xr.so` is absent the bridge degrades to
+     * loader-missing and the create reports it honestly.
+     */
+    var nativeFace: NativeXrFace = NativeXrFace(
+        JniXrFaceBridge.tryCreate(),
     )
 
     /**
@@ -471,7 +488,7 @@ class QuestVrActivity : Activity() {
 
         session = QuestVrSession(
             runtimeProbe, questProbe, nativeSession, nativeSwapchain, nativeFrame,
-            nativeSample, nativeQuad,
+            nativeSample, nativeQuad, nativeFace,
             // The M3 capture permissions, read live at attach time
             // (the OS permission can be granted between probe and
             // attach; the resolver treats a null as unknown).
@@ -1276,6 +1293,23 @@ class QuestVrActivity : Activity() {
                                         } else {
                                             null
                                         }
+                                    // The M5 face tracker (per-frame
+                                    // face sampling): best-effort — a
+                                    // failed create never aborts
+                                    // Enter VR, the loop renders
+                                    // without a face sampler then
+                                    // (the status line says which).
+                                    // No tracker on a headset
+                                    // without face cameras is not a
+                                    // failure: the facts say so and
+                                    // no sampler is built.
+                                    val faceFacts = session.createFaceTracker()
+                                    val faceSampler =
+                                        if (faceFacts.faceCreated == true) {
+                                            FaceSampler(nativeFace)
+                                        } else {
+                                            null
+                                        }
                                     val driver = StereoFrameDriver(
                                         { session.state },
                                         firstView.width,
@@ -1290,6 +1324,7 @@ class QuestVrActivity : Activity() {
                                         SwapchainEyeImagesAdapter(nativeSwapchain),
                                         copyPipeline,
                                         captureSampler,
+                                        faceSampler,
                                         // Zero-copy mode: the loop
                                         // renders through the
                                         // driver's zero-copy path
@@ -1321,6 +1356,13 @@ class QuestVrActivity : Activity() {
                                             " Capture live."
                                         } else {
                                             " Capture unavailable: ${captureFacts.reason}"
+                                        } +
+                                        if (faceSampler != null) {
+                                            " Face live."
+                                        } else if (faceFacts.reason.isNotEmpty()) {
+                                            " Face unavailable: ${faceFacts.reason}"
+                                        } else {
+                                            " Face unavailable."
                                         } +
                                         if (panel != null) {
                                             " Panel live."

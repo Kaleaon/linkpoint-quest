@@ -26,6 +26,7 @@
 #include "xr_frame.h"
 #include "xr_quad.h"
 #include "xr_sample.h"
+#include "xr_face.h"
 #include "xr_swapchain.h"
 
 #if defined(LINKPOINT_QUEST_HAVE_OPENXR)
@@ -96,17 +97,19 @@ SessionState g_state;
 
 // Destroys everything attach() created, in reverse order, and
 // resets the state. Safe to call on a half-built state (a failed
-// attach) and on an empty one. The capture goes first: its action
-// spaces / trackers / reference space must never outlive the
-// session they were created against (destroy_xr_capture() is a
-// no-op when none exists) — then the frame spaces, then the
-// swapchains, then the quad swapchain (its fill state lives on the
-// same Vulkan device), before the Vulkan device they were created
-// on is destroyed (destroy_xr_frame_spaces() /
+// attach) and on an empty one. The face tracker goes first, then
+// the capture: their trackers / action spaces / reference space
+// must never outlive the session they were created against
+// (destroy_xr_face_tracker() / destroy_xr_capture() are no-ops
+// when none exists) — then the frame spaces, then the swapchains,
+// then the quad swapchain (its fill state lives on the same
+// Vulkan device), before the Vulkan device they were created on
+// is destroyed (destroy_xr_frame_spaces() /
 // destroy_xr_swapchains() / destroy_xr_quad_swapchain() are
 // no-ops when none exist; destroy_xr_copy() is a no-op when no
 // copy ever ran).
 void cleanup_state() {
+    destroy_xr_face_tracker();
     destroy_xr_capture();
     destroy_xr_frame_spaces();
     destroy_xr_swapchains();

@@ -78,7 +78,9 @@ private val STOPPING_STATES = setOf(
  * the swapchain images (null when the renderer draws straight
  * into them — the zero-copy path, see [zeroCopy]), [capture]
  * the M3 per-frame capture feed (null when unwired — the loop
- * renders exactly as before, with no sampling). Every solved frame is
+ * renders exactly as before, with no sampling), [face] the M5
+ * per-frame face feed (null when unwired — the loop renders
+ * exactly as before, with no face sampling). Every solved frame is
  * also driven into the local avatar's Bento bones
  * ([LocalAvatarDrive], `lastDriven`) — a drive failure never fails
  * the frame, it is counted and the previous driven pose stands.
@@ -122,6 +124,7 @@ class FrameLoop(
     private val swapchain: SwapchainEyeImages,
     private val copy: StereoFrameCopy? = null,
     private val capture: CaptureSampler? = null,
+    private val face: FaceSampler? = null,
     private val zeroCopy: ZeroCopyImageIndices? = null,
     private val panel: VrPanelController? = null,
     private val onPanelClick: ((PanelClick) -> Unit)? = null,
@@ -154,6 +157,14 @@ class FrameLoop(
     var framesSampleFailed: Int = 0
         private set
 
+    /** Frames the face sampler sampled into a face frame (M5 sampling). */
+    var framesFaceSampled: Int = 0
+        private set
+
+    /** Frames the face sample failed on — the frame rendered on from the previous face. */
+    var framesFaceSampleFailed: Int = 0
+        private set
+
     /**
      * The latest driven local-avatar pose, null before the first
      * driven frame. Volatile: the activity reads it for the status
@@ -174,6 +185,16 @@ class FrameLoop(
 
     /** The latest drive failure's reason, null when none has failed. */
     var lastDriveFailure: String? = null
+        private set
+
+    /**
+     * The latest face frame, null before the first good sample.
+     * Volatile: the activity reads it for the status line (and the
+     * avatar face drive will read it) while the loop thread writes
+     * it (M5 face sampling).
+     */
+    @Volatile
+    var lastFace: FaceFrame? = null
         private set
 
     /**
@@ -391,6 +412,22 @@ class FrameLoop(
                 }
             } else {
                 framesSampleFailed++
+            }
+        }
+
+        // 6c. Face sampling (M5): the face tracker + the smoother
+        // become the face frame for this frame. It runs after the
+        // capture sample and before the driver builds the frame —
+        // even on a frame the driver then skips, so the face never
+        // jumps when rendering resumes. A failed sample never fails
+        // the frame: it is counted and the previous face stands.
+        if (face != null) {
+            val faceFrame = face.sampleFrame(wait.predictedDisplayTimeNs)
+            if (faceFrame != null) {
+                framesFaceSampled++
+                lastFace = faceFrame
+            } else {
+                framesFaceSampleFailed++
             }
         }
 

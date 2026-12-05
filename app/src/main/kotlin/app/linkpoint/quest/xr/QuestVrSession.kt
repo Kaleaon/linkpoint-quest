@@ -81,6 +81,15 @@ import app.linkpoint.core.xr.XrSessionState
  * its session; a destroy failure is recorded in
  * [lastCaptureDestroy], not hidden.
  *
+ * M5 per-frame face sampling: [nativeFace] (null when unwired)
+ * owns the native face tracker behind the same graph.
+ * [createFaceTracker] runs after the begin (SESSION_RUNNING); a
+ * failed create leaves the tracker uncreated and the session
+ * running — face tracking is best-effort, never a reason to abort
+ * VR. [destroyFaceTracker] runs in [endSession] before the native
+ * end, so no tracker outlives its session; a destroy failure is
+ * recorded in [lastFaceTrackerDestroy], not hidden.
+ *
  * Pure Kotlin; the Android activity owns the platform probes.
  */
 class QuestVrSession(
@@ -91,6 +100,7 @@ class QuestVrSession(
     private val nativeFrame: NativeXrFrame? = null,
     private val nativeSample: NativeXrSample? = null,
     private val nativeQuad: NativeXrQuad? = null,
+    private val nativeFace: NativeXrFace? = null,
     private val capturePermissions: () -> CapturePermissions = { CapturePermissions() },
 ) {
     private var cachedRuntime: XrProbeResult? = null
@@ -173,6 +183,17 @@ class QuestVrSession(
 
     /** Facts from the latest capture destroy call, null before the first. */
     var lastCaptureDestroy: XrFrameCallFacts? = null
+        private set
+
+    /** Whether the native face tracker is created (false when unwired). */
+    val faceTrackerCreated: Boolean get() = nativeFace?.created == true
+
+    /** Facts from the latest face-tracker create attempt, null before the first. */
+    var lastFaceTracker: XrFaceCreateFacts? = null
+        private set
+
+    /** Facts from the latest face-tracker destroy call, null before the first. */
+    var lastFaceTrackerDestroy: XrFrameCallFacts? = null
         private set
 
     /** Facts from the latest frame-spaces create / destroy call, null before the first. */
@@ -366,6 +387,38 @@ class QuestVrSession(
     }
 
     /**
+     * Creates the native face tracker (visual data source only).
+     * Requires SESSION_RUNNING — run after [beginSession]. With
+     * no native face tracker wired, returns the loader-missing
+     * facts. A failed create leaves the session running — face
+     * tracking is best-effort and never aborts VR. The tracker is
+     * only created when the attach enabled face tracking; on a
+     * headset without it the facts say so (faceCreated null) and
+     * the caller builds no face sampler.
+     */
+    fun createFaceTracker(): XrFaceCreateFacts {
+        check(state == XrSessionState.SESSION_RUNNING) {
+            "createFaceTracker() requires SESSION_RUNNING, was $state"
+        }
+        val facts = nativeFace?.create()
+            ?: LoaderMissingXrFaceBridge.create()
+        lastFaceTracker = facts
+        return facts
+    }
+
+    /**
+     * Destroys the native face tracker; a no-op when not created
+     * or unwired. Returns the destroy facts — a failure is
+     * recorded in [lastFaceTrackerDestroy], not hidden.
+     */
+    fun destroyFaceTracker(): XrFrameCallFacts {
+        val facts = nativeFace?.destroy()
+            ?: LoaderMissingXrFaceBridge.destroy()
+        lastFaceTrackerDestroy = facts
+        return facts
+    }
+
+    /**
      * Begins the session. With a native session wired, requires it
      * attached and runs the native begin first: a native begin
      * failure throws IllegalStateException (state stays READY) and
@@ -391,21 +444,25 @@ class QuestVrSession(
 
     /**
      * Ends the session. With a native session wired, destroys the
-     * native capture first (a destroy failure after a clean run is
-     * recorded in [lastCaptureDestroy] and does not throw — the
-     * session cleanup destroys any capture still standing), then
-     * ends the native session (a native end failure throws, state
-     * stays SESSION_RUNNING), then destroys the native swapchains
-     * — a destroy failure after a clean end is recorded in
-     * [lastSwapchainCall] and does not throw (the session did end;
-     * the native session cleanup destroys any swapchains still
-     * standing) — then the trunk transition, then the native
-     * detach. A detach failure after a clean end is recorded in
-     * [lastSessionCall] and does not throw (the runtime session did
-     * end; retry with [detachNativeSession]).
+     * native face tracker first, then the native capture (a
+     * destroy failure after a clean run is recorded in
+     * [lastFaceTrackerDestroy] / [lastCaptureDestroy] and does not
+     * throw — the session cleanup destroys any tracker / capture
+     * still standing), then ends the native session (a native end
+     * failure throws, state stays SESSION_RUNNING), then destroys
+     * the native swapchains — a destroy failure after a clean end
+     * is recorded in [lastSwapchainCall] and does not throw (the
+     * session did end; the native session cleanup destroys any
+     * swapchains still standing) — then the trunk transition, then
+     * the native detach. A detach failure after a clean end is
+     * recorded in [lastSessionCall] and does not throw (the
+     * runtime session did end; retry with [detachNativeSession]).
      */
     fun endSession() {
         val native = nativeSession
+        if (nativeFace?.created == true) {
+            destroyFaceTracker()
+        }
         if (nativeSample?.created == true) {
             destroyCapture()
         }
@@ -453,5 +510,7 @@ class QuestVrSession(
         lastFrameCall = null
         lastCapture = null
         lastCaptureDestroy = null
+        lastFaceTracker = null
+        lastFaceTrackerDestroy = null
     }
 }

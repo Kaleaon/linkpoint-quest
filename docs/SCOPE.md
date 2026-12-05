@@ -346,11 +346,21 @@ capture the same frame.
   expression channels the drive will consume, and the honesty
   rule that the eye-look weights are not gaze (no channel reads
   them). Host-verified by ProbeHarness section 40 (19 checks,
-  harness 703 total). Still owed: per-frame sampling (step 2),
-  the avatar drive (step 3), the in-viewer toggle + live
-  indicator, first run on a Quest Pro.
-- [ ] Per-frame face sampling (step 2): the face tracker +
-  per-frame weights into the frame loop.
+  harness 703 total). Still owed: the avatar drive (step 3), the
+  in-viewer toggle + live indicator, first run on a Quest Pro.
+- [x] Per-frame face sampling (step 2, landed Dec 5, 2026 —
+  docs/M5-FACE-SAMPLING.md): one visual-only
+  `XR_FB_face_tracker2FB` created at session begin, read once per
+  frame at the frame loop's predicted display time, the 70 weights
+  + 2 confidences over a 78-field JNI wire, the pure-Kotlin
+  `FaceSampler` smoothing them (invalid frames dropped, audio
+  refused) and the frame loop mirroring `lastFace`; session +
+  activity wiring best-effort, so a headset without face cameras
+  builds no sampler and reports no error. Host-verified by
+  ProbeHarness section 41 (22 checks, harness 725 total) + the
+  host face test (stub + real). Still owed: the avatar drive
+  (step 3), the in-viewer toggle + live indicator, first run on a
+  Quest Pro.
 - [ ] Avatar face drive (step 3): Bento facial bones / blendshapes
   from the weights, blink joining the eye-bone drive, toggles +
   indicator.

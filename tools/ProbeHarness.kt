@@ -111,6 +111,8 @@ import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.BoneDrive
 import app.linkpoint.quest.xr.EyeTrackingCapability
+import app.linkpoint.quest.xr.FaceSampler
+import app.linkpoint.quest.xr.FACE_WIRE_FIELD_COUNT
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.FrameLoopResult
 import app.linkpoint.quest.xr.GazePose
@@ -127,8 +129,10 @@ import app.linkpoint.quest.xr.TOUCH_BUTTON_SECONDARY
 import app.linkpoint.quest.xr.TouchHand
 import app.linkpoint.quest.xr.TouchState
 import app.linkpoint.quest.xr.LoaderMissingXrCopyBridge
+import app.linkpoint.quest.xr.LoaderMissingXrFaceBridge
 import app.linkpoint.quest.xr.LoaderMissingXrFrameBridge
 import app.linkpoint.quest.xr.NativeXrCopy
+import app.linkpoint.quest.xr.NativeXrFace
 import app.linkpoint.quest.xr.NativeXrFrame
 import app.linkpoint.quest.xr.NativeXrSample
 import app.linkpoint.quest.xr.SAMPLE_BODY_JOINTS
@@ -136,6 +140,10 @@ import app.linkpoint.quest.xr.SAMPLE_WIRE_FIELD_COUNT
 import app.linkpoint.quest.xr.XrBodyJointSample
 import app.linkpoint.quest.xr.XrBodySample
 import app.linkpoint.quest.xr.XrControllerSample
+import app.linkpoint.quest.xr.XrFaceBridge
+import app.linkpoint.quest.xr.XrFaceCreateFacts
+import app.linkpoint.quest.xr.XrFaceKind
+import app.linkpoint.quest.xr.XrFaceSampleFacts
 import app.linkpoint.quest.xr.XrHandJointSample
 import app.linkpoint.quest.xr.XrHandSample
 import app.linkpoint.quest.xr.XrSampleBridge
@@ -143,6 +151,8 @@ import app.linkpoint.quest.xr.XrSampleCreateFacts
 import app.linkpoint.quest.xr.XrSampleFacts
 import app.linkpoint.quest.xr.XrSampleKind
 import app.linkpoint.quest.xr.XrSamplePose
+import app.linkpoint.quest.xr.parseNativeFaceCreate
+import app.linkpoint.quest.xr.parseNativeFaceSample
 import app.linkpoint.quest.xr.parseNativeSample
 import app.linkpoint.quest.xr.parseNativeSampleCreate
 import app.linkpoint.quest.xr.xrOrientationToAvatarLocal
@@ -8342,6 +8352,246 @@ fun main(args: Array<String>) {
             }
     }
 
+    // --- 41. M5 face-tracking evaluation, part 2: per-frame face
+    // sampling (docs/M5-FACE-SAMPLING.md) — the visual-only
+    // XR_FB_face_tracker2FB read once per frame, the 78-field JNI
+    // wire, the FaceSampler smoothing + invalid-drop + audio
+    // refusal, and the session + frame-loop wiring.
+    fun faceSamplerWith(vararg set: Pair<FaceExpression, Float>): FaceSampler {
+        val bridge = FakeFaceBridge(sampleFacts = goodFaceFacts(set = set.toMap()))
+        val native = NativeXrFace(bridge)
+        native.create()
+        return FaceSampler(native)
+    }
+    check("face wire: 78 fields by the documented arithmetic") {
+        FACE_WIRE_FIELD_COUNT == 4 + 1 + 1 + FaceExpression.COUNT + 2
+    }
+    check("face wire: a good wire round-trips") {
+        val facts = parseNativeFaceSample(
+            goodFaceWire(FaceExpression.JAW_DROP to 0.5f, FaceExpression.LIP_CORNER_PULLER_L to 0.8f),
+        )
+        facts.kind == XrFaceKind.OK && facts.timestampNs == 123456789L && facts.valid &&
+            facts.dataSource == FaceDataSource.VISUAL &&
+            facts.weights[FaceExpression.JAW_DROP.index] == 0.5f &&
+            facts.weights[FaceExpression.LIP_CORNER_PULLER_L.index] == 0.8f &&
+            facts.weights[FaceExpression.TONGUE_RETREAT.index] == 0f &&
+            facts.confidences[0] == 0.9f && facts.confidences[1] == 0.8f
+    }
+    check("face wire: a failure array degrades to error facts, never a fake face") {
+        val facts = parseNativeFaceSample(arrayOf("ERROR", "sync failed", "", "0"))
+        facts.kind == XrFaceKind.ERROR && facts.timestampNs == 0L && !facts.valid &&
+            facts.weights.all { it == 0f }
+    }
+    check("face wire: a short array is malformed") {
+        parseNativeFaceSample(arrayOf("OK", "", "", "1", "1")).kind == XrFaceKind.ERROR
+    }
+    check("face wire: a garbage weight is malformed") {
+        val wire = goodFaceWire().copyOf()
+        wire[6 + FaceExpression.JAW_DROP.index] = "not-a-number"
+        parseNativeFaceSample(wire).kind == XrFaceKind.ERROR
+    }
+    check("face wire: an unknown data source is malformed") {
+        val wire = goodFaceWire().copyOf()
+        wire[5] = "SMELL"
+        parseNativeFaceSample(wire).kind == XrFaceKind.ERROR
+    }
+    check("face wire: an unknown kind is malformed") {
+        val wire = goodFaceWire().copyOf()
+        wire[0] = "MAYBE"
+        parseNativeFaceSample(wire).kind == XrFaceKind.ERROR
+    }
+    check("face create wire: a created tracker round-trips") {
+        val facts = parseNativeFaceCreate(arrayOf("OK", "", "", "1", "1"))
+        facts.kind == XrFaceKind.OK && facts.faceEnabled == true &&
+            facts.faceCreated == true && facts.dataSource == "visual"
+    }
+    check("face create wire: not-enabled degrades to not-attempted, never a partial answer") {
+        val facts = parseNativeFaceCreate(arrayOf("OK", "Face tracking was not enabled at attach", "", "0", ""))
+        facts.kind == XrFaceKind.OK && facts.faceEnabled == false &&
+            facts.faceCreated == null && facts.dataSource == null
+    }
+    check("face create wire: a wrong length is malformed") {
+        parseNativeFaceCreate(arrayOf("OK", "", "")).kind == XrFaceKind.ERROR
+    }
+    check("face sampler: a valid frame returns the weights, smoothed from neutral on the first frame") {
+        val sampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        val frame = sampler.sampleFrame(1_000_000L)
+        frame != null && frame.weights.weight(FaceExpression.JAW_DROP) == 1f &&
+            frame.confidences[0] == 0.9f && sampler.samplesOk == 1 &&
+            sampler.lastFace == frame && frame.sampledAtNs == 1_000_000L
+    }
+    check("face sampler: smoothing blends toward the new frame") {
+        val bridge = FakeFaceBridge()
+        val native = NativeXrFace(bridge)
+        native.create()
+        val sampler = FaceSampler(native, smoothingAlpha = 0.5f)
+        bridge.sampleFacts = goodFaceFacts(set = mapOf(FaceExpression.JAW_DROP to 0f))
+        sampler.sampleFrame(1_000_000L)
+        bridge.sampleFacts = goodFaceFacts(set = mapOf(FaceExpression.JAW_DROP to 1f))
+        val frame = sampler.sampleFrame(1_013_888L)
+        frame != null && frame.weights.weight(FaceExpression.JAW_DROP) == 0.5f &&
+            frame.weights.provenance == Provenance.TRACKED
+    }
+    check("face sampler: an invalid frame is dropped and the previous face stands") {
+        val bridge = FakeFaceBridge()
+        val native = NativeXrFace(bridge)
+        native.create()
+        val sampler = FaceSampler(native)
+        bridge.sampleFacts = goodFaceFacts(set = mapOf(FaceExpression.JAW_DROP to 1f))
+        val first = sampler.sampleFrame(1_000_000L)
+        bridge.sampleFacts = goodFaceFacts(valid = false)
+        val second = sampler.sampleFrame(1_013_888L)
+        first != null && second == null && sampler.samplesOk == 1 &&
+            sampler.samplesFailed == 1 && sampler.lastFace == first &&
+            sampler.lastFailure == "face sample invalid this frame"
+    }
+    check("face sampler: audio data is refused, never blended into a visual face") {
+        val bridge = FakeFaceBridge()
+        val native = NativeXrFace(bridge)
+        native.create()
+        val sampler = FaceSampler(native)
+        bridge.sampleFacts = goodFaceFacts(set = mapOf(FaceExpression.JAW_DROP to 0f))
+        val first = sampler.sampleFrame(1_000_000L)
+        bridge.sampleFacts = goodFaceFacts(
+            set = mapOf(FaceExpression.JAW_DROP to 1f),
+            dataSource = FaceDataSource.AUDIO,
+        )
+        val second = sampler.sampleFrame(1_013_888L)
+        first != null && second == null && sampler.samplesOk == 1 &&
+            sampler.samplesFailed == 1 && sampler.lastFace == first &&
+            sampler.lastFailure == "face sample refused: audio data source"
+    }
+    check("face sampler: a sample before create is guarded in Kotlin — zero native calls") {
+        val bridge = FakeFaceBridge()
+        val native = NativeXrFace(bridge)
+        val sampler = FaceSampler(native)
+        val frame = sampler.sampleFrame(1_000_000L)
+        frame == null && bridge.sampleCalls == 0 && sampler.samplesFailed == 1 &&
+            sampler.lastFailure == "face sample failed: Face tracker is not created — create it first"
+    }
+    check("face tracker: a second create is rejected in Kotlin — one native call") {
+        val bridge = FakeFaceBridge()
+        val native = NativeXrFace(bridge)
+        val first = native.create()
+        val second = native.create()
+        first.kind == XrFaceKind.OK && second.kind == XrFaceKind.ERROR &&
+            bridge.createCalls == 1 && native.created
+    }
+    check("face sampler: reset clears the face, the counters stand") {
+        val sampler = faceSamplerWith(FaceExpression.JAW_DROP to 1f)
+        sampler.sampleFrame(1_000_000L)
+        sampler.reset()
+        sampler.lastFace == null && sampler.samplesOk == 1 && sampler.samplesFailed == 0
+    }
+    check("quest session createFaceTracker requires SESSION_RUNNING") {
+        val bridge = FakeSessionBridge(allLiveFaceFacts())
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            nativeFace = NativeXrFace(FakeFaceBridge()),
+            capturePermissions = { allFaceGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        try {
+            session.createFaceTracker()
+            false
+        } catch (e: IllegalStateException) {
+            true
+        }
+    }
+    check("quest session createFaceTracker creates and endSession destroys it") {
+        val bridge = FakeSessionBridge(allLiveFaceFacts())
+        val faceBridge = FakeFaceBridge()
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            nativeFace = NativeXrFace(faceBridge),
+            capturePermissions = { allFaceGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        session.beginSession()
+        val facts = session.createFaceTracker()
+        facts.kind == XrFaceKind.OK && facts.faceCreated == true &&
+            session.faceTrackerCreated && run {
+                session.endSession()
+                faceBridge.destroyCalls == 1 && !session.faceTrackerCreated
+            }
+    }
+    check("quest session createFaceTracker with no native face wired is loader-missing") {
+        val bridge = FakeSessionBridge(allLiveFaceFacts())
+        val session = QuestVrSession(
+            XrRuntimeProbe { XrProbeResult.Present("Meta XR") },
+            QuestProbe { runtime -> buildReport("Quest Pro", "Meta", runtime, true, true) },
+            NativeXrSession(bridge),
+            capturePermissions = { allFaceGranted },
+        )
+        session.probeRuntime()
+        session.attachNativeSession()
+        session.beginSession()
+        val facts = session.createFaceTracker()
+        facts.kind == XrFaceKind.LOADER_MISSING && facts.faceCreated == null &&
+            session.lastFaceTracker == facts && run {
+                session.endSession()
+                session.reset()
+                session.lastFaceTracker == null && session.lastFaceTrackerDestroy == null
+            }
+    }
+    check("frame loop with a face sampler samples the face and mirrors it") {
+        val faceBridge = FakeFaceBridge()
+        val nativeFace = NativeXrFace(faceBridge)
+        nativeFace.create()
+        val faceSampler = FaceSampler(nativeFace)
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, null, faceSampler,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesFaceSampled == 1 &&
+            loop.framesFaceSampleFailed == 0 && loop.lastFace != null &&
+            faceBridge.sampleCalls == 1
+    }
+    check("frame loop with a failing face sampler renders on from the previous face") {
+        val faceBridge = FakeFaceBridge(
+            sampleFacts = goodFaceFacts().copy(kind = XrFaceKind.ERROR, reason = "get failed"),
+        )
+        val nativeFace = NativeXrFace(faceBridge)
+        nativeFace.create()
+        val faceSampler = FaceSampler(nativeFace)
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, null, faceSampler,
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED && loop.framesFaceSampled == 0 &&
+            loop.framesFaceSampleFailed == 1 && loop.lastFace == null
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -8841,6 +9091,73 @@ private class FakeSampleBridge(
         destroyCalls++
         return destroyFacts
     }
+}
+
+/** A fake face-tracker bridge for the M5 sampling checks. */
+private class FakeFaceBridge(
+    var createFacts: XrFaceCreateFacts = XrFaceCreateFacts(
+        XrFaceKind.OK, "", null, true, true, "visual",
+    ),
+    var sampleFacts: XrFaceSampleFacts = goodFaceFacts(),
+    var destroyFacts: XrFrameCallFacts = XrFrameCallFacts(true, "", null),
+) : XrFaceBridge {
+    var createCalls = 0
+    var sampleCalls = 0
+    var destroyCalls = 0
+    var lastSampleTime: Long? = null
+
+    override fun create(): XrFaceCreateFacts {
+        createCalls++
+        return createFacts
+    }
+
+    override fun sample(displayTimeNs: Long): XrFaceSampleFacts {
+        sampleCalls++
+        lastSampleTime = displayTimeNs
+        return sampleFacts
+    }
+
+    override fun destroy(): XrFrameCallFacts {
+        destroyCalls++
+        return destroyFacts
+    }
+}
+
+/** A well-formed face sample: valid, visual, jaw at the given weights, confidences 0.9 / 0.8. */
+private fun goodFaceFacts(
+    valid: Boolean = true,
+    dataSource: FaceDataSource = FaceDataSource.VISUAL,
+    set: Map<FaceExpression, Float> = emptyMap(),
+): XrFaceSampleFacts {
+    val weights = FloatArray(FaceExpression.COUNT)
+    for ((expr, v) in set) weights[expr.index] = v
+    return XrFaceSampleFacts(
+        kind = XrFaceKind.OK,
+        reason = "",
+        xrResult = null,
+        timestampNs = 123456789L,
+        valid = valid,
+        dataSource = dataSource,
+        weights = weights,
+        confidences = floatArrayOf(0.9f, 0.8f),
+    )
+}
+
+/** A well-formed 78-field face wire (see xr_face_jni.cpp): valid, visual, confidences 0.9 / 0.8. */
+private fun goodFaceWire(vararg set: Pair<FaceExpression, Float>): Array<String> {
+    val fields = ArrayList<String>(FACE_WIRE_FIELD_COUNT)
+    fields += "OK"
+    fields += ""
+    fields += ""
+    fields += "123456789"
+    fields += "1" // valid
+    fields += "VISUAL"
+    val weights = FloatArray(FaceExpression.COUNT)
+    for ((expr, v) in set) weights[expr.index] = v
+    for (w in weights) fields += w.toString()
+    fields += "0.9" // lower-face confidence
+    fields += "0.8" // upper-face confidence
+    return fields.toTypedArray()
 }
 
 /** The located views the fake frame bridge returns: identity head pose, symmetric FOVs, valid flags. */

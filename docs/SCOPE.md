@@ -410,8 +410,21 @@ capture the same frame.
   local eyes stay identity. Host-verified by ProbeHarness
   section 45 (13 checks, harness 799 total). Still owed: the
   social half, first run on a Quest Pro.
-- [ ] Social (the other half of M5): presence, nameplates and the
-  face-driven social cues in-world.
+- [x] Social, part 1 — presence + nameplates (landed Dec 5, 2026 —
+  docs/M5-SOCIAL.md): the pure-Kotlin `ResidentPresence` from the
+  session feed's snapshot (other avatars in range, nearest first,
+  our own avatar never plated, names unresolved until the
+  GetDisplayNames lookup lands — plates read "Resident"
+  meanwhile), the `NameplatePixels` rasterizer sharing the panel
+  5×7 font, and the world scene drawing one billboarded textured
+  quad per plate (single-face geometry, fullbright, caller-owned
+  material instance) + the flat status line naming the count.
+  Host-verified by ProbeHarness section 46 (16 checks, harness
+  815 total). Still owed: the GetDisplayNames lookup, the
+  face-driven social cues for others (Layer 2), first run on a
+  Quest Pro.
+- [ ] Social, part 2 — face-driven social cues for other residents
+  (over the Layer 2 pose stream) + the GetDisplayNames lookup.
 - [ ] First run on a Quest Pro.
 
 ## Explicitly NOT in this repo

@@ -150,6 +150,10 @@ val INDICATOR_EYE_APPEARANCE =
 val INDICATOR_FACE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 0.65f, 0.2f, 1f), 1f, 1f, 0f)
 
+/** A resident's nameplate (white, fullbright — it reads like UI, not like a lit prim, docs/M5-SOCIAL.md). */
+val NAMEPLATE_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f, fullbright = true)
+
 /**
  * The face appearance for one face of an object, or null when the
  * object carries no appearance for it (avatars, and objects with

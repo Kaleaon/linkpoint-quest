@@ -37,6 +37,7 @@ import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
+import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
@@ -454,6 +455,16 @@ class QuestVrActivity : Activity() {
     /** The capture view's status line (M5 step 4) — loop-thread only, like the view flag above. */
     private var captureStatus: String = ""
     private var captureStatusError: Boolean = false
+
+    /**
+     * The last presence the world scene reported (M5 social,
+     * docs/M5-SOCIAL.md) — the residents in range, for the flat
+     * status line. Volatile: the render thread writes it (the
+     * scene's presence listener) while the UI thread reads it.
+     * Null before the first report (no session yet).
+     */
+    @Volatile
+    private var lastPresence: ResidentPresence? = null
 
     /**
      * The last capture pixels rendered for the panel + the state
@@ -1096,6 +1107,7 @@ class QuestVrActivity : Activity() {
             locomotionLine(loop) +
             pointerLine(loop) +
             indicatorLine(loop) +
+            presenceLine() +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -1168,6 +1180,20 @@ class QuestVrActivity : Activity() {
         val plan = loop.lastCaptureIndicator ?: return ""
         if (plan.dots.isEmpty()) return ""
         return " — capture: ${plan.describe()}"
+    }
+
+    /**
+     * " — 3 residents nearby" while anyone else is in range, or
+     * "" before the first presence report and whenever nobody is
+     * around — the in-world plates are the presence in VR; the
+     * flat status line names the same state (docs/M5-SOCIAL.md).
+     * An empty presence is not a count, so it reads as nothing,
+     * never as "0 residents".
+     */
+    private fun presenceLine(): String {
+        val presence = lastPresence ?: return ""
+        if (presence.residents.isEmpty()) return ""
+        return " — ${presence.describe()}"
     }
 
     /**
@@ -1404,7 +1430,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() } }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,

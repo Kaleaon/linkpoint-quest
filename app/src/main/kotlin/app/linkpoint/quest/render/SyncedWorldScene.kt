@@ -17,8 +17,13 @@ import app.linkpoint.quest.xr.CaptureIndicatorDot
 import app.linkpoint.quest.xr.CaptureIndicatorKind
 import app.linkpoint.quest.xr.CaptureIndicatorPlan
 import app.linkpoint.quest.xr.LocalAvatarPose
+import app.linkpoint.quest.xr.Nameplate
 import app.linkpoint.quest.xr.PanelLaser
 import app.linkpoint.quest.xr.planPanelLaser
+import app.linkpoint.quest.xr.ResidentPresence
+import app.linkpoint.quest.xr.nameplateFace
+import app.linkpoint.quest.xr.presenceFromSnapshot
+import app.linkpoint.quest.xr.renderNameplatePixels
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuTextures
 import app.linkpoint.viewer.world.GpuFace
@@ -26,9 +31,13 @@ import com.google.android.filament.Texture
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
+import com.google.android.filament.MaterialInstance
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Scene
 import com.google.android.filament.Skybox
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
 
 /**
  * The world scene behind [FilamentWorldScene]: the trunk
@@ -136,6 +145,23 @@ class SyncedWorldScene(
      * is up.
      */
     private val captureIndicatorProvider: (() -> CaptureIndicatorPlan?)? = null,
+    /**
+     * Our own agent id (M5 social, docs/M5-SOCIAL.md): the
+     * activity's session id, so the presence never plates the
+     * wearer. Null (or no session yet) plates every avatar in
+     * range — the provider is non-null exactly when a session
+     * exists, so a plate before login cannot happen.
+     */
+    private val ownAgentIdProvider: (() -> UUID?)? = null,
+    /**
+     * Presence changes (M5 social, docs/M5-SOCIAL.md): called
+     * when the plated set changes (a resident joins, leaves,
+     * or their plate text resolves) — NOT on motion, so the
+     * activity's status line does not repaint every frame.
+     * Runs on the render thread; the activity hops to the UI
+     * thread itself.
+     */
+    private val presenceListener: ((ResidentPresence) -> Unit)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -241,6 +267,35 @@ class SyncedWorldScene(
         get() = (if (indicatorEyeEntity != null) 1 else 0) +
             (if (indicatorFaceEntity != null) 1 else 0)
 
+    /**
+     * One drawn nameplate (M5 social, docs/M5-SOCIAL.md): the
+     * entity, its uploaded text texture, and the caller-owned
+     * material instance bound to it — all three die together
+     * when the resident leaves or the text resolves.
+     */
+    private class NameplateDrawn(
+        val entity: Int,
+        val texture: Texture,
+        val material: MaterialInstance,
+        var text: String,
+    )
+
+    /** Nameplates currently drawn, by agent id. */
+    private val nameplates = HashMap<UUID, NameplateDrawn>()
+
+    /** The one uploaded nameplate quad every plate shares. */
+    private var nameplateFace: GpuFace? = null
+
+    /** The latest presence (the scene computes it from the snapshot each frame). */
+    var lastPresence: ResidentPresence = ResidentPresence.EMPTY
+        private set
+
+    /** The (agent, text) set the listener last heard, so motion alone never re-fires it. */
+    private var lastPlateSignature: Set<Pair<UUID, String>> = emptySet()
+
+    /** Nameplates currently drawn (0 when nobody is in range). */
+    val nameplatesDrawn: Int get() = nameplates.size
+
     /** Proxy parts currently drawn (0 when no driven pose is up). */
     var avatarParts: Int = 0
         private set
@@ -259,9 +314,22 @@ class SyncedWorldScene(
         // own pose draws whenever a driven frame exists, even
         // before login, so it updates ahead of the object sync.
         updateAvatar(headPosition)
-        val snapshot = provider?.snapshot() ?: return
+        val snapshot = provider?.snapshot()
+        if (snapshot == null) {
+            // No region: no residents, so no plates — and the
+            // listener hears the empty presence, so the status
+            // line drops the count with the world.
+            clearNameplates()
+            return
+        }
         // The rig's triples are doubles; the scene types are floats.
         val head = FloatArray(3) { headPosition[it].toFloat() }
+        // The nameplates (M5 social): presence from this frame's
+        // snapshot, drawn before the object sync — a resident
+        // who just arrived plates this frame, not after the
+        // sync's 500 ms throttle, and a plate follows motion
+        // every frame.
+        updateNameplates(snapshot, head)
         val plan = sync.sync(snapshot, head, nowNanos)
         stats = plan.stats
         if (!plan.synced) return
@@ -683,6 +751,124 @@ class SyncedWorldScene(
             updateIndicatorDot(indicatorFaceEntity, null, INDICATOR_FACE_APPEARANCE)
     }
 
+    /**
+     * Draws the residents' nameplates (docs/M5-SOCIAL.md):
+     * presence from this frame's snapshot, one textured quad
+     * per planned plate. A plate whose text is unchanged only
+     * moves (its transform is updated in place); a plate whose
+     * text changed — a name resolving — is rebuilt, texture
+     * and material instance included, so no frame renders a
+     * face bound to a destroyed texture; a resident who left
+     * has their plate destroyed. The listener hears only set
+     * changes (join / leave / text resolve), never motion.
+     * This path does no I/O; if it throws, the renderer's eye
+     * render fails that eye (counted) and the loop continues —
+     * the plates never wedge a frame.
+     */
+    private fun updateNameplates(snapshot: WorldSnapshot, head: FloatArray) {
+        val presence = presenceFromSnapshot(
+            snapshot,
+            ownAgentIdProvider?.invoke(),
+            Vec3(head[0], head[1], head[2]),
+        )
+        lastPresence = presence
+        val signature = presence.nameplates.map { it.agentId to it.text }.toSet()
+        if (signature != lastPlateSignature) {
+            lastPlateSignature = signature
+            presenceListener?.invoke(presence)
+        }
+        val wanted = presence.nameplates.associateBy { it.agentId }
+        val it = nameplates.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key !in wanted) {
+                destroyNameplate(e.value)
+                it.remove()
+            }
+        }
+        for (plate in presence.nameplates) {
+            val existing = nameplates[plate.agentId]
+            if (existing != null && existing.text == plate.text) {
+                tm.setTransform(
+                    tm.getInstance(existing.entity),
+                    Geometry.transform(
+                        plate.center.x, plate.center.y, plate.center.z,
+                        plate.rotation.x, plate.rotation.y, plate.rotation.z, plate.rotation.w,
+                        plate.widthM, plate.heightM, 1f,
+                    ),
+                )
+            } else {
+                if (existing != null) {
+                    destroyNameplate(existing)
+                    nameplates.remove(plate.agentId)
+                }
+                nameplates[plate.agentId] = buildNameplate(plate)
+            }
+        }
+    }
+
+    /**
+     * Builds one plate's entity: the rasterized name pixels
+     * become a Filament texture (the same Builder + setImage
+     * the white texture uses — a local upload, not the
+     * GetTexture path, so it needs no fetcher), bound through
+     * a caller-owned material instance (the shared cache keys
+     * on the texture's native object, which a rebuilt plate's
+     * replacement can recycle). The single-face quad is
+     * uploaded once and shared; the entity transform carries
+     * the billboard rotation and the text's aspect.
+     */
+    private fun buildNameplate(plate: Nameplate): NameplateDrawn {
+        if (nameplateFace == null) nameplateFace = Geometry.upload(engine, nameplateFace())
+        val face = nameplateFace!!
+        val raster = renderNameplatePixels(plate.text)
+        val texture = Texture.Builder().width(raster.width).height(raster.height).levels(1)
+            .sampler(Texture.Sampler.SAMPLER_2D).format(Texture.InternalFormat.RGBA8).build(engine)
+        val buf = ByteBuffer.allocateDirect(raster.pixels.size).order(ByteOrder.nativeOrder())
+            .put(raster.pixels).also { it.flip() }
+        texture.setImage(engine, 0, Texture.PixelBufferDescriptor(buf, Texture.Format.RGBA, Texture.Type.UBYTE))
+        val material = materials.unsharedFace(NAMEPLATE_APPEARANCE, texture, false, lighting)
+        val entity = EntityManager.get().create()
+        tm.create(entity)
+        RenderableManager.Builder(1)
+            .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, face.vb, face.ib, 0, face.indexCount)
+            .material(0, material)
+            .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
+            .culling(true).castShadows(false).receiveShadows(false)
+            .build(engine, entity)
+        scene.addEntity(entity)
+        tm.setTransform(
+            tm.getInstance(entity),
+            Geometry.transform(
+                plate.center.x, plate.center.y, plate.center.z,
+                plate.rotation.x, plate.rotation.y, plate.rotation.z, plate.rotation.w,
+                plate.widthM, plate.heightM, 1f,
+            ),
+        )
+        return NameplateDrawn(entity, texture, material, plate.text)
+    }
+
+    /** Destroys one plate's entity, texture, and material instance. */
+    private fun destroyNameplate(drawn: NameplateDrawn) {
+        scene.remove(drawn.entity)
+        engine.destroyEntity(drawn.entity)
+        EntityManager.get().destroy(drawn.entity)
+        engine.destroyMaterialInstance(drawn.material)
+        engine.destroyTexture(drawn.texture)
+    }
+
+    /** Removes every nameplate, and tells the listener the region is empty (once). */
+    private fun clearNameplates() {
+        if (nameplates.isEmpty() && lastPresence == ResidentPresence.EMPTY) return
+        for (drawn in nameplates.values) destroyNameplate(drawn)
+        nameplates.clear()
+        lastPresence = ResidentPresence.EMPTY
+        if (lastPlateSignature.isNotEmpty()) {
+            lastPlateSignature = emptySet()
+            presenceListener?.invoke(ResidentPresence.EMPTY)
+        }
+    }
+
     private fun destroyDrawn(localId: Long) {
         val d = drawn.remove(localId) ?: return
         // Filament 1.81.0's Scene removes by `remove(int)` — there
@@ -700,6 +886,7 @@ class SyncedWorldScene(
         clearAvatar()
         clearLaser()
         clearCaptureIndicator()
+        clearNameplates()
         avatarMesh.destroy()
         wornMeshDraw.destroy()
         // The body and the draw hold material instances bound
@@ -708,6 +895,8 @@ class SyncedWorldScene(
         gpuTextures = null
         avatarCube?.destroy(engine)
         avatarCube = null
+        nameplateFace?.destroy(engine)
+        nameplateFace = null
         for (localId in drawn.keys.toList()) destroyDrawn(localId)
         materials.destroy()
         engine.destroySkybox(skybox)

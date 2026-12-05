@@ -1,0 +1,202 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.MeshFace
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.SimObject
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.quest.render.WorldSnapshot
+import java.util.UUID
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * M5 social, part 1 — presence + nameplates (docs/M5-SOCIAL.md).
+ *
+ * Pure Kotlin, no Android imports: who else is in the region,
+ * from the session feed's [WorldSnapshot], and the billboarded
+ * nameplate plan the world scene draws above each resident's
+ * head. The frame loop does not see snapshots, so the scene
+ * computes this itself from the snapshot it already pulls.
+ *
+ * What a resident is: an avatar-pcode object in the snapshot
+ * with a non-null agent UUID, not parented (attachments ride
+ * on avatars and are not residents), and not our own avatar
+ * (excluded by agent id — the wearer never gets a plate).
+ * A resident with a non-finite position is dropped, never
+ * drawn at a garbage place — the snapshot must never put a
+ * plate where the simulator did not put the avatar.
+ *
+ * Names: the simulator's ObjectUpdate carries NO display name
+ * — a resident's name arrives over the region's GetDisplayNames
+ * capability, which this shell does not fetch yet. So a resident
+ * carries [Resident.displayName] = null and [nameResolved] =
+ * false until the name lookup lands (the follow-up fills the
+ * [names] map this function already takes); the plate reads
+ * "Resident" meanwhile — never a UUID fragment dressed up as a
+ * name, and never a name the grid did not give us. The
+ * face-driven social cues for OTHER residents are not here either:
+ * the grid carries no face weights natively, so another
+ * resident's expressions can only arrive over the Layer 2 pose
+ * stream (blocked on the base surface, like LookAt) — see
+ * docs/M5-SOCIAL.md.
+ *
+ * A plate is a billboard: its centre sits
+ * [NAMEPLATE_HEIGHT_ABOVE_M] above the avatar's snapshot
+ * position (the placeholder prim is 1.8 m tall centred there,
+ * so the plate floats just above the head), its +Z faces the
+ * head (yaw only — plates never tilt), its height is
+ * [NAMEPLATE_HEIGHT_M] and its width follows the rasterized
+ * text's aspect, so a long name makes a wider plate, not
+ * smaller text. Text is capped at [NAMEPLATE_MAX_TEXT_CHARS]
+ * characters — a 31-character display name would otherwise
+ * make a ~2 m plate. Only the nearest [NAMEPLATE_MAX_COUNT]
+ * residents get plates (the count in [describe] still names
+ * everyone in range).
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** A resident's plate shows only inside this distance from the head (32 m — a starting value, tune on-device). */
+const val NAMEPLATE_RANGE_M: Float = 32f
+
+/** How far above the avatar's snapshot position the plate's centre sits (the head top is ~+0.9 m). */
+const val NAMEPLATE_HEIGHT_ABOVE_M: Float = 1.15f
+
+/** One plate's height in metres (the width follows the text's aspect). */
+const val NAMEPLATE_HEIGHT_M: Float = 0.14f
+
+/** At most this many plates draw (nearest first); the resident count is uncapped. */
+const val NAMEPLATE_MAX_COUNT: Int = 16
+
+/** Plate text is cut to this many characters (a 31-character display name would be a ~2 m plate). */
+const val NAMEPLATE_MAX_TEXT_CHARS: Int = 15
+
+/** What an unresolved name reads as — never a UUID fragment, never a made-up name. */
+const val NAMEPLATE_FALLBACK_TEXT: String = "Resident"
+
+/** One other resident in range: agent id + position + distance, and the name if the lookup has resolved it. */
+data class Resident(
+    val agentId: UUID,
+    val position: Vec3,
+    val distanceM: Float,
+    /** Null until the GetDisplayNames lookup resolves it — the plate falls back to [NAMEPLATE_FALLBACK_TEXT]. */
+    val displayName: String?,
+    /** True only when [displayName] came from the grid. */
+    val nameResolved: Boolean,
+)
+
+/** One nameplate to draw: the text, its billboarded centre + rotation, and its world size. */
+data class Nameplate(
+    val agentId: UUID,
+    val text: String,
+    val center: Vec3,
+    /** Yaw-only rotation: the plate's +Z points at the head. */
+    val rotation: Quat,
+    val widthM: Float,
+    val heightM: Float,
+    val nameResolved: Boolean,
+)
+
+/** The presence for one snapshot: everyone in range, nearest first, and their plates. */
+data class ResidentPresence(
+    val residents: List<Resident>,
+    val nameplates: List<Nameplate>,
+) {
+    /** "No residents nearby", "1 resident nearby", "3 residents nearby". */
+    fun describe(): String = when (residents.size) {
+        0 -> "No residents nearby"
+        1 -> "1 resident nearby"
+        else -> "${residents.size} residents nearby"
+    }
+
+    companion object {
+        val EMPTY = ResidentPresence(emptyList(), emptyList())
+    }
+}
+
+/**
+ * Presence from one snapshot: avatar objects with an agent id,
+ * not parented, not our own, within [NAMEPLATE_RANGE_M] of the
+ * head, nearest first. [names] is the name cache the
+ * GetDisplayNames follow-up fills (empty today — every resident
+ * is unresolved until then). Never throws: a malformed snapshot
+ * (null objects are impossible by type; non-finite positions
+ * are dropped) yields fewer residents, never a crash.
+ */
+fun presenceFromSnapshot(
+    snapshot: WorldSnapshot,
+    ownAgentId: UUID?,
+    headPosition: Vec3,
+    names: Map<UUID, String> = emptyMap(),
+): ResidentPresence {
+    val inRange = ArrayList<Resident>()
+    for (o in snapshot.objects) {
+        if (!o.isAvatar) continue
+        val agentId = o.fullId ?: continue
+        if (o.parentId != 0L) continue
+        if (ownAgentId != null && agentId == ownAgentId) continue
+        val p = o.position
+        if (!p.x.isFinite() || !p.y.isFinite() || !p.z.isFinite()) continue
+        val dx = p.x - headPosition.x
+        val dy = p.y - headPosition.y
+        val dz = p.z - headPosition.z
+        val distance = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+        if (!distance.isFinite() || distance > NAMEPLATE_RANGE_M) continue
+        val displayName = names[agentId]
+        inRange += Resident(agentId, p, distance, displayName, displayName != null)
+    }
+    inRange.sortBy { it.distanceM }
+    val plates = inRange.take(NAMEPLATE_MAX_COUNT).map { plateFor(it, headPosition) }
+    return ResidentPresence(inRange, plates)
+}
+
+/** One resident's plate: text (resolved name, truncated, or the fallback), billboarded above the head. */
+fun plateFor(resident: Resident, headPosition: Vec3): Nameplate {
+    val text = (resident.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS)
+    val center = Vec3(
+        resident.position.x,
+        resident.position.y + NAMEPLATE_HEIGHT_ABOVE_M,
+        resident.position.z,
+    )
+    // Yaw-only billboard: the plate's +Z points from the plate
+    // at the head. atan2(dx, dz) is the yaw whose rotated +Z is
+    // exactly that direction (checked by the harness).
+    val yaw = atan2(headPosition.x - center.x, headPosition.z - center.z)
+    val rotation = Quat(0f, sin(yaw / 2).toFloat(), 0f, cos(yaw / 2).toFloat())
+    val (pixelWidth, pixelHeight) = nameplatePixelSize(text)
+    val widthM = NAMEPLATE_HEIGHT_M * pixelWidth / pixelHeight
+    return Nameplate(resident.agentId, text, center, rotation, widthM, NAMEPLATE_HEIGHT_M, resident.nameResolved)
+}
+
+/**
+ * The nameplate's geometry: one +Z quad, 1×1 m centred on the
+ * entity origin (the scene scales it to the plate's world
+ * size), UVs 0..1 — the single face the rasterized name
+ * texture lands on. A thin box would show the name mirrored
+ * on its back face; one face has no back to mirror. Winding
+ * (a, b, c) + (a, c, d) with the +Z corner order below puts the
+ * outward normal along +Z (checked by the harness).
+ */
+fun nameplateFace(): MeshFace {
+    val positions = floatArrayOf(
+        -0.5f, -0.5f, 0f,
+        0.5f, -0.5f, 0f,
+        0.5f, 0.5f, 0f,
+        -0.5f, 0.5f, 0f,
+    )
+    val normals = floatArrayOf(
+        0f, 0f, 1f,
+        0f, 0f, 1f,
+        0f, 0f, 1f,
+        0f, 0f, 1f,
+    )
+    val uvs = floatArrayOf(
+        0f, 0f,
+        1f, 0f,
+        1f, 1f,
+        0f, 1f,
+    )
+    val indices = intArrayOf(0, 1, 2, 0, 2, 3)
+    return MeshFace(0, positions, normals, uvs, indices)
+}

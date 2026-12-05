@@ -124,6 +124,16 @@ import app.linkpoint.quest.xr.GazePose
 import app.linkpoint.quest.xr.LocalAvatarDrive
 import app.linkpoint.quest.xr.CaptureIndicatorKind
 import app.linkpoint.quest.xr.CaptureSampler
+import app.linkpoint.quest.xr.NAMEPLATE_FALLBACK_TEXT
+import app.linkpoint.quest.xr.NAMEPLATE_HEIGHT_ABOVE_M
+import app.linkpoint.quest.xr.NAMEPLATE_HEIGHT_M
+import app.linkpoint.quest.xr.NAMEPLATE_MAX_COUNT
+import app.linkpoint.quest.xr.NAMEPLATE_MAX_TEXT_CHARS
+import app.linkpoint.quest.xr.ResidentPresence
+import app.linkpoint.quest.xr.nameplateFace
+import app.linkpoint.quest.xr.nameplatePixelSize
+import app.linkpoint.quest.xr.presenceFromSnapshot
+import app.linkpoint.quest.xr.renderNameplatePixels
 import app.linkpoint.quest.xr.planCaptureIndicator
 import app.linkpoint.quest.xr.GAZE_MAX_PITCH_RAD
 import app.linkpoint.quest.xr.GAZE_MAX_YAW_RAD
@@ -9459,6 +9469,189 @@ fun main(args: Array<String>) {
         val plan = loop.lastCaptureIndicator
         result == FrameLoopResult.RENDERED && plan != null && plan.dots.isEmpty() &&
             plan.describe() == "Capture off"
+    }
+
+    // --- 46. M5 social, part 1 — presence + nameplates (docs/M5-SOCIAL.md).
+    val ownId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val otherId = UUID.fromString("22222222-2222-2222-2222-222222222222")
+    val presenceHead = Vec3(0f, 1.66f, 0f)
+    fun avatarObject(
+        localId: Long, agentId: UUID?, x: Float, y: Float = 1.66f, z: Float = 0f,
+        parentId: Long = 0L, pcode: Int = PCode.AVATAR,
+    ) = SimObject(
+        localId = localId, fullId = agentId, parentId = parentId,
+        pcode = pcode, position = Vec3(x, y, z),
+    )
+    fun presenceSnapshot(vararg objects: SimObject) =
+        WorldSnapshot(objects.toList(), null, 1L)
+    check("social: an empty region has no residents and no plates") {
+        val presence = presenceFromSnapshot(presenceSnapshot(), ownId, presenceHead)
+        presence == ResidentPresence.EMPTY && presence.residents.isEmpty() &&
+            presence.nameplates.isEmpty() && presence.describe() == "No residents nearby"
+    }
+    check("social: one avatar in range is an unresolved resident with a Resident plate") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 5f)), ownId, presenceHead,
+        )
+        presence.residents.size == 1 &&
+            presence.residents[0].agentId == otherId &&
+            presence.residents[0].displayName == null &&
+            !presence.residents[0].nameResolved &&
+            kotlin.math.abs(presence.residents[0].distanceM - 5f) < 0.001f &&
+            presence.nameplates.size == 1 &&
+            presence.nameplates[0].text == NAMEPLATE_FALLBACK_TEXT &&
+            !presence.nameplates[0].nameResolved &&
+            presence.describe() == "1 resident nearby"
+    }
+    check("social: our own avatar is never a resident") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, ownId, 5f)), ownId, presenceHead,
+        )
+        presence.residents.isEmpty() && presence.nameplates.isEmpty()
+    }
+    check("social: an avatar without an agent id is not a resident") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, null, 5f)), ownId, presenceHead,
+        )
+        presence.residents.isEmpty()
+    }
+    check("social: a parented avatar is not a resident") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 5f, parentId = 9L)), ownId, presenceHead,
+        )
+        presence.residents.isEmpty()
+    }
+    check("social: a non-avatar object is not a resident") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 5f, pcode = PCode.PRIM)), ownId, presenceHead,
+        )
+        presence.residents.isEmpty()
+    }
+    check("social: residents past the plate range are not counted") {
+        val near = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 31f)), ownId, presenceHead,
+        )
+        val far = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 33f)), ownId, presenceHead,
+        )
+        near.residents.size == 1 && far.residents.isEmpty()
+    }
+    check("social: residents sort nearest first") {
+        val ids = (1..3).map { UUID.fromString("22222222-2222-2222-2222-22222222222$it") }
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(1L, ids[0], 20f),
+                avatarObject(2L, ids[1], 5f),
+                avatarObject(3L, ids[2], 10f),
+            ),
+            ownId, presenceHead,
+        )
+        presence.residents.map { it.agentId } == listOf(ids[1], ids[2], ids[0]) &&
+            presence.describe() == "3 residents nearby"
+    }
+    check("social: a resolved name plates in full, a long name truncates") {
+        val longId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(1L, otherId, 5f),
+                avatarObject(2L, longId, 6f),
+            ),
+            ownId, presenceHead,
+            names = mapOf(
+                otherId to "Test Resident",
+                longId to "ABCDEFGHIJKLMNOPQRST",
+            ),
+        )
+        val byId = presence.nameplates.associateBy { it.agentId }
+        presence.residents.all { it.nameResolved } &&
+            byId[otherId]?.text == "Test Resident" &&
+            byId[longId]?.text == "ABCDEFGHIJKLMNO" &&
+            byId[longId]?.text?.length == NAMEPLATE_MAX_TEXT_CHARS
+    }
+    check("social: the plate floats above the avatar's head") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 5f, y = 0f, z = 3f)), ownId, presenceHead,
+        )
+        val plate = presence.nameplates[0]
+        plate.center.x == 5f && plate.center.z == 3f &&
+            kotlin.math.abs(plate.center.y - NAMEPLATE_HEIGHT_ABOVE_M) < 0.001f
+    }
+    check("social: the plate's +Z faces the head, ahead and to the side") {
+        val ahead = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 0f, y = 0f, z = 5f)), ownId, presenceHead,
+        ).nameplates[0]
+        val side = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 0f, y = 0f, z = 0f)),
+            ownId, Vec3(5f, 1.66f, 0f),
+        ).nameplates[0]
+        val aheadDir = ahead.rotation.rotate(Vec3(0f, 0f, 1f))
+        val sideDir = side.rotation.rotate(Vec3(0f, 0f, 1f))
+        kotlin.math.abs(aheadDir.x) < 0.001f && kotlin.math.abs(aheadDir.y) < 0.001f &&
+            kotlin.math.abs(aheadDir.z + 1f) < 0.001f &&
+            kotlin.math.abs(sideDir.x - 1f) < 0.001f && kotlin.math.abs(sideDir.y) < 0.001f &&
+            kotlin.math.abs(sideDir.z) < 0.001f
+    }
+    check("social: the plate width follows the raster aspect at the fixed height") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, 5f)), ownId, presenceHead,
+        )
+        val plate = presence.nameplates[0]
+        val (pixelWidth, pixelHeight) = nameplatePixelSize(plate.text)
+        plate.heightM == NAMEPLATE_HEIGHT_M &&
+            kotlin.math.abs(plate.widthM / plate.heightM - pixelWidth.toFloat() / pixelHeight) < 0.001f
+    }
+    check("social: only the nearest sixteen residents get plates") {
+        val objects = (1..17).map { i ->
+            avatarObject(
+                i.toLong(),
+                UUID.fromString("55555555-5555-5555-5555-5555555555%02d".format(i)),
+                i.toFloat(),
+            )
+        }
+        val presence = presenceFromSnapshot(presenceSnapshot(*objects.toTypedArray()), ownId, presenceHead)
+        val farthest = UUID.fromString("55555555-5555-5555-5555-555555555517")
+        presence.residents.size == 17 && presence.nameplates.size == NAMEPLATE_MAX_COUNT &&
+            presence.nameplates.none { it.agentId == farthest }
+    }
+    check("social: a non-finite position is dropped, never plated at a garbage place") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, otherId, Float.NaN)), ownId, presenceHead,
+        )
+        presence.residents.isEmpty()
+    }
+    check("social: the nameplate face is one +Z quad with 0..1 UVs") {
+        val face = nameplateFace()
+        val positions = face.positions
+        val a = Vec3(positions[0], positions[1], positions[2])
+        val b = Vec3(positions[3], positions[4], positions[5])
+        val c = Vec3(positions[6], positions[7], positions[8])
+        // (b-a) x (c-a) points along the outward normal — +Z for this face.
+        val ab = b - a
+        val ac = c - a
+        val crossZ = ab.x * ac.y - ab.y * ac.x
+        face.vertexCount == 4 && face.indices.contentEquals(intArrayOf(0, 1, 2, 0, 2, 3)) &&
+            face.normals.all { it == 0f || it == 1f } &&
+            face.normals[2] == 1f && face.normals[5] == 1f &&
+            face.uvs.contentEquals(
+                floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+            ) && crossZ > 0f
+    }
+    check("social: the rasterizer sizes from the text and draws white glyphs on a dark plate") {
+        val raster = renderNameplatePixels("A")
+        val (pixelWidth, pixelHeight) = nameplatePixelSize("A")
+        val glyphX = pixelWidth / 2 - 10 + 4 // centred 'A', glyph column 1, scale 4
+        val glyphY = 8 // padding + row 0, scale 4
+        val glyphOff = (glyphY * pixelWidth + glyphX) * 4
+        val bgOff = 0
+        raster.width == pixelWidth && raster.height == pixelHeight &&
+            raster.pixels.size == pixelWidth * pixelHeight * 4 &&
+            raster.pixels[glyphOff] == 235.toByte() &&
+            raster.pixels[glyphOff + 1] == 240.toByte() &&
+            raster.pixels[glyphOff + 2] == 245.toByte() &&
+            raster.pixels[bgOff] == 13.toByte() &&
+            raster.pixels[bgOff + 1] == 17.toByte() &&
+            raster.pixels[bgOff + 2] == 23.toByte() &&
+            renderNameplatePixels("ab").pixels.contentEquals(renderNameplatePixels("AB").pixels)
     }
 
     println()

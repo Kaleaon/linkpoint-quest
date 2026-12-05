@@ -412,7 +412,7 @@ class QuestVrActivity : Activity() {
     var keyboardField: LoginFormField? = null
         private set
 
-    /** The keyboard's shift state (M4 step 5) — loop-thread only, like the field above. */
+    /** The keyboard's shift + symbols-page state (M4 steps 5–6) — loop-thread only, like the field above. */
     private val keyboard = VrKeyboard()
 
     /**
@@ -786,6 +786,7 @@ class QuestVrActivity : Activity() {
                 field = keyboardField,
                 value = snapshot.valueOf(keyboardField),
                 shift = keyboard.shift,
+                symbols = keyboard.symbols,
                 hover = hover,
                 status = snapshot.status,
                 statusError = snapshot.statusError,
@@ -825,7 +826,8 @@ class QuestVrActivity : Activity() {
      * keys instead: a character / backspace edits the focused
      * field's text (at the end — the cursor moves there when the
      * edit is applied), DONE closes the keyboard and returns to
-     * the form, and a click on no key does nothing. While the
+     * the form, SYM / ABC flips the keyboard's page (M4 step 6),
+     * and a click on no key does nothing. While the
      * capture view is up, the click goes to its rows instead: a
      * toggle row flips its toggle (or refuses, with the reason on
      * the status line, when the capability is not PRESENT), DONE
@@ -883,7 +885,7 @@ class QuestVrActivity : Activity() {
         }
         val keyboardField = keyboardField
         if (keyboardField != null) {
-            val key = VrKeyboardLayout.keyAt(click.u, click.v) ?: return
+            val key = VrKeyboardLayout.keyAt(click.u, click.v, keyboard.symbols) ?: return
             when (val edit = keyboard.press(key)) {
                 null -> return
                 VrKeyboardEdit.Done -> {

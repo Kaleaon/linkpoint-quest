@@ -267,6 +267,8 @@ import app.linkpoint.quest.xr.PanelPointer
 import app.linkpoint.quest.xr.PanelPointerHand
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.PanelRect
+import app.linkpoint.quest.xr.PUNCTUATION
+import app.linkpoint.quest.xr.glyphRows
 import app.linkpoint.quest.xr.LoginFormField
 import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
@@ -9762,6 +9764,187 @@ fun main(args: Array<String>) {
         presence.residents.size == 1 && presence.residents[0].nameResolved &&
             presence.residents[0].displayName == "Test Resident" &&
             presence.nameplates[0].text == "Test Resident"
+    }
+
+    // --- 48. M4 Touch input + thumbstick locomotion, step 6: the
+    // VR keyboard's full symbol set (docs/M4-TOUCH-LOCOMOTION.md,
+    // step 6). The symbols page (SYM / ABC toggle) carries the
+    // 28 punctuation marks the letters page lacks, "~", and the
+    // digits 1–9; the 5×7 font grew the 32 punctuation glyphs,
+    // so the ".", "-", "_", "@" keys finally draw labels instead
+    // of blank keys.
+    fun kbSymKey(c: Char) = VrKeyboardLayout.symbolKeys.first { it.char == c }
+    fun kbSymKeyByLabel(label: String) = VrKeyboardLayout.symbolKeys.first { it.label == label }
+    check("font punctuation glyphs are all non-blank and distinct") {
+        PUNCTUATION.length == 32 && PUNCTUATION.toSet().size == 32 &&
+            PUNCTUATION.all { glyphRows(it).any { row -> row != 0 } } &&
+            PUNCTUATION.map { glyphRows(it).toList() }.toSet().size == 32
+    }
+    check("font unknown characters still map to the blank space") {
+        glyphRows('€').all { it == 0 } && glyphRows('\n').all { it == 0 } &&
+            glyphRows('é').all { it == 0 } && glyphRows(' ').all { it == 0 }
+    }
+    check("font letters and digits are unchanged by the punctuation rows") {
+        glyphRows('A').contentEquals(intArrayOf(0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11)) &&
+            glyphRows('Z').contentEquals(intArrayOf(0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F)) &&
+            glyphRows('0').contentEquals(intArrayOf(0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E)) &&
+            glyphRows('9').contentEquals(intArrayOf(0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C))
+    }
+    check("symbols layout rects are inside the panel and do not overlap") {
+        val rects = VrKeyboardLayout.symbolKeys.map { it.rect } + VrKeyboardLayout.valueBox
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("symbols keyAt hits each symbol key centre") {
+        VrKeyboardLayout.symbolKeys.all { key ->
+            val (u, v) = kbKeyCentre(key)
+            VrKeyboardLayout.keyAt(u, v, true) == key
+        }
+    }
+    check("symbols keyAt misses the gaps, the title, the value box, and the edges") {
+        VrKeyboardLayout.keyAt(0.5f, 0.05f, true) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.15f, true) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.371f, true) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.23f, true) == null &&
+            VrKeyboardLayout.keyAt(0.5f, 0.96f, true) == null &&
+            VrKeyboardLayout.keyAt(0.01f, 0.01f, true) == null &&
+            VrKeyboardLayout.keyAt(-0.1f, 0.5f, true) == null &&
+            VrKeyboardLayout.keyAt(1.2f, 0.5f, true) == null &&
+            VrKeyboardLayout.keyAt(Float.NaN, 0.5f, true) == null
+    }
+    check("every ASCII punctuation mark has a key on one page or the other") {
+        PUNCTUATION.all { c ->
+            VrKeyboardLayout.keys.any { it.char == c } ||
+                VrKeyboardLayout.symbolKeys.any { it.char == c }
+        }
+    }
+    check("the symbols page adds exactly the 28 marks the letters page lacks") {
+        val lettersPunct = VrKeyboardLayout.keys.mapNotNull { it.char }
+            .filter { it in PUNCTUATION }.toSet()
+        val symbolsPunct = VrKeyboardLayout.symbolKeys.mapNotNull { it.char }
+            .filter { it in PUNCTUATION }.toSet()
+        lettersPunct == setOf('.', '-', '_', '@') &&
+            (symbolsPunct - lettersPunct).size == 28 &&
+            (symbolsPunct - lettersPunct).contains('~')
+    }
+    check("the symbols page carries digits 1-9, and 0 stays on the letters page") {
+        ('1'..'9').all { d -> VrKeyboardLayout.symbolKeys.any { it.char == d } } &&
+            VrKeyboardLayout.symbolKeys.none { it.char == '0' } &&
+            VrKeyboardLayout.keys.any { it.char == '0' }
+    }
+    check("the bottom row is the same on both pages except the toggle label") {
+        val lettersBottom = VrKeyboardLayout.keys.filter { it.rect.y > 0.78f }
+        val symbolsBottom = VrKeyboardLayout.symbolKeys.filter { it.rect.y > 0.78f }
+        lettersBottom.size == 5 && symbolsBottom.size == 5 &&
+            lettersBottom.map { it.rect } == symbolsBottom.map { it.rect } &&
+            kbKeyByLabel("SYM").label == "SYM" &&
+            kbSymKeyByLabel("ABC").label == "ABC" &&
+            kbKeyByLabel("SPACE").rect.w > 4f * kbKey('q').rect.w
+    }
+    check("MODE flips the page and back, and is a state-only press") {
+        val kb = VrKeyboard()
+        val mode = kbKeyByLabel("SYM")
+        kb.press(mode) == null && kb.symbols &&
+            kb.press(mode) == null && !kb.symbols
+    }
+    check("shift survives a page flip and a symbol press, then capitalises") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbKeyByLabel("SYM"))
+        val flipped = kb.symbols && kb.shift
+        val bang = kb.press(kbSymKey('!'))
+        val kept = kb.shift && bang == VrKeyboardEdit.Char('!')
+        kb.press(kbSymKeyByLabel("ABC"))
+        val back = !kb.symbols && kb.shift
+        val capital = kb.press(kbKey('a'))
+        flipped && kept && back && capital == VrKeyboardEdit.Char('A') && !kb.shift
+    }
+    check("reset returns to the letters page and clears shift") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbKeyByLabel("SYM"))
+        kb.reset()
+        !kb.symbols && !kb.shift
+    }
+    check("symbol chars press through unchanged with shift armed") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SHIFT"))
+        kb.press(kbKeyByLabel("SYM"))
+        kb.press(kbSymKey('!')) == VrKeyboardEdit.Char('!') && kb.shift &&
+            kb.press(kbSymKey('?')) == VrKeyboardEdit.Char('?') && kb.shift
+    }
+    check("symbols render draws the '!' label inside its key") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, symbols = true), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(kbSymKey('!').rect, 1024, 512)
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("the '.' key label draws now, not a blank key") {
+        val pixels = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512)
+        val (x, y, w, h) = formRectPx(kbKey('.').rect, 1024, 512)
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("the '@' key label draws on both pages") {
+        val letters = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512)
+        val symbols = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, symbols = true), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(kbKey('@').rect, 1024, 512)
+        formCount(letters, 1024, x, y, w, h, 235, 240, 245) > 0 &&
+            formCount(symbols, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("the ABC toggle wears the teal fill on the symbols page, SYM does not") {
+        val abc = kbSymKeyByLabel("ABC")
+        val x0 = (abc.rect.x * 1024).toInt()
+        val y0 = (abc.rect.y * 512).toInt()
+        val symbols = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, symbols = true), 1024, 512,
+        )
+        val letters = renderKeyboardPixels(VrKeyboardState(LoginFormField.USERNAME), 1024, 512)
+        formIs(formPx(symbols, 1024, x0 + 3, y0 + 3), 45, 212, 191) &&
+            formIs(formPx(letters, 1024, x0 + 3, y0 + 3), 30, 41, 59)
+    }
+    check("symbols render keeps the border, the title, and the value") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, "joe", symbols = true), 1024, 512,
+        )
+        val (x, y, w, h) = kbValueBoxPx()
+        formIs(formPx(pixels, 1024, 0, 0), 45, 212, 191) &&
+            formCount(pixels, 1024, 0, 19, 1024, 28, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("symbols render at a small size keeps the border and the title") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.USERNAME, symbols = true), 256, 128,
+        )
+        formIs(formPx(pixels, 256, 0, 0), 45, 212, 191) &&
+            formCount(pixels, 256, 0, 4, 256, 8, 235, 240, 245) > 0
+    }
+    check("the same rect is SHIFT on the letters page and '~' on the symbols page") {
+        val tilde = kbSymKey('~')
+        val (u, v) = kbKeyCentre(tilde)
+        VrKeyboardLayout.keyAt(u, v, true) == tilde &&
+            VrKeyboardLayout.keyAt(u, v, false) == kbKeyByLabel("SHIFT") &&
+            VrKeyboardLayout.keyAt(u, v) == kbKeyByLabel("SHIFT")
+    }
+    check("DONE closes the keyboard from the symbols page too") {
+        val kb = VrKeyboard()
+        kb.press(kbKeyByLabel("SYM"))
+        kb.press(kbSymKeyByLabel("DONE")) == VrKeyboardEdit.Done
     }
 
     println()

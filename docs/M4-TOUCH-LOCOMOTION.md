@@ -320,7 +320,8 @@ pure Kotlin): ten columns, five key rows, in panel fractions —
 the one definition the rasterizer draws and `keyAt` hit-tests,
 the same discipline as the form. Row 0 is the digits; row 1
 QWERTYUIOP; row 2 ASDFGHJKL + DEL; row 3 SHIFT + ZXCVBNM + "."
-+ "-"; row 4 SPACE (six columns wide) + "_" + "@" + DONE (two
++ "-" (step 6 narrows SPACE to five columns for the SYM /
+ABC page toggle); row 4 SPACE + SYM + "_" + "@" + DONE (two
 columns). The value box above the keys shows the field's current
 text — squares for the password, never the text.
 
@@ -364,24 +365,85 @@ The keyboard resets wherever the panel dies: Enter VR, login
 success (the panel hides — the world is the UI then), and
 session teardown — a re-enter never inherits a stale keyboard.
 
-## What a click does (honestly, after step 5)
+## Step 6 — the VR keyboard's full symbol set
+
+Landed Dec 5, 2026 (UNVERIFIED-ON-DEVICE). Step 5 gave the
+wearer a keyboard, but only the login charset: a password with
+`!`, `?`, `#`, `$`, or any other mark still needed the flat form
+— and worse, the four symbol keys it did have (".", "-", "_",
+"@") drew blank labels, because the shared 5×7 font had no
+punctuation glyphs at all. The keys worked; the wearer could not
+see which was which. This step is the symbols page, and the font
+it needs.
+
+**The font** (`PanelPixels.kt`, `xr_quad.cpp` kFont — kept in
+sync, as the file header requires): the 32 ASCII punctuation
+marks join A–Z and 0–9, indices 37–68 in ASCII order, each a
+7-row 5-bit glyph in the same style as the letters. Anything
+else still maps to the space. The native placeholder's font
+grows the same rows, so the two never disagree — the native
+placeholder draws letters only today, but its `glyph_rows`
+already answers punctuation, and the host quad test still
+compiles and passes it. The form and the nameplates inherit the
+glyphs for free: a status line that says "FACE LIVE." now draws
+its dot, and a display name with an underscore draws it — the
+harness's exact-count checks (password squares, empty boxes)
+render states with no punctuation, so they are unaffected.
+
+**The symbols page** (`VrKeyboardLayout`, same file): the
+keyboard is two pages on one grid, and the bottom row is the
+same on both — SPACE (five columns now, was six), the SYM /
+ABC page toggle (col 5), "_" (col 6), "@" (col 7), DONE (two
+columns) — so the toggle never moves. The letters page is step
+5's, plus the toggle. The symbols page: row 0 `! " # $ % & ' ( ) *`;
+row 1 `+ , - . / : ; < = >`; row 2 `? [ \ ] ^ \` { | }` + DEL;
+row 3 `~` + the digits 1–9; row 4 the shared bottom row. That
+is all 32 punctuation marks reachable across the two pages —
+the symbols page adds exactly the 28 the letters page lacks —
+and DEL sits at row 2 col 9 on both pages. 0 stays on the
+letters page's digit row, one tap away: the symbols page's row
+3 holds `~` plus nine digits, and ten digits do not fit in ten
+slots beside it.
+
+**The state machine** (`VrKeyboard`, same file): MODE is a
+state-only press like SHIFT — it flips `symbols` and returns no
+edit, so the activity's click path needs no new branch (a null
+edit returns, and the next frame renders the other page,
+because the state changed). Flipping pages neither uses nor
+clears shift, the same rule as the symbols themselves: the
+wearer can arm shift, flip to the symbols page for a mark, flip
+back, and still type the capital. `reset()` returns to the
+letters page as well as clearing shift, so a re-enter never
+inherits a stale page.
+
+**The rasterizer** (same file): it draws `keysFor(state.symbols)`
+— the showing page, never a bare list — and the ABC toggle wears
+the teal button fill while the symbols page is up, so the wearer
+can see which page they are on at a glance. The activity passes
+`keyboard.symbols` into the state and `keyAt` the page, so the
+hit test and the pixels can never drift apart.
+
+## What a click does (honestly, after step 6)
 
 A click on a text field focuses it and opens the VR keyboard;
 a click on a key types it (or deletes, or closes the keyboard
-on DONE); a click on a checkbox toggles it; a click on LOG IN
-logs in. The panel shows the keyboard while typing, so the
-wearer types what they see — the layout the rasterizer draws
-is the layout the hit test uses. Typing is still the open item
-in one respect: the keyboard covers letters, digits, space, ".",
-"-", "_", "@" — a password with other symbols still needs the
-flat form (or the system keyboard, unverified).
+on DONE, or flips the keyboard's page on SYM / ABC); a click on
+a checkbox toggles it; a click on LOG IN logs in. The panel shows
+the keyboard while typing, so the wearer types what they see —
+the layout the rasterizer draws is the layout the hit test uses.
+Typing is still the open item in one respect: the keyboard edits
+at the end of the field — editing in the middle of a value still
+needs the flat form. Every printable ASCII character is now a
+key on one page or the other, so no character needs the flat
+form anymore.
 
 ## What does NOT ride this path
 
-- **The rest of the symbol set is not here.** The keyboard
-  covers the characters the login fields plausibly need; the
-  full symbol set (a second symbols page) is a follow-up, not
-  this step — the flat form still takes any character.
+- **Mid-field editing is not here.** Every key still appends at
+  the end and backspace still drops the last character — the
+  cursor the flat form had is not honoured. Cursor keys and
+  insert / delete at the cursor are the follow-up, not this
+  step.
 - **Calibration is not here.** The avatar root is still the
   LOCAL origin (docs/M3-SAMPLING.md) — the pose's yaw is
   relative to the play-space origin, not calibrated to the
@@ -439,11 +501,14 @@ flat form (or the system keyboard, unverified).
   Meta's VR keyboard appears, and whether it types into the
   field, is a first-run-on-hardware item. The VR keyboard
   (step 5) is the in-VR typing route that does not need it.
-- **The keyboard covers the login charset, not the full symbol
-  set.** Letters, digits, space, ".", "-", "_", "@" are the
-  keys; a password with other symbols still needs the flat
-  form (or the system keyboard, unverified). A symbols page is
-  the follow-up.
+- **The keyboard covers every printable ASCII character, but
+  edits at the end of the field.** Letters, digits, space, and
+  all 32 punctuation marks are keys on one page or the other;
+  0 lives on the letters page only (the symbols page's row 3
+  holds `~` plus the digits 1–9). A password with any symbol
+  types in VR now; editing in the middle of a value still needs
+  the flat form (or the system keyboard, unverified). A cursor
+  is the follow-up.
 - **The keyboard edits at the end of the field.** Every key
   appends after the last character and backspace drops the last
   one — the cursor the flat form had is not honoured, and the
@@ -453,6 +518,39 @@ flat form (or the system keyboard, unverified).
   sizes.** "SHIFT" fits the real 1024×512 panel; at a 256-wide
   render it is wider than its key. The real panel is the size
   that matters; the spill is cosmetic, never a crash.
+
+## Verification — step 6 (host — no runtime, no headset)
+
+- ProbeHarness section 48 (22 checks): the 32 punctuation
+  glyphs are all non-blank and distinct; unknown characters
+  still map to the blank space; the letter and digit glyphs are
+  unchanged by the new rows; the symbols layout rects are inside
+  the panel and do not overlap; `keyAt` hits each symbol key's
+  centre and misses the gaps / title / value box / status /
+  edges / a NaN UV on the symbols page; every ASCII punctuation
+  mark has a key on one page or the other; the symbols page adds
+  exactly the 28 marks the letters page lacks (including "~");
+  the symbols page carries digits 1–9 and 0 stays on the letters
+  page; the bottom row is the same on both pages except the
+  toggle label; MODE flips the page and back and is a state-only
+  press; shift survives a page flip and a symbol press, then
+  capitalises; `reset()` returns to the letters page and clears
+  shift; symbol chars press through unchanged with shift armed;
+  the "!" label draws inside its key; the "." key label draws
+  now, not a blank key; the "@" label draws on both pages; the
+  ABC toggle wears the teal fill on the symbols page and SYM
+  does not on the letters page; the symbols render keeps the
+  border, the title, and the value; the symbols render at a small
+  size keeps the border and the title; the same rect is SHIFT on
+  the letters page and "~" on the symbols page; DONE closes the
+  keyboard from the symbols page too.
+- Harness total: 853 checks (was 831). Android compile clean,
+  NDK compile clean (real + stub), host probe 5/5 + 4/4,
+  session 23/23 + 25/25, swapchain 17/17 + 18/18, copy 22/22 +
+  23/23, frame 19/19 + 20/20, sample 19/19 + 20/20, filament
+  13/13 + 19/19, quad 36/36 + 37/37, face 18/18 + 19/19.
+- The full verify passed on its first complete pass; no fixes
+  between verify runs this run.
 
 ## Verification — step 5 (host — no runtime, no headset)
 

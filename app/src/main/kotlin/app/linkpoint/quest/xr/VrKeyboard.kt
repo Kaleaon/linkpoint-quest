@@ -24,14 +24,21 @@ import kotlin.math.max
  * with the form (PanelPixels.kt).
  *
  * The keyboard covers the characters the login fields plausibly
- * need: letters (shift for one capital), digits, space, ".",
- * "-", "_", "@". It does NOT cover the rest of the symbol set —
- * a password with other symbols still needs the flat form (or
- * the system keyboard, unverified). The keyboard edits at the
+ * need: letters (shift for one capital), digits, space, and —
+ * since M4 step 6 — the full ASCII punctuation set: the letters
+ * page carries ".", "-", "_", "@", and the symbols page (the SYM
+ * key, bottom row) carries the other 28 marks — including "~" —
+ * and the digits 1–9, so a password with symbols never needs the flat
+ * form for characters. 0 stays on the letters page's digit row,
+ * one tap away. The 5×7 font grew the 32 punctuation glyphs for
+ * this step (PanelPixels.kt) — before it, the ".", "-", "_", "@"
+ * keys drew blank labels: the keys worked, the wearer could not
+ * see which was which. The keyboard edits at the
  * end of the field: every key appends after the last character,
  * backspace deletes the last character — the cursor the flat
  * form had is not honoured, and the activity moves it to the
- * end when it applies an edit.
+ * end when it applies an edit (mid-field editing is the next
+ * step, still owed).
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest
  * runs it.
@@ -53,6 +60,9 @@ enum class VrKeyboardKeyKind {
 
     /** Leaves the keyboard and returns to the form. */
     DONE,
+
+    /** Flips the keyboard between the letters page and the symbols page. */
+    MODE,
 }
 
 /** One key: its kind, the label drawn on it, its character (CHAR keys only), its rect in panel fractions. */
@@ -82,8 +92,17 @@ sealed interface VrKeyboardEdit {
  * are the 1024×512 pixel layout (title at y 20, the value box at
  * y 51..102, five key rows at y 123 / 193 / 263 / 333 / 404,
  * the status line at y 477), so the layout survives any panel
- * size. Ten columns; the bottom row is SPACE (cols 0–5), "_"
- * (col 6), "@" (col 7), DONE (cols 8–9).
+ * size. Ten columns; the bottom row is SPACE (cols 0–4), the
+ * SYM / ABC page toggle (col 5), "_" (col 6), "@" (col 7),
+ * DONE (cols 8–9) — the same bottom row on both pages, so the
+ * toggle never moves.
+ *
+ * Two pages share the grid: [keys] is the letters page (digits,
+ * QWERTY letters, ".", "-"), [symbolKeys] is the symbols page
+ * (the other 28 punctuation marks — "~" among them — and the
+ * digits 1–9; 0 stays on the letters page). DEL sits at row 2 col 9 on both
+ * pages; SHIFT is row 3 col 0 on the letters page only (symbols
+ * do not shift — the symbols page's row 3 col 0 is "~").
  */
 object VrKeyboardLayout {
     /** The value box: the field's current text, masked for the password. */
@@ -107,6 +126,20 @@ object VrKeyboardLayout {
     private fun charKey(row: Int, col: Int, c: Char): VrKeyboardKey =
         VrKeyboardKey(VrKeyboardKeyKind.CHAR, c.toString(), c, keyRect(row, col))
 
+    private fun bottomRow(toggleLabel: String): List<VrKeyboardKey> = listOf(
+        VrKeyboardKey(
+            VrKeyboardKeyKind.SPACE, "SPACE", null, keyRect(4, 0, 5),
+        ),
+        VrKeyboardKey(
+            VrKeyboardKeyKind.MODE, toggleLabel, null, keyRect(4, 5),
+        ),
+        charKey(4, 6, '_'),
+        charKey(4, 7, '@'),
+        VrKeyboardKey(
+            VrKeyboardKeyKind.DONE, "DONE", null, keyRect(4, 8, 2),
+        ),
+    )
+
     val keys: List<VrKeyboardKey> = buildList {
         // Row 0: the digits.
         "1234567890".forEachIndexed { i, c -> add(charKey(0, i, c)) }
@@ -128,30 +161,41 @@ object VrKeyboardLayout {
         "ZXCVBNM".forEachIndexed { i, c -> add(charKey(3, 1 + i, c.lowercaseChar())) }
         add(charKey(3, 8, '.'))
         add(charKey(3, 9, '-'))
-        // Row 4: SPACE + "_" + "@" + DONE.
-        add(
-            VrKeyboardKey(
-                VrKeyboardKeyKind.SPACE, "SPACE", null, keyRect(4, 0, 6),
-            ),
-        )
-        add(charKey(4, 6, '_'))
-        add(charKey(4, 7, '@'))
-        add(
-            VrKeyboardKey(
-                VrKeyboardKeyKind.DONE, "DONE", null, keyRect(4, 8, 2),
-            ),
-        )
+        // Row 4: SPACE + SYM + "_" + "@" + DONE.
+        addAll(bottomRow("SYM"))
     }
 
+    val symbolKeys: List<VrKeyboardKey> = buildList {
+        // Row 0: ! " # $ % & ' ( ) *
+        "!\"#$%&'()*".forEachIndexed { i, c -> add(charKey(0, i, c)) }
+        // Row 1: + , - . / : ; < = >
+        "+,-./:;<=>".forEachIndexed { i, c -> add(charKey(1, i, c)) }
+        // Row 2: ? [ \ ] ^ ` { | } + DEL.
+        "?[\\]^`{|}".forEachIndexed { i, c -> add(charKey(2, i, c)) }
+        add(
+            VrKeyboardKey(
+                VrKeyboardKeyKind.BACKSPACE, "DEL", null, keyRect(2, 9),
+            ),
+        )
+        // Row 3: ~ + the digits 1-9 (0 stays on the letters page).
+        add(charKey(3, 0, '~'))
+        "123456789".forEachIndexed { i, c -> add(charKey(3, 1 + i, c)) }
+        // Row 4: SPACE + ABC + "_" + "@" + DONE.
+        addAll(bottomRow("ABC"))
+    }
+
+    /** The keys of one page — the rasterizer and the hit test both read this, never a bare list. */
+    fun keysFor(symbols: Boolean): List<VrKeyboardKey> = if (symbols) symbolKeys else keys
+
     /**
-     * The key at a click's UV, or null when the click lands on
-     * no key (title, value box, gaps, status line). The rects
-     * do not overlap, so the first hit is the hit. A non-finite
-     * UV is no key, never a crash.
+     * The key at a click's UV on the given page, or null when the
+     * click lands on no key (title, value box, gaps, status line).
+     * The rects do not overlap, so the first hit is the hit. A
+     * non-finite UV is no key, never a crash.
      */
-    fun keyAt(u: Float, v: Float): VrKeyboardKey? {
+    fun keyAt(u: Float, v: Float, symbols: Boolean = false): VrKeyboardKey? {
         if (!u.isFinite() || !v.isFinite()) return null
-        return keys.firstOrNull { it.rect.contains(u, v) }
+        return keysFor(symbols).firstOrNull { it.rect.contains(u, v) }
     }
 }
 
@@ -167,6 +211,7 @@ data class VrKeyboardState(
     val field: LoginFormField,
     val value: String = "",
     val shift: Boolean = false,
+    val symbols: Boolean = false,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -192,27 +237,39 @@ fun LoginFormState.valueOf(field: LoginFormField): String = when (field) {
  * arms it; the next letter capitalises and clears it; digits,
  * symbols, space, and backspace neither use it nor clear it,
  * so the wearer can arm shift, then delete, then type the
- * capital. Pressing SHIFT while armed disarms it.
+ * capital. Pressing SHIFT while armed disarms it. Flipping
+ * pages (SYM / ABC) neither uses nor clears shift either — the
+ * wearer can arm shift, flip to the symbols page for a mark,
+ * flip back, and still type the capital.
  */
 class VrKeyboard {
     /** Whether shift is armed for the next letter. */
     var shift: Boolean = false
         private set
 
-    /** Forget the shift state — the harness / re-enter path. */
+    /** Whether the symbols page is showing instead of the letters page. */
+    var symbols: Boolean = false
+        private set
+
+    /** Forget the shift state and return to the letters page — the harness / re-enter path. */
     fun reset() {
         shift = false
+        symbols = false
     }
 
     /**
      * One key press becomes its edit, or null when the press
-     * is state only (SHIFT toggles). DONE ends the keyboard;
+     * is state only (SHIFT toggles, MODE flips the page). DONE ends the keyboard;
      * the activity exits keyboard mode on it, and the edit
      * carries no text change.
      */
     fun press(key: VrKeyboardKey): VrKeyboardEdit? = when (key.kind) {
         VrKeyboardKeyKind.SHIFT -> {
             shift = !shift
+            null
+        }
+        VrKeyboardKeyKind.MODE -> {
+            symbols = !symbols
             null
         }
         VrKeyboardKeyKind.BACKSPACE -> VrKeyboardEdit.Backspace
@@ -296,9 +353,11 @@ fun renderKeyboardPixels(
         drawText(pixels, width, height, state.value.uppercase().take(maxChars), valueScale, vx + padding, valueY, VALUE_TEXT)
     }
 
-    // The keys: hover lightens the fill; the armed SHIFT key
-    // and DONE wear the teal button fill.
-    for (key in VrKeyboardLayout.keys) {
+    // The keys of the showing page: hover lightens the fill; the
+    // armed SHIFT key, DONE, and the ABC toggle (while the symbols
+    // page is up — so the wearer can see which page they are on)
+    // wear the teal button fill.
+    for (key in VrKeyboardLayout.keysFor(state.symbols)) {
         val (x0, y0, w, h) = intArrayOf(
             (key.rect.x * width).toInt(),
             (key.rect.y * height).toInt(),
@@ -309,12 +368,14 @@ fun renderKeyboardPixels(
         val fill = when {
             key.kind == VrKeyboardKeyKind.DONE -> BUTTON_FILL
             key.kind == VrKeyboardKeyKind.SHIFT && state.shift -> BUTTON_FILL
+            key.kind == VrKeyboardKeyKind.MODE && state.symbols -> BUTTON_FILL
             isHovered -> BOX_FILL_HOVER
             else -> BOX_FILL
         }
         val textColor = when {
             key.kind == VrKeyboardKeyKind.DONE -> BUTTON_TEXT
             key.kind == VrKeyboardKeyKind.SHIFT && state.shift -> BUTTON_TEXT
+            key.kind == VrKeyboardKeyKind.MODE && state.symbols -> BUTTON_TEXT
             else -> VALUE_TEXT
         }
         fillRect(pixels, width, height, x0, y0, w, h, fill)

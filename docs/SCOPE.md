@@ -319,6 +319,21 @@ gaze→LookAt surface yet) and Layer 3 is Joe's call after Layer
   symbols still need the flat form. Host-verified by
   ProbeHarness section 39 (21 checks, harness 683 total).
   Still owed: first run on a Quest.
+- [x] The VR keyboard's full symbol set (landed Dec 5, 2026 —
+  docs/M4-TOUCH-LOCOMOTION.md, step 6): the SYM / ABC symbols
+  page carrying the 28 punctuation marks the letters page lacks
+  (including "~") plus the digits 1–9 — every printable ASCII
+  character is now a key on one page or the other (0 stays on
+  the letters page's digit row) — and the 32 punctuation glyphs
+  the shared 5×7 font grew (`PanelPixels.kt` + the native
+  `xr_quad.cpp` kFont, kept in sync), so the ".", "-", "_", "@"
+  keys finally draw labels instead of blank keys. A page flip
+  neither uses nor clears shift; the ABC toggle wears the teal
+  fill while the symbols page is up. Host-verified by
+  ProbeHarness section 48 (22 checks, harness 853 total).
+  Still owed: mid-field editing
+  (cursor keys, insert / delete at the cursor), first run on a
+  Quest.
 - [ ] First run on a Quest.
 
 ## M5 social + face-tracking evaluation

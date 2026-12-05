@@ -54,6 +54,7 @@ import app.linkpoint.core.tracking.TrackedPose
 import app.linkpoint.core.tracking.TrackingCapabilities
 import app.linkpoint.core.tracking.TwoBoneIk
 import app.linkpoint.core.tracking.OneEuroFilter
+import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.core.tracking.pitchOf
 import app.linkpoint.core.tracking.pitchQuat
 import app.linkpoint.core.tracking.yawOf
@@ -10419,6 +10420,124 @@ fun main(args: Array<String>) {
         Geometry.releaseScratchBuffers()
         Geometry.releaseScratchBuffers()
         true
+    }
+
+    // --- 52. M3 pose calibration: the grid-facing yaw re-bases
+    // onto the wearer's facing (docs/M3-CALIBRATION.md).
+    check("calibration NONE is zero, unset, and an identity") {
+        PoseCalibration.NONE == PoseCalibration(0f) &&
+            !PoseCalibration.NONE.isSet &&
+            PoseCalibration.NONE.degrees() == 0 &&
+            PoseCalibration.NONE.apply(1f) == 1f
+    }
+    check("calibration from a head yaw zeroes that facing") {
+        val cal = PoseCalibration.calibrate((PI / 2).toFloat())
+        cal.isSet && approx(cal.yawOffsetRadians.toDouble(), -PI / 2, 1e-6) &&
+            approx(cal.apply((PI / 2).toFloat()).toDouble(), 0.0, 1e-6) &&
+            approx(cal.apply(0f).toDouble(), -PI / 2, 1e-6)
+    }
+    check("calibration wraps across the plus-minus-pi seam") {
+        val cal = PoseCalibration.calibrate((170f * PI / 180f).toFloat())
+        approx(cal.apply((-170f * PI / 180f).toFloat()).toDouble(), 20f * PI / 180f, 1e-6)
+    }
+    check("calibration fromHead reads the head rotation's yaw") {
+        val cal = PoseCalibration.fromHead(yawQuat((PI / 4).toFloat()))
+        approx(cal.yawOffsetRadians.toDouble(), -PI / 4, 1e-6)
+    }
+    check("calibration degrees round to whole degrees") {
+        PoseCalibration.calibrate(-0.5f).degrees() == 29 &&
+            PoseCalibration.calibrate((PI / 2).toFloat()).degrees() == -90
+    }
+    check("egress calibration zeroes the calibrated body yaw and leaves the head relative") {
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val rotations = PoseAgentUpdate.poseRotations(
+            frame.pose, calibration = PoseCalibration.calibrate((PI / 2).toFloat()),
+        ) ?: return@check false
+        approx(rotations.first.toDouble(), 0.0, 1e-3) &&
+            approx(rotations.second.z.toDouble(), -0.707107, 1e-3)
+    }
+    check("egress calibration composes with the snap-turn offset") {
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val rotations = PoseAgentUpdate.poseRotations(
+            frame.pose,
+            yawOffsetRadians = (PI / 6).toFloat(),
+            calibration = PoseCalibration.calibrate((PI / 2).toFloat()),
+        ) ?: return@check false
+        approx(rotations.first.toDouble(), PI / 6, 1e-3) &&
+            approx(rotations.second.z.toDouble(), -0.866025, 1e-3)
+    }
+    check("egress calibration on the wire carries a zero body yaw") {
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val posed = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f,
+            calibration = PoseCalibration.calibrate((PI / 2).toFloat()),
+            pose = frame.pose,
+        ) ?: return@check false
+        val (body, head) = agentUpdateQuats(posed) ?: return@check false
+        approx(body[2].toDouble(), 0.0, 1e-3) && approx(head[2].toDouble(), -0.707107, 1e-3)
+    }
+    check("egress no calibration is the same update as before") {
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val plain = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f, pose = frame.pose,
+        ) ?: return@check false
+        val withNone = PoseAgentUpdate.agentUpdateWithPose(
+            egressAgentId, egressSessionId, 128f, 128f, 30f,
+            calibration = PoseCalibration.NONE, pose = frame.pose,
+        ) ?: return@check false
+        plain.body.contentEquals(withNone.body)
+    }
+    check("egress connect sends calibrated posed AgentUpdates") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val frame = poseFrame((PI / 2).toFloat(), 0f)
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            poseSource = { frame }, poseClock = { 1_000_000_000L },
+            calibrationSource = { PoseCalibration.calibrate((PI / 2).toFloat()) },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+            .mapNotNull { agentUpdateQuats(it) }
+        val ok = result is RegionConnectResult.Connected && rc.agentUpdatesWithPose >= 1 &&
+            updates.isNotEmpty() && updates.all { (body, head) ->
+                approx(body[2].toDouble(), 0.0, 1e-3) && approx(head[2].toDouble(), -0.707107, 1e-3)
+            }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("capture calibrate row is inside the panel and does not overlap") {
+        val rects = listOf(
+            CaptureSettingsLayout.eyeBonesRow,
+            CaptureSettingsLayout.eyeLookAtRow,
+            CaptureSettingsLayout.faceRow,
+            CaptureSettingsLayout.calibrateRow,
+            CaptureSettingsLayout.doneButton,
+        )
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("capture render shows the calibration state") {
+        val unset = renderCaptureSettingsPixels(CaptureSettingsState(), 1024, 512)
+        val set = renderCaptureSettingsPixels(
+            CaptureSettingsState(calibration = PoseCalibration.calibrate((PI / 2).toFloat())),
+            1024, 512,
+        )
+        unset.size == 1024 * 512 * 4 && set.size == 1024 * 512 * 4 &&
+            !unset.contentEquals(set)
     }
 
     println()

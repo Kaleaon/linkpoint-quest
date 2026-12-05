@@ -18,6 +18,9 @@ import android.widget.TextView
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.CaptureToggles
+import app.linkpoint.core.tracking.JointId
+import app.linkpoint.core.tracking.PoseCalibration
+import app.linkpoint.core.tracking.yawOf
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrCameraRig
 import app.linkpoint.core.xr.XrProbeResult
@@ -438,6 +441,22 @@ class QuestVrActivity : Activity() {
     private var captureToggles: CaptureToggles = CaptureToggles.DEFAULT
 
     /**
+     * The current pose calibration (docs/M3-CALIBRATION.md): the
+     * yaw offset that re-bases the grid-facing body yaw onto the
+     * wearer's facing at the moment they tapped CALIBRATE on the
+     * capture-settings view. NONE until then. Volatile: the
+     * region connect's IO scope reads it (through the
+     * calibration source) while the loop thread writes it (a
+     * panel click). Cleared on Exit VR — the calibration belongs
+     * to one VR session, and the LOCAL origin is re-established
+     * each time VR starts. Never persisted: a stored offset would
+     * outlive the play space it was measured against.
+     */
+    @Volatile
+    var poseCalibration: PoseCalibration = PoseCalibration.NONE
+        private set
+
+    /**
      * Whether the panel shows the capture-settings view instead
      * of the form (M5 step 4). Volatile: the frame loop thread
      * reads it (the pixels provider) while the UI thread writes
@@ -781,6 +800,7 @@ class QuestVrActivity : Activity() {
                 toggles = captureToggles,
                 eyeCapability = caps.eyeTracking,
                 faceCapability = caps.faceTracking,
+                calibration = poseCalibration,
                 hover = hover,
                 status = captureStatus,
                 statusError = captureStatusError,
@@ -847,8 +867,10 @@ class QuestVrActivity : Activity() {
      * nothing. While the
      * capture view is up, the click goes to its rows instead: a
      * toggle row flips its toggle (or refuses, with the reason on
-     * the status line, when the capability is not PRESENT), DONE
-     * closes the view and returns to the form.
+     * the status line, when the capability is not PRESENT), the
+     * CALIBRATE row takes the pose calibration from the live head
+     * pose (or reports NO HEAD TRACKING YET when VR is not
+     * running yet), DONE closes the view and returns to the form.
      */
     private fun onPanelClick(click: PanelClick) {
         if (captureOpen) {
@@ -858,12 +880,31 @@ class QuestVrActivity : Activity() {
                 captureStatus = ""
                 return
             }
+            if (item == CaptureSettingsItem.CALIBRATE) {
+                // The wearer faces their chosen forward and taps:
+                // the live head yaw becomes grid-forward
+                // (docs/M3-CALIBRATION.md). No solved frame yet
+                // (VR not running) means no calibration — say so,
+                // never invent a facing.
+                val headYaw = frameLoop?.lastSolved?.pose?.joint(JointId.HEAD)
+                    ?.let { yawOf(it.rotation) }
+                if (headYaw == null) {
+                    captureStatus = "NO HEAD TRACKING YET"
+                    captureStatusError = true
+                } else {
+                    poseCalibration = PoseCalibration.calibrate(headYaw)
+                    captureStatus = "CALIBRATED"
+                    captureStatusError = false
+                }
+                return
+            }
             val caps = session.captureCapabilities
             val before = captureToggles
             val after = when (item) {
                 CaptureSettingsItem.EYE_BONES -> toggleEyeBones(before, caps.eyeTracking)
                 CaptureSettingsItem.EYE_LOOK_AT -> toggleEyeLookAt(before, caps.eyeTracking)
                 CaptureSettingsItem.FACE -> toggleFace(before, caps.faceTracking)
+                CaptureSettingsItem.CALIBRATE -> before // unreachable — handled above
                 CaptureSettingsItem.DONE -> before // unreachable — DONE returns above
             }
             if (after == before) {
@@ -887,12 +928,14 @@ class QuestVrActivity : Activity() {
                     CaptureSettingsItem.EYE_BONES -> "EYE BONES"
                     CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
                     CaptureSettingsItem.FACE -> "FACE"
+                    CaptureSettingsItem.CALIBRATE -> "" // unreachable — handled above
                     CaptureSettingsItem.DONE -> ""
                 }
                 val on = when (item) {
                     CaptureSettingsItem.EYE_BONES -> after.eyeBones
                     CaptureSettingsItem.EYE_LOOK_AT -> after.eyeLookAt
                     CaptureSettingsItem.FACE -> after.face
+                    CaptureSettingsItem.CALIBRATE -> false // unreachable — handled above
                     CaptureSettingsItem.DONE -> false
                 }
                 captureStatus = "$name ${if (on) "ON" else "OFF"}"
@@ -1354,6 +1397,13 @@ class QuestVrActivity : Activity() {
                     frameLoopThread?.join(5000)
                     val loopStopped = frameLoopThread?.isAlive != true
                     frameLoop = null
+                    // The pose calibration dies with the VR session
+                    // (docs/M3-CALIBRATION.md): the LOCAL origin is
+                    // re-established each time VR starts, so an
+                    // offset measured against the old one would
+                    // face the avatar wrong. The wearer
+                    // re-calibrates after re-entering VR.
+                    poseCalibration = PoseCalibration.NONE
                     frameLoopThread = null
                     frameDriver = null
                     val spaces = session.destroyFrameSpaces()
@@ -1754,11 +1804,19 @@ class QuestVrActivity : Activity() {
                             // carries the thumbstick control flags
                             // + the snap-turn yaw offset
                             // (docs/M4-TOUCH-LOCOMOTION.md).
+                            // The calibration source is the
+                            // activity's current pose calibration
+                            // (NONE until the wearer taps
+                            // CALIBRATE, cleared on Exit VR) —
+                            // it shifts the grid-facing body yaw
+                            // onto the calibrated facing
+                            // (docs/M3-CALIBRATION.md).
                             val rc = RegionConnect(
                                 viewerSession!!, regionScope,
                                 http = UrlConnectionHttp(),
                                 poseSource = { frameLoop?.lastSolved },
                                 locomotionSource = { frameLoop?.lastLocomotion },
+                                calibrationSource = { poseCalibration },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

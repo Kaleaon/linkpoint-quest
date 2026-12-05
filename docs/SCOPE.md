@@ -269,6 +269,18 @@ this milestone, under the same privacy family.
   releases the pooled slabs at teardown. Host-verified by
   ProbeHarness section 51 (7 checks, 890 total). Still owed:
   Layer 2, first run on a Quest.
+- [x] Pose calibration (landed Dec 5, 2026 —
+  docs/M3-CALIBRATION.md): the pure-Kotlin `PoseCalibration`
+  model (the offset that brings the wearer's facing at tap
+  time to zero) + the calibration parameter on the posed
+  AgentUpdate builder (body yaw only — the head-relative
+  rotation is invariant under it) + the `calibrationSource`
+  on `RegionConnect` + the CALIBRATE row on the
+  capture-settings view (face forward, then tap; NO HEAD
+  TRACKING YET with no solved frame; cleared on Exit VR,
+  never persisted). Host-verified by ProbeHarness section 52
+  (12 checks, 902 total). Still owed: Layer 2, first run on
+  a Quest.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

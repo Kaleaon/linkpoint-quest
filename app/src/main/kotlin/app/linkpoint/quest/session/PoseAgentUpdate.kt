@@ -5,6 +5,7 @@ import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.tracking.JointId
+import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.core.tracking.TrackedPose
 import app.linkpoint.core.tracking.normalizedQuat
 import app.linkpoint.core.tracking.yawOf
@@ -119,10 +120,22 @@ object PoseAgentUpdate {
      * yaw, and the head rotation is relative to the turned body
      * — the head's world direction does not change when the
      * wearer snap-turns without turning their head.
+     * [calibration] is the M3 pose calibration
+     * (docs/M3-CALIBRATION.md): it shifts the body yaw so the
+     * wearer's calibrated facing reads zero on the grid. The
+     * head-relative rotation is computed against the
+     * uncalibrated yaw (raw + snap-turn) — calibration rotates
+     * the whole avatar by the same amount, so the relative
+     * rotation is invariant and must not move with it.
      */
-    fun poseRotations(pose: TrackedPose, yawOffsetRadians: Float = 0f): Pair<Float, Quat>? {
-        val yaw = bodyYawOf(pose)?.let { Messages.wrapAngle(it + yawOffsetRadians) } ?: return null
-        val head = headRelativeOf(pose, yaw) ?: return null
+    fun poseRotations(
+        pose: TrackedPose,
+        yawOffsetRadians: Float = 0f,
+        calibration: PoseCalibration = PoseCalibration.NONE,
+    ): Pair<Float, Quat>? {
+        val rawYaw = bodyYawOf(pose) ?: return null
+        val yaw = Messages.wrapAngle(rawYaw + yawOffsetRadians + calibration.yawOffsetRadians)
+        val head = headRelativeOf(pose, Messages.wrapAngle(rawYaw + yawOffsetRadians)) ?: return null
         return yaw to head
     }
 
@@ -148,7 +161,9 @@ object PoseAgentUpdate {
      * the idle path. Null when the pose cannot supply both
      * rotations (the caller sends idle then). [yawOffsetRadians]
      * is the M4 snap-turn offset, applied to the body yaw (see
-     * [poseRotations]).
+     * [poseRotations]); [calibration] is the M3 pose calibration,
+     * applied to the body yaw the same way (the head-relative
+     * rotation is invariant under it — see [poseRotations]).
      */
     fun agentUpdateWithPose(
         agentId: UUID,
@@ -159,9 +174,10 @@ object PoseAgentUpdate {
         farMeters: Float = 128f,
         controlFlags: Long = 0,
         yawOffsetRadians: Float = 0f,
+        calibration: PoseCalibration = PoseCalibration.NONE,
         pose: TrackedPose,
     ): Outgoing? {
-        val (bodyYaw, headRelative) = poseRotations(pose, yawOffsetRadians) ?: return null
+        val (bodyYaw, headRelative) = poseRotations(pose, yawOffsetRadians, calibration) ?: return null
         val bodyZ = kotlin.math.sin(Messages.wrapAngle(bodyYaw) / 2f)
         val head = wireQuat(headRelative)
         val w = WireWriter().uuid(agentId).uuid(sessionId)

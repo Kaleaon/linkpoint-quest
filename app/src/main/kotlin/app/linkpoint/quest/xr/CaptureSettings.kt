@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.CaptureToggles
+import app.linkpoint.core.tracking.PoseCalibration
 import kotlin.math.max
 
 /**
@@ -34,14 +35,24 @@ import kotlin.math.max
  * The stored toggle is the wearer's preference; the frame loop
  * consumes the effective value ([CaptureToggles.effective]).
  *
+ * A fourth row, CALIBRATE, is not a toggle: it takes the pose
+ * calibration (docs/M3-CALIBRATION.md) — the wearer faces their
+ * chosen forward and taps it, and the grid-facing body yaw is
+ * re-based onto that facing. It needs a live head pose, not a
+ * capability, so it is always tappable; with no solved frame
+ * yet the press reports NO HEAD TRACKING YET on the status line
+ * instead of calibrating. The row shows the calibration's state
+ * (NOT SET, or SET with the offset in degrees).
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One clickable item of the capture view — a toggle row or DONE. */
+/** One clickable item of the capture view — a toggle row, the calibrate row, or DONE. */
 enum class CaptureSettingsItem {
     EYE_BONES,
     EYE_LOOK_AT,
     FACE,
+    CALIBRATE,
     DONE,
 }
 
@@ -50,15 +61,17 @@ enum class CaptureSettingsItem {
  * the rasterizer draws and [itemAt] hit-tests. The panel is
  * 1024×512 by default (VrPanelGeometry.DEFAULT); the fractions
  * are the 1024×512 pixel layout (title at y 20, hint at y 64,
- * three toggle rows at y 123 / 193 / 263, DONE at y 398..442,
- * the status line at y 477), so the layout survives any panel
- * size. A row is the full panel width, so the whole row — box,
- * label, state — is clickable, not just the box.
+ * three toggle rows at y 123 / 193 / 263, the calibrate row at
+ * y 333, DONE at y 398..442, the status line at y 477), so the
+ * layout survives any panel size. A row is the full panel width,
+ * so the whole row — box, label, state — is clickable, not just
+ * the box.
  */
 object CaptureSettingsLayout {
     val eyeBonesRow = PanelRect(0.0469f, 0.2402f, 0.9062f, 0.125f)
     val eyeLookAtRow = PanelRect(0.0469f, 0.3770f, 0.9062f, 0.125f)
     val faceRow = PanelRect(0.0469f, 0.5137f, 0.9062f, 0.125f)
+    val calibrateRow = PanelRect(0.0469f, 0.6504f, 0.9062f, 0.1150f)
     val doneButton = PanelRect(0.3828f, 0.7773f, 0.2344f, 0.0859f)
 
     /** The checkbox box drawn inside a row (48×48 at 1024×512). */
@@ -70,6 +83,7 @@ object CaptureSettingsLayout {
         CaptureSettingsItem.EYE_BONES -> "EYE BONES"
         CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
         CaptureSettingsItem.FACE -> "FACE"
+        CaptureSettingsItem.CALIBRATE -> "CALIBRATE"
         CaptureSettingsItem.DONE -> ""
     }
 
@@ -78,6 +92,7 @@ object CaptureSettingsLayout {
         CaptureSettingsItem.EYE_BONES -> "MY EYES MOVE MY AVATAR"
         CaptureSettingsItem.EYE_LOOK_AT -> "OTHERS SEE WHERE I LOOK"
         CaptureSettingsItem.FACE -> "MY FACE MOVES MY AVATAR"
+        CaptureSettingsItem.CALIBRATE -> "FACE FORWARD, THEN TAP"
         CaptureSettingsItem.DONE -> ""
     }
 
@@ -85,6 +100,7 @@ object CaptureSettingsLayout {
         CaptureSettingsItem.EYE_BONES -> eyeBonesRow
         CaptureSettingsItem.EYE_LOOK_AT -> eyeLookAtRow
         CaptureSettingsItem.FACE -> faceRow
+        CaptureSettingsItem.CALIBRATE -> calibrateRow
         CaptureSettingsItem.DONE -> doneButton
     }
 
@@ -106,13 +122,16 @@ object CaptureSettingsLayout {
  * value — the view shows what the wearer asked for, and the
  * capability next to it says whether it takes effect);
  * [eyeCapability] / [faceCapability] are the probed three-state
- * facts. [hover] is the loop thread's live hover. [status] is
- * the one-line confirmation / refusal shown at the bottom.
+ * facts. [calibration] is the current pose calibration (NONE
+ * until the wearer taps CALIBRATE). [hover] is the loop
+ * thread's live hover. [status] is the one-line confirmation /
+ * refusal shown at the bottom.
  */
 data class CaptureSettingsState(
     val toggles: CaptureToggles = CaptureToggles.DEFAULT,
     val eyeCapability: CapabilityState = CapabilityState.ABSENT,
     val faceCapability: CapabilityState = CapabilityState.ABSENT,
+    val calibration: PoseCalibration = PoseCalibration.NONE,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -181,6 +200,12 @@ fun renderCaptureSettingsPixels(
     drawToggleRow(pixels, width, height, state, CaptureSettingsItem.EYE_BONES, state.toggles.eyeBones, state.eyeCapability, labelScale)
     drawToggleRow(pixels, width, height, state, CaptureSettingsItem.EYE_LOOK_AT, state.toggles.eyeLookAt, state.eyeCapability, labelScale)
     drawToggleRow(pixels, width, height, state, CaptureSettingsItem.FACE, state.toggles.face, state.faceCapability, labelScale)
+
+    // The CALIBRATE row: no box — a tap takes the calibration
+    // from the live head pose, so the row shows the label +
+    // description + the calibration's state at the right edge
+    // (NOT SET, or SET with the offset in degrees).
+    drawCalibrateRow(pixels, width, height, state, labelScale)
 
     // The DONE button.
     val (x0, y0, w, h) = rectPx(CaptureSettingsLayout.doneButton, width, height)
@@ -260,5 +285,36 @@ private fun drawToggleRow(
     val stateW = textWidth(stateText, labelScale)
     val stateX = (0.9531f * width).toInt() - stateW
     val stateY = by0 + (bh - 7 * labelScale) / 2
+    drawText(pixels, width, height, stateText, labelScale, stateX, stateY, stateColor)
+}
+
+/**
+ * The CALIBRATE row: no checkbox — a tap takes the calibration
+ * from the live head pose. The row reads as a button (hover
+ * fill + outline), with the label + description on the left and
+ * the calibration's state at the right edge: NOT SET, or SET
+ * with the offset in degrees (teal when set, like a toggle ON).
+ */
+private fun drawCalibrateRow(
+    pixels: ByteArray, width: Int, height: Int,
+    state: CaptureSettingsState, labelScale: Int,
+) {
+    val row = CaptureSettingsLayout.calibrateRow
+    val (x0, y0, w, h) = rectPx(row, width, height)
+    val isHovered = state.hover?.let { row.contains(it.u, it.v) } ?: false
+    if (isHovered) {
+        fillRect(pixels, width, height, x0, y0, w, h, BOX_FILL_HOVER)
+        drawRectOutline(pixels, width, height, x0, y0, w, h, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val labelX = x0 + pxScale(2, height)
+    val labelY = y0 + (h - 7 * labelScale) / 2 - pxScale(8, height)
+    drawText(pixels, width, height, CaptureSettingsLayout.label(CaptureSettingsItem.CALIBRATE), labelScale, labelX, labelY, LABEL_TEXT)
+    drawText(pixels, width, height, CaptureSettingsLayout.description(CaptureSettingsItem.CALIBRATE), labelScale, labelX, labelY + pxScale(14, height), LABEL_TEXT)
+    val calibration = state.calibration
+    val stateText = if (calibration.isSet) "SET ${calibration.degrees()} DEG" else "NOT SET"
+    val stateColor = if (calibration.isSet) BORDER else LABEL_TEXT
+    val stateW = textWidth(stateText, labelScale)
+    val stateX = (0.9531f * width).toInt() - stateW
+    val stateY = y0 + (h - 7 * labelScale) / 2
     drawText(pixels, width, height, stateText, labelScale, stateX, stateY, stateColor)
 }

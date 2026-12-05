@@ -11,6 +11,7 @@ import app.linkpoint.core.net.Received
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
+import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
@@ -212,6 +213,10 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * sends the trunk's idle update instead — never a half-posed
  * one. The gaze does NOT ride this path; LookAt waits on the
  * base gaze→LookAt surface (still owed — see the doc).
+ * [calibrationSource] is the activity's current pose
+ * calibration (docs/M3-CALIBRATION.md): it shifts the body yaw
+ * so the wearer's calibrated facing reads zero on the grid, and
+ * the head-relative rotation is unchanged by it.
  *
  * What is NOT here yet: terrain. Until a real Quest runs it, everything is
  * UNVERIFIED-ON-DEVICE.
@@ -250,6 +255,15 @@ class RegionConnect(
      * input goes quiet (docs/M4-TOUCH-LOCOMOTION.md).
      */
     private val locomotionSource: (() -> LocomotionIntent?)? = null,
+    /**
+     * The current pose calibration, when one has been taken (the
+     * activity passes `{ poseCalibration }` — NONE until the
+     * wearer taps CALIBRATE on the capture-settings view, and
+     * cleared on Exit VR). Null means no calibration: the raw
+     * yaw goes to the grid unchanged
+     * (docs/M3-CALIBRATION.md).
+     */
+    private val calibrationSource: (() -> PoseCalibration?)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -718,12 +732,14 @@ class RegionConnect(
         val freshIntent = intent?.takeIf { Locomotion.isFresh(it, poseClock()) }
         val controlFlags = freshIntent?.controlFlags ?: 0L
         val yawOffset = intent?.yawOffsetRadians ?: 0f
+        val calibration = calibrationSource?.invoke() ?: PoseCalibration.NONE
         val posed = if (frame != null && PoseAgentUpdate.isFresh(frame, poseClock())) {
             PoseAgentUpdate.agentUpdateWithPose(
                 agentId(), sessionId(),
                 cameraPosition[0], cameraPosition[1], cameraPosition[2],
                 controlFlags = controlFlags,
                 yawOffsetRadians = yawOffset,
+                calibration = calibration,
                 pose = frame.pose,
             )
         } else {

@@ -139,7 +139,12 @@ see the wearer's body and head turn; the eyes stay local.
   to the play-space origin, not calibrated to the wearer's
   body or the avatar's facing. Until a calibration step
   lands, the grid sees the wearer's turns relative to
-  wherever the headset thinks forward is.
+  wherever the headset thinks forward is. **Now landed —
+  docs/M3-CALIBRATION.md:** the wearer faces their chosen
+  forward and taps CALIBRATE on the capture-settings view;
+  the grid-facing body yaw re-bases onto that facing, the
+  head-relative rotation is unchanged by it, and the offset
+  clears on Exit VR.
 - **LookAt:** the base surface, blocked as above. The eyes
   other residents see do not move with the wearer's gaze
   yet — the head turns, the gaze stays local.

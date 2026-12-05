@@ -235,9 +235,18 @@ object HandMapper {
             for (segment in 1..3) {
                 val bend = pitchQuat(-(totalCurl * SEGMENT_CURL_SHARE[segment - 1]))
                 val worldPos = wrist.position + wrist.rotation.rotate(localPos)
-                val worldRot = (wrist.rotation * bend).normalizedQuat()
+                // The bend itself is the bone's rotation (relative,
+                // like the tracked mapper emits) — the world rotation
+                // of the segment is wrist * bend, but a Bento rig
+                // consumes the relative bend, so that is what is
+                // stored. (Fixed Dec 4, 2026: this used to store
+                // wrist * bend — the wrist-relative world rotation —
+                // which is neither a relative bend nor the
+                // accumulated world rotation, and the first consumer
+                // of finger rotations, the local avatar drive, caught
+                // it. No harness check asserted the old value.)
                 fingers[FingerBone(finger, segment)] =
-                    JointPose(worldPos, worldRot, Provenance.IK_SOLVED)
+                    JointPose(worldPos, bend.normalizedQuat(), Provenance.IK_SOLVED)
                 dir = bend.rotate(dir)
                 localPos += dir * tmpl.segmentLengths[segment - 1]
             }

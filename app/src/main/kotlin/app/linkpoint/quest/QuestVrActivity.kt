@@ -554,14 +554,27 @@ class QuestVrActivity : Activity() {
         }
     }
 
-    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" or "" when no loop. */
+    /** " — loop 12 rendered, 0 skipped, 0 empty, 0 failed" + the local avatar drive line, or "" when no loop. */
     private fun loopLine(): String {
         val loop = frameLoop ?: return ""
         return " — loop ${loop.framesRendered} rendered" +
             ", ${loop.framesSkipped} skipped" +
             ", ${loop.framesEmpty} empty" +
             ", ${loop.framesFailed} failed" +
+            driveLine(loop) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
+    }
+
+    /**
+     * " — avatar 36 bones, eyes tracked" (or "eyes head-gaze" when no
+     * gaze sample drove them), or "" before the first driven frame.
+     * The bone count is the driven Bento map — the scene draws the
+     * local avatar from it once avatar mesh rendering lands.
+     */
+    private fun driveLine(loop: FrameLoop): String {
+        val driven = loop.lastDriven ?: return ""
+        return " — avatar ${driven.bonesDriven} bones" +
+            if (driven.eyesTracked) ", eyes tracked" else ", eyes head-gaze"
     }
 
     /**

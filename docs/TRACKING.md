@@ -201,11 +201,30 @@ finger sits at the XR tip joint with the last measured bend.
   headset model + attach facts + OS permissions (ProbeHarness
   section 23). Controllers stay ABSENT-unknown until the
   action-set chunk.
-- **Owed:** per-frame capture sampling (action sets / hand
-  trackers / eye-gaze + body spaces feeding the solver;
-  One-Euro filtering lands with the first live signal);
-  Layer 1 egress (RegionConnect AgentUpdate extension + the
-  base LookAt surface); local Bento avatar drive; Layer 2 (base
-  surface first); Layer 3 decision for Joe. Everything remains
-  UNVERIFIED-ON-DEVICE until a real Quest (and, for body
-  tracking, a Quest 3/Pro-class headset) runs it.
+- **Landed (Dec 4, 2026 — docs/M3-SAMPLING.md):** per-frame
+  capture sampling — action sets / hand trackers / eye-gaze +
+  body spaces feeding the core solver per frame, One-Euro gaze
+  filtering (yaw ±25° / pitch ±15°), body-tracked joints passing
+  through flagged TRACKED, controllers probed via the Touch
+  interaction profile (ProbeHarness section 24).
+- **Landed (Dec 4, 2026 — docs/M3-EGRESS-LAYER1.md):** grid
+  egress Layer 1, shell half — `PoseAgentUpdate` carries the
+  solved head/torso in AgentUpdate at grid rate, `RegionConnect`
+  pose source (`frameLoop?.lastSolved`), harness section 25. The
+  LookAt half is still blocked on the base gaze→LookAt surface
+  (see that doc).
+- **Landed (Dec 4, 2026 — docs/M3-LOCAL-DRIVE.md):**
+  the local avatar drive — `LocalAvatarDrive` maps each solved
+  frame to the wearer's own Bento bones (parent-relative
+  rotations, gaze eye bones re-clamped ±25°/±15°, finger bends
+  passed through with provenance), wired into the frame loop
+  (`FrameLoop.lastDriven`, a drive failure never fails the
+  frame) with a status-line readout; the avatar mesh that draws
+  the driven bones is the follow-up chunk. The drive also fixed
+  `HandMapper.fromControllerCurl` (finger bones stored the
+  wrist-relative world rotation instead of the per-joint bend
+  its docstring promised).
+- **Owed:** avatar mesh rendering from the driven bones; Layer
+  2 (base surface first); Layer 3 decision for Joe. Everything
+  remains UNVERIFIED-ON-DEVICE until a real Quest (and, for
+  body tracking, a Quest 3/Pro-class headset) runs it.

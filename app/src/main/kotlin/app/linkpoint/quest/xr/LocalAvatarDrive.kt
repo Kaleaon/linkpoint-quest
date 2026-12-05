@@ -1,0 +1,171 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.JointId
+import app.linkpoint.core.tracking.Provenance
+import app.linkpoint.core.tracking.normalizedQuat
+import app.linkpoint.core.tracking.pitchQuat
+import app.linkpoint.core.tracking.weakestOf
+import app.linkpoint.core.tracking.yawQuat
+
+/**
+ * The M3 local avatar drive (docs/M3-LOCAL-DRIVE.md): the solved
+ * frame becomes the wearer's own Bento avatar — the pose other
+ * residents see in a mirror / self view, and the pose the world
+ * scene will draw the local avatar with once avatar mesh
+ * rendering lands (the mesh is a later chunk; this chunk is the
+ * drive mapping + the frame-loop wiring that keeps it current).
+ *
+ * Pure Kotlin, no Android imports. The drive is a stateless
+ * function over one [SolvedFrame]: the frame loop calls it after
+ * every good sample and keeps the latest driven pose in
+ * `FrameLoop.lastDriven` for the scene and the status line.
+ *
+ * A Bento rig consumes *parent-relative* bone rotations, while a
+ * [TrackedPose] carries *absolute* (avatar-local) joint rotations
+ * — so every driven bone is the parent's absolute rotation
+ * inverted onto the joint's: `parent⁻¹ * joint`. The pelvis is
+ * the root, so its bone rotation is its absolute rotation and
+ * its position is the avatar root the scene places the avatar
+ * with. A bone whose joint — or whose parent — is absent from
+ * the pose is omitted, never filled here: the caller fills the
+ * pose first (`fillMissing`) when it wants a complete skeleton.
+ *
+ * Provenance (docs/TRACKING.md — never upgraded): a bone's
+ * rotation is derived from two absolute rotations, so it carries
+ * the weaker of the joint's and the parent's provenance. The eye
+ * bones carry TRACKED when a gaze sample drove them and DEFAULT
+ * (identity, head-gaze) when there was no gaze — the eyes are
+ * never faked.
+ *
+ * Gaze (docs/EYE-TRACKING.md): the eye bones rotate from the
+ * solved gaze yaw/pitch, re-clamped here to natural eye rotation
+ * (±25° yaw, ±15° pitch) so no caller can over-rotate an eye
+ * even if a future feed skips the sampler's clamp. The gaze is
+ * already in head space, so the eye rotation is head-relative
+ * by construction: yaw about +Z, then pitch about +Y.
+ *
+ * Fingers pass through from the solved hand poses: both mappers
+ * emit per-joint *bend* rotations (relative, what a Bento rig
+ * consumes), so the drive carries them under their Bento names
+ * unchanged, provenance intact. The hand's wrist is the same
+ * joint the arm chain already drives — the arm chain owns the
+ * wrist bone; the hand pose's wrist orientation is not driven
+ * twice.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** One driven bone: its parent-relative rotation + how it was determined. */
+data class BoneDrive(val rotation: Quat, val provenance: Provenance)
+
+/**
+ * One driven local avatar: the Bento bone map the scene draws
+ * with, the avatar root (pelvis) placement, and whether the
+ * eyes are really tracking this frame.
+ */
+data class LocalAvatarPose(
+    /** Bento bone name → driven rotation. Absent bones are not driven. */
+    val bones: Map<String, BoneDrive>,
+    /** Pelvis position (avatar-local), null when the pose has no pelvis. */
+    val rootPosition: Vec3?,
+    /** Pelvis absolute rotation, null when the pose has no pelvis. */
+    val rootRotation: Quat?,
+    /** True when a gaze sample drove the eye bones; false is head-gaze (eyes identity). */
+    val eyesTracked: Boolean,
+    /** The solved frame's timestamp — the drive is dated by its input. */
+    val drivenAtNs: Long,
+) {
+    fun bone(name: String): BoneDrive? = bones[name]
+
+    /** Bones in the map — the count the status line reports. */
+    val bonesDriven: Int get() = bones.size
+}
+
+object LocalAvatarDrive {
+
+    /** The Bento eye bones (docs/EYE-TRACKING.md). */
+    const val EYE_LEFT_BONE = "mEyeLeft"
+    const val EYE_RIGHT_BONE = "mEyeRight"
+
+    /**
+     * The Bento parent of each joint. The pelvis has no parent —
+     * it is the avatar root. Every other joint's bone rotation is
+     * its parent's absolute rotation inverted onto its own.
+     */
+    private val PARENT: Map<JointId, JointId> = mapOf(
+        JointId.TORSO to JointId.PELVIS,
+        JointId.CHEST to JointId.TORSO,
+        JointId.NECK to JointId.CHEST,
+        JointId.HEAD to JointId.NECK,
+        JointId.COLLAR_LEFT to JointId.CHEST,
+        JointId.COLLAR_RIGHT to JointId.CHEST,
+        JointId.SHOULDER_LEFT to JointId.COLLAR_LEFT,
+        JointId.SHOULDER_RIGHT to JointId.COLLAR_RIGHT,
+        JointId.ELBOW_LEFT to JointId.SHOULDER_LEFT,
+        JointId.ELBOW_RIGHT to JointId.SHOULDER_RIGHT,
+        JointId.WRIST_LEFT to JointId.ELBOW_LEFT,
+        JointId.WRIST_RIGHT to JointId.ELBOW_RIGHT,
+        JointId.HIP_LEFT to JointId.PELVIS,
+        JointId.HIP_RIGHT to JointId.PELVIS,
+        JointId.KNEE_LEFT to JointId.HIP_LEFT,
+        JointId.KNEE_RIGHT to JointId.HIP_RIGHT,
+        JointId.ANKLE_LEFT to JointId.KNEE_LEFT,
+        JointId.ANKLE_RIGHT to JointId.KNEE_RIGHT,
+    )
+
+    /**
+     * Drive [frame] into Bento bones. Never throws for a
+     * well-formed frame — an empty pose drives only the (identity)
+     * eyes — but the frame loop still guards the call, because a
+     * drive failure must never fail a frame.
+     */
+    fun drive(frame: SolvedFrame): LocalAvatarPose {
+        val joints = frame.pose.joints
+        val bones = mutableMapOf<String, BoneDrive>()
+
+        val pelvis = joints[JointId.PELVIS]
+        if (pelvis != null) {
+            bones[JointId.PELVIS.bentoName] =
+                BoneDrive(pelvis.rotation.normalizedQuat(), pelvis.provenance)
+        }
+        for ((id, parentId) in PARENT) {
+            val joint = joints[id] ?: continue
+            val parent = joints[parentId] ?: continue
+            val relative = (parent.rotation.inverse() * joint.rotation).normalizedQuat()
+            bones[id.bentoName] = BoneDrive(
+                relative,
+                weakestOf(joint.provenance, parent.provenance),
+            )
+        }
+
+        val gaze = frame.gaze
+        val eyesTracked = gaze != null
+        val eyeRotation = if (gaze != null) {
+            val yaw = gaze.yaw.coerceIn(-GAZE_MAX_YAW_RAD, GAZE_MAX_YAW_RAD)
+            val pitch = gaze.pitch.coerceIn(-GAZE_MAX_PITCH_RAD, GAZE_MAX_PITCH_RAD)
+            (yawQuat(yaw) * pitchQuat(pitch)).normalizedQuat()
+        } else {
+            Quat.IDENTITY
+        }
+        val eyeProvenance = if (gaze != null) Provenance.TRACKED else Provenance.DEFAULT
+        bones[EYE_LEFT_BONE] = BoneDrive(eyeRotation, eyeProvenance)
+        bones[EYE_RIGHT_BONE] = BoneDrive(eyeRotation, eyeProvenance)
+
+        for (hand in listOfNotNull(frame.pose.leftHand, frame.pose.rightHand)) {
+            for ((fingerBone, pose) in hand.fingers) {
+                bones[fingerBone.bentoName(hand.side)] =
+                    BoneDrive(pose.rotation.normalizedQuat(), pose.provenance)
+            }
+        }
+
+        return LocalAvatarPose(
+            bones = bones,
+            rootPosition = pelvis?.position,
+            rootRotation = pelvis?.rotation?.normalizedQuat(),
+            eyesTracked = eyesTracked,
+            drivenAtNs = frame.sampledAtNs,
+        )
+    }
+}

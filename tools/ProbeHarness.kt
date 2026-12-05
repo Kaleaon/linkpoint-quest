@@ -19,6 +19,7 @@ import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.Finger
 import app.linkpoint.core.tracking.FingerBone
 import app.linkpoint.core.tracking.HandMapper
+import app.linkpoint.core.tracking.HandPose
 import app.linkpoint.core.tracking.HandSide
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.JointPose
@@ -80,6 +81,8 @@ import app.linkpoint.quest.render.EyeReadbackSource
 import app.linkpoint.quest.xr.EyeTrackingCapability
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.FrameLoopResult
+import app.linkpoint.quest.xr.GazePose
+import app.linkpoint.quest.xr.LocalAvatarDrive
 import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.GAZE_MAX_PITCH_RAD
 import app.linkpoint.quest.xr.GAZE_MAX_YAW_RAD
@@ -5327,6 +5330,204 @@ fun main(args: Array<String>) {
         )
         loop.runOnce() == FrameLoopResult.RENDERED && bridge.lastEndQuad == null &&
             source.calls == 0
+    }
+
+    // --- 28. M3 local avatar drive: the solved pose drives the wearer's own Bento avatar.
+    fun driveJoint(
+        pos: Vec3 = Vec3(0f, 0f, 1f),
+        rot: Quat = Quat.IDENTITY,
+        prov: Provenance = Provenance.TRACKED,
+    ) = JointPose(pos, rot, prov)
+    fun driveFrame(
+        joints: Map<JointId, JointPose>,
+        gaze: GazePose? = null,
+        leftHand: HandPose? = null,
+        rightHand: HandPose? = null,
+    ): SolvedFrame =
+        SolvedFrame(TrackedPose(1_000_000_000L, joints, leftHand, rightHand), gaze, 1_000_000_000L)
+    fun spineJoints(rot: Quat, headRot: Quat = rot): Map<JointId, JointPose> = mapOf(
+        JointId.PELVIS to driveJoint(rot = rot),
+        JointId.TORSO to driveJoint(rot = rot),
+        JointId.CHEST to driveJoint(rot = rot),
+        JointId.NECK to driveJoint(rot = rot),
+        JointId.HEAD to driveJoint(rot = headRot),
+    )
+    fun eyeForward(q: Quat): FloatArray {
+        val f = q.rotate(Vec3(1f, 0f, 0f))
+        return floatArrayOf(f.x, f.y, f.z)
+    }
+    check("drive rest pose is all identity with the pelvis root") {
+        val driven = LocalAvatarDrive.drive(driveFrame(TrackedPose.restPose(AvatarShape())))
+        driven.bonesDriven == 21 &&
+            driven.bones.values.all { quatAngleBetween(it.rotation, Quat.IDENTITY) < 1e-3f } &&
+            driven.rootPosition == Vec3(0f, 0f, 0.9f) &&
+            driven.rootRotation == Quat.IDENTITY && !driven.eyesTracked &&
+            driven.bone("mEyeLeft")?.provenance == Provenance.DEFAULT
+    }
+    check("drive head yaw 90 with body identity puts the yaw on mHead") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(spineJoints(Quat.IDENTITY, yawQuat((PI / 2).toFloat()))),
+        )
+        quatAngleBetween(driven.bone("mHead")!!.rotation, yawQuat((PI / 2).toFloat())) < 1e-3f &&
+            quatAngleBetween(driven.bone("mNeck")!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            driven.bone("mHead")!!.provenance == Provenance.TRACKED
+    }
+    check("drive body yaw 90 with matching head yaw leaves the relative bones quiet") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(spineJoints(yawQuat((PI / 2).toFloat()))),
+        )
+        quatAngleBetween(driven.bone("mHead")!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            quatAngleBetween(driven.bone("mNeck")!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            quatAngleBetween(driven.bone("mChest")!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            quatAngleBetween(driven.bone("mPelvis")!!.rotation, yawQuat((PI / 2).toFloat())) < 1e-3f
+    }
+    check("drive chest pitch 30 bends the neck back relative") {
+        val joints = mapOf(
+            JointId.PELVIS to driveJoint(),
+            JointId.TORSO to driveJoint(),
+            JointId.CHEST to driveJoint(rot = pitchQuat((PI / 6).toFloat())),
+            JointId.NECK to driveJoint(),
+            JointId.HEAD to driveJoint(),
+        )
+        val driven = LocalAvatarDrive.drive(driveFrame(joints))
+        quatAngleBetween(driven.bone("mChest")!!.rotation, pitchQuat((PI / 6).toFloat())) < 1e-3f &&
+            quatAngleBetween(driven.bone("mNeck")!!.rotation, pitchQuat((-PI / 6).toFloat())) < 1e-3f &&
+            quatAngleBetween(driven.bone("mHead")!!.rotation, Quat.IDENTITY) < 1e-3f
+    }
+    check("drive arm chain is parent-relative") {
+        val joints = mapOf(
+            JointId.CHEST to driveJoint(),
+            JointId.COLLAR_LEFT to driveJoint(),
+            JointId.SHOULDER_LEFT to driveJoint(rot = yawQuat((PI / 4).toFloat())),
+            JointId.ELBOW_LEFT to driveJoint(rot = yawQuat((PI / 4).toFloat())),
+            JointId.WRIST_LEFT to driveJoint(rot = yawQuat((PI / 2).toFloat())),
+        )
+        val driven = LocalAvatarDrive.drive(driveFrame(joints))
+        quatAngleBetween(driven.bone("mShoulderLeft")!!.rotation, yawQuat((PI / 4).toFloat())) < 1e-3f &&
+            quatAngleBetween(driven.bone("mElbowLeft")!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            quatAngleBetween(driven.bone("mWristLeft")!!.rotation, yawQuat((PI / 4).toFloat())) < 1e-3f
+    }
+    check("drive eye bones follow the gaze, tracked") {
+        val driven = LocalAvatarDrive.drive(
+            driveFrame(emptyMap(), GazePose(0.34907f, 0.17453f)),
+        )
+        approxF(
+            eyeForward(driven.bone("mEyeLeft")!!.rotation),
+            floatArrayOf(0.92542f, 0.33682f, 0.17365f), 1e-3f,
+        ) &&
+            driven.bone("mEyeRight")!!.rotation == driven.bone("mEyeLeft")!!.rotation &&
+            driven.bone("mEyeLeft")!!.provenance == Provenance.TRACKED && driven.eyesTracked
+    }
+    check("drive gaze beyond the clamp is clamped to natural eye rotation") {
+        val driven = LocalAvatarDrive.drive(driveFrame(emptyMap(), GazePose(0.7f, 0.5f)))
+        approx(yawOf(driven.bone("mEyeLeft")!!.rotation).toDouble(), GAZE_MAX_YAW_RAD.toDouble(), 1e-3) &&
+            approx(pitchOf(driven.bone("mEyeLeft")!!.rotation).toDouble(), GAZE_MAX_PITCH_RAD.toDouble(), 1e-3)
+    }
+    check("drive no gaze leaves the eyes on head-gaze") {
+        val driven = LocalAvatarDrive.drive(driveFrame(emptyMap()))
+        driven.bone("mEyeLeft")!!.rotation == Quat.IDENTITY &&
+            driven.bone("mEyeLeft")!!.provenance == Provenance.DEFAULT && !driven.eyesTracked
+    }
+    check("drive fingers pass through with Bento names and provenance") {
+        val tracked = HandMapper.fromHandTracking(HandSide.LEFT, straightHand(false), Quat.IDENTITY)
+        val wrist = JointPose(Vec3.ZERO, Quat.IDENTITY, Provenance.TRACKED)
+        val curled = HandMapper.fromControllerCurl(HandSide.RIGHT, wrist, trigger = 0f, grip = 0f)
+        val driven = LocalAvatarDrive.drive(driveFrame(emptyMap(), leftHand = tracked, rightHand = curled))
+        driven.bone("mHandIndex1Left")?.provenance == Provenance.TRACKED &&
+            driven.bone("mHandIndex1Right")?.provenance == Provenance.IK_SOLVED &&
+            driven.bone("mHandThumb3Left") != null && driven.bone("mHandPinky2Right") != null
+    }
+    check("drive controller finger bends are relative, not wrist-relative") {
+        // A yawed wrist separates the two readings: the old code
+        // stored wrist * bend, the drive stores the bend itself.
+        val wrist = JointPose(Vec3.ZERO, yawQuat((PI / 2).toFloat()), Provenance.TRACKED)
+        val hand = HandMapper.fromControllerCurl(HandSide.LEFT, wrist, trigger = 1f, grip = 0f)
+        val index1 = hand.finger(Finger.INDEX, 1)!!
+        quatAngleBetween(index1.rotation, pitchQuat(-(HandMapper.MAX_CURL_RAD * 0.45f))) < 1e-3f
+    }
+    check("drive provenance weakens across the parent") {
+        val joints = mapOf(
+            JointId.CHEST to driveJoint(),
+            JointId.COLLAR_LEFT to driveJoint(),
+            JointId.SHOULDER_LEFT to driveJoint(
+                rot = yawQuat((PI / 4).toFloat()), prov = Provenance.ESTIMATED,
+            ),
+            JointId.ELBOW_LEFT to driveJoint(rot = yawQuat((PI / 4).toFloat())),
+        )
+        val driven = LocalAvatarDrive.drive(driveFrame(joints))
+        driven.bone("mElbowLeft")!!.provenance == Provenance.ESTIMATED &&
+            driven.bone("mShoulderLeft")!!.provenance == Provenance.ESTIMATED
+    }
+    check("drive missing joint or parent omits the bone") {
+        val joints = mapOf(
+            JointId.SHOULDER_LEFT to driveJoint(rot = yawQuat((PI / 4).toFloat())),
+            JointId.ELBOW_LEFT to driveJoint(rot = yawQuat((PI / 4).toFloat())),
+        )
+        val driven = LocalAvatarDrive.drive(driveFrame(joints))
+        driven.bone("mShoulderLeft") == null && driven.bone("mElbowLeft") != null &&
+            driven.bone("mWristLeft") == null
+    }
+    check("drive empty pose drives only the eyes") {
+        val driven = LocalAvatarDrive.drive(driveFrame(emptyMap()))
+        driven.bonesDriven == 2 && driven.rootPosition == null && driven.rootRotation == null
+    }
+    check("frame loop drives one local avatar pose per sampled frame") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+        )
+        val result = loop.runOnce()
+        val driven = loop.lastDriven
+        result == FrameLoopResult.RENDERED && loop.framesDriven == 1 &&
+            loop.framesDriveFailed == 0 && driven != null && driven.eyesTracked &&
+            driven.bone("mElbowLeft") != null &&
+            driven.bone("mHandIndex1Left")?.provenance == Provenance.TRACKED &&
+            // The sampler's IK arms have no collar joint, so the
+            // shoulder bone has no parent to be relative to and is
+            // honestly omitted — the elbow and wrist still drive.
+            driven.bone("mShoulderLeft") == null
+    }
+    check("frame loop failing sample leaves the driven pose standing") {
+        val sampleBridge = FakeSampleBridge(sampleFacts = goodSampleFacts())
+        val sampleNative = NativeXrSample(sampleBridge)
+        sampleNative.create()
+        val sampler = CaptureSampler(sampleNative)
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+        )
+        val first = loop.runOnce()
+        val drivenAt = loop.lastDriven?.drivenAtNs
+        sampleBridge.sampleFacts =
+            goodSampleFacts().copy(kind = XrSampleKind.ERROR, reason = "sync failed")
+        val second = loop.runOnce()
+        first == FrameLoopResult.RENDERED && second == FrameLoopResult.RENDERED &&
+            loop.framesSampled == 1 && loop.framesSampleFailed == 1 &&
+            loop.framesDriven == 1 && loop.framesDriveFailed == 0 &&
+            loop.lastDriven?.drivenAtNs == drivenAt
     }
 
     println()

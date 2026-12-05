@@ -78,7 +78,10 @@ private val STOPPING_STATES = setOf(
  * the swapchain images (null when the renderer draws straight
  * into them — the zero-copy path, see [zeroCopy]), [capture]
  * the M3 per-frame capture feed (null when unwired — the loop
- * renders exactly as before, with no sampling).
+ * renders exactly as before, with no sampling). Every solved frame is
+ * also driven into the local avatar's Bento bones
+ * ([LocalAvatarDrive], `lastDriven`) — a drive failure never fails
+ * the frame, it is counted and the previous driven pose stands.
  *
  * [zeroCopy] is the zero-copy mode: when non-null, the loop
  * renders through [StereoFrameDriver.renderFrameZeroCopy] — no
@@ -140,6 +143,28 @@ class FrameLoop(
 
     /** Frames the capture sample failed on — the frame rendered on from the previous pose. */
     var framesSampleFailed: Int = 0
+        private set
+
+    /**
+     * The latest driven local-avatar pose, null before the first
+     * driven frame. Volatile: the activity reads it for the status
+     * line (and the world scene will read it for the local avatar)
+     * while the loop thread writes it.
+     */
+    @Volatile
+    var lastDriven: LocalAvatarPose? = null
+        private set
+
+    /** Frames whose solved pose was driven into local-avatar bones. */
+    var framesDriven: Int = 0
+        private set
+
+    /** Frames whose drive failed — the frame rendered on from the previous driven pose. */
+    var framesDriveFailed: Int = 0
+        private set
+
+    /** The latest drive failure's reason, null when none has failed. */
+    var lastDriveFailure: String? = null
         private set
 
     /**
@@ -277,6 +302,18 @@ class FrameLoop(
             if (solved != null) {
                 framesSampled++
                 lastSolved = solved
+                // M3 local avatar drive: the solved frame becomes
+                // the wearer's own Bento avatar. A drive failure
+                // never fails the frame — it is counted and the
+                // previous driven pose stands.
+                try {
+                    lastDriven = LocalAvatarDrive.drive(solved)
+                    framesDriven++
+                } catch (t: Throwable) {
+                    lastDriveFailure =
+                        "avatar drive failed: ${t.message ?: t::class.simpleName}"
+                    framesDriveFailed++
+                }
             } else {
                 framesSampleFailed++
             }

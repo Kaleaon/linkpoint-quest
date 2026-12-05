@@ -136,11 +136,26 @@ this milestone, under the same privacy family.
   linkpoint-base remote main `f251ca87` (no remote
   configured, local queue unpushed) — syncing base belongs
   to the linkpoint-base workstream; see the doc.
-- [ ] Local avatar drive: the solved pose drives the wearer's
-  own Bento avatar (mirror / self view), then Layer 2
-  (Linkpoint↔Linkpoint pose stream, base surface first) —
-  stock viewers do not see Layer 2 and the UI must not imply
-  they do.
+- [x] Local avatar drive (landed Dec 4, 2026 —
+  docs/M3-LOCAL-DRIVE.md): the solved pose drives the wearer's
+  own Bento avatar — `LocalAvatarDrive` maps each solved frame
+  to parent-relative bone rotations (`parent⁻¹ * joint`, pelvis
+  as the root), gaze eye bones (`mEyeLeft` / `mEyeRight`,
+  re-clamped ±25°/±15°, head-gaze identity when there is no
+  gaze, never faked), and finger bends passed through with
+  Bento names and provenance intact; a bone whose joint or
+  parent is absent is omitted, never filled (the sampler's IK
+  arms have no collar joint, so the shoulder bones are honestly
+  omitted while elbows and wrists still drive). Wired into the
+  frame loop (`FrameLoop.lastDriven`, `@Volatile`; a drive
+  failure never fails the frame) with a status-line readout.
+  The drive also fixed `HandMapper.fromControllerCurl`, which
+  stored `wrist.rotation * bend` for finger bones instead of
+  the per-joint bend its docstring promised. The avatar mesh
+  that draws the driven bones is the follow-up chunk. Then
+  Layer 2 (Linkpoint↔Linkpoint pose stream, base surface
+  first) — stock viewers do not see Layer 2 and the UI must
+  not imply they do.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

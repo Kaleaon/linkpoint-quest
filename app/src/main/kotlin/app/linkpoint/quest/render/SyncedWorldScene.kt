@@ -2,6 +2,10 @@ package app.linkpoint.quest.render
 
 import android.content.Context
 import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.AvatarKinematics
+import app.linkpoint.core.tracking.JointId
+import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuFace
 import com.google.android.filament.Box
@@ -33,12 +37,21 @@ import com.google.android.filament.Skybox
  * null. Terrain, the water plane, the sky dome, textures,
  * mesh/sculpt fetching, and the avatar body are follow-ups
  * (docs/M2-WORLD-SYNC.md) — the sync counts them as pending /
- * skipped rather than inventing them.
+ * skipped rather than inventing them. The one exception is the
+ * wearer's own avatar: the frame loop's driven pose
+ * (`FrameLoop.lastDriven`, docs/M3-LOCAL-DRIVE.md) is drawn as a
+ * pose proxy — forward kinematics over the driven Bento bones
+ * ([AvatarKinematics], docs/M3-AVATAR-PROXY.md) rendered as
+ * joint + limb boxes in the avatar placeholder appearance. The
+ * proxy is the wearer's own pose made visible; it is not the
+ * avatar mesh (no mesh asset is fetched yet — the skinned Bento
+ * mesh is the follow-up that consumes the same kinematics).
  */
 class SyncedWorldScene(
     private val engine: Engine,
     context: Context,
     private val provider: WorldSnapshotProvider? = null,
+    private val avatarPoseProvider: (() -> LocalAvatarPose?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -64,6 +77,16 @@ class SyncedWorldScene(
     private val tm get() = engine.transformManager
     private val rm get() = engine.renderableManager
 
+    /** The one uploaded unit cube every proxy part shares. */
+    private var avatarCube: GpuFace? = null
+
+    /** The proxy's entities, one per [AvatarKinematics.ProxyPart]. */
+    private val avatarEntities = ArrayList<Int>()
+
+    /** Proxy parts currently drawn (0 when no driven pose is up). */
+    var avatarParts: Int = 0
+        private set
+
     /** The last sync's stats (sky-only until a snapshot arrives). */
     var stats: WorldStats = WorldStats()
         private set
@@ -74,6 +97,10 @@ class SyncedWorldScene(
 
     override fun update(dtSeconds: Float, nowNanos: Long, headPosition: DoubleArray) {
         if (destroyed) return
+        // The proxy does not need a region snapshot — the wearer's
+        // own pose draws whenever a driven frame exists, even
+        // before login, so it updates ahead of the object sync.
+        updateAvatar(headPosition)
         val snapshot = provider?.snapshot() ?: return
         // The rig's triples are doubles; the scene types are floats.
         val head = FloatArray(3) { headPosition[it].toFloat() }
@@ -150,6 +177,79 @@ class SyncedWorldScene(
         drawn[obj.localId] = FilamentDrawn(entity, faces, apps, create.transform)
     }
 
+    /**
+     * Draws the wearer's driven pose as the proxy (docs/M3-AVATAR-PROXY.md):
+     * forward kinematics over the latest driven bone map, anchored so
+     * the FK head lands on the rig head position, one unit-cube
+     * entity per proxy part. The cube is uploaded once and shared;
+     * entities are rebuilt only when the part count changes (a joint
+     * appearing or dropping), otherwise their transforms are updated
+     * in place. No driven pose — or a pose with no head to anchor
+     * on — hides the proxy. This path does no I/O; if it throws,
+     * the renderer's eye render fails that eye (counted) and the
+     * loop continues — the proxy never wedges a frame.
+     */
+    private fun updateAvatar(headPosition: DoubleArray) {
+        val pose = avatarPoseProvider?.invoke()
+        val fk = pose?.let {
+            AvatarKinematics.forwardKinematics(it.bones, it.rootPosition)
+        }
+        val head = fk?.get(JointId.HEAD)
+        if (pose == null || fk == null || head == null) {
+            if (avatarEntities.isNotEmpty()) clearAvatar()
+            return
+        }
+        val parts = AvatarKinematics.proxyParts(fk)
+        val anchor = AvatarKinematics.anchorOffset(
+            Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat()),
+            head.position,
+        )
+        if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
+        val cube = avatarCube!!
+        if (avatarEntities.size != parts.size) rebuildAvatarEntities(parts.size, cube)
+        for ((i, part) in parts.withIndex()) {
+            val entity = avatarEntities[i]
+            tm.setTransform(
+                tm.getInstance(entity),
+                Geometry.transform(
+                    part.center.x + anchor.x, part.center.y + anchor.y, part.center.z + anchor.z,
+                    part.rotation.x, part.rotation.y, part.rotation.z, part.rotation.w,
+                    part.scale.x, part.scale.y, part.scale.z,
+                ),
+            )
+        }
+        avatarParts = parts.size
+    }
+
+    /** (Re)builds one entity per proxy part, sharing the cube + material. */
+    private fun rebuildAvatarEntities(count: Int, cube: GpuFace) {
+        clearAvatar()
+        val mat = materials.face(AVATAR_APPEARANCE, null, false, lighting)
+        repeat(count) {
+            val entity = EntityManager.get().create()
+            tm.create(entity)
+            RenderableManager.Builder(1)
+                .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
+                .material(0, mat)
+                .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
+                .culling(true).castShadows(false).receiveShadows(false)
+                .build(engine, entity)
+            scene.addEntity(entity)
+            avatarEntities += entity
+        }
+    }
+
+    /** Removes every proxy entity (the shared cube outlives them). */
+    private fun clearAvatar() {
+        for (entity in avatarEntities) {
+            scene.remove(entity)
+            engine.destroyEntity(entity)
+            EntityManager.get().destroy(entity)
+        }
+        avatarEntities.clear()
+        avatarParts = 0
+    }
+
     private fun destroyDrawn(localId: Long) {
         val d = drawn.remove(localId) ?: return
         // Filament 1.81.0's Scene removes by `remove(int)` — there
@@ -164,6 +264,9 @@ class SyncedWorldScene(
     override fun destroy() {
         if (destroyed) return
         destroyed = true
+        clearAvatar()
+        avatarCube?.destroy(engine)
+        avatarCube = null
         for (localId in drawn.keys.toList()) destroyDrawn(localId)
         materials.destroy()
         engine.destroySkybox(skybox)

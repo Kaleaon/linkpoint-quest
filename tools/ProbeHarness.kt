@@ -14,6 +14,8 @@ import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.scene.TextureEntry
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.ArmIkSolver
+import app.linkpoint.core.tracking.AvatarKinematics
+import app.linkpoint.core.tracking.AvatarKinematics.ProxyPartKind
 import app.linkpoint.core.tracking.AvatarShape
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.Finger
@@ -78,6 +80,7 @@ import app.linkpoint.quest.render.faceAppearance
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.EyeReadbackSource
+import app.linkpoint.quest.xr.BoneDrive
 import app.linkpoint.quest.xr.EyeTrackingCapability
 import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.FrameLoopResult
@@ -5528,6 +5531,167 @@ fun main(args: Array<String>) {
             loop.framesSampled == 1 && loop.framesSampleFailed == 1 &&
             loop.framesDriven == 1 && loop.framesDriveFailed == 0 &&
             loop.lastDriven?.drivenAtNs == drivenAt
+    }
+
+    // --- 29. M3 avatar mesh rendering, first chunk: forward kinematics over the
+    // driven Bento bones + the pose-proxy plan the world scene draws.
+    fun fkOf(driven: app.linkpoint.quest.xr.LocalAvatarPose) =
+        AvatarKinematics.forwardKinematics(driven.bones, driven.rootPosition)
+    fun approxV(a: Vec3, b: Vec3, eps: Float = 1e-3f) =
+        approxF(floatArrayOf(a.x, a.y, a.z), floatArrayOf(b.x, b.y, b.z), eps)
+    check("FK rest pose puts every joint at its rest position, identity rotations") {
+        val rest = TrackedPose.restPose(AvatarShape())
+        val driven = LocalAvatarDrive.drive(driveFrame(rest))
+        val fk = fkOf(driven)
+        fk.size == 19 && rest.all { (id, pose) ->
+            val got = fk[id]
+            got != null && approxV(got.position, pose.position) &&
+                quatAngleBetween(got.rotation, Quat.IDENTITY) < 1e-3f
+        }
+    }
+    check("FK pelvis yaw 90 rotates the whole chain about the pelvis") {
+        val rest = TrackedPose.restPose(AvatarShape())
+        val yawed = rest.mapValues { (_, pose) ->
+            pose.copy(rotation = yawQuat((PI / 2).toFloat()))
+        }
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(yawed)))
+        approxV(fk[JointId.SHOULDER_LEFT]!!.position, Vec3(-0.21f, 0f, 1.36f)) &&
+            approxV(fk[JointId.HEAD]!!.position, Vec3(0f, 0f, 1.54f)) &&
+            quatAngleBetween(fk[JointId.HEAD]!!.rotation, yawQuat((PI / 2).toFloat())) < 1e-3f &&
+            approxV(fk[JointId.ANKLE_RIGHT]!!.position, Vec3(0.095f, 0f, -0.03f))
+    }
+    check("FK head yaw 90 with body identity moves only the head rotation") {
+        val fk = fkOf(
+            LocalAvatarDrive.drive(driveFrame(spineJoints(Quat.IDENTITY, yawQuat((PI / 2).toFloat())))),
+        )
+        // The canned joints ride at z = 1 (driveJoint's default),
+        // so the FK head sits 0.1 above its rest height.
+        quatAngleBetween(fk[JointId.HEAD]!!.rotation, yawQuat((PI / 2).toFloat())) < 1e-3f &&
+            quatAngleBetween(fk[JointId.NECK]!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            approxV(fk[JointId.HEAD]!!.position, Vec3(0f, 0f, 1.64f))
+    }
+    check("FK chest pitch 30 leans the neck and head back over the chest") {
+        val joints = mapOf(
+            JointId.PELVIS to driveJoint(),
+            JointId.TORSO to driveJoint(),
+            JointId.CHEST to driveJoint(rot = pitchQuat((PI / 6).toFloat())),
+            JointId.NECK to driveJoint(),
+            JointId.HEAD to driveJoint(),
+        )
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(joints)))
+        quatAngleBetween(fk[JointId.CHEST]!!.rotation, pitchQuat((PI / 6).toFloat())) < 1e-3f &&
+            quatAngleBetween(fk[JointId.NECK]!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            // Pelvis at z = 1 (the canned default): chest at 1.28,
+            // neck 0.24 up the pitched chest.
+            approxV(fk[JointId.NECK]!!.position, Vec3(-0.12f, 0f, 1.4878f))
+    }
+    check("FK missing collar omits the shoulder but still places the elbow under the chest") {
+        val joints = mapOf(
+            JointId.PELVIS to driveJoint(),
+            JointId.TORSO to driveJoint(),
+            JointId.CHEST to driveJoint(),
+            JointId.SHOULDER_LEFT to driveJoint(),
+            JointId.ELBOW_LEFT to driveJoint(),
+            JointId.WRIST_LEFT to driveJoint(),
+        )
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(joints)))
+        fk[JointId.SHOULDER_LEFT] == null &&
+            // Pelvis at z = 1 (the canned default): chest at 1.28,
+            // so the elbow rides 0.1 above its rest height too.
+            approxV(fk[JointId.ELBOW_LEFT]!!.position, Vec3(0f, 0.25f, 1.16f)) &&
+            quatAngleBetween(fk[JointId.ELBOW_LEFT]!!.rotation, Quat.IDENTITY) < 1e-3f &&
+            approxV(fk[JointId.WRIST_LEFT]!!.position, Vec3(0f, 0.27f, 0.89f))
+    }
+    check("FK empty bone map is empty, and a pose with no pelvis anchors nothing") {
+        AvatarKinematics.forwardKinematics(emptyMap(), Vec3(0f, 0f, 0.9f)).isEmpty() &&
+            AvatarKinematics.forwardKinematics(
+                mapOf("mPelvis" to BoneDrive(Quat.IDENTITY, Provenance.TRACKED)),
+                null,
+            ).isEmpty()
+    }
+    check("FK carries the bone provenance, weakened across the parent like the drive") {
+        val joints = mapOf(
+            JointId.PELVIS to driveJoint(),
+            JointId.TORSO to driveJoint(),
+            JointId.CHEST to driveJoint(),
+            JointId.COLLAR_LEFT to driveJoint(prov = Provenance.ESTIMATED),
+            JointId.SHOULDER_LEFT to driveJoint(prov = Provenance.ESTIMATED),
+            JointId.ELBOW_LEFT to driveJoint(prov = Provenance.TRACKED),
+        )
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(joints)))
+        fk[JointId.ELBOW_LEFT]?.provenance == Provenance.ESTIMATED &&
+            fk[JointId.SHOULDER_LEFT]?.provenance == Provenance.ESTIMATED
+    }
+    check("proxy plan for the rest pose is 19 joints + 18 limbs with the right sizes") {
+        val rest = TrackedPose.restPose(AvatarShape())
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(rest)))
+        val parts = AvatarKinematics.proxyParts(fk)
+        val head = parts.first { it.kind == ProxyPartKind.JOINT && approxV(it.center, Vec3(0f, 0f, 1.54f)) }
+        val spine = parts.first {
+            it.kind == ProxyPartKind.LIMB && approxV(it.center, Vec3(0f, 0f, 0.97f))
+        }
+        parts.size == 37 &&
+            parts.count { it.kind == ProxyPartKind.JOINT } == 19 &&
+            parts.count { it.kind == ProxyPartKind.LIMB } == 18 &&
+            approxV(head.scale, Vec3(0.2f, 0.2f, 0.2f)) && approxV(spine.scale, Vec3(0.1f, 0.1f, 0.14f))
+    }
+    check("proxy plan with no shoulder has no shoulder joint and no limb through it") {
+        val joints = mapOf(
+            JointId.PELVIS to driveJoint(),
+            JointId.TORSO to driveJoint(),
+            JointId.CHEST to driveJoint(),
+            JointId.SHOULDER_LEFT to driveJoint(),
+            JointId.ELBOW_LEFT to driveJoint(),
+            JointId.WRIST_LEFT to driveJoint(),
+        )
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(joints)))
+        val parts = AvatarKinematics.proxyParts(fk)
+        parts.count { it.kind == ProxyPartKind.JOINT } == 5 &&
+            parts.count { it.kind == ProxyPartKind.LIMB } == 3 &&
+            parts.none { it.kind == ProxyPartKind.JOINT && approxV(it.center, Vec3(0f, 0.21f, 1.36f)) }
+    }
+    check("proxy plan stretches the limb box along the segment, midpoint centred") {
+        val rest = TrackedPose.restPose(AvatarShape())
+        val yawed = rest.mapValues { (_, pose) ->
+            pose.copy(rotation = yawQuat((PI / 2).toFloat()))
+        }
+        val fk = fkOf(LocalAvatarDrive.drive(driveFrame(yawed)))
+        val parts = AvatarKinematics.proxyParts(fk)
+        // Pelvis (0,0,0.9) -> chest (0,0,1.18) is on the yaw axis, so
+        // the spine is unchanged; the left upper arm swings from
+        // +Y to -X, running mostly straight down from the shoulder.
+        val arm = parts.first {
+            it.kind == ProxyPartKind.LIMB && approxV(it.center, Vec3(-0.23f, 0f, 1.21f))
+        }
+        // Shoulder (-0.21, 0, 1.36) -> elbow (-0.25, 0, 1.06): the
+        // segment is sqrt(0.04^2 + 0.30^2) long, mostly straight down.
+        approxV(arm.scale, Vec3(0.07f, 0.07f, 0.3027f)) &&
+            approxF(
+                floatArrayOf(arm.rotation.rotate(Vec3(0f, 0f, 1f)).x, arm.rotation.rotate(Vec3(0f, 0f, 1f)).y, arm.rotation.rotate(Vec3(0f, 0f, 1f)).z),
+                floatArrayOf(-0.1322f, 0f, -0.9912f), 1e-3f,
+            )
+    }
+    check("anchor offset lands the FK head on the rig head position") {
+        approxV(
+            AvatarKinematics.anchorOffset(Vec3(1f, 2f, 3f), Vec3(0.1f, 0.2f, 1.5f)),
+            Vec3(0.9f, 1.8f, 1.5f),
+        )
+    }
+    check("unit cube face is 24 verts, 36 indices, outward winding on every triangle") {
+        val face = AvatarKinematics.unitCubeFace()
+        var ok = face.vertexCount == 24 && face.indices.size == 36 &&
+            face.indices.all { it in 0 until 24 } &&
+            face.positions.all { it == -0.5f || it == 0.5f }
+        var t = 0
+        while (ok && t < 12) {
+            val a = Vec3(face.positions[face.indices[t * 3] * 3], face.positions[face.indices[t * 3] * 3 + 1], face.positions[face.indices[t * 3] * 3 + 2])
+            val b = Vec3(face.positions[face.indices[t * 3 + 1] * 3], face.positions[face.indices[t * 3 + 1] * 3 + 1], face.positions[face.indices[t * 3 + 1] * 3 + 2])
+            val c = Vec3(face.positions[face.indices[t * 3 + 2] * 3], face.positions[face.indices[t * 3 + 2] * 3 + 1], face.positions[face.indices[t * 3 + 2] * 3 + 2])
+            val n = Vec3(face.normals[face.indices[t * 3] * 3], face.normals[face.indices[t * 3] * 3 + 1], face.normals[face.indices[t * 3] * 3 + 2])
+            ok = (b - a).cross(c - a).normalized().dot(n) > 0.99f
+            t++
+        }
+        ok
     }
 
     println()

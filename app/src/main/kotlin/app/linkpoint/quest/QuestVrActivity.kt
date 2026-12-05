@@ -569,7 +569,8 @@ class QuestVrActivity : Activity() {
      * " — avatar 36 bones, eyes tracked" (or "eyes head-gaze" when no
      * gaze sample drove them), or "" before the first driven frame.
      * The bone count is the driven Bento map — the scene draws the
-     * local avatar from it once avatar mesh rendering lands.
+     * pose proxy from it (docs/M3-AVATAR-PROXY.md); the skinned
+     * avatar mesh is still owed.
      */
     private fun driveLine(loop: FrameLoop): String {
         val driven = loop.lastDriven ?: return ""
@@ -791,7 +792,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,

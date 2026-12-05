@@ -156,6 +156,20 @@ this milestone, under the same privacy family.
   Layer 2 (Linkpoint↔Linkpoint pose stream, base surface
   first) — stock viewers do not see Layer 2 and the UI must
   not imply they do.
+- [x] Avatar mesh rendering, first chunk (landed Dec 4, 2026 —
+  docs/M3-AVATAR-PROXY.md): forward kinematics over the driven
+  Bento bones (`AvatarKinematics` — the canonical parent table
+  moved here from the drive, joint world transforms the skinned
+  mesh will consume as bone matrices, honest absence with the
+  missing-link-identity rule so an elbow still drives without
+  a collar) + the pose proxy the world scene draws from
+  `FrameLoop.lastDriven` (one unit-cube entity per joint/limb,
+  avatar placeholder appearance, anchored so the FK head lands
+  on the rig head position). Host-verified by ProbeHarness
+  section 29. The skinned Bento mesh itself is still owed —
+  it needs the avatar's mesh asset fetched from the grid (no
+  fetcher in the shell yet) and Filament skinning over the FK
+  transforms from this chunk.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

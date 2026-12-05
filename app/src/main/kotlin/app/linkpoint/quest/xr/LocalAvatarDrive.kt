@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.Provenance
 import app.linkpoint.core.tracking.normalizedQuat
@@ -90,30 +91,12 @@ object LocalAvatarDrive {
     const val EYE_RIGHT_BONE = "mEyeRight"
 
     /**
-     * The Bento parent of each joint. The pelvis has no parent —
+     * The Bento parent of each joint lives in one canonical copy:
+     * [AvatarKinematics.BENTO_PARENT]. The pelvis has no parent —
      * it is the avatar root. Every other joint's bone rotation is
      * its parent's absolute rotation inverted onto its own.
      */
-    private val PARENT: Map<JointId, JointId> = mapOf(
-        JointId.TORSO to JointId.PELVIS,
-        JointId.CHEST to JointId.TORSO,
-        JointId.NECK to JointId.CHEST,
-        JointId.HEAD to JointId.NECK,
-        JointId.COLLAR_LEFT to JointId.CHEST,
-        JointId.COLLAR_RIGHT to JointId.CHEST,
-        JointId.SHOULDER_LEFT to JointId.COLLAR_LEFT,
-        JointId.SHOULDER_RIGHT to JointId.COLLAR_RIGHT,
-        JointId.ELBOW_LEFT to JointId.SHOULDER_LEFT,
-        JointId.ELBOW_RIGHT to JointId.SHOULDER_RIGHT,
-        JointId.WRIST_LEFT to JointId.ELBOW_LEFT,
-        JointId.WRIST_RIGHT to JointId.ELBOW_RIGHT,
-        JointId.HIP_LEFT to JointId.PELVIS,
-        JointId.HIP_RIGHT to JointId.PELVIS,
-        JointId.KNEE_LEFT to JointId.HIP_LEFT,
-        JointId.KNEE_RIGHT to JointId.HIP_RIGHT,
-        JointId.ANKLE_LEFT to JointId.KNEE_LEFT,
-        JointId.ANKLE_RIGHT to JointId.KNEE_RIGHT,
-    )
+    private val PARENT: Map<JointId, JointId> = AvatarKinematics.BENTO_PARENT
 
     /**
      * Drive [frame] into Bento bones. Never throws for a

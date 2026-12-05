@@ -89,11 +89,14 @@ import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.BakedTextureState
 import app.linkpoint.quest.session.EnvironmentFetch
 import app.linkpoint.quest.session.PoseAgentUpdate
+import app.linkpoint.quest.session.RegionChange
 import app.linkpoint.quest.session.RegionCircuit
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionConnectState
 import app.linkpoint.quest.session.RegionFacts
+import app.linkpoint.quest.session.RegionInfo
+import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
 import app.linkpoint.quest.session.WornMeshAttachments
@@ -10538,6 +10541,173 @@ fun main(args: Array<String>) {
         )
         unset.size == 1024 * 512 * 4 && set.size == 1024 * 512 * 4 &&
             !unset.contentEquals(set)
+    }
+
+    // --- 53. M2 follow-up: the status line follows region
+    // crossings (docs/M2-REGION-CROSSING.md) — the re-enter
+    // reports each new region (and each failure) through
+    // onRegionChanged, and the activity rewrites its status
+    // line from it instead of naming the login region forever.
+    check("crossing status text names the new region and the crossing count") {
+        val region = RegionInfo(
+            name = "Test Region", simAccess = 0, waterHeight = 20f,
+            regionHandle = 987654322L,
+            position = floatArrayOf(200f, 200f, 30f), lookAt = floatArrayOf(1f, 0f, 0f),
+        )
+        regionChangeStatusText("Test Avatar", RegionChange.Crossed(region, 1)) ==
+            "Logged in as Test Avatar — crossed into Test Region (region 987654322) — crossing 1."
+    }
+    check("crossing status text never invents a blank region name") {
+        val region = RegionInfo(
+            name = "", simAccess = 0, waterHeight = 20f,
+            regionHandle = 987654322L,
+            position = floatArrayOf(200f, 200f, 30f), lookAt = floatArrayOf(1f, 0f, 0f),
+        )
+        regionChangeStatusText("Test Avatar", RegionChange.Crossed(region, 1)) ==
+            "Logged in as Test Avatar — crossed into the next region (region 987654322) — crossing 1."
+    }
+    check("crossing status text reports a failed crossing and the reconnect") {
+        regionChangeStatusText(
+            "Test Avatar",
+            RegionChange.Failed(
+                "Crossing into the next region failed: " +
+                    "The simulator did not complete the handshake in 0.2 seconds",
+            ),
+        ) == "Logged in as Test Avatar — Crossing into the next region failed: " +
+            "The simulator did not complete the handshake in 0.2 seconds (log in again to reconnect)."
+    }
+    check("connect re-enter reports the new region to the status listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var reentered = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654322L
+                ) { reentered = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val first = changes.firstOrNull() as? RegionChange.Crossed
+        val ok = result is RegionConnectResult.Connected && reentered &&
+            changes.size == 1 && first != null &&
+            first.region.name == "Test Region" &&
+            first.region.regionHandle == 987654322L && first.crossingCount == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect chained crossing reports each region to the status listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var second = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654322L
+                ) { second = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        created[1].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.3", 9002, 777L, "http://10.0.0.3:9000/seed",
+                floatArrayOf(10f, 10f, 30f), floatArrayOf(1f, 0f, 0f),
+            ),
+        )
+        var third = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 3 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654323L
+                ) { third = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val first = changes.getOrNull(0) as? RegionChange.Crossed
+        val secondChange = changes.getOrNull(1) as? RegionChange.Crossed
+        val ok = result is RegionConnectResult.Connected && second && third &&
+            changes.size == 2 && first != null && secondChange != null &&
+            first.region.regionHandle == 987654322L && first.crossingCount == 1 &&
+            secondChange.region.regionHandle == 987654323L && secondChange.crossingCount == 2
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect failed re-enter reports the failure to the status listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val factory: (CoroutineScope, String, Int) -> RegionCircuit = { _, h, p ->
+            val mode = if (created.isEmpty()) FakeRegionCircuit.ReplyMode.NORMAL
+                else FakeRegionCircuit.ReplyMode.SILENT
+            FakeRegionCircuit(mode, h, p, 987654321L + created.size).also { created += it }
+        }
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val rc = RegionConnect(
+            feedSession(), scope, factory, handshakeTimeoutMs = 200,
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.CrossedRegion,
+            crossedRegionBody(
+                "10.0.0.2", 9001, 555L, "http://10.0.0.2:9000/seed",
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+        var failed = false
+        runBlocking {
+            for (i in 0 until 60) {
+                if (rc.state == RegionConnectState.FAILED) { failed = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val reason = "Crossing into the next region failed: " +
+            "The simulator did not complete the handshake in 0.2 seconds"
+        val change = changes.firstOrNull() as? RegionChange.Failed
+        val ok = result is RegionConnectResult.Connected && failed &&
+            changes.size == 1 && change != null && change.reason == reason
+        scope.cancel()
+        ok
+    }
+    check("connect with no crossing never calls the status listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val ok = result is RegionConnectResult.Connected && changes.isEmpty()
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

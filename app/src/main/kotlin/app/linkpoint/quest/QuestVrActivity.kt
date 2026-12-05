@@ -47,6 +47,7 @@ import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
+import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.WornMeshAttachments
 import kotlinx.coroutines.CoroutineScope
@@ -1817,6 +1818,22 @@ class QuestVrActivity : Activity() {
                                 poseSource = { frameLoop?.lastSolved },
                                 locomotionSource = { frameLoop?.lastLocomotion },
                                 calibrationSource = { poseCalibration },
+                                // The status line follows crossings
+                                // (docs/M2-REGION-CROSSING.md): a
+                                // re-enter lands on a new region,
+                                // and the flat line + the VR panel
+                                // (through the form snapshot) must
+                                // name it, not the region the
+                                // wearer logged into. The callback
+                                // fires on the region scope, so the
+                                // rewrite posts to the UI thread.
+                                onRegionChanged = { change ->
+                                    runOnUiThread {
+                                        loginStatusView.text =
+                                            regionChangeStatusText(result.avatarName, change)
+                                        refreshFormSnapshot()
+                                    }
+                                },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

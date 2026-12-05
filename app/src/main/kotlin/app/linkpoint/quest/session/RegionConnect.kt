@@ -121,6 +121,39 @@ sealed interface RegionConnectResult {
 }
 
 /**
+ * What a followed region crossing came back with, for the
+ * status line (M2 follow-up — docs/M2-REGION-CROSSING.md):
+ * the re-enter landed on the neighbour, or it failed and the
+ * connection is dead. The initial connect never reports here —
+ * the activity already handles its result directly.
+ */
+sealed interface RegionChange {
+    /** The re-enter landed on the neighbour. */
+    data class Crossed(val region: RegionInfo, val crossingCount: Int) : RegionChange
+    /** The re-enter failed; [reason] is [RegionConnect.lastCrossingError]. */
+    data class Failed(val reason: String) : RegionChange
+}
+
+/**
+ * The status line after a followed crossing, in the activity's
+ * voice ("Logged in as … — crossed into …"). A blank region
+ * name never invents one — the line says "the next region".
+ * A failed crossing says so and tells the wearer to log in
+ * again (the connection is dead; there is no old region to
+ * fall back to).
+ */
+fun regionChangeStatusText(avatarName: String, change: RegionChange): String =
+    when (change) {
+        is RegionChange.Crossed -> {
+            val name = change.region.name.ifBlank { "the next region" }
+            "Logged in as $avatarName — crossed into $name " +
+                "(region ${change.region.regionHandle}) — crossing ${change.crossingCount}."
+        }
+        is RegionChange.Failed ->
+            "Logged in as $avatarName — ${change.reason} (log in again to reconnect)."
+    }
+
+/**
  * The circuit surface [RegionConnect] needs. The real circuit is
  * the vendored trunk [Circuit] (see [CircuitRegionAdapter]); the
  * harness drives a fake behind the same interface, so the
@@ -171,7 +204,10 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * decoded with the vendored `Messages.parse`: a `CrossedRegion`
  * is recorded as [pendingCrossing] and re-entered on the
  * neighbour (see [reenterLoop] — the trunk's `onMessage` +
- * `enterSimulator` discipline, head `e5839404`); anything else
+ * `enterSimulator` discipline, head `e5839404`); each landing
+ * or failure is reported through [onRegionChanged] so the
+ * activity's status line follows the crossing instead of
+ * naming the region the wearer logged into; anything else
  * is not this step's concern and is ignored.
  *
  * The circuit is opened on the calling scope's dispatcher; the
@@ -264,6 +300,18 @@ class RegionConnect(
      * (docs/M3-CALIBRATION.md).
      */
     private val calibrationSource: (() -> PoseCalibration?)? = null,
+    /**
+     * Called when a followed region crossing lands or fails
+     * (the activity passes a lambda that rewrites its status
+     * line — the flat one and, through the form snapshot, the
+     * VR panel's — so the wearer sees the region they are
+     * actually in, not the one they logged into). Null means
+     * nobody listens: the crossing still re-enters, the status
+     * line just keeps naming the old region (the harness
+     * default). Invoked from the re-enter loop on the connect
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onRegionChanged: ((RegionChange) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -590,12 +638,21 @@ class RegionConnect(
             )
             when (val result = connect(next)) {
                 is RegionConnectResult.Connected -> {
+                    // The status line follows the crossing: the
+                    // wearer is in a new region now, and the flat
+                    // line + the VR panel both say so (the
+                    // activity's listener rewrites them).
+                    onRegionChanged?.invoke(RegionChange.Crossed(result.region, crossingCount))
                     // Loop: a crossing may have queued while the
                     // handshake was in flight.
                 }
                 is RegionConnectResult.Failed -> {
-                    lastCrossingError =
-                        "Crossing into the next region failed: ${result.reason}"
+                    val reason = "Crossing into the next region failed: ${result.reason}"
+                    lastCrossingError = reason
+                    // The connection is dead — say so on the
+                    // status line instead of leaving the old
+                    // region's name standing.
+                    onRegionChanged?.invoke(RegionChange.Failed(reason))
                     return
                 }
             }

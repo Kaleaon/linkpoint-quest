@@ -64,15 +64,43 @@ fresh `RegionConnect.connect` on the neighbour. LANDED on main.
 
 ## Contract
 
-- The activity's status line still only reports the first
-  connect: after a crossing the region name changes, but no
-  live status update follows it yet. `RegionConnect.region`,
-  `crossingCount`, and `lastCrossingError` carry what the
-  activity needs — wiring the status line to them is a later
-  UI step.
+- The activity's status line follows crossings now (follow-up
+  landed Dec 5, 2026 — see below): each re-enter reports its
+  new region (or its failure) through `RegionConnect
+  .onRegionChanged`, and the activity rewrites the flat status
+  line from `regionChangeStatusText` and refreshes the form
+  snapshot, so the VR panel follows too. Before that landing
+  the line only reported the first connect.
 - No terrain yet. No real grid login attempted yet; no circuit
   opened against a real simulator. Everything is
   UNVERIFIED-ON-DEVICE.
+
+## Follow-up — the status line follows crossings (Dec 5, 2026)
+
+- `RegionChange` (`quest/session/RegionConnect.kt`): what a
+  followed crossing came back with — `Crossed(region,
+  crossingCount)` when the re-enter lands on the neighbour,
+  `Failed(reason)` when it fails and the connection is dead.
+  The initial connect never reports here; the activity
+  already handles its result directly.
+- `regionChangeStatusText(avatarName, change)`: the status
+  line in the activity's voice — "Logged in as … — crossed
+  into <name> (region <handle>) — crossing N." A blank region
+  name never invents one ("the next region"); a failed
+  crossing says so and tells the wearer to log in again (no
+  old region to fall back to).
+- `RegionConnect.onRegionChanged`: an optional constructor
+  callback, invoked from the re-enter loop on the connect
+  scope on every landing and every failure. The activity
+  passes a lambda that posts to the UI thread, rewrites
+  `loginStatusView`, and refreshes the form snapshot — so the
+  VR panel's status line follows the crossing too.
+- Host-verified by ProbeHarness section 53 (7 checks, 909
+  total): the text for a crossed / blank-named / failed
+  region, one `Crossed` per re-enter with the new handle and
+  the lifetime count (chained crossings report twice), one
+  `Failed` with the trunk wording and no `Crossed` on a
+  silent neighbour, and silence when no crossing arrives.
 
 ## Verification
 

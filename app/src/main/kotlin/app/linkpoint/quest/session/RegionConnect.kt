@@ -8,6 +8,7 @@ import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.quest.login.LoginRegionFacts
@@ -184,14 +185,16 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * the caps map, stored as [capabilities] — the trunk's
  * `startCaps` after `enterSimulator` — then the environment
  * sample from the same map, so one seed POST serves both). The
- * caps map is the mesh fetch's capability source: [meshFetcher]
- * reads [meshCapability] (`GetMesh2`, falling back to `GetMesh`,
- * the trunk `ViewerHost`'s rule) on every request, so a fetcher
- * created before the caps land simply waits. A failed caps fetch
- * leaves the sky and the fetcher alone — the connect still
- * stands; the next connect re-fetches. [disconnect] clears the
- * caps and the fetcher (with its cache — the next region's
- * assets are not the old region's), so a stale map never serves
+ * caps map is the mesh and texture fetch's capability source:
+ * [meshFetcher] reads [meshCapability] (`GetMesh2`, falling back
+ * to `GetMesh`, the trunk `ViewerHost`'s rule) and
+ * [textureFetcher] reads [textureCapability] (`GetTexture`) on
+ * every request, so a fetcher created before the caps land simply
+ * waits. A failed caps fetch leaves the sky and the fetchers
+ * alone — the connect still stands; the next connect
+ * re-fetches. [disconnect] clears the caps and the fetchers
+ * (with their caches — the next region's assets are not the old
+ * region's), so a stale map never serves
  * a new region. A null [http] means no caps and no fetch at all
  * (the harness default — the activity passes the real client, so
  * on-device both always run).
@@ -266,9 +269,9 @@ class RegionConnect(
     /**
      * The region's capability map, once fetched after CONNECTED
      * (empty until then, and cleared on disconnect — a stale map
-     * never serves a new region). The mesh fetch and the
-     * environment fetch both read it; it is fetched once per
-     * connect, never per use.
+     * never serves a new region). The mesh fetch, the texture
+     * fetch and the environment fetch all read it; it is fetched
+     * once per connect, never per use.
      */
     var capabilities: Map<String, String> = emptyMap()
         private set
@@ -287,6 +290,23 @@ class RegionConnect(
      * failure). Cleared on disconnect with its cache.
      */
     var meshFetcher: MeshFetcher? = null
+        private set
+
+    /**
+     * The texture capability URL: `GetTexture` when the
+     * region offers it, else null (the fetcher then returns
+     * null on every request).
+     */
+    val textureCapability: String? get() = capabilities["GetTexture"]
+
+    /**
+     * The trunk [TextureFetcher] over [textureCapability],
+     * created once the caps land (null until then — the
+     * baked-texture resolver treats a null fetcher as "no
+     * capability yet", never as a failure). Cleared on
+     * disconnect with its cache.
+     */
+    var textureFetcher: TextureFetcher? = null
         private set
 
     /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */
@@ -448,6 +468,8 @@ class RegionConnect(
         // region's URLs.
         meshFetcher?.clear()
         meshFetcher = null
+        textureFetcher?.clear()
+        textureFetcher = null
         capabilities = emptyMap()
         circuit?.close()
         circuit = null
@@ -543,6 +565,7 @@ class RegionConnect(
         if (state != RegionConnectState.CONNECTED) return
         capabilities = caps
         meshFetcher = MeshFetcher(h, scope, { meshCapability })
+        textureFetcher = TextureFetcher(h, scope, { textureCapability })
         val water = region?.waterHeight ?: 20f
         val env = EnvironmentFetch.fetch(h, caps, environmentClock(), water) ?: return
         if (state == RegionConnectState.CONNECTED) session.applyEnvironment(env)

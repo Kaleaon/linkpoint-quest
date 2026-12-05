@@ -12,6 +12,7 @@ import com.google.android.filament.EntityManager
 import com.google.android.filament.MaterialInstance
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Scene
+import com.google.android.filament.Texture
 
 /**
  * The wearer's system avatar body, GPU-skinned from the driven
@@ -31,11 +32,15 @@ import com.google.android.filament.Scene
  * position ([BridgedPose.anchorFor]); the avatar faces
  * play-space +X, the same frame the pose proxy uses.
  *
- * Materials are the caller's: one [MaterialInstance] per face
- * (the baked-texture slots are not fetched yet — the scene
- * supplies the avatar placeholder appearance for all four
- * faces, the same skin tone as the proxy; see the doc). Faces
- * upload lazily on the first posed frame and are destroyed
+ * Materials are the caller's: one [MaterialInstance] per face,
+ * owned by this mesh (created through [materialFor] on each
+ * build, destroyed with the entity on rebuild — the baked
+ * textures arrive after the placeholder, change on re-bake, and
+ * a preview mip is promoted in place, so the instances are
+ * caller-owned, never the shared cache's: see
+ * [WorldMaterials.unsharedFace]). Until the baked textures land
+ * the faces wear the placeholder skin tone (docs/M3-BAKED-TEXTURES.md).
+ * Faces upload lazily on the first posed frame and are destroyed
  * with the entity; a frame with no driven pose hides the mesh
  * (the entity is destroyed, rebuilt when a pose returns).
  * This path does no I/O; if it throws, the renderer's eye
@@ -46,7 +51,7 @@ import com.google.android.filament.Scene
 class SkinnedAvatarMesh(
     private val engine: Engine,
     private val scene: Scene,
-    private val materialFor: (faceIndex: Int) -> MaterialInstance,
+    private val materialFor: (faceIndex: Int, texture: Texture?) -> MaterialInstance,
 ) {
     private val tm get() = engine.transformManager
     private val rm get() = engine.renderableManager
@@ -60,6 +65,12 @@ class SkinnedAvatarMesh(
 
     /** The hidden-face set the current entity was built with (BoM auto-hide — docs/M3-MESH-DRAW.md). */
     private var builtHiddenFaces: Set<Int> = emptySet()
+
+    /** The per-face Filament textures the current entity was built with, by face index. */
+    private var builtFaceTextures: Map<Int, Texture> = emptyMap()
+
+    /** The material instances the current entity was built with — owned here, destroyed on rebuild. */
+    private var builtMaterials: List<MaterialInstance> = emptyList()
 
     /** True while the skinned body entity is in the scene. */
     var drawn: Boolean = false
@@ -78,15 +89,28 @@ class SkinnedAvatarMesh(
      * A change in the set rebuilds the entity (four faces —
      * cheap, and it happens only when an attachment finishes
      * loading or leaves).
+     *
+     * [faceTextures] are the Filament textures per face index
+     * (the baked textures, docs/M3-BAKED-TEXTURES.md) — a face
+     * without one wears the placeholder skin tone. A change
+     * in the map (a texture landing, a preview mip promoted
+     * in place, a re-bake) rebuilds the entity with the new
+     * textures, so no frame renders a face bound to a
+     * destroyed texture.
      */
-    fun update(bridged: BridgedPose?, anchor: Vec3, hiddenFaceIndices: Set<Int> = emptySet()) {
+    fun update(
+        bridged: BridgedPose?,
+        anchor: Vec3,
+        hiddenFaceIndices: Set<Int> = emptySet(),
+        faceTextures: Map<Int, Texture> = emptyMap(),
+    ) {
         if (bridged == null) {
             if (entity != null) clear()
             return
         }
-        if (entity == null || builtHiddenFaces != hiddenFaceIndices) {
+        if (entity == null || builtHiddenFaces != hiddenFaceIndices || builtFaceTextures != faceTextures) {
             clear()
-            build(hiddenFaceIndices)
+            build(hiddenFaceIndices, faceTextures)
         }
         val e = entity ?: return
         val palette = MeshSkinner.palette(AvatarBodyMesh.SKIN, bridged.pose)
@@ -101,15 +125,16 @@ class SkinnedAvatarMesh(
         drawn = true
     }
 
-    private fun build(hiddenFaceIndices: Set<Int> = emptySet()) {
+    private fun build(hiddenFaceIndices: Set<Int> = emptySet(), faceTextures: Map<Int, Texture> = emptyMap()) {
         val skin = AvatarBodyMesh.SKIN
         val uploaded = AvatarBodyMesh.FACES.mapIndexedNotNull { i, face ->
             if (i in hiddenFaceIndices) null else Geometry.uploadRigged(engine, face, skin.jointNames.size - 1)
         }
         // Record the set even when nothing is left to build (a
-        // fully mesh-covered body draws no system face) so the
+        // fully mesh-covered body draws no system face at all) so the
         // next frame does not rebuild the empty entity again.
         builtHiddenFaces = hiddenFaceIndices
+        builtFaceTextures = faceTextures
         if (uploaded.isEmpty()) return
         val e = EntityManager.get().create()
         tm.create(e)
@@ -120,9 +145,12 @@ class SkinnedAvatarMesh(
         var maxX = -Float.MAX_VALUE
         var maxY = -Float.MAX_VALUE
         var maxZ = -Float.MAX_VALUE
+        val instances = ArrayList<MaterialInstance>(uploaded.size)
         for ((i, f) in uploaded.withIndex()) {
             b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
-            b.material(i, materialFor(f.faceIndex))
+            val mi = materialFor(f.faceIndex, faceTextures[f.faceIndex])
+            instances += mi
+            b.material(i, mi)
             val bx = f.bounds
             val ctr = bx.center
             val h = bx.halfExtent
@@ -147,10 +175,13 @@ class SkinnedAvatarMesh(
         scene.addEntity(e)
         entity = e
         faces = uploaded
+        builtMaterials = instances
     }
 
-    /** Removes the entity and its uploaded faces. */
+    /** Removes the entity, its uploaded faces, and its owned material instances. */
     private fun clear() {
+        for (mi in builtMaterials) engine.destroyMaterialInstance(mi)
+        builtMaterials = emptyList()
         val e = entity ?: return
         scene.remove(e)
         for (f in faces) f.destroy(engine)

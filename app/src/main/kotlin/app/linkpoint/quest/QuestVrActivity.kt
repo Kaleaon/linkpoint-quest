@@ -32,6 +32,7 @@ import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
 import app.linkpoint.quest.render.ZeroCopySession
+import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
@@ -286,6 +287,18 @@ class QuestVrActivity : Activity() {
      * fetches nothing.
      */
     var wornMeshAttachments: WornMeshAttachments? = null
+        private set
+
+    /**
+     * The baked-texture resolver (M3 baked-textures step): the
+     * wearer's four baked appearance textures, fetched through
+     * the region connect's [TextureFetcher], ticked once per
+     * frame by the world scene. Built with the session +
+     * region connect at login, null before login; the scene
+     * gets a null resolver then and every face wears the
+     * placeholder.
+     */
+    var bakedTextures: BakedTextures? = null
         private set
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -804,7 +817,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, wornMesh = wornMeshAttachments) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -993,6 +1006,7 @@ class QuestVrActivity : Activity() {
                         panelController?.hide()
                         regionConnect?.disconnect()
                         wornMeshAttachments = null
+                        bakedTextures = null
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
@@ -1016,6 +1030,14 @@ class QuestVrActivity : Activity() {
                             // through this region's GetMesh2 capability
                             // once the connect stores the caps map.
                             wornMeshAttachments = WornMeshAttachments(viewerSession!!) { rc.meshFetcher }
+                            // The baked-texture resolver
+                            // (docs/M3-BAKED-TEXTURES.md): the
+                            // wearer's four baked appearance
+                            // textures, fetched through this
+                            // region's GetTexture capability
+                            // once the connect stores the caps
+                            // map.
+                            bakedTextures = BakedTextures(viewerSession!!) { rc.textureFetcher }
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {
                                     is RegionConnectResult.Connected ->

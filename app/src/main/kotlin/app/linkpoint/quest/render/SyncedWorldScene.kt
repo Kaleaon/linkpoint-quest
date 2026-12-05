@@ -1,17 +1,21 @@
 package app.linkpoint.quest.render
 
 import android.content.Context
+import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.core.tracking.JointId
+import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.WornMeshAttachments
 import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.viewer.world.Geometry
+import app.linkpoint.viewer.world.GpuTextures
 import app.linkpoint.viewer.world.GpuFace
+import com.google.android.filament.Texture
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
@@ -75,6 +79,20 @@ class SyncedWorldScene(
      * fetches.
      */
     private val wornMesh: WornMeshAttachments? = null,
+    /**
+     * The baked-texture resolver (null before login — the
+     * activity builds it with the region connect's texture
+     * fetcher). Tickled once per frame from [updateAvatar];
+     * its ids feed the [GpuTextures] upload below.
+     */
+    private val bakedTextures: BakedTextures? = null,
+    /**
+     * The region's [TextureFetcher] (null before the caps
+     * land — the upload is created lazily on the first
+     * non-null fetcher, so a scene built before the caps
+     * still gets its textures).
+     */
+    private val textureFetcher: (() -> TextureFetcher?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -91,18 +109,33 @@ class SyncedWorldScene(
 
     /**
      * The wearer's skinned system body (docs/M3-AVATAR-MESH.md).
-     * One material instance per face, in the avatar placeholder
-     * appearance — the baked textures are not fetched yet.
+     * One caller-owned material instance per face (the baked
+     * textures arrive after the placeholder — see
+     * docs/M3-BAKED-TEXTURES.md — so the instances are
+     * unshared, not the shared cache's).
      */
-    private val avatarMesh = SkinnedAvatarMesh(engine, scene) {
-        materials.face(AVATAR_APPEARANCE, null, false, lighting)
+    private val avatarMesh = SkinnedAvatarMesh(engine, scene) { faceIndex, texture ->
+        materials.unsharedFace(AVATAR_APPEARANCE, texture, false, lighting)
     }
+
+    /**
+     * The trunk's texture upload (docs/M3-BAKED-TEXTURES.md):
+     * the baked textures' decoded pixels become Filament
+     * textures here, bounded to six uploads a frame. Created
+     * lazily on the first non-null texture fetcher — a null
+     * fetcher (no GetTexture cap yet) leaves every face on
+     * the placeholder, never a failure. Destroyed with the
+     * scene, after the body that references its textures.
+     */
+    private var gpuTextures: GpuTextures? = null
 
     /**
      * The wearer's ready worn-mesh attachments (docs/M3-MESH-DRAW.md):
      * one entity per READY entry, uploaded + skinned from the
      * driven pose, in the avatar placeholder appearance — the
-     * baked textures are not fetched yet.
+     * baked textures land on the system body first
+     * (docs/M3-BAKED-TEXTURES.md); attachment faces keep the
+     * placeholder until the attachment-face texture chunk.
      */
     private val wornMeshDraw = WornMeshDraw(engine, scene) {
         materials.face(AVATAR_APPEARANCE, null, false, lighting)
@@ -277,11 +310,32 @@ class SyncedWorldScene(
         // body, and before the proxy early-return so fetches
         // start even while the system body draws.
         wornMesh?.let { wornMeshState = it.update(bridged?.pose) }
-        val hiddenFaces = hiddenBodyFaceIndices(wornMeshState.hiddenClassicSlots)
+        // The baked-texture tick (docs/M3-BAKED-TEXTURES.md):
+        // once per frame, the resolver's ids become Filament
+        // textures through the trunk's GpuTextures (created
+        // lazily on the first non-null fetcher; six uploads a
+        // frame at most, so a burst of arrivals never stalls
+        // one frame). A preview mip shows while the full
+        // decode runs and is promoted in place — the body
+        // rebuilds on the new texture reference the same
+        // frame, so no frame renders a face bound to a
+        // destroyed texture. An invisible baked slot hides
+        // its face, merged into the BoM auto-hide set.
+        val baked = bakedTextures?.update()
+        val gpu = gpuTextures ?: textureFetcher?.invoke()?.let {
+            GpuTextures(engine, it).also { created -> gpuTextures = created }
+        }
+        gpu?.beginFrame()
+        val faceTextures = HashMap<Int, Texture>()
+        baked?.faceIds?.forEachIndexed { faceIndex, id ->
+            if (id != null) gpu?.get(id)?.let { faceTextures[faceIndex] = it.texture }
+        }
+        val hiddenFaces = hiddenBodyFaceIndices(wornMeshState.hiddenClassicSlots) +
+            (baked?.hiddenFaceIndices ?: emptySet())
         if (!avatarMeshFailed) {
             val meshOk = runCatching {
-                if (bridged != null) avatarMesh.update(bridged, bridged.anchorFor(rigHead), hiddenFaces)
-                else avatarMesh.update(null, Vec3.ZERO, hiddenFaces)
+                if (bridged != null) avatarMesh.update(bridged, bridged.anchorFor(rigHead), hiddenFaces, faceTextures)
+                else avatarMesh.update(null, Vec3.ZERO, hiddenFaces, faceTextures)
             }.isSuccess
             if (!meshOk) {
                 avatarMeshFailed = true
@@ -378,6 +432,10 @@ class SyncedWorldScene(
         clearAvatar()
         avatarMesh.destroy()
         wornMeshDraw.destroy()
+        // The body and the draw hold material instances bound
+        // to the uploaded textures: the textures go last.
+        gpuTextures?.destroy()
+        gpuTextures = null
         avatarCube?.destroy(engine)
         avatarCube = null
         for (localId in drawn.keys.toList()) destroyDrawn(localId)

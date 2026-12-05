@@ -28,9 +28,10 @@ import com.google.android.filament.Scene
  * ([SkinnedAvatarMesh]) but with the mesh's own skin. A face
  * whose skin joints are absent draws unrigged at the anchor
  * transform; a mesh with no skin at all is a rigid attachment.
- * Materials are the caller's (the baked textures are not
- * fetched yet — the scene supplies the avatar placeholder
- * appearance, the same skin tone as the system body).
+ * Materials are the caller's (attachment faces still wear the
+ * avatar placeholder appearance — the baked textures land on
+ * the system body first, docs/M3-BAKED-TEXTURES.md, and
+ * attachment-face textures are the next chunk).
  *
  * Entries are tracked by local id: an entry that leaves the
  * plan is destroyed, one whose asset id changed is rebuilt,

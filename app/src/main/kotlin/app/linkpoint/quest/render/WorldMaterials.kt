@@ -76,16 +76,37 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
         val key = "$blend|${app.color.joinToString(",")}|${app.glow}|${app.fullbright}|${texture?.nativeObject}|${app.repeatU}|${app.repeatV}|${app.offsetU}|${app.offsetV}|${app.rotation}"
         return instances.getOrPut(key) {
             (if (blend) primBlend else prim).createInstance().also { mi ->
-                mi.setParameter("uColor", app.color[0], app.color[1], app.color[2], app.color[3])
-                mi.setParameter("uGlow", app.glow)
-                mi.setParameter("uFullbright", if (app.fullbright) 1f else 0f)
-                mi.setParameter("uUseTexture", if (texture != null) 1f else 0f)
-                mi.setParameter("uUvXform", app.repeatU, app.repeatV, app.offsetU, app.offsetV)
-                mi.setParameter("uRotation", app.rotation)
-                mi.setParameter("uTexture", texture ?: white, sampler)
-                applyLight(mi, light)
+                configure(mi, app, texture, light)
             }
         }
+    }
+
+    /**
+     * A fresh material instance the caller owns — and destroys
+     * ([Engine.destroyMaterialInstance]) when it no longer uses
+     * it. For faces whose texture changes over the session (the
+     * baked avatar faces: placeholder, then a preview mip, then
+     * the full texture, then a re-bake): the shared [face] cache
+     * keys on the texture's native object, and a destroyed
+     * texture's replacement can recycle that native address, so
+     * a cached instance can come back bound to a dead texture.
+     * Faces that never change texture keep using [face].
+     */
+    fun unsharedFace(app: FaceAppearance, texture: Texture?, blend: Boolean, light: Lighting): MaterialInstance {
+        return (if (blend) primBlend else prim).createInstance().also { mi ->
+            configure(mi, app, texture, light)
+        }
+    }
+
+    private fun configure(mi: MaterialInstance, app: FaceAppearance, texture: Texture?, light: Lighting) {
+        mi.setParameter("uColor", app.color[0], app.color[1], app.color[2], app.color[3])
+        mi.setParameter("uGlow", app.glow)
+        mi.setParameter("uFullbright", if (app.fullbright) 1f else 0f)
+        mi.setParameter("uUseTexture", if (texture != null) 1f else 0f)
+        mi.setParameter("uUvXform", app.repeatU, app.repeatV, app.offsetU, app.offsetV)
+        mi.setParameter("uRotation", app.rotation)
+        mi.setParameter("uTexture", texture ?: white, sampler)
+        applyLight(mi, light)
     }
 
     fun applyLight(mi: MaterialInstance, l: Lighting) {

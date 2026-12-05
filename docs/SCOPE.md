@@ -183,8 +183,9 @@ this milestone, under the same privacy family.
   by ProbeHarness section 30 (536 checks total). The system body
   needs NO grid fetch — it is procedural. Still owed: the worn
   mesh-attachment fetch (now landed — see below), baked textures
-  (all four faces wear the placeholder skin tone meanwhile), and
-  first-run-on-Quest proof that the prim material actually skins.
+  (now landed — docs/M3-BAKED-TEXTURES.md; all four faces wore
+  the placeholder skin tone meanwhile), and first-run-on-Quest
+  proof that the prim material actually skins.
 - [x] Worn mesh-attachment fetch (landed Dec 4, 2026 —
   docs/M3-MESH-FETCH.md): the trunk's `MeshFetcher` /
   `AssetFetcher` (vendored byte-identical at trunk head
@@ -212,6 +213,23 @@ this milestone, under the same privacy family.
   factoring — `proceduralLocalRotations` +
   `proceduralPelvisOffsetZ` — behaviour-identical, harness-checked).
   Host-verified by ProbeHarness section 32. Still owed: baked
+  textures (now landed — see below), Layer 2, first run on a Quest.
+- [x] Baked textures (landed Dec 5, 2026 —
+  docs/M3-BAKED-TEXTURES.md): the wearer's four baked
+  appearance textures (head / upper / lower / eyes) resolved
+  from the `AvatarAppearance` state + the avatar object's
+  TextureEntry (classic fallback for legacy sims) and fetched
+  through the trunk's `TextureFetcher` over the region's
+  GetTexture capability, uploaded to Filament through the
+  trunk's `GpuTextures` (six uploads a frame, preview mip +
+  in-place promotion), and applied to the four system-body
+  faces — the placeholder skin tone is only the
+  before-they-land state. `IMG_INVISIBLE` hides its face;
+  a re-bake rebuilds the body on the new id. The material
+  instances are caller-owned now (`WorldMaterials
+  .unsharedFace`), so a promoted or evicted texture never
+  leaves a face bound to a dead texture. Host-verified by
+  ProbeHarness section 33. Still owed: attachment-face
   textures, Layer 2, first run on a Quest.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the

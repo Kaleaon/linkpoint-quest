@@ -661,6 +661,45 @@ serves the caps map + the environment fetch) plus the
 `EnvironmentFetch` caps-map overload and the `SyncedWorldScene`
 fetch tick. See docs/M3-MESH-FETCH.md.
 
+## Baked-texture sources (M3 baked textures)
+
+The upload vendors the trunk's texture-upload seam the same
+way — byte-identical, SHA-pinned, re-sync by re-fetch +
+harness check. Trunk head: `b5d51ec9` (same head as the
+mesh-fetch pin above).
+
+- `app/src/main/kotlin/app/linkpoint/viewer/world/GpuTextures.kt`
+  — blob `f59feba20cf4b8898f5aa8a95008cb36ef751c75`
+  (decoded `TextureData` → Filament `Texture` with the full
+  mip chain, six uploads a frame, GPU-memory budget with LRU
+  eviction, preview-mip show + in-place promotion, and the
+  media-texture registry the shell does not use yet; its
+  closure — `TextureData` / `TextureFetcher` /
+  `TextureEviction` / `ObjectMediaPlayback` — was already
+  vendored. The local `android-seed` copy predates the
+  budget, the preview mips and the media registry.)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/viewer/world/`
+(same path as the trunk). The harness asserts the blob SHA.
+
+**Harness fixture, not a source:** `tools/j2k/tiny.j2k` is
+trunk test data (`core/src/test/resources/j2k/tiny.j2k` at
+`b5d51ec9`, blob `8a8e935c0db7fd7534d673dd0a135063cf5ef353`,
+151 bytes) — the canned J2K codestream the baked-texture
+checks decode through the real `TextureFetcher`. It is not
+shipped in the app.
+
+**Shell-owned, not vendored:** `quest/session/BakedTextures.kt`
+(the resolver: the wearer's four baked slots →
+`TextureFetcher` ids + pending / failed counts +
+`IMG_INVISIBLE` hidden faces), the `RegionConnect`
+`textureCapability` / `textureFetcher` pair (GetTexture,
+created with the caps, cleared on disconnect), the
+`SkinnedAvatarMesh` per-face texture map + caller-owned
+material instances, `WorldMaterials.unsharedFace`, and the
+`SyncedWorldScene` tick + lazy `GpuTextures`. See
+docs/M3-BAKED-TEXTURES.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

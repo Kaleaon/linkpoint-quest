@@ -2,6 +2,7 @@ package app.linkpoint.quest.tools
 
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.RegionEnvironment
+import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
@@ -65,6 +66,8 @@ import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.OverridePayload
 import app.linkpoint.quest.QuestBuildInfo
+import app.linkpoint.quest.session.BakedTextures
+import app.linkpoint.quest.session.BakedTextureState
 import app.linkpoint.quest.session.EnvironmentFetch
 import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionCircuit
@@ -6462,6 +6465,182 @@ fun main(args: Array<String>) {
         state.entries.isEmpty() && state.hiddenClassicSlots.isEmpty()
     }
 
+    // --- 33. M3 baked textures: the wearer's four baked
+    // appearance textures over GetTexture, resolved from the
+    // AvatarAppearance state + the avatar object's TextureEntry,
+    // uploaded to Filament through the trunk's GpuTextures.
+    check("baked GpuTextures blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/viewer/world/GpuTextures.kt").readBytes()
+        gitBlobSha(bytes) == "f59feba20cf4b8898f5aa8a95008cb36ef751c75"
+    }
+    check("baked tiny J2K fixture blob sha") {
+        val bytes = File(seed, "tools/j2k/tiny.j2k").readBytes()
+        gitBlobSha(bytes) == "8a8e935c0db7fd7534d673dd0a135063cf5ef353"
+    }
+    // Canned baked appearance: one UUID per baked slot, carried
+    // as an AvatarAppearance TextureEntry (the serialize/parse
+    // round trip is the store's own path, not a shortcut).
+    val bakedHead = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val bakedUpper = UUID.fromString("22222222-2222-2222-2222-222222222222")
+    val bakedLower = UUID.fromString("33333333-3333-3333-3333-333333333333")
+    val bakedEyes = UUID.fromString("44444444-4444-4444-4444-444444444444")
+    fun bakedFace(id: UUID) = FaceAppearance(id, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f)
+    fun bakedSession(slotIds: Map<Int, UUID>): ViewerSession {
+        val s = meshSession()
+        val te = TextureEntry(
+            FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f),
+            slotIds.mapValues { (_, id) -> bakedFace(id) },
+        )
+        s.store.applyAvatarAppearance(s.agentUuid!!, te.serialize(), ByteArray(0), 0, 0, Vec3.ZERO)
+        return s
+    }
+    check("baked slots resolve from AvatarAppearance") {
+        val s = bakedSession(
+            mapOf(
+                AvatarTextureSlots.HEAD_BAKED to bakedHead,
+                AvatarTextureSlots.UPPER_BAKED to bakedUpper,
+                AvatarTextureSlots.LOWER_BAKED to bakedLower,
+                AvatarTextureSlots.EYES_BAKED to bakedEyes,
+            ),
+        )
+        val state = BakedTextures(s) { null }.update()
+        state.faceIds == listOf(bakedHead, bakedUpper, bakedLower, bakedEyes) &&
+            state.hiddenFaceIndices.isEmpty() &&
+            state.pendingCount == 4 && state.failedCount == 0
+    }
+    check("baked slots fall back to classic layers on legacy sims") {
+        val s = bakedSession(
+            mapOf(
+                AvatarTextureSlots.HEAD_BODYPAINT to bakedHead,
+                AvatarTextureSlots.UPPER_SHIRT to bakedUpper,
+                AvatarTextureSlots.LOWER_PANTS to bakedLower,
+                AvatarTextureSlots.EYES_IRIS to bakedEyes,
+            ),
+        )
+        val state = BakedTextures(s) { null }.update()
+        state.faceIds == listOf(bakedHead, bakedUpper, bakedLower, bakedEyes) &&
+            state.pendingCount == 4 && state.failedCount == 0
+    }
+    check("baked invisible hides the face instead of fetching") {
+        val s = bakedSession(
+            mapOf(
+                AvatarTextureSlots.HEAD_BAKED to AvatarTextureSlots.IMG_INVISIBLE,
+                AvatarTextureSlots.UPPER_BAKED to bakedUpper,
+            ),
+        )
+        val state = BakedTextures(s) { null }.update()
+        state.faceIds[0] == null && state.faceIds[1] == bakedUpper &&
+            state.hiddenFaceIndices == setOf(0) &&
+            state.pendingCount == 1 && state.failedCount == 0
+    }
+    check("baked blank keeps the placeholder, never fetches") {
+        val s = bakedSession(mapOf(AvatarTextureSlots.HEAD_BAKED to FaceAppearance.BLANK_ID))
+        val state = BakedTextures(s) { null }.update()
+        state.faceIds[0] == null && state.hiddenFaceIndices.isEmpty() &&
+            state.pendingCount == 0 && state.failedCount == 0
+    }
+    check("baked fetch goes READY over GetTexture") {
+        val s = bakedSession(mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead))
+        val j2k = File(seed, "tools/j2k/tiny.j2k").readBytes()
+        val http = GatedTextureHttp(HttpResponse(200, j2k))
+        val scope = connectScope()
+        val fetcher = TextureFetcher(http, scope, { "http://127.0.0.1:9000/texture" })
+        val baked = BakedTextures(s) { fetcher }
+        val first = baked.update()
+        // The first update starts the download; the gate holds
+        // the GET open, so the face is deterministically PENDING
+        // (a live fake's instant response can win the race to
+        // READY inside the first update — the section-31 lesson).
+        val started = first.faceIds[0] == bakedHead && first.pendingCount == 1 &&
+            first.failedCount == 0 && first.hiddenFaceIndices.isEmpty()
+        http.gate.complete(Unit)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.peek(bakedHead) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val data = fetcher.peek(bakedHead)
+        val fetched = http.textureCalls == 1 &&
+            http.lastTextureUrl?.contains("texture_id=$bakedHead") == true &&
+            http.lastTextureHeaders?.get("Accept") == "image/x-j2c"
+        val second = baked.update()
+        val done = data != null && data.width > 0 && data.height > 0 && data.levels.isNotEmpty() &&
+            second.pendingCount == 0 && second.failedCount == 0 &&
+            second.faceIds[0] == bakedHead
+        scope.cancel()
+        started && fetched && done
+    }
+    check("baked fetch failure is FAILED with the error kept") {
+        val s = bakedSession(mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead))
+        val http = FakeTextureHttp(HttpResponse(404, byteArrayOf()))
+        val scope = connectScope()
+        val fetcher = TextureFetcher(http, scope, { "http://127.0.0.1:9000/texture" })
+        val baked = BakedTextures(s) { fetcher }
+        baked.update()
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.failure(bakedHead) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val state = baked.update()
+        val ok = state.faceIds[0] == bakedHead && state.failedCount == 1 &&
+            state.pendingCount == 0 && fetcher.failure(bakedHead) != null
+        scope.cancel()
+        ok
+    }
+    check("baked textures without our avatar are empty") {
+        val s = feedSession()
+        BakedTextures(s) { null }.update() == BakedTextureState.EMPTY
+    }
+    check("baked textures without a fetcher stay PENDING, never FAILED") {
+        val s = bakedSession(mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead))
+        val state = BakedTextures(s) { null }.update()
+        state.faceIds[0] == bakedHead && state.pendingCount == 1 && state.failedCount == 0
+    }
+    check("baked re-bake changes the id the scene rebuilds on") {
+        val s = bakedSession(mapOf(AvatarTextureSlots.HEAD_BAKED to bakedHead))
+        val baked = BakedTextures(s) { null }
+        val first = baked.update()
+        val newHead = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val te = TextureEntry(
+            FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f),
+            mapOf(AvatarTextureSlots.HEAD_BAKED to bakedFace(newHead)),
+        )
+        s.store.applyAvatarAppearance(s.agentUuid!!, te.serialize(), ByteArray(0), 0, 0, Vec3.ZERO)
+        val second = baked.update()
+        first.faceIds[0] == bakedHead && second.faceIds[0] == newHead
+    }
+    check("connect creates the texture fetcher over GetTexture and disconnect clears it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val http = capsHttp(
+            envTwoKeyXml(),
+            mapOf(
+                "ExtEnvironment" to "http://127.0.0.1:9000/env",
+                "EventQueueGet" to "http://127.0.0.1:9000/eq",
+                "GetTexture" to "http://127.0.0.1:9000/texture",
+            ),
+        )
+        val rc = RegionConnect(s, scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking {
+            for (i in 0 until 120) {
+                if (rc.capabilities.isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val createdOk = result is RegionConnectResult.Connected &&
+            rc.textureCapability == "http://127.0.0.1:9000/texture" &&
+            rc.textureFetcher != null
+        rc.disconnect()
+        val clearedOk = rc.textureCapability == null && rc.textureFetcher == null
+        scope.cancel()
+        createdOk && clearedOk
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -6583,6 +6762,56 @@ private class GatedMeshHttp(
         headers: Map<String, String>,
         timeoutMs: Int,
     ): HttpResponse = throw UnsupportedOperationException("GatedMeshHttp only speaks GET (mesh)")
+}
+
+/**
+ * [Http] fake for the baked-texture checks: every texture GET returns
+ * the one canned J2K codestream, with the requests recorded.
+ */
+private class FakeTextureHttp(var textureResponse: HttpResponse) : Http {
+    var textureCalls = 0
+    var lastTextureUrl: String? = null
+    var lastTextureHeaders: Map<String, String>? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        textureCalls++
+        lastTextureUrl = url
+        lastTextureHeaders = headers
+        return textureResponse
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("FakeTextureHttp only speaks GET (texture)")
+}
+
+private class GatedTextureHttp(
+    var textureResponse: HttpResponse,
+    val gate: kotlinx.coroutines.CompletableDeferred<Unit> = kotlinx.coroutines.CompletableDeferred(),
+) : Http {
+    var textureCalls = 0
+    var lastTextureUrl: String? = null
+    var lastTextureHeaders: Map<String, String>? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        textureCalls++
+        lastTextureUrl = url
+        lastTextureHeaders = headers
+        gate.await()
+        return textureResponse
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("GatedTextureHttp only speaks GET (texture)")
 }
 
 /** [XrSessionBridge] fake for the session-attach checks: canned facts + call counts. */

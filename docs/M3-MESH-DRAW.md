@@ -68,9 +68,11 @@ with `skinning(boneCount)` and a per-frame palette →
 `setBonesAsMatrices`, exactly like the system body but with
 the mesh's own skin). A face without skin joints draws
 unrigged at the anchor transform; a mesh with no skin at
-all is a rigid attachment. Materials are the caller's (the
-baked textures are not fetched yet — the avatar placeholder
-appearance, the same skin tone as the system body).
+all is a rigid attachment. Materials are the caller's
+(attachment faces still wear the avatar placeholder
+appearance — the baked textures land on the system body
+first, docs/M3-BAKED-TEXTURES.md, and attachment-face
+textures are the next chunk).
 Entries are tracked by local id: one that leaves the plan
 is destroyed, one whose asset id changed is rebuilt, a
 surviving entry keeps its uploaded faces while its transform
@@ -104,9 +106,12 @@ tears the draw down with the body.
 
 ## What does NOT ride this path
 
-- **Baked textures.** `MaterialFetcher` is still vendored,
-  not called: attachment faces wear the placeholder skin
-  tone, like the four system-body faces.
+- **Baked textures.** The four system-body faces now wear
+  the wearer's baked textures (docs/M3-BAKED-TEXTURES.md);
+  attachment faces still wear the placeholder skin tone —
+  their texture ids resolve through
+  `AvatarAppearanceResolver.resolveTexture` (BoM sentinels
+  → the baked UUIDs), which is the next chunk.
 - **Disk cache.** The fetcher still runs without a
   `DiskByteCache` — every session re-downloads its meshes.
 - **Other avatars.** Only the wearer's own attachments draw.

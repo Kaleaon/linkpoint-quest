@@ -1,5 +1,6 @@
 package app.linkpoint.quest.session
 
+import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.Incoming
@@ -7,6 +8,7 @@ import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.SolvedFrame
@@ -177,17 +179,22 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * world stays drawn. [disconnect] also cancels an in-flight
  * re-enter, so a disconnect never resurrects the connection.
  *
- * Once CONNECTED, the region's environment is fetched on the
- * same scope ([EnvironmentFetch]: the seed capability →
- * ExtEnvironment → `ViewerSession.applyEnvironment`) — the
- * trunk's `startCaps` after `enterSimulator`. The fetch is
- * fire-and-forget: [connect] returns as soon as movement
- * completes, and a failed fetch leaves the session's sky
- * alone. [disconnect] cancels the in-flight fetch, so a stale
- * environment never lands after the region is gone. A null
- * [http] means no fetch at all (the harness default — the
- * activity passes the real client, so on-device the fetch
- * always runs).
+ * Once CONNECTED, the region's capabilities are fetched on the
+ * same scope ([fetchCapsAndEnvironment]: the seed capability →
+ * the caps map, stored as [capabilities] — the trunk's
+ * `startCaps` after `enterSimulator` — then the environment
+ * sample from the same map, so one seed POST serves both). The
+ * caps map is the mesh fetch's capability source: [meshFetcher]
+ * reads [meshCapability] (`GetMesh2`, falling back to `GetMesh`,
+ * the trunk `ViewerHost`'s rule) on every request, so a fetcher
+ * created before the caps land simply waits. A failed caps fetch
+ * leaves the sky and the fetcher alone — the connect still
+ * stands; the next connect re-fetches. [disconnect] clears the
+ * caps and the fetcher (with its cache — the next region's
+ * assets are not the old region's), so a stale map never serves
+ * a new region. A null [http] means no caps and no fetch at all
+ * (the harness default — the activity passes the real client, so
+ * on-device both always run).
  *
  * Grid egress Layer 1 (docs/M3-EGRESS-LAYER1.md): the idle
  * AgentUpdate carries the solved pose when one is fresh — the
@@ -256,6 +263,32 @@ class RegionConnect(
     var lastError: String? = null
         private set
 
+    /**
+     * The region's capability map, once fetched after CONNECTED
+     * (empty until then, and cleared on disconnect — a stale map
+     * never serves a new region). The mesh fetch and the
+     * environment fetch both read it; it is fetched once per
+     * connect, never per use.
+     */
+    var capabilities: Map<String, String> = emptyMap()
+        private set
+
+    /**
+     * The mesh capability URL: `GetMesh2` when the region offers
+     * it, else `GetMesh`, else null (the trunk `ViewerHost`'s
+     * rule — the fetcher then returns null on every request).
+     */
+    val meshCapability: String? get() = capabilities["GetMesh2"] ?: capabilities["GetMesh"]
+
+    /**
+     * The trunk [MeshFetcher] over [meshCapability], created once
+     * the caps land (null until then — the worn-mesh resolver
+     * treats a null fetcher as "no capability yet", never as a
+     * failure). Cleared on disconnect with its cache.
+     */
+    var meshFetcher: MeshFetcher? = null
+        private set
+
     /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */
     var agentUpdatesWithPose: Int = 0
         private set
@@ -269,7 +302,8 @@ class RegionConnect(
     private var lostJob: Job? = null
     private var updateJob: Job? = null
     private var watchdogJob: Job? = null
-    private var environmentJob: Job? = null
+    /** The caps + environment job, when one is running (at most one). */
+    private var capsJob: Job? = null
     /** The re-enter loop, when one is running (at most one). */
     private var reenterJob: Job? = null
     /** The next crossing for the re-enter loop (latest wins — the simulator only ever announces where we are now). */
@@ -357,7 +391,7 @@ class RegionConnect(
                 movementDone = null
                 updateJob = scope.launch { agentUpdateLoop() }
                 watchdogJob = scope.launch { watchdog() }
-                environmentJob = scope.launch { fetchEnvironment() }
+                capsJob = scope.launch { fetchCapsAndEnvironment() }
                 result
             }
             is RegionConnectResult.Failed -> {
@@ -402,12 +436,19 @@ class RegionConnect(
         lostJob?.cancel()
         updateJob?.cancel()
         watchdogJob?.cancel()
-        environmentJob?.cancel()
+        capsJob?.cancel()
         collectJob = null
         lostJob = null
         updateJob = null
         watchdogJob = null
-        environmentJob = null
+        capsJob = null
+        // The caps belong to this region's circuit: a disconnect
+        // (or a re-enter teardown) drops them with the fetcher's
+        // cache, so the next region never fetches on the old
+        // region's URLs.
+        meshFetcher?.clear()
+        meshFetcher = null
+        capabilities = emptyMap()
         circuit?.close()
         circuit = null
     }
@@ -477,20 +518,33 @@ class RegionConnect(
     }
 
     /**
-     * The caps environment fetch after the connect (the trunk's
-     * `startCaps`): seed capability → environment sample →
-     * `ViewerSession.applyEnvironment`, with the water height
-     * from the RegionHandshake. A null fetch (no ExtEnvironment,
+     * The caps + environment fetch after the connect (the trunk's
+     * `startCaps`): one seed-capability POST serves both — the
+     * caps map is stored ([capabilities]) and the mesh fetcher is
+     * created over it, then the environment sample is fetched
+     * from the same map. A null fetch (no caps, no ExtEnvironment,
      * a failed fetch, no day cycle) leaves the session's sky
-     * alone; the fetch never applies after a disconnect — the
-     * job is cancelled with the circuit, and the state check
-     * here is the second guard.
+     * alone; the fetch never applies after a disconnect — the job
+     * is cancelled with the circuit, and the state checks here are
+     * the second guard. A failed caps fetch leaves the fetcher
+     * uncreated (the worn-mesh resolver reports PENDING, never a
+     * failure) and the connect still stands.
      */
-    private suspend fun fetchEnvironment() {
+    private suspend fun fetchCapsAndEnvironment() {
         val h = http ?: return
         val f = facts ?: return
+        val caps = try {
+            Caps.fetch(h, f.seedCapability)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        if (state != RegionConnectState.CONNECTED) return
+        capabilities = caps
+        meshFetcher = MeshFetcher(h, scope, { meshCapability })
         val water = region?.waterHeight ?: 20f
-        val env = EnvironmentFetch.fetch(h, f.seedCapability, environmentClock(), water) ?: return
+        val env = EnvironmentFetch.fetch(h, caps, environmentClock(), water) ?: return
         if (state == RegionConnectState.CONNECTED) session.applyEnvironment(env)
     }
 

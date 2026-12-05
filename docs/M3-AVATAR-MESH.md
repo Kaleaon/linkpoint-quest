@@ -31,9 +31,9 @@ instead of re-deriving:
 
 **Consequence: the wearer's classic system body needs NO grid
 fetch at all** — it is procedural. The mesh-asset fetch
-(GetMesh2) is still owed, but only for worn mesh attachments
-(mesh bodies / heads / clothing), which is now a separate
-follow-up chunk — not this one.
+(GetMesh2) was still owed, but only for worn mesh attachments
+(mesh bodies / heads / clothing), which landed as its own
+follow-up chunk (docs/M3-MESH-FETCH.md) — not this one.
 
 ## What lands here
 
@@ -129,11 +129,13 @@ replaces the mannequin. Otherwise the proxy path is unchanged
   blobs, not eyes. The baked-texture fetch (baked slots 8/9/10/11
   through the asset caps) is a follow-up; nothing here fetches a
   texture.
-- **Worn mesh attachments.** Mesh bodies / heads / clothing still
-  need the GetMesh2 fetch (`AssetFetcher` / `MeshFetcher` +
-  a caps store — `RegionConnect` holds no stored caps map yet)
-  and the `LlMesh` decode this chunk only harness-checks. That is
-  the next mesh chunk.
+- **Worn mesh attachments.** Mesh bodies / heads / clothing now
+  fetch through the GetMesh2 fetch (`AssetFetcher` /
+  `MeshFetcher` + a caps store — `RegionConnect` holds the
+  stored caps map) and the `LlMesh` decode this chunk
+  harness-checked. The fetch landed as its own chunk
+  (docs/M3-MESH-FETCH.md); drawing the ready attachments is the
+  next mesh chunk.
 - **Prim-material skinning on device.** Whether the compiled
   `prim.filamat` material actually skins is a first-run-on-Quest
   verification item — the trunk's `WorldRenderer` renders mesh

@@ -57,7 +57,29 @@ object EnvironmentFetch {
     ): WorldEnvironment? {
         if (seedCapability.isBlank()) return null
         return try {
-            val caps = Caps.fetch(http, seedCapability)
+            fetch(http, Caps.fetch(http, seedCapability), nowSeconds, waterHeight)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Fetch the environment sample from an already-fetched caps
+     * map (the region connect's stored map — one seed POST per
+     * connect serves both the caps store and this fetch). Null
+     * when the map has no ExtEnvironment, the fetch fails, or the
+     * reply carries no day cycle. Never throws except on
+     * cancellation.
+     */
+    suspend fun fetch(
+        http: Http,
+        caps: Map<String, String>,
+        nowSeconds: Double,
+        waterHeight: Float,
+    ): WorldEnvironment? {
+        return try {
             val url = caps["ExtEnvironment"] ?: return null
             val r = http.get(
                 "$url?parcelid=-1",

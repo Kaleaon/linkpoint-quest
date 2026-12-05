@@ -595,8 +595,9 @@ classic system body needs NO grid fetch — it is procedural
 files (`AnimDecoder` + `DiskByteCache` +
 `CapabilityAssetCache`) are the same closure the
 worn-attachment fetch chunk (`AssetFetcher` / `MeshFetcher`)
-will need; `AssetFetcher.kt` itself is NOT vendored yet —
-nothing in the shell calls it.
+needed — that chunk has since landed (docs/M3-MESH-FETCH.md):
+`AssetFetcher.kt` is vendored at trunk head `b5d51ec9`, with
+its J2k closure, in the mesh-fetch section below.
 
 **Shell-owned, not vendored:** `core/tracking/AvatarPoseBridge.kt`
 (driven bone map → `AvatarPose`, pelvis at sole height +
@@ -606,6 +607,56 @@ crouch delta, shape scale on the entity transform) and
 `setBonesAsMatrices`) plus the `SyncedWorldScene` wiring
 (mesh replaces the proxy while drawn, proxy fallback on a
 deterministic build failure). See docs/M3-AVATAR-MESH.md.
+
+## Mesh-fetch sources (M3 worn mesh-attachment fetch)
+
+The fetch vendors the trunk's asset-fetch seam the same way —
+byte-identical, SHA-pinned, re-sync by re-fetch + harness
+check. Trunk head: `b5d51ec9`
+("fix(ci): restore CI #65 — Gestures chip wiring, modifier-first
+lint, procedural pose factoring", Dec 5, 2026) — the trunk moved
+since the `0f7a0472` avatar-rig pin. These five are pinned at
+the new head; the rest stay at their pins.
+
+- `core/src/main/kotlin/app/linkpoint/core/scene/AssetFetcher.kt`
+  — blob `02d8a88aa33c1d27a0b379f5d9acb1589fd1c3ae`
+  (`MeshFetcher` / `MaterialFetcher` / `SculptFetcher` — the
+  capability-cache + LOD generation, newer than the local
+  `android-seed` copy, which predates both)
+- `core/src/main/kotlin/app/linkpoint/core/image/J2kDecoder.kt`
+  — blob `fbb46b5157955545984aba64738dce5ab8b6a4f8`
+  (the J2K codestream decoder `SculptFetcher` calls)
+- `core/src/main/kotlin/app/linkpoint/core/image/J2kEntropy.kt`
+  — blob `920d25f27f66d10c848e569e14bff670e5aee1cb`
+  (home of `J2kImage` + `J2kException`)
+- `core/src/main/kotlin/app/linkpoint/core/image/TextureData.kt`
+  — blob `962a1b2263740121f3617d90b581e6b0aaa53d68`
+  (home of `J2kHeader` — `discardLevelsFor` — plus
+  `TextureData` / `TextureFetcher`, the baked-texture
+  follow-up's closure)
+- `core/src/main/kotlin/app/linkpoint/core/image/TextureEviction.kt`
+  — blob `6eab870143c82d5f7dc435dea7f5955c3b571ff4`
+  (`TextureEviction.gpuBytes`, which `TextureData` calls)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
+paths as the trunk). The harness asserts all five blob SHAs.
+
+**Staleness this vendor round surfaced, not fixed here:**
+the trunk's `AvatarRig.kt` at `b5d51ec9` is blob `7f54b711…`
+(the CI #65 fix restored the Phase 1 deviation-2 procedural
+pose factoring `0f7a0472`'s rig dropped); the shell still
+carries the `0f7a0472` rig (blob `baf46fe5…`). Re-vendoring
+the rig is its own step — the bridge's expectations may move
+with it — and belongs to the next queue item, not this fetch
+chunk.
+
+**Shell-owned, not vendored:** `quest/session/WornMeshAttachments.kt`
+(the resolver: worn mesh attachments → fetch entries +
+driven-pose anchors + `readyAttachmentIds` for BoM auto-hide)
+and the `RegionConnect` caps store (one seed POST per connect
+serves the caps map + the environment fetch) plus the
+`EnvironmentFetch` caps-map overload and the `SyncedWorldScene`
+fetch tick. See docs/M3-MESH-FETCH.md.
 
 ## Re-sync
 
@@ -629,3 +680,14 @@ the tree by `git hash-object` before the file is copied in —
 that is how the session-feed eight were fetched this run. A
 failed fetch is a transport failure, not evidence the file
 changed; retry, do not re-pin.
+
+**Correction (Dec 4, 2026, evening):** the 401 half of that
+flap is now diagnosed, and it is NOT flapping — it is
+deterministic. The surrogate is a placeholder the egress proxy
+swaps for the real token, so any call made WITHOUT the proxy
+environment (`HTTP(S)_PROXY` etc.) sends the `hsurr:` token to
+GitHub raw and 401s every time; with the proxy env the same
+call 200s. `fetch_trunk.py` stripped the env and hit exactly
+this: fixed by carrying the proxy + CA-bundle vars through
+(allowlist, never hardcoded). The SSL-timeout half may still
+be transient — retry those, do not re-pin.

@@ -182,10 +182,22 @@ this milestone, under the same privacy family.
   world scene, replacing the proxy while it draws. Host-verified
   by ProbeHarness section 30 (536 checks total). The system body
   needs NO grid fetch — it is procedural. Still owed: the worn
-  mesh-attachment fetch (GetMesh2 via `MeshFetcher` + a caps
-  store), baked textures (all four faces wear the placeholder
-  skin tone meanwhile), and first-run-on-Quest proof that the
-  prim material actually skins.
+  mesh-attachment fetch (now landed — see below), baked textures
+  (all four faces wear the placeholder skin tone meanwhile), and
+  first-run-on-Quest proof that the prim material actually skins.
+- [x] Worn mesh-attachment fetch (landed Dec 4, 2026 —
+  docs/M3-MESH-FETCH.md): the trunk's `MeshFetcher` /
+  `AssetFetcher` (vendored byte-identical at trunk head
+  `b5d51ec9` with its J2k closure) over the region's GetMesh2
+  capability (GetMesh fallback), the caps map stored once per
+  connect on `RegionConnect` (one seed POST serves the caps
+  store + the environment fetch), and the shell-owned
+  `WornMeshAttachments` resolver (worn mesh attachments →
+  fetch entries + driven-pose anchors + `readyAttachmentIds`
+  for BoM auto-hide), ticked once per frame from the world
+  scene. Host-verified by ProbeHarness section 31. Drawing the
+  ready attachments (upload + anchor + skinning) is the next
+  chunk — fetched meshes are not on screen yet.
 - [ ] Layer 3 (stock-viewer procedural animation assets):
   later, Joe's call after Layer 2 works, with the
   bandwidth/latency cost documented first.

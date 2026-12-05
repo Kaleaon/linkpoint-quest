@@ -10,6 +10,7 @@ import app.linkpoint.core.scene.AvatarRig
 import app.linkpoint.core.scene.AvatarSkeleton
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.LlMesh
+import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.MeshSkinner
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimParams
@@ -71,6 +72,9 @@ import app.linkpoint.quest.session.RegionConnectState
 import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
+import app.linkpoint.quest.session.WornMeshAttachments
+import app.linkpoint.quest.session.WornMeshState
+import app.linkpoint.quest.session.WornMeshStatus
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.LoginRegionFacts
@@ -5941,6 +5945,289 @@ fun main(args: Array<String>) {
             }.isFailure
     }
 
+    // --- 31. M3 worn mesh-attachment fetch: caps store on the
+    // region connect + MeshFetcher over GetMesh2 + the resolver
+    // that turns worn mesh attachments into fetch entries.
+    check("mesh AssetFetcher blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/AssetFetcher.kt").readBytes()
+        gitBlobSha(bytes) == "02d8a88aa33c1d27a0b379f5d9acb1589fd1c3ae"
+    }
+    check("mesh J2kDecoder blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/image/J2kDecoder.kt").readBytes()
+        gitBlobSha(bytes) == "fbb46b5157955545984aba64738dce5ab8b6a4f8"
+    }
+    check("mesh J2kEntropy blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/image/J2kEntropy.kt").readBytes()
+        gitBlobSha(bytes) == "920d25f27f66d10c848e569e14bff670e5aee1cb"
+    }
+    check("mesh TextureData blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/image/TextureData.kt").readBytes()
+        gitBlobSha(bytes) == "962a1b2263740121f3617d90b581e6b0aaa53d68"
+    }
+    check("mesh TextureEviction blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/image/TextureEviction.kt").readBytes()
+        gitBlobSha(bytes) == "6eab870143c82d5f7dc435dea7f5955c3b571ff4"
+    }
+    check("connect stores the caps map and prefers GetMesh2") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val http = capsHttp(
+            envTwoKeyXml(),
+            mapOf(
+                "ExtEnvironment" to "http://127.0.0.1:9000/env",
+                "EventQueueGet" to "http://127.0.0.1:9000/eq",
+                "GetMesh2" to "http://127.0.0.1:9000/mesh2",
+                "GetMesh" to "http://127.0.0.1:9000/mesh",
+            ),
+        )
+        val rc = RegionConnect(s, scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // The caps job runs after the connect returns: poll
+        // until the map lands (bounded, so a stuck fetch still
+        // fails the check).
+        runBlocking {
+            for (i in 0 until 40) {
+                if (rc.capabilities.isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        // One seed POST serves both the caps store and the
+        // environment fetch — the env sample still lands, and
+        // the seed is not posted twice.
+        val ok = result is RegionConnectResult.Connected &&
+            rc.capabilities["GetMesh2"] == "http://127.0.0.1:9000/mesh2" &&
+            rc.meshCapability == "http://127.0.0.1:9000/mesh2" &&
+            rc.meshFetcher != null && s.environment != null &&
+            http.seedCalls == 1 && http.envCalls == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect falls back to GetMesh when GetMesh2 is absent") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val http = capsHttp(
+            envTwoKeyXml(),
+            mapOf(
+                "ExtEnvironment" to "http://127.0.0.1:9000/env",
+                "GetMesh" to "http://127.0.0.1:9000/mesh",
+            ),
+        )
+        val rc = RegionConnect(s, scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking {
+            for (i in 0 until 40) {
+                if (rc.capabilities.isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.meshCapability == "http://127.0.0.1:9000/mesh" &&
+            rc.meshFetcher != null
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("disconnect clears the caps map and the mesh fetcher") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val s = feedSession()
+        val http = capsHttp(envTwoKeyXml())
+        val rc = RegionConnect(s, scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking {
+            for (i in 0 until 40) {
+                if (rc.capabilities.isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        rc.disconnect()
+        val ok = result is RegionConnectResult.Connected &&
+            rc.capabilities.isEmpty() && rc.meshCapability == null &&
+            rc.meshFetcher == null
+        scope.cancel()
+        ok
+    }
+    // The canned mesh asset, same builder as the section-30
+    // rigged-decode check (one triangle, skinned mPelvis/mHead).
+    fun cannedMeshAsset(): ByteArray {
+        fun u16(v: Int) = byteArrayOf((v and 0xFF).toByte(), ((v ushr 8) and 0xFF).toByte())
+        fun deflate(data: ByteArray): ByteArray {
+            val def = java.util.zip.Deflater()
+            def.setInput(data)
+            def.finish()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!def.finished()) out.write(buf, 0, def.deflate(buf))
+            def.end()
+            return out.toByteArray()
+        }
+        val identity = listOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        val headInv = listOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0.01f, 0f, -0.616f, 1f)
+        val pos = u16(0) + u16(0) + u16(0) + u16(65535) + u16(0) + u16(0) + u16(0) + u16(65535) + u16(0)
+        val tris = u16(0) + u16(1) + u16(2)
+        val weights = byteArrayOf(0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
+        val block = deflate(
+            LlsdBinary.encode(
+                listOf(
+                    mapOf(
+                        "Position" to pos,
+                        "TriangleList" to tris,
+                        "PositionDomain" to mapOf("Min" to listOf(0f, 0f, 0f), "Max" to listOf(1f, 1f, 1f)),
+                        "Weights" to weights,
+                    ),
+                ),
+            ),
+        )
+        val skinBlock = deflate(
+            LlsdBinary.encode(
+                mapOf(
+                    "joint_names" to listOf("mPelvis", "mHead"),
+                    "inverse_bind_matrix" to listOf(identity, headInv),
+                    "bind_shape_matrix" to identity,
+                    "pelvis_offset" to 0.125f,
+                ),
+            ),
+        )
+        val header = LlsdBinary.encode(
+            mapOf(
+                "high_lod" to mapOf("offset" to 0, "size" to block.size),
+                "skin" to mapOf("offset" to block.size, "size" to skinBlock.size),
+            ),
+        )
+        return header + block + skinBlock
+    }
+    fun meshSession(): ViewerSession {
+        val s = feedSession()
+        s.store.putForTest(
+            SimObject(
+                localId = 1, fullId = s.agentUuid, pcode = PCode.AVATAR,
+                position = Vec3(128f, 128f, 30f),
+            ),
+        )
+        return s
+    }
+    fun meshAttachment(
+        localId: Long, pointId: Int, assetId: UUID, sculptType: Int = 5,
+    ) = SimObject(
+        localId = localId, parentId = 1, attachmentPoint = pointId,
+        sculpt = SculptInfo(assetId, sculptType),
+    )
+    val meshAssetId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    check("worn mesh attachment resolves and fetches to READY") {
+        val s = meshSession()
+        s.store.putForTest(meshAttachment(2, 1, meshAssetId))
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        val pose = restBridged().pose
+        val first = worn.update(pose)
+        val pending = first.entries.singleOrNull()
+        // The first update starts the download; the asset has
+        // not arrived yet, so the entry is PENDING.
+        val started = pending != null && pending.status == WornMeshStatus.PENDING &&
+            pending.pointId == 1 && pending.assetId == meshAssetId
+        runBlocking { fetcher.request(meshAssetId)?.await() }
+        val fetched = http.meshCalls == 1 &&
+            http.lastMeshUrl?.contains("mesh_id=$meshAssetId") == true &&
+            http.lastMeshHeaders?.get("Accept") == "application/vnd.ll.mesh"
+        val second = worn.update(pose)
+        val ready = second.entries.singleOrNull()
+        val done = ready != null && ready.status == WornMeshStatus.READY &&
+            ready.decoded != null && ready.decoded.faces.single().vertexCount == 3 &&
+            ready.decoded.hasSkin &&
+            second.readyAttachmentIds == setOf(2L) &&
+            second.pendingCount == 0 && second.failedCount == 0 &&
+            ready.anchorPosition != null &&
+            ready.anchorPosition == pose.attachmentTransform(1).first &&
+            ready.anchorRotation == pose.attachmentTransform(1).second
+        scope.cancel()
+        started && fetched && done
+    }
+    check("worn mesh without a pose still fetches, anchor stays null") {
+        val s = meshSession()
+        s.store.putForTest(meshAttachment(2, 1, meshAssetId))
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        runBlocking { fetcher.request(meshAssetId)?.await() }
+        val state = worn.update(null)
+        val e = state.entries.singleOrNull()
+        val ok = e != null && e.status == WornMeshStatus.READY && e.decoded != null &&
+            e.anchorPosition == null && e.anchorRotation == null
+        scope.cancel()
+        ok
+    }
+    check("worn mesh without a fetcher stays PENDING, never FAILED") {
+        val s = meshSession()
+        s.store.putForTest(meshAttachment(2, 1, meshAssetId))
+        val worn = WornMeshAttachments(s) { null }
+        val state = worn.update(restBridged().pose)
+        val e = state.entries.singleOrNull()
+        e != null && e.status == WornMeshStatus.PENDING && e.decoded == null &&
+            e.error == null && state.pendingCount == 1 && state.failedCount == 0
+    }
+    check("worn mesh fetch failure is FAILED with the error kept") {
+        val s = meshSession()
+        s.store.putForTest(meshAttachment(2, 1, meshAssetId))
+        val http = FakeMeshHttp(HttpResponse(404, byteArrayOf()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        runBlocking { fetcher.request(meshAssetId)?.await() }
+        val state = worn.update(restBridged().pose)
+        val e = state.entries.singleOrNull()
+        val ok = e != null && e.status == WornMeshStatus.FAILED && e.decoded == null &&
+            e.error != null && state.failedCount == 1 &&
+            state.readyAttachmentIds.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("worn mesh ignores HUD, prim and sculpt-map attachments") {
+        val s = meshSession()
+        s.store.putForTest(meshAttachment(2, 35, meshAssetId)) // HUD Center — screen-space
+        s.store.putForTest(meshAttachment(3, 1, UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), sculptType = 1)) // sculpt map
+        s.store.putForTest(
+            SimObject(localId = 4, parentId = 1, attachmentPoint = 1), // plain prim
+        )
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        val state = worn.update(restBridged().pose)
+        val ok = state.entries.isEmpty() && http.meshCalls == 0
+        scope.cancel()
+        ok
+    }
+    check("worn mesh without our avatar is empty") {
+        val s = feedSession()
+        val worn = WornMeshAttachments(s) { null }
+        worn.update(restBridged().pose) == WornMeshState.EMPTY
+    }
+    check("worn mesh entry drops out when the attachment leaves") {
+        val s = meshSession()
+        s.store.putForTest(meshAttachment(2, 1, meshAssetId))
+        val http = FakeMeshHttp(HttpResponse(200, cannedMeshAsset()))
+        val scope = connectScope()
+        val fetcher = MeshFetcher(http, scope, { "http://127.0.0.1:9000/mesh2" })
+        val worn = WornMeshAttachments(s) { fetcher }
+        val first = worn.update(restBridged().pose)
+        s.store.clear()
+        s.store.putForTest(
+            SimObject(
+                localId = 1, fullId = s.agentUuid, pcode = PCode.AVATAR,
+                position = Vec3(128f, 128f, 30f),
+            ),
+        )
+        val second = worn.update(restBridged().pose)
+        val ok = first.entries.size == 1 && second.entries.isEmpty() &&
+            second.readyAttachmentIds.isEmpty()
+        scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -6011,6 +6298,31 @@ private class FakeCapsHttp(
         lastSeedBody = body.toString(Charsets.UTF_8)
         return seedResponse
     }
+}
+
+/**
+ * [Http] fake for the worn-mesh checks: every mesh GET returns
+ * the one canned asset, with the requests recorded.
+ */
+private class FakeMeshHttp(var meshResponse: HttpResponse) : Http {
+    var meshCalls = 0
+    var lastMeshUrl: String? = null
+    var lastMeshHeaders: Map<String, String>? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        meshCalls++
+        lastMeshUrl = url
+        lastMeshHeaders = headers
+        return meshResponse
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("FakeMeshHttp only speaks GET (mesh)")
 }
 
 /** [XrSessionBridge] fake for the session-attach checks: canned facts + call counts. */

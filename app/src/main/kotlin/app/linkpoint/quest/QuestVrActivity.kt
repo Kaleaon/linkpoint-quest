@@ -36,6 +36,7 @@ import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.ViewerSession
+import app.linkpoint.quest.session.WornMeshAttachments
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -274,6 +275,17 @@ class QuestVrActivity : Activity() {
      * way (sky until the circuit delivers objects).
      */
     var regionConnect: RegionConnect? = null
+        private set
+
+    /**
+     * The worn-mesh resolver (M3 mesh-fetch step): the wearer's
+     * mesh attachments fetched through the region connect's
+     * [MeshFetcher], ticked once per frame by the world scene.
+     * Built with the session + region connect at login, null
+     * before login; the scene gets a null resolver then and
+     * fetches nothing.
+     */
+    var wornMeshAttachments: WornMeshAttachments? = null
         private set
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -792,7 +804,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, wornMesh = wornMeshAttachments) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -980,6 +992,7 @@ class QuestVrActivity : Activity() {
                         // place.)
                         panelController?.hide()
                         regionConnect?.disconnect()
+                        wornMeshAttachments = null
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
@@ -998,6 +1011,11 @@ class QuestVrActivity : Activity() {
                                 poseSource = { frameLoop?.lastSolved },
                             )
                             regionConnect = rc
+                            // The worn-mesh resolver (docs/M3-MESH-FETCH.md):
+                            // the wearer's mesh attachments, fetched
+                            // through this region's GetMesh2 capability
+                            // once the connect stores the caps map.
+                            wornMeshAttachments = WornMeshAttachments(viewerSession!!) { rc.meshFetcher }
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {
                                     is RegionConnectResult.Connected ->

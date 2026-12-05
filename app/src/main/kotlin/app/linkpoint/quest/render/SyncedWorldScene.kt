@@ -5,7 +5,10 @@ import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.AvatarKinematics
 import app.linkpoint.core.tracking.AvatarPoseBridge
+import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.core.tracking.JointId
+import app.linkpoint.quest.session.WornMeshAttachments
+import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuFace
@@ -51,14 +54,25 @@ import com.google.android.filament.Skybox
  * (docs/M3-AVATAR-MESH.md): the trunk's procedural
  * `AvatarBodyMesh`, GPU-skinned from the same driven pose, now
  * draws the wearer's body, and the proxy hides while it is up.
- * Worn mesh attachments (mesh bodies / heads / clothing) still
- * need their asset fetch — the mesh fetcher is the next chunk.
+ * Worn mesh attachments (mesh bodies / heads / clothing) fetch
+ * through the trunk's `MeshFetcher` over the region's GetMesh2
+ * capability now (docs/M3-MESH-FETCH.md — the resolver ticks
+ * once per frame from [updateAvatar]); drawing the ready
+ * attachments is the next chunk.
  */
 class SyncedWorldScene(
     private val engine: Engine,
     context: Context,
     private val provider: WorldSnapshotProvider? = null,
     private val avatarPoseProvider: (() -> LocalAvatarPose?)? = null,
+    /**
+     * The worn-mesh resolver (null before login — the activity
+     * builds it with the region connect's fetcher). Tickled once
+     * per frame from [updateAvatar] with the bridged pose; the
+     * draw of ready attachments is the next chunk, this one only
+     * fetches.
+     */
+    private val wornMesh: WornMeshAttachments? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -92,6 +106,10 @@ class SyncedWorldScene(
 
     /** True while the skinned body entity is in the scene. */
     val avatarMeshDrawn: Boolean get() = avatarMesh.drawn
+
+    /** The latest worn-mesh state (the fetch tick's result — the draw chunk reads it). */
+    var wornMeshState: WornMeshState = WornMeshState.EMPTY
+        private set
 
     private class FilamentDrawn(
         val entity: Int,
@@ -229,8 +247,9 @@ class SyncedWorldScene(
     private fun updateAvatar(headPosition: DoubleArray) {
         val pose = avatarPoseProvider?.invoke()
         val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
+        var bridged: BridgedPose? = null
         if (!avatarMeshFailed) {
-            val bridged = pose?.let {
+            bridged = pose?.let {
                 AvatarPoseBridge.avatarPoseFromDriven(
                     it.bones.mapValues { (_, drive) -> drive.rotation },
                     it.rootPosition,
@@ -245,6 +264,13 @@ class SyncedWorldScene(
                 avatarMesh.destroy()
             }
         }
+        // The worn-mesh fetch tick (docs/M3-MESH-FETCH.md): once
+        // per frame, with the bridged pose for the anchors (null
+        // before the first driven frame — the fetch still runs,
+        // the anchors resolve when a pose exists). Runs before
+        // the proxy early-return below so fetches start even
+        // while the system body draws.
+        wornMesh?.let { wornMeshState = it.update(bridged?.pose) }
         if (avatarMesh.drawn) {
             if (avatarEntities.isNotEmpty()) clearAvatar()
             return

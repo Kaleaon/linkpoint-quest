@@ -1,6 +1,6 @@
 # M6 touch highlight on the struck object — step 25 (Dec 6, 2026)
 
-Step 25 landed Dec 6, 2026 (remote PENDING).
+Step 25 landed Dec 6, 2026 (remote 3e7bbc7945e5337ea9365802df9f6a446efcfbe7).
 
 Until this step the laser ended at the hit but the object
 itself did not answer: the wearer saw a beam stop at a

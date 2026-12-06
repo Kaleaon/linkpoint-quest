@@ -1,6 +1,6 @@
 # M6 parity, step 30 — script permission requests (llRequestPermissions)
 
-Landed Dec 6, 2026 — remote: TBD (filled in by the docs follow-up after landing) (UNVERIFIED-ON-DEVICE).
+Landed Dec 6, 2026 — remote: fe731b7f5c109021d2e635234533b99e1b788a9c (UNVERIFIED-ON-DEVICE).
 
 ## Why this step
 
@@ -146,8 +146,9 @@ nothing is lost — the shell works with the vendored shape.
   (real + stub); host probe 5/5 + 4/4, session 23/23 + 25/25,
   swapchain 17/17 + 18/18, copy 22/22 + 23/23, frame 19/19 +
   20/20, sample 19/19 + 20/20, filament 13/13 + 19/19, quad
-  36/36 + 37/37, face 18/18 + 19/19. (Fill in the real run
-  after it lands.)
+  36/36 + 37/37, face 18/18 + 19/19. (Verified Dec 6, 2026 —
+  verify run 3, exit 0, "M2 verify OK"; the region-crossing
+  timing flake from run 2 passed on this re-run.)
 
 ## Still owed
 

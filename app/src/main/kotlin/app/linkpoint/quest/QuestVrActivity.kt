@@ -143,6 +143,8 @@ import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrOfferLog
+import app.linkpoint.quest.xr.VrOutfit
+import app.linkpoint.quest.xr.COF_FOLDER_TYPE
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.wearableTypeCodeOf
@@ -679,10 +681,31 @@ class QuestVrActivity : Activity() {
      * pixels provider marks the worn rows). The simulator
      * never sends the item id back, so this is the only
      * record of what the wearer wore from the view; an
-     * attachment worn before this login is not in it.
+     * attachment worn before this login is not in it —
+     * that half is [outfit] below, resolved from the
+     * Current Outfit Folder (M6, step 18).
      */
     @Volatile
     private var wear: VrWear = VrWear.EMPTY
+
+    /**
+     * The attachments the grid has on from before this
+     * login (M6, step 18 — docs/M6-INVENTORY.md), as
+     * [VrOutfit]: the item ids the Current Outfit
+     * Folder's links resolve to — the only record of a
+     * worn attachment this login did not rez, because the
+     * simulator never sends the item id back ([wear] only
+     * knows what this login rezzed). Volatile, like
+     * [inventory]: written once per login on the region
+     * scope (the COF fetch) and on the loop thread (a
+     * detach drops the id), read on the loop thread (the
+     * pixels provider marks the worn rows). A fresh login
+     * replaces it — the outfit belongs to the account,
+     * like the skeleton — and it stands across Exit VR
+     * until the next login.
+     */
+    @Volatile
+    private var outfit: VrOutfit = VrOutfit.EMPTY
 
     /**
      * The clothing / body parts the grid says we wear (M6,
@@ -1553,7 +1576,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = inventoryStatus,
                 statusError = inventoryStatusError,
-                wornItemIds = wear.worn.keys + wearables.worn.keys,
+                wornItemIds = wear.worn.keys + wearables.worn.keys + outfit.wornAttachmentIds,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2363,6 +2386,41 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Loads the Current Outfit Folder's contents (M6,
+     * step 18 — docs/M6-INVENTORY.md): one
+     * FetchInventoryDescendents2 POST for the folder the
+     * skeleton names with `typeDefault == 46`
+     * ([COF_FOLDER_TYPE]), so the worn attachments this
+     * login did not rez resolve to their inventory item
+     * ids ([VrOutfit.fromContents] — the COF holds links
+     * to everything worn, and a link's `asset_id` is the
+     * worn item's id). No skeleton COF folder means no
+     * fetch — the worn set stays this login's only, as
+     * before. The fetch never merges into [inventory]:
+     * its link rows must never appear in the inventory
+     * view, where a tap would send the link's id as the
+     * item id. Best-effort, like [loadInventoryRoot]: a
+     * failed fetch leaves [outfit] empty and the view
+     * marks only what this login rezzed. Runs on the
+     * region scope, never the UI thread; called once per
+     * login, right after [loadInventoryRoot].
+     */
+    private suspend fun loadOutfit(rc: RegionConnect) {
+        val cof = inventory.folderByType(COF_FOLDER_TYPE) ?: return
+        var waited = 0
+        while (rc.capabilities.isEmpty() && waited < 60) {
+            delay(250)
+            waited++
+        }
+        val contents = try {
+            rc.fetchInventoryFolder(cof)
+        } catch (_: Exception) {
+            return
+        } ?: return
+        outfit = VrOutfit.fromContents(contents.items)
+    }
+
+    /**
      * Opens one inventory folder in the inventory view (M6,
      * step 14 — docs/M6-INVENTORY.md): sets the open folder
      * (null is the root) and clears the view's status, then
@@ -2541,7 +2599,7 @@ class QuestVrActivity : Activity() {
             WearKind.ATTACHMENT -> Unit
         }
         val name = wearDisplayName(item)
-        if (wear.isWorn(item.id)) {
+        if (wear.isWorn(item.id) || outfit.isWornAttachment(item.id)) {
             val sent = regionConnect?.detachAttachment(item.id) ?: false
             if (!sent) {
                 inventoryStatus = "NOT CONNECTED"
@@ -2549,6 +2607,7 @@ class QuestVrActivity : Activity() {
                 return
             }
             wear = wear.withoutWorn(item.id)
+            outfit = outfit.withoutWorn(item.id)
             inventoryStatus = "DETACHED $name"
             inventoryStatusError = false
             return
@@ -3588,8 +3647,19 @@ class QuestVrActivity : Activity() {
                         // starts unworn, even when the grid still
                         // has the attachment on (the grid never
                         // sends the item id back, so the shell
-                        // cannot re-derive it).
+                        // cannot re-derive it from the scene — the
+                        // outfit record below re-derives it from
+                        // the Current Outfit Folder instead, M6
+                        // step 18).
                         wear = VrWear.EMPTY
+                        // The outfit goes with it (M6, step 18):
+                        // the worn attachments from before this
+                        // login belong to the account, so a fresh
+                        // login starts with an empty outfit until
+                        // the COF fetch lands its links — a stale
+                        // outfit never stands while the new one is
+                        // in flight.
+                        outfit = VrOutfit.EMPTY
                         // The point picker goes with it (M6,
                         // step 17): it names an item from the old
                         // account's inventory, so a fresh login
@@ -3890,6 +3960,19 @@ class QuestVrActivity : Activity() {
                                         // leaves the skeleton standing
                                         // and the view retries on open.
                                         loadInventoryRoot(rc)
+                                        // The outfit (M6, step 18 —
+                                        // docs/M6-INVENTORY.md): one
+                                        // FetchInventoryDescendents2
+                                        // POST for the Current Outfit
+                                        // Folder, so the attachments
+                                        // worn before this login
+                                        // resolve to their item ids
+                                        // and detach from their rows.
+                                        // Best-effort like the root
+                                        // fetch above — a failed fetch
+                                        // leaves the worn rows this
+                                        // login's only.
+                                        loadOutfit(rc)
                                     }
                                     is RegionConnectResult.Failed ->
                                         runOnUiThread {

@@ -781,6 +781,28 @@ for VR one at a time.
   by ProbeHarness section 71 (16 checks, harness 1191
   total). Still owed: detaching attachments worn before
   this login, first run on a Quest.
+- [x] Detaching attachments worn before this login, step 18
+  (landed Dec 6, 2026 — docs/M6-INVENTORY.md): the
+  Current Outfit Folder route — the base's ViewerSession
+  doc names the item id as coming "from the inventory
+  (invType 17)", and the viewer headers say no item
+  inventory type 17 names a worn attachment (asset-type
+  17 is a WAV sound; old folder-type 17 is the
+  Attachments folder, which the skeleton does not carry)
+  — the route that yields the ids is the COF at folder
+  type 46, whose link items (asset type 24) carry the worn
+  item's id in `asset_id`. The pure-Kotlin `VrOutfit`
+  model (links to objects resolve to worn attachment ids;
+  links to wearables, targetless links, and direct items
+  contribute nothing) + the activity's `loadOutfit` (one
+  FetchInventoryDescendents2 POST per login, best-effort,
+  never merged into the browsable inventory, so a tap can
+  never send a link id as an item id) + the worn-row union
+  now covering three sets (`wear` + `wearables` +
+  `outfit`) + the tap detaching a COF-worn attachment
+  from its row by the resolved id. Host-verified by
+  ProbeHarness section 72 (16 checks, harness 1207
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

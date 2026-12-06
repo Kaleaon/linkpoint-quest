@@ -1,16 +1,93 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
 9030934ffa82801ed3eed531c36496b0096b63d1 for step 15).
 Step 16 landed Dec 6, 2026 (remote
 ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed Dec 6, 2026 (remote
-d5f757c6bc2c67397b0e407559036b7d74ee43a6). Steps 12 + 13 + 14 + 15 + 16 + 17
+d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026. Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
-checks) + 71 (16 checks, harness 1191 total).
+checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 18 — detaching attachments worn before this login
+
+Step 15 wore and detached only what this login rezzed:
+the worn set was this login's record, because the
+simulator never sends the inventory item id back — the
+appearance echo carries the object id, never the item
+id — so an attachment worn before this login showed
+unworn and could not be detached from its row. This
+step is the other half of that record: the item id comes
+from the inventory instead, from the Current Outfit
+Folder. A tap on a worn attachment now detaches it
+whether this login rezzed it or the grid had it on
+already — the row's " (WORN)" mark covers both, and the
+tap detaches from the same row either way.
+
+- **The research** — the base's ViewerSession doc names
+  the route as "the item id from the inventory (invType
+  17)". Checked against the viewer headers (the pyogp
+  copy of llassettype.h / llfoldertype.h): no item
+  inventory type 17 names a worn attachment — in the
+  asset-type numbering the trunk uses, 17 is a WAV sound
+  and a link is asset type 24; in the old folder-type
+  numbering the base's own FT_ constants use
+  (FT_LANDMARK 3, FT_ROOT_INVENTORY 8, FT_LOST_AND_FOUND
+  16), 17 is the Attachments folder, which the login
+  skeleton does not carry as a worn set. The route that
+  yields worn item ids on the wire is the Current Outfit
+  Folder: folder type 46 (FT_CURRENT_OUTFIT,
+  Current_Outfit = 46 in the same header copy — a value
+  the old numbering predates, so it stands beside the
+  seed's older folder numbers rather than conflicting
+  with them). It holds a link to everything worn, and a
+  link's `asset_id` is the worn item's id. The detach
+  itself needs only the item id (DetachAttachmentIntoInv
+  carries agent + item id — no object id, no point), so
+  no object→item join is needed for the tap: the wearer
+  taps the worn item's own row, and the row IS the item.
+- **The model** — `app/linkpoint/quest/xr/VrOutfit.kt`:
+  `VrOutfit` is the worn attachments from before this
+  login, as inventory item ids (`wornAttachmentIds`,
+  `isWornAttachment` / `withoutWorn`); `fromContents`
+  resolves one folder's contents — every link to an
+  object (asset type 24, `inv_type` 6) contributes its
+  target item id, and links to anything else, links with
+  no target, and non-link items contribute nothing, never
+  a guessed id. A re-fetch replaces the set wholesale
+  (the trunk's merge rule), so a detached link drops out
+  the next time the folder is fetched. Links to wearables
+  are not recorded here — the wearables flow already
+  knows that set from the grid.
+- **The activity** — the `outfit` volatile (written once
+  per login on the region scope by the COF fetch, and on
+  the loop thread when a detach drops the id; a fresh
+  login clears it, like the skeleton — the outfit belongs
+  to the account, not the login) + `loadOutfit(rc)` (one
+  FetchInventoryDescendents2 POST for the folder the
+  skeleton names with `typeDefault == 46`, over the
+  step-13 `fetchInventoryFolder`, after the root fetch,
+  best-effort — no skeleton COF folder means no fetch,
+  and a failed fetch leaves the outfit empty, so the worn
+  rows stay this login's only) + the pixels provider's
+  `wornItemIds` (now the union of the three worn sets:
+  this login's rez, the wearables, the outfit) +
+  `wearItem`'s ATTACHMENT branch (worn is `wear` OR
+  `outfit` now; a successful detach clears the id from
+  both, so the row unmarks the same frame). The COF fetch
+  never merges into the inventory: its link rows must
+  never appear in the view, where a tap would send the
+  link's id as the item id. The worn item browses from
+  its home folder, not from the COF — a dedicated WORN
+  list is a later step, not this one.
+- **The fixture** — the login fixture's skeleton now
+  carries a third folder, Current Outfit (type 46), next
+  to Calling Cards (type 2) and Trash (type 14), so the
+  COF resolution is checked end to end from the login
+  reply, not only from a built skeleton.
 
 ## Step 17 — the attachment-point picker
 
@@ -303,8 +380,10 @@ and anything else unwearable says so on the status line.
   id back (the base's ViewerSession doc says the same — the
   appearance echo carries the object id, never the item id),
   so an attachment worn before this login shows unworn until
-  it is re-worn, or until the shell tracks the inbound
-  appearance state. A fresh login clears it, like the logs.
+  it is re-worn. Step 18 supersedes this: the outfit record
+  resolves pre-login worn attachments from the Current Outfit
+  Folder, so they show worn and detach from their rows. A
+  fresh login clears it, like the logs.
   The point rides along from the start (`DEFAULT_ATTACHMENT
   _POINT` = 0 — the item's default point: its last point,
   or the right hand when it has none, per the base's
@@ -369,10 +448,11 @@ FULL worn set on a tap.
   type with another inventory type does not.
 - A missing inventory type never wears: the fetch defaults
   a missing `inv_type` to -1, and -1 is `OTHER`.
-- The worn mark is this login's record: an attachment worn
-  before this login is not marked, and the row says so only
-  by omission — the shell cannot know the item id, and does
-  not guess it.
+- The worn mark is this login's record plus the outfit's:
+  an attachment worn before this login is marked too —
+  step 18 resolves its item id from the Current Outfit
+  Folder — and the shell never guesses an id it does not
+  have.
 - The wear is marked only after the send returns true; a
   failed send leaves the row unmarked and says
   "NOT CONNECTED".
@@ -605,8 +685,12 @@ two skeleton folders — Calling Cards (type 2) and Trash
   renderer + the activity's wear at the picked point
   (the worn map already carried the point, so the picker
   fills it in).
-- Detaching an attachment worn before this login (the
-  item id from the inventory — the base's ViewerSession
-  doc names the invType-17 route) — the worn set only
-  records what this login rezzed.
+- Detaching an attachment worn before this login — LANDED
+  as step 18 above (Dec 6, 2026): the Current Outfit
+  Folder's links resolve the worn item ids (the base's
+  ViewerSession doc named the invType-17 route — the
+  headers say no such item type names a worn attachment,
+  and the COF at folder type 46 is the route that yields
+  the ids), the outfit record marks the rows, and the tap
+  detaches by the resolved item id.
 - First run on a Quest.

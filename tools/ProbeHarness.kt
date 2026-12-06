@@ -357,6 +357,10 @@ import app.linkpoint.quest.xr.attachmentPointRows
 import app.linkpoint.quest.xr.renderAttachmentPickerPixels
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
+import app.linkpoint.quest.xr.COF_FOLDER_TYPE
+import app.linkpoint.quest.xr.LINK_ASSET_TYPE
+import app.linkpoint.quest.xr.ATTACHMENT_INV_TYPE
+import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.WearKind
 import app.linkpoint.quest.xr.wearDisplayName
 import app.linkpoint.quest.xr.wearKindOf
@@ -989,6 +993,7 @@ fun main(args: Array<String>) {
             inventorySkeleton = listOf(
                 InventoryFolder(UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Calling Cards", 2, 1),
                 InventoryFolder(UUID.fromString("66666666-6666-6666-6666-666666666666"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Trash", 14, 1),
+                InventoryFolder(UUID.fromString("13131313-1313-1313-1313-131313131313"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Current Outfit", 46, 1),
             ),
         ) &&
             http.lastUrl == "https://login.agni.lindenlab.com/cgi-bin/login.cgi" &&
@@ -13652,7 +13657,7 @@ fun main(args: Array<String>) {
         val loggedIn = result as? CoreLoginResult.LoggedIn ?: return@check false
         val inv = VrInventory.fromLogin(loggedIn.inventoryRootId, loggedIn.inventorySkeleton)
         loggedIn.inventoryRootId == invRoot.toString() &&
-            loggedIn.inventorySkeleton.size == 2 &&
+            loggedIn.inventorySkeleton.size == 3 &&
             inv.callingCardFolderId == invCards &&
             inv.folderByType(14) == invTrash
     }
@@ -14626,6 +14631,135 @@ fun main(args: Array<String>) {
                 .pointFor(invItemZebra) == 0
     }
 
+    // --- 72. M6, step 18 — detaching attachments worn
+    // before this login (docs/M6-INVENTORY.md): the Current
+    // Outfit Folder's links resolve the worn attachments
+    // to their inventory item ids, so a tap on a worn row
+    // detaches by the item id the simulator never sends.
+    val invCof = UUID.fromString("13131313-1313-1313-1313-131313131313")
+    val invLinkZebra = UUID.fromString("14141414-1414-1414-1414-141414141414")
+    val invLinkApple = UUID.fromString("15151515-1515-1515-1515-151515151515")
+    fun cofLink(linkId: UUID, targetId: UUID?, invType: Int, assetType: Int = LINK_ASSET_TYPE) =
+        InventoryItem(linkId, invCof, "link", assetType, invType, "", targetId)
+    check("outfit folder type is 46 and a link to an item is asset type 24") {
+        COF_FOLDER_TYPE == 46 && LINK_ASSET_TYPE == 24 && ATTACHMENT_INV_TYPE == 6
+    }
+    check("outfit EMPTY has no worn attachments") {
+        VrOutfit.EMPTY.wornAttachmentIds.isEmpty() &&
+            !VrOutfit.EMPTY.isWornAttachment(invItemZebra) &&
+            VrOutfit.EMPTY == VrOutfit.fromContents(emptyList())
+    }
+    check("outfit fromContents resolves a link to an object as a worn attachment") {
+        val outfit = VrOutfit.fromContents(listOf(cofLink(invLinkZebra, invItemZebra, 6)))
+        outfit.wornAttachmentIds == setOf(invItemZebra) &&
+            outfit.isWornAttachment(invItemZebra) &&
+            !outfit.isWornAttachment(invItemApple)
+    }
+    check("outfit fromContents ignores a link to a wearable") {
+        VrOutfit.fromContents(listOf(cofLink(invLinkApple, invItemApple, 5)))
+            .wornAttachmentIds.isEmpty()
+    }
+    check("outfit fromContents ignores a link with no target") {
+        VrOutfit.fromContents(listOf(cofLink(invLinkZebra, null, 6)))
+            .wornAttachmentIds.isEmpty()
+    }
+    check("outfit fromContents ignores a direct item in the COF") {
+        // A direct object item's own id is not a worn id,
+        // and its asset id is not a link target either.
+        val direct = InventoryItem(invItemZebra, invCof, "Zebra", 6, 6, "", invItemAsset)
+        VrOutfit.fromContents(listOf(direct)).wornAttachmentIds.isEmpty()
+    }
+    check("outfit fromContents ignores a link to a folder") {
+        VrOutfit.fromContents(listOf(cofLink(invLinkApple, invItemApple, 7, 25)))
+            .wornAttachmentIds.isEmpty()
+    }
+    check("outfit fromContents dedupes two links to the same item") {
+        val outfit = VrOutfit.fromContents(listOf(
+            cofLink(invLinkZebra, invItemZebra, 6),
+            cofLink(invLinkApple, invItemZebra, 6),
+        ))
+        outfit.wornAttachmentIds == setOf(invItemZebra)
+    }
+    check("outfit fromContents resolves several worn attachments at once") {
+        val outfit = VrOutfit.fromContents(listOf(
+            cofLink(invLinkZebra, invItemZebra, 6),
+            cofLink(invLinkApple, invItemApple, 6),
+        ))
+        outfit.wornAttachmentIds == setOf(invItemZebra, invItemApple)
+    }
+    check("outfit withoutWorn drops one id and leaves the rest; an unknown id is a no-op") {
+        val outfit = VrOutfit.fromContents(listOf(
+            cofLink(invLinkZebra, invItemZebra, 6),
+            cofLink(invLinkApple, invItemApple, 6),
+        ))
+        outfit.withoutWorn(invItemZebra).wornAttachmentIds == setOf(invItemApple) &&
+            outfit.withoutWorn(UUID(0, 0)) == outfit &&
+            VrOutfit.EMPTY.withoutWorn(invItemZebra) == VrOutfit.EMPTY
+    }
+    check("outfit equality is structural for the volatile swap") {
+        val a = VrOutfit.fromContents(listOf(cofLink(invLinkZebra, invItemZebra, 6)))
+        val b = a.copy()
+        val c = a.withoutWorn(invItemZebra)
+        a == b && a != c && c == VrOutfit.EMPTY
+    }
+    check("outfit fromContents replaces wholesale on a re-fetch") {
+        val before = VrOutfit.fromContents(listOf(
+            cofLink(invLinkZebra, invItemZebra, 6),
+            cofLink(invLinkApple, invItemApple, 6),
+        ))
+        val after = VrOutfit.fromContents(listOf(cofLink(invLinkApple, invItemApple, 6)))
+        before.wornAttachmentIds == setOf(invItemZebra, invItemApple) &&
+            after.wornAttachmentIds == setOf(invItemApple) &&
+            !after.isWornAttachment(invItemZebra)
+    }
+    check("inventory folderByType resolves the COF folder from a skeleton carrying type 46") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(
+                invFolder(invCards, "Calling Cards", 2),
+                invFolder(invCof, "Current Outfit", COF_FOLDER_TYPE),
+                invFolder(invTrash, "Trash", 14),
+            ),
+        )
+        inv.folderByType(COF_FOLDER_TYPE) == invCof &&
+            inv.folderByType(46) == invCof &&
+            VrInventory.fromLogin(
+                invRoot.toString(),
+                listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+            ).folderByType(COF_FOLDER_TYPE) == null
+    }
+    check("inventory login reply carries the COF folder in its skeleton end to end") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        val loggedIn = result as? CoreLoginResult.LoggedIn ?: return@check false
+        val inv = VrInventory.fromLogin(loggedIn.inventoryRootId, loggedIn.inventorySkeleton)
+        loggedIn.inventorySkeleton.size == 3 &&
+            inv.folderByType(COF_FOLDER_TYPE) == invCof &&
+            inv.folders[invCof]?.name == "Current Outfit"
+    }
+    check("inventory fetch parses a COF reply's link items with their target ids") {
+        val body = mapOf("folders" to listOf(mapOf(
+            "folder_id" to invCof,
+            "categories" to emptyList<Map<String, Any?>>(),
+            "items" to listOf(
+                mapOf("item_id" to invLinkZebra, "parent_id" to invCof, "name" to "Zebra", "type" to 24, "inv_type" to 6, "desc" to "", "asset_id" to invItemZebra),
+                mapOf("item_id" to invLinkApple, "parent_id" to invCof, "name" to "Shirt", "type" to 24, "inv_type" to 5, "desc" to "", "asset_id" to invItemApple),
+            ),
+        )))
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(body).toByteArray(Charsets.UTF_8)))
+        contents.size == 1 && contents[0].folderId == invCof &&
+            contents[0].items.size == 2 &&
+            contents[0].items.first { it.id == invLinkZebra }.let { link ->
+                link.assetType == LINK_ASSET_TYPE && link.invType == 6 && link.assetId == invItemZebra
+            } &&
+            VrOutfit.fromContents(contents[0].items).wornAttachmentIds == setOf(invItemZebra)
+    }
+    check("outfit fromContents on an empty folder is EMPTY") {
+        VrOutfit.fromContents(emptyList()) == VrOutfit.EMPTY &&
+            VrOutfit.fromContents(emptyList()).wornAttachmentIds.isEmpty()
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -15492,6 +15626,12 @@ private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params>
 <member><name>parent_id</name><value><string>44444444-4444-4444-4444-444444444444</string></value></member>
 <member><name>name</name><value><string>Trash</string></value></member>
 <member><name>type_default</name><value><i4>14</i4></value></member>
+<member><name>version</name><value><i4>1</i4></value></member>
+</struct></value><value><struct>
+<member><name>folder_id</name><value><string>13131313-1313-1313-1313-131313131313</string></value></member>
+<member><name>parent_id</name><value><string>44444444-4444-4444-4444-444444444444</string></value></member>
+<member><name>name</name><value><string>Current Outfit</string></value></member>
+<member><name>type_default</name><value><i4>46</i4></value></member>
 <member><name>version</name><value><i4>1</i4></value></member>
 </struct></value></data></array></value></member>
 <member><name>buddy-list</name><value><array><data></data></array></value></member>

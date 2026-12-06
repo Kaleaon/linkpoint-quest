@@ -22,6 +22,7 @@ import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
+import app.linkpoint.quest.xr.VrOutfit
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -1186,7 +1187,9 @@ class RegionConnect(
      * Detach one of our attachments back into inventory (M6
      * inventory, step 15 — docs/M6-INVENTORY.md): a reliable
      * DetachAttachmentIntoInv (Low 397) by inventory item id
-     * — the id this login rezzed ([VrWear]), because the
+     * — the id this login rezzed ([VrWear]), or the one the
+     * Current Outfit Folder resolved for an attachment worn
+     * before this login ([VrOutfit], step 18), because the
      * simulator never sends the item id back (the base's
      * ViewerSession.detachAttachment doc). The caller owns the
      * worn record (the activity clears the item only after

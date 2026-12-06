@@ -2,7 +2,7 @@
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
-TBD for step 15). Steps 12 + 13 + 14 + 15 host-verified by
+9030934ffa82801ed3eed531c36496b0096b63d1 for step 15). Steps 12 + 13 + 14 + 15 host-verified by
 ProbeHarness sections 66 (11 checks) + 67 (17 checks) + 68
 (13 checks) + 69 (14 checks, harness 1160 total).
 Still UNVERIFIED-ON-DEVICE:

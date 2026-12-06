@@ -741,6 +741,28 @@ for VR one at a time.
   parse the vendored trunk lacks), an attachment-point picker,
   detaching attachments worn before this login, first run on
   a Quest.
+- [x] Wear clothing / body parts via the wearables flow, step
+  16 (landed Dec 6, 2026 — docs/M6-INVENTORY.md): the
+  inbound AgentWearablesUpdate parse ported field-for-field
+  from linkpoint-base into the vendored trunk (`Msg
+  .AgentWearablesUpdate` Low 382 + `WearableEntry` +
+  `Incoming.AgentWearablesUpdate` + its decode arm — the two
+  vendored files now diverge from the android trunk's pinned
+  blobs by exactly this port, docs/SEAM.md records the new
+  blob SHAs) + the pure-Kotlin `VrWearables` model (the full
+  worn set as item id → wearable type code, serial-guarded
+  wholesale replace, the full set out on every
+  AgentIsNowWearing, stable order) + the region connect's
+  `onWearables` listener + `sendWearables` (reliable
+  AgentIsNowWearing, Low 383) + the activity's toggle tap
+  (wear → "WEARING <name>", tap again → "REMOVED <name>",
+  no slot → "NO SLOT", no circuit → "NOT CONNECTED") + the
+  worn-row union (`wear` + `wearables`). The grid's echo
+  replaces the set wholesale, so the row mark follows the
+  grid. Host-verified by ProbeHarness section 70 (15 checks,
+  harness 1175 total). Still owed: an attachment-point
+  picker, detaching attachments worn before this login,
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

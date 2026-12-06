@@ -81,6 +81,7 @@ import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.net.WearableEntry
 import app.linkpoint.core.net.WireReader
 import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.MaterialOverride
@@ -346,9 +347,11 @@ import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
 import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
 import app.linkpoint.quest.xr.VrWear
+import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.WearKind
 import app.linkpoint.quest.xr.wearDisplayName
 import app.linkpoint.quest.xr.wearKindOf
+import app.linkpoint.quest.xr.wearableTypeCodeOf
 import app.linkpoint.quest.xr.folderTitle
 import app.linkpoint.quest.xr.listedEntries
 import app.linkpoint.quest.xr.renderInventoryPanelPixels
@@ -2898,7 +2901,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "ba88bf43431c0c0da45017d366ccbf10d4dcfd32"
+        gitBlobSha(bytes) == "7e5dacc19513386ddc46866b6a57522e147cb905"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -2906,7 +2909,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "089b730a083c6c2ba34d8400d969e66d304333ef"
+        gitBlobSha(bytes) == "d05d757d4178244daba83bfeebfda882d3a2567e"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -14236,6 +14239,222 @@ fun main(args: Array<String>) {
         )
         val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
         !worn.contentEquals(unworn) &&
+            formCount(worn, 1024, lx, ly, lw, lh, 203, 213, 225) >
+                formCount(unworn, 1024, lx, ly, lw, lh, 203, 213, 225)
+    }
+
+    // --- 70. M6, step 16 — wearing clothing / body parts via
+    // the wearables flow (docs/M6-INVENTORY.md): the inbound
+    // AgentWearablesUpdate parse ported from linkpoint-base
+    // into the vendored trunk (Low 382, the full worn set with
+    // a serial that only increases), the pure-Kotlin
+    // VrWearables model (serial-guarded wholesale replace, the
+    // full set out on every AgentIsNowWearing), the region
+    // connect's onWearables listener + sendWearables path, and
+    // the activity's toggle tap — a clothing / body-part row
+    // wears or removes from the same row, with the row's
+    // " (WORN)" mark following the grid's echo.
+    fun wearablesUpdateBody(agent: UUID, serial: Long, entries: List<Triple<UUID, UUID, Int>>): ByteArray {
+        val w = WireWriter().uuid(agent)
+            .uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+            .u32(serial).u8(entries.size)
+        for ((item, asset, type) in entries) w.uuid(item).uuid(asset).u8(type)
+        return w.toByteArray()
+    }
+    val wearShirtItem = InventoryItem(invItemZebra, invRoot, "Shirt", 5, 20, "", null, 4)
+    val wearSkinItem = InventoryItem(invItemApple, invRoot, "Skin", 13, 20, "", null, 1)
+    val wearNoSlotItem = InventoryItem(invItemZebra, invRoot, "Odd", 5, 20, "", null, 99)
+    check("Msg.AgentWearablesUpdate is Low 382, between the request and the wearing report") {
+        Msg.AgentWearablesUpdate == (0xFFFF0000L or 382).toInt() &&
+            Msg.AgentWearablesUpdate == Msg.AgentWearablesRequest + 1 &&
+            Msg.AgentWearablesUpdate == Msg.AgentIsNowWearing - 1
+    }
+    check("parse decodes a full AgentWearablesUpdate body, agent + serial + entries") {
+        val parsed = Messages.parse(
+            Msg.AgentWearablesUpdate,
+            wearablesUpdateBody(
+                chatOwn, 7L,
+                listOf(
+                    Triple(invItemZebra, invItemApple, 4),
+                    Triple(invItemApple, invItemZebra, 1),
+                ),
+            ),
+        )
+        parsed is Incoming.AgentWearablesUpdate &&
+            parsed.agentId == chatOwn && parsed.serialNum == 7L &&
+            parsed.wearables == listOf(
+                WearableEntry(invItemZebra, invItemApple, 4),
+                WearableEntry(invItemApple, invItemZebra, 1),
+            )
+    }
+    check("parse decodes an AgentWearablesUpdate with no wearables worn") {
+        val parsed = Messages.parse(Msg.AgentWearablesUpdate, wearablesUpdateBody(chatOwn, 0L, emptyList()))
+        parsed is Incoming.AgentWearablesUpdate &&
+            parsed.agentId == chatOwn && parsed.serialNum == 0L && parsed.wearables.isEmpty()
+    }
+    check("parse of a truncated AgentWearablesUpdate reads Unhandled, never throws") {
+        val parsed = Messages.parse(Msg.AgentWearablesUpdate, byteArrayOf(1, 2, 3))
+        parsed is Incoming.Unhandled && parsed.id == Msg.AgentWearablesUpdate
+    }
+    check("VrWearables apply replaces the set wholesale on a newer serial") {
+        val first = VrWearables.EMPTY.apply(
+            Incoming.AgentWearablesUpdate(chatOwn, 7L, listOf(WearableEntry(invItemZebra, invItemApple, 4))),
+        )
+        val second = first.apply(
+            Incoming.AgentWearablesUpdate(
+                chatOwn, 8L,
+                listOf(WearableEntry(invItemApple, invItemZebra, 1)),
+            ),
+        )
+        first.isWorn(invItemZebra) && first.typeFor(invItemZebra) == 4 && first.lastSerial == 7L &&
+            second.isWorn(invItemApple) && !second.isWorn(invItemZebra) &&
+            second.typeFor(invItemApple) == 1 && second.lastSerial == 8L
+    }
+    check("VrWearables apply drops a stale serial and an equal serial") {
+        val applied = VrWearables.EMPTY.apply(
+            Incoming.AgentWearablesUpdate(chatOwn, 7L, listOf(WearableEntry(invItemZebra, invItemApple, 4))),
+        )
+        val stale = applied.apply(
+            Incoming.AgentWearablesUpdate(chatOwn, 6L, listOf(WearableEntry(invItemApple, invItemZebra, 1))),
+        )
+        val same = applied.apply(
+            Incoming.AgentWearablesUpdate(chatOwn, 7L, listOf(WearableEntry(invItemApple, invItemZebra, 1))),
+        )
+        stale == applied && same == applied
+    }
+    check("VrWearables apply on EMPTY takes serial 0, and EMPTY starts unworn at serial -1") {
+        val applied = VrWearables.EMPTY.apply(
+            Incoming.AgentWearablesUpdate(chatOwn, 0L, listOf(WearableEntry(invItemZebra, invItemApple, 4))),
+        )
+        VrWearables.EMPTY.worn.isEmpty() && VrWearables.EMPTY.lastSerial == -1L &&
+            applied.isWorn(invItemZebra) && applied.lastSerial == 0L
+    }
+    check("VrWearables toggle wears and removes, and removing one never worn is a no-op") {
+        val worn = VrWearables.EMPTY.withWorn(invItemZebra, 4)
+        val removed = worn.withoutWorn(invItemZebra)
+        worn.isWorn(invItemZebra) && worn.typeFor(invItemZebra) == 4 &&
+            !removed.isWorn(invItemZebra) && removed.worn.isEmpty() &&
+            VrWearables.EMPTY.withoutWorn(invItemZebra) == VrWearables.EMPTY &&
+            worn.withoutWorn(invItemApple) == worn
+    }
+    check("VrWearables toSendList carries the full set in a stable order, type then item") {
+        val wearables = VrWearables.EMPTY
+            .withWorn(invItemApple, 1)
+            .withWorn(invItemZebra, 4)
+            .withWorn(UUID.fromString("99999999-9999-9999-9999-999999999999"), 4)
+        wearables.toSendList() == listOf(
+            invItemApple to 1,
+            invItemZebra to 4,
+            UUID.fromString("99999999-9999-9999-9999-999999999999") to 4,
+        )
+    }
+    check("wearableTypeCodeOf reads the slot from the item flags for clothing and body parts") {
+        wearableTypeCodeOf(wearShirtItem) == 4 &&
+            wearableTypeCodeOf(wearSkinItem) == 1 &&
+            wearableTypeCodeOf(wearObject) == null &&
+            wearableTypeCodeOf(wearNoSlotItem) == null
+    }
+    check("sendWearables sends a reliable AgentIsNowWearing with the full set") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val set = VrWearables.EMPTY.withWorn(invItemZebra, 4).withWorn(invItemApple, 1)
+        val sent = rc.sendWearables(set.toSendList())
+        val wearing = created[0].sent.filter { it.id == Msg.AgentIsNowWearing }
+        fun agentOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            return r.uuid()
+        }
+        fun sessionOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid()
+            return r.uuid()
+        }
+        fun entriesOf(out: Outgoing): List<Pair<UUID, Int>> {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid()
+            val n = r.u8()
+            return List(n) { r.uuid() to r.u8() }
+        }
+        val ok = result is RegionConnectResult.Connected && sent && wearing.size == 1 &&
+            wearing[0].reliable &&
+            agentOf(wearing[0]) == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            sessionOf(wearing[0]) == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            entriesOf(wearing[0]) == listOf(invItemApple to 1, invItemZebra to 4)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendWearables before connect and after disconnect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.sendWearables(listOf(invItemZebra to 4))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = rc.sendWearables(listOf(invItemZebra to 4))
+        val ok = !before && result is RegionConnectResult.Connected && !after &&
+            created[0].sent.none { it.id == Msg.AgentIsNowWearing }
+        scope.cancel()
+        ok
+    }
+    check("connect delivers AgentWearablesUpdate to onWearables") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.AgentWearablesUpdate>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onWearables = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.AgentWearablesUpdate,
+            wearablesUpdateBody(
+                chatOwn, 7L,
+                listOf(Triple(invItemZebra, invItemApple, 4)),
+            ),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].agentId == chatOwn && heard[0].serialNum == 7L &&
+            heard[0].wearables == listOf(WearableEntry(invItemZebra, invItemApple, 4))
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onWearables drops wearables updates silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.AgentWearablesUpdate,
+            wearablesUpdateBody(chatOwn, 7L, listOf(Triple(invItemZebra, invItemApple, 4))),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("inventory list render marks a worn wearable row from the wearables set") {
+        val entries = invMerged().listedEntries(invRoot)
+        val unworn = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "INVENTORY", entries = entries, hasInventory = true,
+            ),
+            1024, 512,
+        )
+        val wornIds = VrWear.EMPTY.withWorn(invItemZebra).worn.keys +
+            VrWearables.EMPTY.withWorn(invItemApple, 1).worn.keys
+        val worn = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "INVENTORY", entries = entries, hasInventory = true,
+                wornItemIds = wornIds,
+            ),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        wornIds.size == 2 && !worn.contentEquals(unworn) &&
             formCount(worn, 1024, lx, ly, lw, lh, 203, 213, 225) >
                 formCount(unworn, 1024, lx, ly, lw, lh, 203, 213, 225)
     }

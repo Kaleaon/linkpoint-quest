@@ -196,6 +196,8 @@ object Msg {
     val GroupProfileReply = low(352)
     val ActivateGroup = low(368)
     val AgentWearablesRequest = low(381)
+    /** AgentWearablesUpdate: Low 382, Trusted, Zerocoded (message_template.msg). What the dataserver says our own avatar is wearing — the full worn set, serial-guarded. NEVER sent from viewer to sim; the viewer-to-sim twin is AgentIsNowWearing (Low 383). */
+    val AgentWearablesUpdate = low(382)
     val AgentIsNowWearing = low(383)
     val AgentCachedTexture = low(384)
     val AgentDataUpdateRequest = low(386)

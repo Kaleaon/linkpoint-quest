@@ -416,6 +416,21 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onAgentGroupData: ((Incoming.AgentGroupData) -> Unit)? = null,
+    /**
+     * Called with the wearer's worn clothing / body parts (M6
+     * inventory, step 16 — docs/M6-INVENTORY.md): the decoded
+     * `Incoming.AgentWearablesUpdate` (AgentWearablesUpdate,
+     * Low 382), as the circuit delivers it. The simulator sends
+     * it in answer to the wearables request the connect makes
+     * on movement-complete, and again on every wearable change
+     * — including the echo of our own AgentIsNowWearing — so
+     * the listener's model replaces its set wholesale,
+     * serial-guarded. Null means nobody listens: the update is
+     * dropped, the connect itself is unaffected. Invoked on the
+     * circuit's collection scope — the activity posts to the UI
+     * thread itself.
+     */
+    private val onWearables: ((Incoming.AgentWearablesUpdate) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -956,6 +971,16 @@ class RegionConnect(
                 // affecting the connection.
                 onAgentGroupData?.invoke(m)
             }
+            is Incoming.AgentWearablesUpdate -> {
+                // The wearer's worn clothing / body parts (M6
+                // inventory, step 16 — docs/M6-INVENTORY.md):
+                // the full set goes to the listener (the
+                // activity's wearables model); the connect
+                // itself never answers a wearables update on its
+                // own, and a missing listener drops the update
+                // without affecting the connection.
+                onWearables?.invoke(m)
+            }
             else -> { /* not the connect step's concern */ }
         }
     }
@@ -1172,6 +1197,28 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.detachAttachmentIntoInv(agentId(), itemId))
+        return true
+    }
+
+    /**
+     * Report the full worn clothing / body-part set to the
+     * simulator (M6 inventory, step 16 —
+     * docs/M6-INVENTORY.md): a reliable AgentIsNowWearing
+     * (Low 383) carrying every worn (item, wearable type)
+     * pair — the full set, never a delta, as the template
+     * requires (AgentWearablesUpdate, Low 382, is NEVER sent
+     * from viewer to sim). The caller owns the set (the
+     * activity's [VrWearables], which the grid's echo
+     * replaces) and marks it only after this returns true, so
+     * a failed send never reads as worn. Returns false — and
+     * sends nothing — when not CONNECTED or with no circuit:
+     * a wear before the movement completes, or after a
+     * disconnect, has nowhere to go.
+     */
+    fun sendWearables(wearables: List<Pair<UUID, Int>>): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.agentIsNowWearing(agentId(), sessionId(), wearables))
         return true
     }
 

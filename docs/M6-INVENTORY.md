@@ -1,12 +1,157 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
-9030934ffa82801ed3eed531c36496b0096b63d1 for step 15). Steps 12 + 13 + 14 + 15 host-verified by
-ProbeHarness sections 66 (11 checks) + 67 (17 checks) + 68
-(13 checks) + 69 (14 checks, harness 1160 total).
+9030934ffa82801ed3eed531c36496b0096b63d1 for step 15).
+Step 16 landed Dec 6, 2026 (remote TBD). Steps 12 + 13 +
+14 + 15 + 16 host-verified by ProbeHarness sections 66 (11
+checks) + 67 (17 checks) + 68 (13 checks) + 69 (14 checks)
++ 70 (15 checks, harness 1175 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 16 — wearing clothing / body parts via the wearables flow
+
+Step 15 left clothing and body parts saying "WEARABLES
+LATER" — the wearables flow waited on the inbound
+`AgentWearablesUpdate` parse the vendored trunk did not
+have. This step is the flow: the parse lands (ported from
+linkpoint-base), the grid's full worn set arrives on it, a
+tap on a clothing / body-part row toggles that item in the
+set and reports the whole set back with
+`AgentIsNowWearing`, and the grid's echo replaces the set
+wholesale — so the row's " (WORN)" mark follows the grid,
+not the tap.
+
+- **The parse (vendored trunk — a port from base, nothing
+  re-derived)** — `Wire.kt` gains `Msg.AgentWearablesUpdate`
+  (Low 382, between `AgentWearablesRequest` 381 and
+  `AgentIsNowWearing` 383); `Messages.kt` gains
+  `WearableEntry` (item id + asset id + wearable type, the
+  base's shape), `Incoming.AgentWearablesUpdate` (agent id +
+  serial + the entries) and its decode arm (agent id, then
+  the session id read and not carried, serial as U32, count
+  as U8, one entry per count — field-for-field from
+  linkpoint-base's `Messages.kt`). The two files now
+  diverge from the android trunk's pinned blobs by exactly
+  this port (docs/SEAM.md records the new blob SHAs and
+  why), until a trunk re-vendor brings the parse in. The
+  send side was already vendored: `Messages
+  .agentIsNowWearing` (Low 383, the full set as (item,
+  wearable type) pairs, capped at 255 — the vendored
+  builder takes what fits instead of the base's `require`,
+  the same bytes either way).
+- **The model** — `app/linkpoint/quest/xr/VrWearables.kt`:
+  `VrWearables` is the clothing / body-part set as item id
+  → wearable type code, with the serial of the update that
+  set it (`apply` / `withWorn` / `withoutWorn` / `isWorn` /
+  `typeFor` / `toSendList`). `apply` replaces the set
+  wholesale on a newer serial and drops a serial that does
+  not increase — the template's stated ordering, an
+  out-of-order copy dropped — so an item missing from the
+  latest update is unworn now, even if an earlier update
+  wore it. The first update applies whatever its serial
+  (the model starts at -1, below every real serial). The
+  local toggles never touch the serial: they are the outfit
+  the next send carries, and the echo that answers it
+  carries the new serial. `toSendList` orders the full set
+  by wearable type code, then item id, so the same outfit
+  always sends the same bytes. `wearableTypeCodeOf(item)`
+  reads the slot from the item's flags byte, but only when
+  the asset type is clothing (5) or body part (13) — the
+  trunk's `InventoryItem.wearableType` rule.
+- **The connect** — `RegionConnect.onWearables` (the
+  decoded update, as the circuit delivers it) + the dispatch
+  arm beside `AgentGroupData` + `RegionConnect
+  .sendWearables(wearables)` (a reliable AgentIsNowWearing
+  carrying the full set — never a delta, as the template
+  requires; `AgentWearablesUpdate` is NEVER sent from viewer
+  to sim). `sendWearables` returns false — and sends
+  nothing — when not CONNECTED or with no circuit, like the
+  other sends. The connect already asked for the set: it
+  sends `Messages.agentWearablesRequest` on
+  movement-complete, so the grid's update arrives on login
+  and on every change after, including the echo of our own
+  send.
+- **The activity** — the `wearables` volatile (written on
+  the region scope when an update lands and on the loop
+  thread when a tap toggles, read on the loop thread by the
+  pixels provider), the `onWearables` registration (an
+  update for another agent is not ours and is ignored; the
+  status line re-renders), and `wearItem`'s WEARABLE branch:
+  a tap on a clothing / body-part item with a known slot
+  sends the full set with the item added — or removed, when
+  it is already worn — through `sendWearables` ("WEARING
+  <name>" / "REMOVED <name>"), an item with no known slot
+  says "NO SLOT" (red, sending nothing — a guessed type
+  would wear the item in the wrong slot), and a send with
+  nowhere to go says "NOT CONNECTED" (red). The worn record
+  is marked only after the send returns true, and the echo
+  corrects it wholesale the same frame it lands. The view
+  stays open — the row gains (or loses) its " (WORN)" mark
+  on the next frame. The `wearables` volatile clears on a
+  fresh login, next to `wear` — the grid re-sends the set
+  in answer to the wearables request, so a stale outfit
+  never stands while the new one is in flight. The pixels
+  provider's `wornItemIds` is now the union of the two worn
+  sets (`wear.worn.keys + wearables.worn.keys`), so a worn
+  shirt marks exactly like a worn attachment.
+- **The row mark** — unchanged from step 15: a worn item's
+  row reads " (WORN)" after its name, still dim. The pixel
+  cache keys on the state, so a wear flips the pixels the
+  same frame — and so does the grid's echo, through the same
+  state.
+
+## The wire (vendored trunk — the base port)
+
+The parse is the port: `Msg.AgentWearablesUpdate` (Low
+382, Trusted, Zerocoded — message_template.msg) + the
+`WearableEntry` / `Incoming.AgentWearablesUpdate` types +
+the decode arm, all field-for-field from linkpoint-base
+(`Messages.kt` — its `WearableEntry`, its
+`Incoming.AgentWearablesUpdate`, its decode arm; its
+`OwnAppearance` doc states the serial rule this step
+follows). The send is the trunk's own
+`Messages.agentIsNowWearing` (Low 383, reliable — AgentData
++ a U8 count + one (item id, wearable type) pair per entry).
+The directions follow the template, per the base's
+`OwnAppearance` doc: `AgentWearablesUpdate` is "NEVER from
+viewer to sim" — the viewer-to-sim twin is
+`AgentIsNowWearing` — and OpenSim's client stack agrees
+(it receives `AgentIsNowWearing` and sends
+`AgentWearablesUpdate`).
+
+## Honesty rules (all harness-checked)
+
+- The set is the grid's record, not this login's: unlike
+  attachments — where the simulator never sends the item id
+  back — the wearables update carries the item ids, so a
+  fresh login re-learns the outfit from the update the
+  connect's wearables request draws out. A fresh login
+  still clears the model first, so a stale outfit never
+  stands while the new one is in flight.
+- A serial that does not increase is an out-of-order copy
+  and is dropped: the standing set is returned unchanged,
+  including on a re-delivery with the same serial. The
+  update carries the full set, so an item missing from it
+  is unworn now.
+- The send carries the full set, never a delta — the same
+  outfit always sends the same bytes (ordered by type code,
+  then item id).
+- An item with no known wearable slot never sends: it says
+  "NO SLOT" — a guessed type would wear the item in the
+  wrong slot. The slot comes from the item's flags byte via
+  the trunk's `InventoryItem.wearableType` rule, only for
+  asset types 5 / 13.
+- The wear is marked only after the send returns true; a
+  failed send leaves the row unmarked and says
+  "NOT CONNECTED". The grid's echo replaces the set
+  wholesale — the row mark follows the grid, not the tap.
+- An update for another agent id is ignored — the model
+  only ever holds our own outfit.
+- A truncated `AgentWearablesUpdate` body reads as
+  Unhandled, never a throw — the connect ignores it like
+  any other undecodable message.
 
 ## Step 15 — wearing items from the inventory view
 
@@ -84,19 +229,11 @@ No new wire code: `Messages.rezSingleAttachmentFromInv`
 point + masks + name + description, reliable) and
 `Messages.detachAttachmentIntoInv` (Low 397 — agent id +
 item id, reliable) were already in the vendored trunk's
-`Messages.kt`. The wearables flow stays unwritten here:
-`Messages.agentIsNowWearing` (Low 383) is the viewer-to-sim
-wearables message — `AgentWearablesUpdate` (Low 382) is
-"NEVER from viewer to sim" (the base's OwnAppearance doc,
-following the message template) — and it carries the FULL
-worn set, so it needs the current set first, which arrives
-inbound as `AgentWearablesUpdate` (serial-guarded, the
-dataserver stating what we wear). The vendored trunk parses
-no inbound `AgentWearablesUpdate` yet (its `Wire.kt` carries
-only `AgentWearablesRequest` 381 and `AgentIsNowWearing`
-383), so the clothing step waits on that parse landing —
-either a trunk re-vendor or a port from base, which has it
-(`Incoming.AgentWearablesUpdate` + `OwnAppearance`).
+`Messages.kt`. The wearables flow was unwritten here: it
+landed as step 16 above — the inbound `AgentWearablesUpdate`
+parse ported from linkpoint-base into the vendored trunk,
+with `Messages.agentIsNowWearing` (Low 383) carrying the
+FULL worn set on a tap.
 
 ## Honesty rules (all harness-checked)
 
@@ -116,9 +253,10 @@ either a trunk re-vendor or a port from base, which has it
 - The wear is marked only after the send returns true; a
   failed send leaves the row unmarked and says
   "NOT CONNECTED".
-- A tap on a clothing / body-part item never sends: it says
-  "WEARABLES LATER" — the wearables flow is a named later
-  step, not a silent no-op.
+- A tap on a clothing / body-part item never sent here: it
+  said "WEARABLES LATER" — the wearables flow was a named
+  later step, not a silent no-op. Step 16 supersedes this:
+  the tap now wears through the flow.
 - The status name is the item's own name, or its type label
   when blank — never a blank status.
 
@@ -330,14 +468,11 @@ two skeleton folders — Calling Cards (type 2) and Trash
 
 ## Still owed
 
-- Wearing clothing / body parts from the inventory view
-  (the wearables flow: the full worn set reported with
-  AgentIsNowWearing, Low 383, from the inbound
-  AgentWearablesUpdate state — the vendored trunk parses no
-  inbound AgentWearablesUpdate yet, so that parse lands
-  first, either a trunk re-vendor or a port from base) — a
-  later M6 step, not this one. The view says "WEARABLES
-  LATER" on a tap until then.
+- Wearing clothing / body parts from the inventory view —
+  LANDED as step 16 above (Dec 6, 2026): the inbound
+  `AgentWearablesUpdate` parse ported from linkpoint-base,
+  the `VrWearables` model, the connect's `onWearables` +
+  `sendWearables`, and the toggle tap.
 - An attachment-point picker (wear at a chosen point
   instead of the item's default point 0) — the worn map
   already carries the point, so this is a UI fill-in.

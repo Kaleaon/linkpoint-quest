@@ -361,21 +361,33 @@ Dec 4, 2026 — the remote main head read this run).
   (`AttachmentPoint.fromState` — the state-byte → point map
   the decoder applies)
 - `core/src/main/kotlin/app/linkpoint/core/net/Wire.kt`
-  — blob `ba88bf43431c0c0da45017d366ccbf10d4dcfd32`
+  — blob `7e5dacc19513386ddc46866b6a57522e147cb905`
   (`Msg` ids, `Packet` / `PacketCodec` / `PacketFlags`,
-  `WireReader` / `WireWriter`, `AgentControl`)
+  `WireReader` / `WireWriter`, `AgentControl`). The blob
+  moved from the trunk's `ba88bf43…` Dec 5, 2026 (M6 step
+  16): the file now also carries `Msg.AgentWearablesUpdate`
+  (Low 382), ported from linkpoint-base — the android trunk
+  has no 382 id, so this file diverges from the trunk pin
+  by that one line until a trunk re-vendor brings it in.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `089b730a083c6c2ba34d8400d969e66d304333ef`
+  — blob `d05d757d4178244daba83bfeebfda882d3a2567e`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
   `Models.kt` — the trunk's `Models.kt` blob at this head is
-  unchanged, `c11d76ec…`)
+  unchanged, `c11d76ec…`). The blob moved from the trunk's
+  `089b730a…` Dec 5, 2026 (M6 step 16): the file now also
+  carries `WearableEntry` + `Incoming.AgentWearablesUpdate`
+  + its decode arm, ported field-for-field from
+  linkpoint-base — the android trunk parses no inbound
+  `AgentWearablesUpdate`, so this file diverges from the
+  trunk pin by that port until a trunk re-vendor brings it
+  in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

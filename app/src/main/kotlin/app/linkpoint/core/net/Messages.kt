@@ -94,6 +94,18 @@ sealed class Incoming {
         val avatarId: UUID,
         val animations: List<UUID>,
     ) : Incoming()
+    /**
+     * What the dataserver says our own avatar is wearing (AgentWearablesUpdate,
+     * Low 382, zerocoded): the full worn set, with a serial that increases
+     * every time the wearables change so out-of-order copies can be dropped.
+     * The template is explicit that this message is NEVER sent from viewer to
+     * sim — the viewer-to-sim twin is AgentIsNowWearing (Low 383).
+     * Ported field-for-field from linkpoint-base (`Messages.kt`) — the M6
+     * wearables flow (docs/M6-INVENTORY.md, step 16).
+     */
+    data class AgentWearablesUpdate(
+        val agentId: UUID, val serialNum: Long, val wearables: List<WearableEntry>,
+    ) : Incoming()
     data class AgentMovementComplete(val position: FloatArray, val lookAt: FloatArray, val regionHandle: Long) : Incoming()
     data class OnlineStatus(val ids: List<UUID>, val online: Boolean) : Incoming()
     data class UuidNames(val names: List<Triple<UUID, String, String>>) : Incoming()
@@ -231,6 +243,9 @@ sealed class Incoming {
 }
 
 data class MapBlockInfo(val x: Int, val y: Int, val name: String, val access: Int, val regionFlags: Long, val waterHeight: Int, val agents: Int, val mapImageId: UUID)
+
+/** One WearableData entry of the wearable messages: the worn item, its asset, and its wearable type (a [app.linkpoint.core.model.WearableType] code). Ported field-for-field from linkpoint-base (`Messages.kt`, `WearableEntry`) — the M6 wearables flow (docs/M6-INVENTORY.md, step 16). */
+data class WearableEntry(val itemId: UUID, val assetId: UUID, val wearableType: Int)
 
 object Messages {
     private val NULL_UUID = UUID(0, 0)
@@ -1941,6 +1956,12 @@ object Messages {
                     r.s32() // AnimSequenceID
                 }
                 Incoming.AvatarAnimation(avatar, anims)
+            }
+            Msg.AgentWearablesUpdate -> {
+                val agent = r.uuid(); r.uuid() // AgentData: the agent id, then the session id (not carried)
+                val serial = r.u32()
+                val wearables = List(r.u8()) { WearableEntry(r.uuid(), r.uuid(), r.u8()) }
+                Incoming.AgentWearablesUpdate(agent, serial, wearables)
             }
             Msg.LayerData -> { val t = r.u8(); Incoming.TerrainLayer(t, r.bin2()) }
             Msg.GenericStreamingMessage -> Incoming.GenericStreaming(r.u16(), r.bin2())

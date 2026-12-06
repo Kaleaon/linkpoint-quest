@@ -135,6 +135,8 @@ import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrWear
+import app.linkpoint.quest.xr.VrWearables
+import app.linkpoint.quest.xr.wearableTypeCodeOf
 import app.linkpoint.quest.xr.WearKind
 import app.linkpoint.quest.xr.wearDisplayName
 import app.linkpoint.quest.xr.wearKindOf
@@ -672,6 +674,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var wear: VrWear = VrWear.EMPTY
+
+    /**
+     * The clothing / body parts the grid says we wear (M6,
+     * step 16 — docs/M6-INVENTORY.md), as [VrWearables]: item
+     * id → wearable type code, from the inbound
+     * AgentWearablesUpdate the connect delivers (the full set,
+     * serial-guarded). Volatile, like [wear]: written on the
+     * region scope (an update lands) and on the loop thread (a
+     * panel tap toggles the set and sends AgentIsNowWearing),
+     * read on the loop thread (the pixels provider marks the
+     * worn rows). A fresh login clears it — the grid re-sends
+     * the set in answer to the wearables request the connect
+     * makes on movement-complete — so a stale outfit never
+     * stands while the new one is in flight.
+     */
+    @Volatile
+    private var wearables: VrWearables = VrWearables.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -1473,7 +1492,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = inventoryStatus,
                 statusError = inventoryStatusError,
-                wornItemIds = wear.worn.keys,
+                wornItemIds = wear.worn.keys + wearables.worn.keys,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2375,14 +2394,19 @@ class QuestVrActivity : Activity() {
      * through `detachAttachment` (DetachAttachmentIntoInv,
      * Low 397) instead — the same tap toggles it off, so
      * the wearer takes off what they put on from the same
-     * row. A clothing / body-part item says "WEARABLES
-     * LATER" (the wearables flow is a later step) and
-     * anything else unwearable says "NOT WEARABLE" — both
-     * refusals, red — and neither sends anything. The worn
-     * record is marked only after the send returns true, so
-     * a send with nowhere to go ("NOT CONNECTED", red) never
-     * reads as worn or detached. The send itself rides the
-     * circuit's thread-safe `send`, so the loop thread may
+     * row. A clothing / body-part item (M6 step 16) toggles
+     * in the wearables set instead: the tap sends the full
+     * set with the item added — or removed, when it is
+     * already worn — through the region connect's
+     * `sendWearables` (AgentIsNowWearing, Low 383), and the
+     * grid's echo replaces the set wholesale; an item with
+     * no known wearable slot says "NO SLOT" and sends
+     * nothing. Anything else unwearable says "NOT WEARABLE"
+     * — both refusals, red — and neither sends anything. The
+     * worn record is marked only after the send returns true,
+     * so a send with nowhere to go ("NOT CONNECTED", red)
+     * never reads as worn or detached. The send itself rides
+     * the circuit's thread-safe `send`, so the loop thread may
      * call it; the worn write is one volatile swap, like the
      * region scope's own appends. The view stays open — the
      * wearer sees the row gain (or lose) its " (WORN)"
@@ -2393,8 +2417,24 @@ class QuestVrActivity : Activity() {
     private fun wearItem(item: InventoryItem) {
         when (wearKindOf(item)) {
             WearKind.WEARABLE -> {
-                inventoryStatus = "WEARABLES LATER"
-                inventoryStatusError = true
+                val name = wearDisplayName(item)
+                val typeCode = wearableTypeCodeOf(item)
+                if (typeCode == null) {
+                    inventoryStatus = "NO SLOT"
+                    inventoryStatusError = true
+                    return
+                }
+                val next = if (wearables.isWorn(item.id)) wearables.withoutWorn(item.id)
+                else wearables.withWorn(item.id, typeCode)
+                val sent = regionConnect?.sendWearables(next.toSendList()) ?: false
+                if (!sent) {
+                    inventoryStatus = "NOT CONNECTED"
+                    inventoryStatusError = true
+                    return
+                }
+                wearables = next
+                inventoryStatus = if (wearables.isWorn(item.id)) "WEARING $name" else "REMOVED $name"
+                inventoryStatusError = false
                 return
             }
             WearKind.OTHER -> {
@@ -3412,6 +3452,14 @@ class QuestVrActivity : Activity() {
                         // sends the item id back, so the shell
                         // cannot re-derive it).
                         wear = VrWear.EMPTY
+                        // The worn clothing goes with it (M6,
+                        // step 16): the record belongs to the
+                        // login — the grid re-sends the full set
+                        // in answer to the wearables request the
+                        // connect makes on movement-complete —
+                        // so a fresh login starts unworn instead
+                        // of standing a stale outfit.
+                        wearables = VrWearables.EMPTY
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
@@ -3633,6 +3681,25 @@ class QuestVrActivity : Activity() {
                                 onFriendshipOffer = { im ->
                                     friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
                                     runOnUiThread { renderStatus() }
+                                },
+                                // The wearer's clothing / body parts
+                                // (M6 inventory, step 16): the
+                                // dataserver's AgentWearablesUpdate
+                                // carries the full worn set whenever
+                                // it changes — including the echo of
+                                // our own AgentIsNowWearing — so the
+                                // model replaces wholesale, serial-
+                                // guarded, and the status line
+                                // re-renders. An update for another
+                                // agent is not ours and is ignored.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to the
+                                // UI thread.
+                                onWearables = { update ->
+                                    if (update.agentId == viewerSession?.agentUuid) {
+                                        wearables = wearables.apply(update)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                             )
                             regionConnect = rc

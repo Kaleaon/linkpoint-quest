@@ -1,6 +1,7 @@
 # M6 event queue + TeleportFinish arrival — step 20 (Dec 6, 2026)
 
-Step 20 landed Dec 6, 2026 (remote TBD).
+Step 20 landed Dec 6, 2026 (remote
+5fc802744bcd743d1c7763f6b2aecfed435d6d80).
 
 The event queue is running: once the caps land, the shell
 long-polls the region's `EventQueueGet` capability, and a

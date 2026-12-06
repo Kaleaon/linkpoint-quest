@@ -23,6 +23,7 @@ import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
+import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
@@ -1357,34 +1358,85 @@ class RegionConnect(
     }
 
     /**
-     * Touch a world object (M6 object touch, step 23 —
-     * docs/M6-OBJECT-TOUCH.md): the grab + degrab pair Lumiya's
+     * Grab a world object and hold it (M6 grab-and-hold / drag,
+     * step 24 — docs/M6-OBJECT-DRAG.md): the ObjectGrab Lumiya's
      * TouchObjectFace sends, on the hit the frame loop's ray
      * found (the object's local id + the face the ray entered +
      * the hit's object-local position + raw / TE-transformed
-     * face coordinates). Returns false — and sends nothing —
-     * when not CONNECTED or with no circuit: a touch before the
-     * movement completes, or after a disconnect, has nowhere to
-     * go. The caller owns the status report (the activity says
-     * TOUCHED or NOT CONNECTED); there is no log to echo into —
-     * the simulator answers a touch through the object's script,
-     * if it has one.
+     * face coordinates) — with the real grab offset this time
+     * (the region-space offset from the object's position to the
+     * grab point), not the touch's zero. The grab is held until
+     * [releaseGrabbedObject]; a quick grab + release is the tap
+     * (the script sees grab then degrab, as the step-23 tap did).
+     * Returns false — and sends nothing — when not CONNECTED or
+     * with no circuit: a grab before the movement completes, or
+     * after a disconnect, has nowhere to go. The caller owns the
+     * status report (the activity says GRABBED or NOT
+     * CONNECTED); there is no log to echo into — the simulator
+     * answers a grab through the object's script, if it has one.
      */
-    fun touchObject(hit: ObjectTouchHit): Boolean {
+    fun grabObject(event: ObjectDragEvent.Grabbed): Boolean {
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         val agent = agentId()
         val session = sessionId()
         c.send(
             Messages.objectGrab(
-                agent, session, hit.localId, hit.faceIndex,
-                hit.objectLocalPoint, hit.uv, hit.st,
+                agent, session, event.hit.localId, event.hit.faceIndex,
+                event.hit.objectLocalPoint, event.hit.uv, event.hit.st,
+                grabOffset = event.grabOffsetInitial,
             ),
         )
+        return true
+    }
+
+    /**
+     * Move a grabbed object (M6 grab-and-hold / drag, step 24):
+     * the ObjectGrabUpdate for the hold — the object's full id
+     * (the template takes the full id, not the local id), the
+     * grab's initial offset, the current grab position, and the
+     * milliseconds since the last update, with the grab's
+     * surface unchanged. Returns false — and sends nothing —
+     * when not CONNECTED, with no circuit, or when the grab
+     * never carried a full id (the snapshot object had none):
+     * an update with no id to address is never sent. The caller
+     * owns no status report for an update — the grab's own
+     * report stands.
+     */
+    fun updateGrabbedObject(event: ObjectDragEvent.Moved): Boolean {
+        val objectId = event.objectId ?: return false
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val agent = agentId()
+        val session = sessionId()
+        c.send(
+            Messages.objectGrabUpdate(
+                agent, session, objectId, event.grabOffsetInitial,
+                event.grabPosition, event.timeSinceLastMs,
+                event.hit.faceIndex, event.hit.objectLocalPoint,
+                event.hit.uv, event.hit.st,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Release a grabbed object (M6 grab-and-hold / drag, step
+     * 24): the ObjectDeGrab with the grab's surface. Returns
+     * false — and sends nothing — when not CONNECTED or with no
+     * circuit. The caller owns the status report (the activity
+     * says MOVED or TOUCHED, from the hold's update count, or
+     * NOT CONNECTED).
+     */
+    fun releaseGrabbedObject(event: ObjectDragEvent.Released): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val agent = agentId()
+        val session = sessionId()
         c.send(
             Messages.objectDeGrab(
-                agent, session, hit.localId, hit.faceIndex,
-                hit.objectLocalPoint, hit.uv, hit.st,
+                agent, session, event.hit.localId, event.hit.faceIndex,
+                event.hit.objectLocalPoint, event.hit.uv, event.hit.st,
             ),
         )
         return true

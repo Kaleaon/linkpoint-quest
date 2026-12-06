@@ -318,14 +318,47 @@ object Messages {
      * frame the object's scripts expect (for HUDs, [HudLayout.touchPosition]),
      * [uv] the raw surface coordinates and [st] the texture coordinates after
      * the face's TE transform. A tap is a grab followed by [objectDeGrab], the
-     * pair Lumiya's TouchObjectFace sends.
+     * pair Lumiya's TouchObjectFace sends. [grabOffset] is the region-space
+     * offset from the object's position to the grab point — zero for a touch,
+     * the real offset for a drag (the base's `Messages.objectGrab` rule, and
+     * what [objectGrabUpdate] echoes as its initial offset).
      */
-    fun objectGrab(agentId: UUID, sessionId: UUID, localId: Long, faceIndex: Int, position: Vec3, uv: Vec3, st: Vec3) =
+    fun objectGrab(agentId: UUID, sessionId: UUID, localId: Long, faceIndex: Int, position: Vec3, uv: Vec3, st: Vec3, grabOffset: Vec3 = Vec3(0f, 0f, 0f)) =
         Outgoing(
             Msg.ObjectGrab,
             agentData(agentId, sessionId)
-                .u32(localId).vec3(0f, 0f, 0f) // ObjectLocalID, GrabOffset (zero for a touch)
+                .u32(localId).vec3(grabOffset.x, grabOffset.y, grabOffset.z) // ObjectLocalID, GrabOffset
                 .u8(1) // one SurfaceInfo block
+                .s32(faceIndex).vec3(position.x, position.y, position.z)
+                .vec3(uv.x, uv.y, uv.z).vec3(st.x, st.y, st.z)
+                .vec3(0f, 0f, 0f).vec3(0f, 0f, 0f) // Normal, Binormal (unused by touch handlers)
+                .toByteArray(),
+            true,
+        )
+
+    /**
+     * Move a grabbed object (message_template.msg: ObjectGrabUpdate, Low 118,
+     * zerocoded): AgentData + ObjectData{ObjectID LLUUID, GrabOffsetInitial
+     * LLVector3, GrabPosition LLVector3, TimeSinceLast U32} + SurfaceInfo
+     * Variable. Unlike the grab itself this takes the object's full id, per
+     * the template. [grabOffsetInitial] is the region-space offset from the
+     * object's position to the grab point at grab time; [grabPosition] is
+     * the current grab position in region space; [timeSinceLastMs] is the
+     * milliseconds since the last update (the sim caps it at 100). The
+     * surface is the grab's surface, unchanged — the moving point is
+     * [grabPosition]. Ported field-for-field from linkpoint-base's
+     * `Messages.objectGrabUpdate` (the android trunk carries no builder
+     * for Low 118); the surface here is inlined the way this file's
+     * [objectGrab] inlines it, not the base's `GrabSurfaceInfo`.
+     */
+    fun objectGrabUpdate(agentId: UUID, sessionId: UUID, objectId: UUID, grabOffsetInitial: Vec3, grabPosition: Vec3, timeSinceLastMs: Long, faceIndex: Int, position: Vec3, uv: Vec3, st: Vec3) =
+        Outgoing(
+            Msg.ObjectGrabUpdate,
+            agentData(agentId, sessionId).uuid(objectId)
+                .vec3(grabOffsetInitial.x, grabOffsetInitial.y, grabOffsetInitial.z)
+                .vec3(grabPosition.x, grabPosition.y, grabPosition.z)
+                .u32(timeSinceLastMs)
+                .u8(1) // one SurfaceInfo block, the grab's surface
                 .s32(faceIndex).vec3(position.x, position.y, position.z)
                 .vec3(uv.x, uv.y, uv.z).vec3(st.x, st.y, st.z)
                 .vec3(0f, 0f, 0f).vec3(0f, 0f, 0f) // Normal, Binormal (unused by touch handlers)

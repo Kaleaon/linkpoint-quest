@@ -880,8 +880,33 @@ section, docs/M2-RIG-PLACEMENT.md.
   ("TOUCHED <localId> face <n>" or "NOT CONNECTED", cleared
   on a fresh login) and the touch laser in place of the panel
   laser while no panel is up. Host-verified by ProbeHarness
-  section 77 (19 checks, harness 1305 total). Still owed:
-  first run on a Quest.
+  section 77 (19 checks, harness 1305 total). **Superseded
+  in part by step 24 (Dec 6, 2026):** the tap state machine
+  (`ObjectTouch`) + `RegionConnect.touchObject` are retired —
+  the press edge now grabs and holds through the drag
+  (section 78); section 77 keeps the pick checks (11). Still
+  owed: first run on a Quest.
+- [x] Grab-and-hold / drag, step 24 (landed Dec 6, 2026 —
+  docs/M6-OBJECT-DRAG.md): the pure-Kotlin `VrObjectDrag`
+  model (the press edge grabs and holds, the release degrabs,
+  the moves in between ride ObjectGrabUpdate on the grab
+  plane — fixed at grab time through the grab point, normal
+  the aim ray's direction then — one update per frame at most
+  and only once the grab point moved 1 cm, `timeSinceLast`
+  capped at 100 ms; a panel opening cancels the hold; a hold
+  with no updates is a tap) + the vendored trunk's
+  `objectGrabUpdate` builder (Low 118, ported field-for-field
+  from linkpoint-base — the android trunk carries no builder
+  for it) and the real grab offset on `objectGrab` + the
+  region connect's `grabObject` / `updateGrabbedObject` /
+  `releaseGrabbedObject` (false when not CONNECTED; the update
+  also false when the grab never carried a full id) + the
+  frame loop's step 6b3 rewritten for the drag (the laser
+  follows the drag point while held) + the activity's
+  `onObjectDrag` ("GRABBED" / "MOVED" / "TOUCHED" / "NOT
+  CONNECTED" on the status line). Host-verified by
+  ProbeHarness section 78 (18 checks, harness 1315 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

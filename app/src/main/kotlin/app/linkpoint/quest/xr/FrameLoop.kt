@@ -178,15 +178,17 @@ class FrameLoop(
      */
     private val snapshotProvider: (() -> WorldSnapshot?)? = null,
     /**
-     * The M6 step 23 object-touch delivery: when the trigger
-     * edge fires a new tap on a world object (no panel up), the
-     * loop hands it here (loop thread) — the activity sends the
-     * grab+degrab pair. Null when unwired — taps are then only
-     * mirrored in [lastObjectTouch]. A handler failure never
-     * fails the frame: it is counted ([objectTouchFailures])
+     * The M6 step 24 object-drag delivery: when the drag model
+     * emits a new event — a grab on the trigger's press edge, a
+     * move while the trigger is held, a release on the trigger's
+     * fall or when a panel opens (no panel up) — the loop hands
+     * it here (loop thread), and the activity sends it on the
+     * region connect. Null when unwired — events are then only
+     * mirrored in [lastObjectDrag]. A handler failure never
+     * fails the frame: it is counted ([objectDragFailures])
      * and the loop continues.
      */
-    private val onObjectTouch: ((ObjectTouchEvent) -> Unit)? = null,
+    private val onObjectDrag: ((ObjectDragEvent) -> Unit)? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -309,44 +311,46 @@ class FrameLoop(
         private set
 
     /**
-     * The latest object-touch state, null before the first
+     * The latest object-drag state, null before the first
      * stepped frame or while a panel is up. Volatile: the
      * activity reads it for the status line (and the world scene
      * for the laser, via [lastObjectTouchLaser]) while the loop
-     * thread writes it (M6 step 23 — object touch in-world).
+     * thread writes it (M6 step 24 — grab-and-hold / drag).
      */
     @Volatile
-    var lastObjectTouch: ObjectTouchState? = null
+    var lastObjectDrag: ObjectDragState? = null
         private set
 
     /**
      * The latest object-touch laser in LOCAL space, null when no
      * touch ray stands. Volatile: the world scene reads it while
-     * the loop thread writes it (M6 step 23). Built from the
-     * LOCAL aim pose + the hit distance — the placement is
-     * rigid, so the distance is the same in both spaces.
+     * the loop thread writes it (M6 step 23, extended by step
+     * 24's drag). Built from the LOCAL aim pose + the hit
+     * distance — the placement is rigid, so the distance is the
+     * same in both spaces; while a grab is held the distance is
+     * the drag point's, so the beam follows the held object.
      */
     @Volatile
     var lastObjectTouchLaser: PanelLaser? = null
         private set
 
-    /** The object-touch model (laser + hover + tap on world objects) — one per loop (M6 step 23). */
-    val objectTouch: ObjectTouch = ObjectTouch()
+    /** The object-drag model (hover + grab-and-hold on world objects) — one per loop (M6 step 24). */
+    val objectDrag: ObjectDrag = ObjectDrag()
 
-    /** Object taps delivered to [onObjectTouch] so far (M6 step 23). */
-    var objectTouchesDelivered: Int = 0
+    /** Object-drag events delivered to [onObjectDrag] so far (M6 step 24). */
+    var objectDragEventsDelivered: Int = 0
         private set
 
-    /** Object-tap handler failures — the frame rendered on, the tap was lost, never a crash. */
-    var objectTouchFailures: Int = 0
+    /** Object-drag handler failures — the frame rendered on, the event was lost, never a crash. */
+    var objectDragFailures: Int = 0
         private set
 
-    /** The latest object-tap handler failure's reason, null when none has failed. */
-    var lastObjectTouchFailure: String? = null
+    /** The latest object-drag handler failure's reason, null when none has failed. */
+    var lastObjectDragFailure: String? = null
         private set
 
-    /** Taps seen so far — the dispatch fires once per new tap, never twice for a mirrored state. */
-    private var lastSeenObjectTouches: Int = 0
+    /** Drag events seen so far — the dispatch fires once per new event, never twice for a mirrored state. */
+    private var lastSeenObjectDragEvents: Int = 0
 
     /** Panel clicks delivered to [onPanelClick] so far (M4 step 4). */
     var panelClicksDelivered: Int = 0
@@ -595,20 +599,22 @@ class FrameLoop(
             pose
         }
 
-        // 6b3. Object touch (M6 step 23): the controllers' aim
-        // rays, placed into region space, against the snapshot's
-        // objects — but only while no panel is up (the panel
-        // pointer owns the trigger while a panel is shown; a tap
-        // is the in-world click). A fresh capture sample is
-        // required — the aim poses come from it — and a null
-        // placement or snapshot idles the model, so a press held
-        // through a login / panel show fires nothing when the
-        // world returns. The laser is built from the LOCAL aim
-        // pose + the hit distance (the placement is rigid, so
-        // the distance is the same in both spaces); the scene
-        // places it like the panel laser. A handler failure
-        // never fails the frame: it is counted and the tap is
-        // lost.
+        // 6b3. Object drag (M6 step 24, docs/M6-OBJECT-DRAG.md):
+        // the controllers' aim rays, placed into region space,
+        // against the snapshot's objects — but only while no
+        // panel is up (the panel pointer owns the trigger while
+        // a panel is shown; the press edge is the in-world grab).
+        // A fresh capture sample is required — the aim poses come
+        // from it — and a null placement or snapshot idles the
+        // model, releasing a held grab, so a press held through
+        // a login / panel show grabs nothing when the world
+        // returns. The laser is built from the LOCAL aim pose +
+        // the hit distance (the placement is rigid, so the
+        // distance is the same in both spaces) — while a grab is
+        // held the distance is the drag point's, so the beam
+        // follows the held object; the scene places it like the
+        // panel laser. A handler failure never fails the frame:
+        // it is counted and the event is lost.
         if (solvedThisFrame != null && capture != null) {
             val controllers = capture.lastControllers
             if (controllers != null) {
@@ -617,19 +623,26 @@ class FrameLoop(
                     if (snapshot != null) {
                         val leftRay = regionTouchRay(controllers.first.aim, rigPlacement)
                         val rightRay = regionTouchRay(controllers.second.aim, rigPlacement)
-                        val state = objectTouch.step(
+                        val state = objectDrag.step(
                             leftRay, rightRay,
                             controllers.first.trigger, controllers.second.trigger,
                             snapshot.objects, wait.predictedDisplayTimeNs,
                         )
-                        lastObjectTouch = state
+                        lastObjectDrag = state
                         val pointing = if (state.hand == PanelPointerHand.LEFT) {
                             controllers.first
                         } else {
                             controllers.second
                         }
+                        val laserDistance = if (state.held) {
+                            state.dragDistanceM
+                        } else if (state.hovering && state.hit != null) {
+                            state.hit.distanceM
+                        } else {
+                            null
+                        }
                         lastObjectTouchLaser = if (state.hovering && state.hit != null) {
-                            aimLaser(pointing.aim, state.hit.distanceM)
+                            aimLaser(pointing.aim, laserDistance)
                         } else {
                             val fallback = when {
                                 controllers.second.aim.valid -> controllers.second
@@ -638,29 +651,25 @@ class FrameLoop(
                             }
                             fallback?.let { aimLaser(it.aim, null) }
                         }
-                        if (state.touches > lastSeenObjectTouches) {
-                            lastSeenObjectTouches = state.touches
-                            val tap = state.lastTouch
-                            if (tap != null && onObjectTouch != null) {
-                                try {
-                                    onObjectTouch(tap)
-                                    objectTouchesDelivered++
-                                } catch (t: Throwable) {
-                                    objectTouchFailures++
-                                    lastObjectTouchFailure =
-                                        "object touch handler failed: " +
-                                            (t.message ?: t::class.simpleName)
-                                }
-                            }
-                        }
+                        deliverDragEvent(state)
                     } else {
-                        objectTouch.idle(controllers.first.trigger, controllers.second.trigger)
-                        lastObjectTouch = null
+                        deliverDragRelease(
+                            objectDrag.idle(
+                                controllers.first.trigger, controllers.second.trigger,
+                                wait.predictedDisplayTimeNs,
+                            ),
+                        )
+                        lastObjectDrag = null
                         lastObjectTouchLaser = null
                     }
                 } else {
-                    objectTouch.idle(controllers.first.trigger, controllers.second.trigger)
-                    lastObjectTouch = null
+                    deliverDragRelease(
+                        objectDrag.idle(
+                            controllers.first.trigger, controllers.second.trigger,
+                            wait.predictedDisplayTimeNs,
+                        ),
+                    )
+                    lastObjectDrag = null
                     lastObjectTouchLaser = null
                 }
             }
@@ -817,6 +826,46 @@ class FrameLoop(
      * a malformed aim — the scene draws nothing rather than a
      * beam from a guessed pose.
      */
+    /**
+     * Delivers the drag model's newest event once, when the step
+     * emitted one (M6 step 24). The event is marked seen even
+     * when unwired — it is then only mirrored in
+     * [lastObjectDrag], as the tap was.
+     */
+    private fun deliverDragEvent(state: ObjectDragState) {
+        if (state.events <= lastSeenObjectDragEvents) return
+        lastSeenObjectDragEvents = state.events
+        val event = state.lastEvent ?: return
+        if (onObjectDrag == null) return
+        try {
+            onObjectDrag(event)
+            objectDragEventsDelivered++
+        } catch (t: Throwable) {
+            objectDragFailures++
+            lastObjectDragFailure =
+                "object drag handler failed: " + (t.message ?: t::class.simpleName)
+        }
+    }
+
+    /**
+     * Delivers an idle release (a panel opening cancelled the
+     * hold), when one fired (M6 step 24). Marked seen even when
+     * unwired, so a later step never re-delivers it.
+     */
+    private fun deliverDragRelease(release: ObjectDragEvent.Released?) {
+        if (release == null) return
+        lastSeenObjectDragEvents = objectDrag.events
+        if (onObjectDrag == null) return
+        try {
+            onObjectDrag(release)
+            objectDragEventsDelivered++
+        } catch (t: Throwable) {
+            objectDragFailures++
+            lastObjectDragFailure =
+                "object drag handler failed: " + (t.message ?: t::class.simpleName)
+        }
+    }
+
     private fun aimLaser(aim: XrSamplePose, hitDistanceM: Float?): PanelLaser? {
         if (!aim.valid) return null
         if (aim.position.size != 3 || aim.orientation.size != 4) return null

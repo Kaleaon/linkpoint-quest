@@ -11,17 +11,20 @@ import kotlin.math.sin
 
 /**
  * M6 object touch in-world — the laser pointer touches world
- * objects (docs/M6-OBJECT-TOUCH.md, step 23).
+ * objects (docs/M6-OBJECT-TOUCH.md, step 23). This file keeps
+ * the pick: the ray–OBB hit, the face numbers, the UV / st, the
+ * laser and the region ray. The trigger state machine that used
+ * to live here (`ObjectTouch` — a tap was a grab followed at
+ * once by a degrab) moved to `VrObjectDrag.kt` in step 24
+ * (docs/M6-OBJECT-DRAG.md): the press edge now grabs and holds,
+ * the release degrabs, and the moves in between are drag
+ * updates — a tap is a short hold, not a separate message.
  *
  * Pure Kotlin, no Android imports: the Touch controllers' aim
  * rays (placed into region space by the frame loop — the
  * placement carries LOCAL into region space, docs/M2-RIG-
  * PLACEMENT.md) become a ray–OBB hit against the snapshot's
- * objects, a hover, and a tap on the trigger's press edge. A tap
- * is a grab followed at once by a degrab — the pair Lumiya's
- * TouchObjectFace sends (`Messages.objectGrab` /
- * `objectDeGrab`, Low 117 / 119) — and the region connect sends
- * it; this model only finds the hit and tracks the edge.
+ * objects, a hover, and a grab on the trigger's press edge.
  *
  * Space: everything here is region space (SL world, z-up) — the
  * space the snapshot's objects live in, with world transforms
@@ -97,30 +100,6 @@ data class ObjectTouchHit(
     val objectLocalPoint: Vec3,
     val uv: Vec3,
     val st: Vec3,
-)
-
-/** One tap: the trigger's press edge while hovering an object. */
-data class ObjectTouchEvent(
-    val hit: ObjectTouchHit,
-    val hand: PanelPointerHand,
-    val sampledAtNs: Long,
-)
-
-/**
- * The touch state for one frame: whether a hand hovers an
- * object (and with what hit), the latest tap, and the tap
- * count. [lastTouch] is the latest tap (null before the first);
- * [touches] is cumulative — the activity reads it for the
- * status line, the frame loop reads it to deliver each tap
- * once.
- */
-data class ObjectTouchState(
-    val hovering: Boolean,
-    val hand: PanelPointerHand?,
-    val hit: ObjectTouchHit?,
-    val lastTouch: ObjectTouchEvent?,
-    val touches: Int,
-    val sampledAtNs: Long,
 )
 
 /**
@@ -343,157 +322,4 @@ fun regionTouchRay(aim: XrSamplePose, rig: RigPlacement): ObjectTouchRay {
         rig,
     ).rotate(Vec3(1f, 0f, 0f)).normalized()
     return ObjectTouchRay(origin, direction, true)
-}
-
-/**
- * The object-touch state machine. One instance per frame loop
- * (owned by the loop, not the sampler — the touch needs the
- * rig placement, which only the loop has); [step] is called
- * once per rendered frame while no panel is up, [idle] while
- * a panel is up (or there is no world yet).
- *
- * Hand rule: when both hands hover, the nearer hit points;
- * a tie goes to the right hand, the conventional pointer
- * hand — the same rule as the panel pointer. When neither
- * hovers there is no tap, only the laser (the loop builds it
- * from the hit distance).
- *
- * Tap rule: the trigger's press edge (rising past
- * [PANEL_TRIGGER_PRESS]) while the same hand hovers fires one
- * tap; a held trigger never repeats, and the trigger must fall
- * under [PANEL_TRIGGER_RELEASE] before the next press counts.
- * A press that starts before the hand hovers fires nothing —
- * the edge, not the level, is the tap. [idle] tracks the
- * triggers' edges while the touch is not stepping, so a press
- * held through a panel show / hide fires nothing when the
- * world returns — the same edge discipline as the panel
- * pointer's idle.
- */
-class ObjectTouch {
-    /** Taps fired so far this session. */
-    var touches: Int = 0
-        private set
-
-    /** The latest tap, null before the first. */
-    var lastTouch: ObjectTouchEvent? = null
-        private set
-
-    /** The latest state, null before the first step. */
-    var lastState: ObjectTouchState? = null
-        private set
-
-    private var leftPressed: Boolean = false
-    private var rightPressed: Boolean = false
-
-    /** Forget all state (taps, trigger edges) — the harness / re-enter path. */
-    fun reset() {
-        touches = 0
-        lastTouch = null
-        lastState = null
-        leftPressed = false
-        rightPressed = false
-    }
-
-    /**
-     * Tracks the triggers' edges while the touch is not
-     * stepping (a panel is up, or there is no world yet): a
-     * press held through the gap is already pressed when the
-     * touch returns, so it fires nothing — the same edge rule
-     * as [step], kept across the gap.
-     */
-    fun idle(leftTrigger: Float, rightTrigger: Float) {
-        trackTrigger(PanelPointerHand.LEFT, triggerOf(leftTrigger))
-        trackTrigger(PanelPointerHand.RIGHT, triggerOf(rightTrigger))
-        lastState = null
-    }
-
-    /**
-     * One frame's aim rays + triggers become the next touch
-     * state. The rays are region-space ([regionTouchRay]);
-     * [objects] is the snapshot's list (world transforms
-     * resolved). [sampledAtNs] is the frame's monotonic time.
-     */
-    fun step(
-        leftRay: ObjectTouchRay,
-        rightRay: ObjectTouchRay,
-        leftTrigger: Float,
-        rightTrigger: Float,
-        objects: List<SimObject>,
-        sampledAtNs: Long,
-    ): ObjectTouchState {
-        val leftHit = if (leftRay.valid) {
-            pickObjectTouch(leftRay.origin, leftRay.direction, objects)
-        } else {
-            null
-        }
-        val rightHit = if (rightRay.valid) {
-            pickObjectTouch(rightRay.origin, rightRay.direction, objects)
-        } else {
-            null
-        }
-        // The pointing hand: the nearer hit wins; a tie goes right.
-        val (hand, hit) = when {
-            leftHit != null && rightHit != null ->
-                if (rightHit.distanceM <= leftHit.distanceM) {
-                    PanelPointerHand.RIGHT to rightHit
-                } else {
-                    PanelPointerHand.LEFT to leftHit
-                }
-            leftHit != null -> PanelPointerHand.LEFT to leftHit
-            rightHit != null -> PanelPointerHand.RIGHT to rightHit
-            else -> null to null
-        }
-        // The tap: the hovering hand's trigger edge, with
-        // hysteresis. Both hands' edges are tracked every frame
-        // whether or not they hover — a press that starts
-        // off-object fires nothing when the hand wanders onto an
-        // object still holding it; only a fresh edge while
-        // hovering is a tap. A held trigger never repeats, and
-        // the trigger must fall under PANEL_TRIGGER_RELEASE
-        // before the next press counts.
-        val leftEdge = trackTrigger(PanelPointerHand.LEFT, triggerOf(leftTrigger))
-        val rightEdge = trackTrigger(PanelPointerHand.RIGHT, triggerOf(rightTrigger))
-        if (hand != null && hit != null) {
-            val edge = if (hand == PanelPointerHand.LEFT) leftEdge else rightEdge
-            if (edge) {
-                val tap = ObjectTouchEvent(hit, hand, sampledAtNs)
-                touches++
-                lastTouch = tap
-            }
-        }
-        val state = ObjectTouchState(
-            hovering = hit != null,
-            hand = hand,
-            hit = hit,
-            lastTouch = lastTouch,
-            touches = touches,
-            sampledAtNs = sampledAtNs,
-        )
-        lastState = state
-        return state
-    }
-
-    private fun triggerOf(trigger: Float): Float =
-        if (trigger.isFinite()) trigger else 0f
-
-    private fun pressedOf(hand: PanelPointerHand): Boolean =
-        if (hand == PanelPointerHand.LEFT) leftPressed else rightPressed
-
-    private fun setPressed(hand: PanelPointerHand, pressed: Boolean) {
-        if (hand == PanelPointerHand.LEFT) leftPressed = pressed else rightPressed = pressed
-    }
-
-    /**
-     * Tracks one hand's trigger edge: true on the rising edge
-     * (released → pressed past [PANEL_TRIGGER_PRESS]); false
-     * otherwise. Falling under [PANEL_TRIGGER_RELEASE] re-arms.
-     */
-    private fun trackTrigger(hand: PanelPointerHand, trigger: Float): Boolean {
-        if (!pressedOf(hand) && trigger >= PANEL_TRIGGER_PRESS) {
-            setPressed(hand, true)
-            return true
-        }
-        if (pressedOf(hand) && trigger <= PANEL_TRIGGER_RELEASE) setPressed(hand, false)
-        return false
-    }
 }

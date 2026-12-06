@@ -412,11 +412,11 @@ import app.linkpoint.quest.xr.placeLaserInRegion
 import app.linkpoint.quest.xr.placePointInRegion
 import app.linkpoint.quest.xr.placeRotationInRegion
 import app.linkpoint.quest.xr.OBJECT_TOUCH_MAX_DISTANCE_M
-import app.linkpoint.quest.xr.ObjectTouch
-import app.linkpoint.quest.xr.ObjectTouchEvent
+import app.linkpoint.quest.xr.ObjectDrag
+import app.linkpoint.quest.xr.ObjectDragEvent
+import app.linkpoint.quest.xr.ObjectDragState
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.ObjectTouchRay
-import app.linkpoint.quest.xr.ObjectTouchState
 import app.linkpoint.quest.xr.applyTextureTransform
 import app.linkpoint.quest.xr.boxFaceIndexForAxis
 import app.linkpoint.quest.xr.boxFaceUv
@@ -424,6 +424,7 @@ import app.linkpoint.quest.xr.isObjectTouchCandidate
 import app.linkpoint.quest.xr.objectTouchLaser
 import app.linkpoint.quest.xr.pickObjectTouch
 import app.linkpoint.quest.xr.rayObjectHit
+import app.linkpoint.quest.xr.rayPlaneHit
 import app.linkpoint.quest.xr.regionTouchRay
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
 import app.linkpoint.quest.xr.FriendDetailHit
@@ -2971,7 +2972,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "d05d757d4178244daba83bfeebfda882d3a2567e"
+        gitBlobSha(bytes) == "a6d03770e152677fb506284c21af00274a9e42a9"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -15766,7 +15767,7 @@ fun main(args: Array<String>) {
         capture: CaptureSampler? = null,
         placement: (() -> RigPlacement?)? = null,
         snapshot: (() -> WorldSnapshot?)? = null,
-        onObjectTouch: ((ObjectTouchEvent) -> Unit)? = null,
+        onObjectDrag: ((ObjectDragEvent) -> Unit)? = null,
     ): Triple<FrameLoop, FakeFrameBridge, MutableMap<XrCameraRig.XrEye, DoubleArray>> {
         val bridge = FakeFrameBridge(locateFacts = locateFacts)
         val native = NativeXrFrame(bridge)
@@ -15785,7 +15786,7 @@ fun main(args: Array<String>) {
             images, null, capture, panel = panel,
             rigPlacementProvider = placement,
             snapshotProvider = snapshot,
-            onObjectTouch = onObjectTouch,
+            onObjectDrag = onObjectDrag,
         )
         return Triple(loop, bridge, eyes)
     }
@@ -15857,10 +15858,13 @@ fun main(args: Array<String>) {
 
     // --- 77. M6 object touch in-world (docs/M6-OBJECT-TOUCH.md,
     // step 23): the controllers' aim rays, placed into region
-    // space, against the snapshot's objects (ray–OBB), a hover,
-    // and a tap on the trigger's press edge — the grab+degrab
-    // pair the region connect sends. Face numbers are the SL box
-    // order (wiki.secondlife.com/wiki/Face): +Z → 0, -Y → 1,
+    // space, against the snapshot's objects (ray–OBB) — the
+    // pick, the face numbers, the UV / st, the laser and the
+    // region ray. The trigger state machine that used to be
+    // checked here moved to section 78 (step 24, grab-and-hold
+    // / drag): a tap is a short hold now, not a separate
+    // message. Face numbers are the SL box order
+    // (wiki.secondlife.com/wiki/Face): +Z → 0, -Y → 1,
     // +X → 2, +Y → 3, -X → 4, -Z → 5.
     fun touchBox(
         localId: Long,
@@ -15870,8 +15874,9 @@ fun main(args: Array<String>) {
         pcode: Int = PCode.PRIM,
         attachmentPoint: Int = 0,
         textures: TextureEntry? = null,
+        fullId: UUID? = null,
     ) = SimObject(
-        localId = localId, position = Vec3(x, y, z), rotation = rotation,
+        localId = localId, fullId = fullId, position = Vec3(x, y, z), rotation = rotation,
         scale = scale, pcode = pcode, attachmentPoint = attachmentPoint,
         textures = textures,
     )
@@ -15985,117 +15990,326 @@ fun main(args: Array<String>) {
             touchHitVec(ray.direction, 1f, 0f, 0f) &&
             !regionTouchRay(XrSamplePose.INVALID, RigPlacement(rigAvatar, 0f)).valid
     }
-    check("object touch hovers the nearer hand's object, tie goes right") {
-        val touch = ObjectTouch()
-        val near = ObjectTouchRay(touchOrigin, touchDir, true)
-        val far = ObjectTouchRay(
-            Vec3(127.7f, 127.7f, 31.2f), touchDir, true,
+    // --- 78. M6 grab-and-hold / drag in-world (docs/M6-OBJECT-DRAG.md,
+    // step 24): the press edge grabs and holds, the release
+    // degrabs, and the moves in between ride ObjectGrabUpdate
+    // (Low 118) — a tap is a short hold, not a separate message.
+    // The grab plane is fixed at grab time (through the grab
+    // point, normal the aim ray's direction then); each frame
+    // the held hand's ray ∩ that plane is the new grab position.
+    val dragBoxId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+    val dragBox = touchBox(4242L, 130f, 127.7f, 31.2f, fullId = dragBoxId)
+    fun touchLoopFacts() = goodSampleFacts(
+        rightTrigger = 1.0f,
+        rightAimPosition = doubleArrayOf(0.3, 1.2, -0.3),
+        rightAimOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+    )
+    check("object drag grabs on the press edge while hovering and holds") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val state = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        val grab = state.lastEvent as? ObjectDragEvent.Grabbed
+        state.held && state.heldHit?.localId == 4242L &&
+            state.hand == PanelPointerHand.RIGHT && state.grabs == 1 &&
+            state.events == 1 && grab != null &&
+            grab.hand == PanelPointerHand.RIGHT &&
+            grab.objectId == dragBoxId &&
+            touchHitVec(grab.grabOffsetInitial, -0.5f, 0f, 0f)
+    }
+    check("object drag sends an update when the hand moves along the plane, none without movement") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        // Times are nanoseconds (the frame's predicted display
+        // time): the grab at 1 s, the move 32 ms later, so the
+        // update's timeSinceLastMs is 32.
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000_000L)
+        val still = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_016_000_000L)
+        // The hand slides +Y by 0.1: the ray ∩ the grab plane
+        // (through (129.5, 127.7, 31.2), normal +X) moves with it.
+        val moved = drag.step(
+            ObjectTouchRay(Vec3(128.3f, 127.8f, 31.2f), touchDir, true),
+            ObjectTouchRay(Vec3(128.3f, 127.8f, 31.2f), touchDir, true),
+            0f, 1.0f, listOf(dragBox), 1_032_000_000L,
         )
-        // Left hits at 1.2, right at 1.8: the left hand points.
-        val leftNear = touch.step(
-            near, far, 0f, 0f, listOf(touchBox1), 1_000_000L,
+        val update = moved.lastEvent as? ObjectDragEvent.Moved
+        // A 5 mm nudge is under the 1 cm threshold: no update.
+        val nudged = drag.step(
+            ObjectTouchRay(Vec3(128.3f, 127.805f, 31.2f), touchDir, true),
+            ObjectTouchRay(Vec3(128.3f, 127.805f, 31.2f), touchDir, true),
+            0f, 1.0f, listOf(dragBox), 1_048_000_000L,
         )
-        leftNear.hovering && leftNear.hand == PanelPointerHand.LEFT &&
-            leftNear.hit?.localId == 4242L &&
-            // Both at 1.2: the tie goes to the right hand.
-            touch.step(
-                near, near, 0f, 0f, listOf(touchBox1), 1_000_001L,
-            ).hand == PanelPointerHand.RIGHT
+        still.events == 1 && still.updates == 0 &&
+            moved.updates == 1 && moved.events == 2 && update != null &&
+            touchHitVec(update.grabPosition, 129.5f, 127.8f, 31.2f) &&
+            update.timeSinceLastMs == 32L &&
+            touchHitVec(update.grabOffsetInitial, -0.5f, 0f, 0f) &&
+            nudged.events == 2 && nudged.updates == 1
     }
-    check("object touch fires one tap on the trigger edge while hovering") {
-        val touch = ObjectTouch()
+    check("object drag releases on trigger fall; a hold with no updates is a tap") {
+        val drag = ObjectDrag()
         val ray = ObjectTouchRay(touchOrigin, touchDir, true)
-        val first = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_000L)
-        val held = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_001L)
-        val released = touch.step(ray, ray, 0f, 0.0f, listOf(touchBox1), 1_000_002L)
-        val second = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_003L)
-        first.touches == 1 && first.lastTouch?.hit?.localId == 4242L &&
-            first.lastTouch?.hand == PanelPointerHand.RIGHT &&
-            held.touches == 1 && released.touches == 1 && second.touches == 2
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        val held = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_001_000L)
+        val released = drag.step(ray, ray, 0f, 0.0f, listOf(dragBox), 1_002_000L)
+        val release = released.lastEvent as? ObjectDragEvent.Released
+        val repressed = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_003_000L)
+        held.held && held.events == 1 && !released.held &&
+            released.releases == 1 && released.events == 2 && release != null &&
+            release.updatesSent == 0 && release.hit.localId == 4242L &&
+            repressed.grabs == 2
     }
-    check("object touch fires nothing for a press that starts off-object") {
-        val touch = ObjectTouch()
+    check("object drag fires nothing for a press that starts off-object") {
+        val drag = ObjectDrag()
         val ray = ObjectTouchRay(touchOrigin, touchDir, true)
-        val pressedOff = touch.step(ray, ray, 0f, 1.0f, emptyList(), 1_000_000L)
-        val heldOn = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_001L)
-        val released = touch.step(ray, ray, 0f, 0.0f, listOf(touchBox1), 1_000_002L)
-        val fresh = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_003L)
-        pressedOff.touches == 0 && heldOn.touches == 0 &&
-            released.touches == 0 && fresh.touches == 1
+        val pressedOff = drag.step(ray, ray, 0f, 1.0f, emptyList(), 1_000_000L)
+        val heldOn = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_001L)
+        val released = drag.step(ray, ray, 0f, 0.0f, listOf(dragBox), 1_000_002L)
+        val fresh = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_003L)
+        pressedOff.events == 0 && heldOn.events == 0 &&
+            released.events == 0 && fresh.grabs == 1
     }
-    check("object touch idle tracks the edge across the gap") {
-        val touch = ObjectTouch()
+    check("object drag idle releases a held grab and tracks the edge across the gap") {
+        val drag = ObjectDrag()
         val ray = ObjectTouchRay(touchOrigin, touchDir, true)
-        touch.idle(0f, 1.0f) // the press starts while a panel is up
-        val held = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_000L)
-        touch.idle(0f, 0.0f) // released while a panel is up
-        val fresh = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_001L)
-        held.touches == 0 && fresh.touches == 1
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        val release = drag.idle(0f, 1.0f, 1_001_000L)
+        val held = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_002_000L)
+        drag.idle(0f, 0.0f, 1_003_000L)
+        val fresh = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_004_000L)
+        release != null && release.updatesSent == 0 && drag.releases == 1 &&
+            held.events == 2 && held.grabs == 1 && fresh.grabs == 2
     }
-    check("region connect sends ObjectGrab + ObjectDeGrab on a touch, nothing when not connected") {
+    check("object drag holds when the ray runs parallel to the plane") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        // The aim swings to +Y: parallel to the grab plane
+        // (normal +X), so no intersection and no update.
+        val parallel = drag.step(
+            ObjectTouchRay(touchOrigin, Vec3(0f, 1f, 0f), true),
+            ObjectTouchRay(touchOrigin, Vec3(0f, 1f, 0f), true),
+            0f, 1.0f, listOf(dragBox), 1_001_000L,
+        )
+        parallel.held && parallel.events == 1 && parallel.updates == 0 &&
+            parallel.dragDistanceM != null &&
+            kotlin.math.abs((parallel.dragDistanceM ?: 0f) - 1.2f) < 1e-4f
+    }
+    check("object drag sends no update when the object has no full id") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val grabbed = drag.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_000L)
+        val moved = drag.step(
+            ObjectTouchRay(Vec3(128.3f, 127.8f, 31.2f), touchDir, true),
+            ObjectTouchRay(Vec3(128.3f, 127.8f, 31.2f), touchDir, true),
+            0f, 1.0f, listOf(touchBox1), 1_001_000L,
+        )
+        val grab = grabbed.lastEvent as? ObjectDragEvent.Grabbed
+        grab?.objectId == null && moved.events == 1 && moved.updates == 0 && moved.held
+    }
+    check("rayPlaneHit intersects, refuses a parallel ray and a plane behind the origin") {
+        val hit = rayPlaneHit(
+            Vec3(128.3f, 127.7f, 31.2f), Vec3(1f, 0f, 0f),
+            Vec3(129.5f, 127.7f, 31.2f), Vec3(1f, 0f, 0f),
+        )
+        val parallel = rayPlaneHit(
+            Vec3(128.3f, 127.7f, 31.2f), Vec3(0f, 1f, 0f),
+            Vec3(129.5f, 127.7f, 31.2f), Vec3(1f, 0f, 0f),
+        )
+        val behind = rayPlaneHit(
+            Vec3(128.3f, 127.7f, 31.2f), Vec3(-1f, 0f, 0f),
+            Vec3(129.5f, 127.7f, 31.2f), Vec3(1f, 0f, 0f),
+        )
+        hit != null && touchHitVec(hit, 129.5f, 127.7f, 31.2f) &&
+            parallel == null && behind == null
+    }
+    check("Messages objectGrabUpdate carries the full id, offsets, time and surface") {
+        val out = Messages.objectGrabUpdate(
+            UUID.fromString("11111111-1111-1111-1111-111111111111"),
+            UUID.fromString("22222222-2222-2222-2222-222222222222"),
+            dragBoxId,
+            Vec3(-0.5f, 0f, 0f), Vec3(129.5f, 127.8f, 31.2f), 42L,
+            4, Vec3(-0.5f, 0f, 0f), Vec3(0.5f, 0.5f, 0f), Vec3(0.5f, 0.5f, 0f),
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.ObjectGrabUpdate && out.reliable &&
+            r.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r.uuid() == dragBoxId &&
+            r.vec3().contentEquals(floatArrayOf(-0.5f, 0f, 0f)) &&
+            r.vec3().contentEquals(floatArrayOf(129.5f, 127.8f, 31.2f)) &&
+            r.u32() == 42L && r.u8() == 1 && r.s32() == 4 &&
+            r.vec3().contentEquals(floatArrayOf(-0.5f, 0f, 0f)) &&
+            r.vec3().contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) &&
+            r.vec3().contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) &&
+            r.vec3().contentEquals(floatArrayOf(0f, 0f, 0f)) &&
+            r.vec3().contentEquals(floatArrayOf(0f, 0f, 0f)) &&
+            r.remaining == 0
+    }
+    check("Messages objectGrab carries the real offset for a drag grab, zero by default") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val drag = Messages.objectGrab(
+            agent, session, 4242L, 4, Vec3(-0.5f, 0f, 0f),
+            Vec3(0.5f, 0.5f, 0f), Vec3(0.5f, 0.5f, 0f),
+            grabOffset = Vec3(-0.5f, 0f, 0f),
+        )
+        val touch = Messages.objectGrab(
+            agent, session, 4242L, 4, Vec3(-0.5f, 0f, 0f),
+            Vec3(0.5f, 0.5f, 0f), Vec3(0.5f, 0.5f, 0f),
+        )
+        val rd = WireReader(drag.body)
+        val rt = WireReader(touch.body)
+        rd.uuid(); rd.uuid(); rd.u32()
+        rt.uuid(); rt.uuid(); rt.u32()
+        drag.id == Msg.ObjectGrab &&
+            rd.vec3().contentEquals(floatArrayOf(-0.5f, 0f, 0f)) &&
+            rt.vec3().contentEquals(floatArrayOf(0f, 0f, 0f))
+    }
+    check("region connect sends ObjectGrab with the real offset on a grab, nothing when not connected") {
         val hit = ObjectTouchHit(
             localId = 4242L, faceIndex = 4, distanceM = 1.2f,
             point = Vec3(129.5f, 127.7f, 31.2f),
             objectLocalPoint = Vec3(-0.5f, 0f, 0f),
             uv = Vec3(0.5f, 0.5f, 0f), st = Vec3(0.5f, 0.5f, 0f),
         )
+        val grabEvent = ObjectDragEvent.Grabbed(
+            hit, PanelPointerHand.RIGHT, dragBoxId, Vec3(-0.5f, 0f, 0f), 1_000_000L,
+        )
         val created = mutableListOf<FakeRegionCircuit>()
         val scope = connectScope()
         val rc = RegionConnect(feedSession(), scope, connectFactory(created))
-        val before = rc.touchObject(hit)
+        val before = rc.grabObject(grabEvent)
         val result = runBlocking { rc.connect(connectFacts()) }
-        val sent = rc.touchObject(hit)
+        val sent = rc.grabObject(grabEvent)
         val grab = created[0].sent.firstOrNull { it.id == Msg.ObjectGrab }
         val degrab = created[0].sent.firstOrNull { it.id == Msg.ObjectDeGrab }
-        val gr = grab?.let { WireReader(it.body) }
-        val dr = degrab?.let { WireReader(it.body) }
+        val r = grab?.let { WireReader(it.body) }
         // The grab body: agentData (agent, session), u32 local
         // id, vec3 grab offset, u8 count, s32 face, vec3
         // position, vec3 uv, vec3 st, vec3 normal, vec3 binormal.
-        val grabOk = gr?.uuid() == java.util.UUID.fromString("11111111-1111-1111-1111-111111111111") &&
-            gr?.uuid() == java.util.UUID.fromString("22222222-2222-2222-2222-222222222222") &&
-            gr?.u32() == 4242L &&
-            gr?.vec3()?.contentEquals(floatArrayOf(0f, 0f, 0f)) == true &&
-            gr?.u8() == 1 && gr?.s32() == 4 &&
-            gr?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true &&
-            gr?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true &&
-            gr?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true
-        val degrabOk = dr?.uuid() != null && dr?.uuid() != null &&
-            dr?.u32() == 4242L && dr?.u8() == 1 && dr?.s32() == 4
+        val grabOk = r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 4242L &&
+            r?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true &&
+            r?.u8() == 1 && r?.s32() == 4 &&
+            r?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true
+        // The hold sends no degrab: the grab stands until the release.
         val ok = !before && result is RegionConnectResult.Connected && sent &&
-            grab?.reliable == true && degrab?.reliable == true &&
-            grabOk && degrabOk
+            grab?.reliable == true && degrab == null && grabOk
         rc.disconnect(); scope.cancel()
         ok
     }
-    fun touchLoopFacts() = goodSampleFacts(
-        rightTrigger = 1.0f,
-        rightAimPosition = doubleArrayOf(0.3, 1.2, -0.3),
-        rightAimOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
-    )
-    check("frame loop steps object touch when no panel is up and delivers the tap once") {
-        val delivered = mutableListOf<ObjectTouchEvent>()
+    check("region connect sends ObjectGrabUpdate on a move, skipped without a full id") {
+        val hit = ObjectTouchHit(
+            localId = 4242L, faceIndex = 4, distanceM = 1.2f,
+            point = Vec3(129.5f, 127.7f, 31.2f),
+            objectLocalPoint = Vec3(-0.5f, 0f, 0f),
+            uv = Vec3(0.5f, 0.5f, 0f), st = Vec3(0.5f, 0.5f, 0f),
+        )
+        val movedEvent = ObjectDragEvent.Moved(
+            hit, PanelPointerHand.RIGHT, dragBoxId, Vec3(-0.5f, 0f, 0f),
+            Vec3(129.5f, 127.8f, 31.2f), 32L, 1_032_000L,
+        )
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.updateGrabbedObject(movedEvent)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.updateGrabbedObject(movedEvent)
+        val noId = rc.updateGrabbedObject(movedEvent.copy(objectId = null))
+        val update = created[0].sent.firstOrNull { it.id == Msg.ObjectGrabUpdate }
+        val r = update?.let { WireReader(it.body) }
+        val updateOk = r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == dragBoxId &&
+            r?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(129.5f, 127.8f, 31.2f)) == true &&
+            r?.u32() == 32L && r?.u8() == 1 && r?.s32() == 4 &&
+            r?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true
+        val ok = !before && result is RegionConnectResult.Connected && sent && !noId &&
+            update?.reliable == true && updateOk &&
+            created[0].sent.count { it.id == Msg.ObjectGrabUpdate } == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("region connect sends ObjectDeGrab on a release, nothing when not connected") {
+        val hit = ObjectTouchHit(
+            localId = 4242L, faceIndex = 4, distanceM = 1.2f,
+            point = Vec3(129.5f, 127.7f, 31.2f),
+            objectLocalPoint = Vec3(-0.5f, 0f, 0f),
+            uv = Vec3(0.5f, 0.5f, 0f), st = Vec3(0.5f, 0.5f, 0f),
+        )
+        val releasedEvent = ObjectDragEvent.Released(hit, PanelPointerHand.RIGHT, 3, 1_100_000L)
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.releaseGrabbedObject(releasedEvent)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.releaseGrabbedObject(releasedEvent)
+        val degrab = created[0].sent.firstOrNull { it.id == Msg.ObjectDeGrab }
+        val r = degrab?.let { WireReader(it.body) }
+        val degrabOk = r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 4242L && r?.u8() == 1 && r?.s32() == 4 &&
+            r?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true
+        val ok = !before && result is RegionConnectResult.Connected && sent &&
+            degrab?.reliable == true && degrabOk
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("frame loop steps object drag when no panel is up and delivers the grab once") {
+        val delivered = mutableListOf<ObjectDragEvent>()
         val snapshot = WorldSnapshot(listOf(touchBox1), null, 1L)
         val sampler = feedSampler(touchLoopFacts())
         val (loop, _, _) = rigLoop(
             capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
             snapshot = { snapshot },
-            onObjectTouch = { delivered += it },
+            onObjectDrag = { delivered += it },
         )
         val first = loop.runOnce()
-        val state = loop.lastObjectTouch
+        val state = loop.lastObjectDrag
         val laser = loop.lastObjectTouchLaser
         val second = loop.runOnce()
         first == FrameLoopResult.RENDERED && second == FrameLoopResult.RENDERED &&
-            state != null && state.hovering &&
+            state != null && state.hovering && state.held &&
             state.hand == PanelPointerHand.RIGHT &&
             state.hit?.localId == 4242L &&
             kotlin.math.abs((state.hit?.distanceM ?: 0f) - 1.2f) < 1e-4f &&
-            state.touches == 1 && loop.objectTouchesDelivered == 1 &&
-            delivered.size == 1 && delivered[0].hit.localId == 4242L &&
+            state.grabs == 1 && loop.objectDragEventsDelivered == 1 &&
+            delivered.size == 1 && delivered[0] is ObjectDragEvent.Grabbed &&
             laser != null &&
             touchHitVec(laser.start, 0.3f, 1.2f, -0.3f) &&
             touchHitVec(laser.end, 0.3f, 1.2f, -1.5f)
+    }
+    check("frame loop delivers the drag release when the trigger falls") {
+        val delivered = mutableListOf<ObjectDragEvent>()
+        val pressed = touchLoopFacts()
+        val bridge = FakeSampleBridge(sampleFacts = pressed)
+        val native = NativeXrSample(bridge)
+        native.create()
+        val sampler = CaptureSampler(native)
+        val snapshot = WorldSnapshot(listOf(touchBox1), null, 1L)
+        val (loop, _, _) = rigLoop(
+            capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { snapshot },
+            onObjectDrag = { delivered += it },
+        )
+        val first = loop.runOnce()
+        bridge.sampleFacts = pressed.copy(
+            rightController = pressed.rightController.copy(trigger = 0.0f),
+        )
+        val second = loop.runOnce()
+        val state = loop.lastObjectDrag
+        first == FrameLoopResult.RENDERED && second == FrameLoopResult.RENDERED &&
+            delivered.size == 2 &&
+            delivered[0] is ObjectDragEvent.Grabbed &&
+            (delivered[1] as? ObjectDragEvent.Released)?.updatesSent == 0 &&
+            state != null && !state.held && state.releases == 1 &&
+            loop.objectDragEventsDelivered == 2
     }
     check("frame loop draws the touch laser to max length with no hit") {
         // The same aim, but the trigger released and no world.
@@ -16108,13 +16322,13 @@ fun main(args: Array<String>) {
             snapshot = { WorldSnapshot(emptyList(), null, 1L) },
         )
         val result = loop.runOnce()
-        val state = loop.lastObjectTouch
+        val state = loop.lastObjectDrag
         val laser = loop.lastObjectTouchLaser
         result == FrameLoopResult.RENDERED && state != null && !state.hovering &&
-            state.touches == 0 && laser != null &&
+            state.grabs == 0 && laser != null &&
             touchHitVec(laser.end, 0.3f, 1.2f, -3.3f)
     }
-    check("frame loop idles object touch while a panel is up") {
+    check("frame loop idles object drag while a panel is up") {
         val native = NativeXrSample(FakeSampleBridge(sampleFacts = touchLoopFacts()))
         native.create()
         val sampler = CaptureSampler(
@@ -16123,17 +16337,41 @@ fun main(args: Array<String>) {
         val source = FakeQuadSource(next = 3)
         val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
         panel.show()
-        val delivered = mutableListOf<ObjectTouchEvent>()
+        val delivered = mutableListOf<ObjectDragEvent>()
         val (loop, _, _) = rigLoop(
             panel = panel, capture = sampler,
             placement = { RigPlacement(rigAvatar, 0f) },
             snapshot = { WorldSnapshot(listOf(touchBox1), null, 1L) },
-            onObjectTouch = { delivered += it },
+            onObjectDrag = { delivered += it },
         )
         val result = loop.runOnce()
         result == FrameLoopResult.RENDERED &&
-            loop.lastObjectTouch == null && loop.lastObjectTouchLaser == null &&
-            loop.objectTouchesDelivered == 0 && delivered.isEmpty()
+            loop.lastObjectDrag == null && loop.lastObjectTouchLaser == null &&
+            loop.objectDragEventsDelivered == 0 && delivered.isEmpty()
+    }
+    check("frame loop releases a held grab when a panel opens") {
+        var panelUp = false
+        val bridge = FakeSampleBridge(sampleFacts = touchLoopFacts())
+        val native = NativeXrSample(bridge)
+        native.create()
+        val sampler = CaptureSampler(
+            native, panelGeometry = VrPanelGeometry.DEFAULT, panelActive = { panelUp },
+        )
+        val delivered = mutableListOf<ObjectDragEvent>()
+        val (loop, _, _) = rigLoop(
+            capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { WorldSnapshot(listOf(touchBox1), null, 1L) },
+            onObjectDrag = { delivered += it },
+        )
+        val first = loop.runOnce()
+        panelUp = true
+        val second = loop.runOnce()
+        first == FrameLoopResult.RENDERED && second == FrameLoopResult.RENDERED &&
+            delivered.size == 2 &&
+            delivered[0] is ObjectDragEvent.Grabbed &&
+            delivered[1] is ObjectDragEvent.Released &&
+            loop.lastObjectDrag == null && loop.lastObjectTouchLaser == null &&
+            loop.objectDragEventsDelivered == 2
     }
 
     println()

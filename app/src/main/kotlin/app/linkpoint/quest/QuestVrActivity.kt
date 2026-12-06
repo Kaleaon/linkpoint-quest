@@ -140,7 +140,7 @@ import app.linkpoint.quest.xr.LoginFormField
 import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
-import app.linkpoint.quest.xr.ObjectTouchEvent
+import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.VrFriendLog
@@ -3239,22 +3239,42 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Sends one object touch (M6 step 23) — loop thread. The
-     * grab+degrab pair rides the region connect's `touchObject`
-     * (the tap is the in-world click); the status line reports
-     * the result — "TOUCHED <localId> face <n>" on a send,
-     * "NOT CONNECTED" when the circuit is gone — and the send
-     * result stands until the next tap or a fresh login clears
-     * it. A failed send never reads as a touch.
+     * Sends one object-drag event (M6 step 24) — loop thread.
+     * A grab rides the region connect's `grabObject` and the
+     * status line reports "GRABBED <localId>" (or "NOT
+     * CONNECTED" when the circuit is gone); a move rides
+     * `updateGrabbedObject` and changes no status (the grab's
+     * report stands); a release rides `releaseGrabbedObject`
+     * and reports "MOVED <localId>" when the hold moved the
+     * object, "TOUCHED <localId> face <n>" when it never did
+     * (a tap is a short hold), or "NOT CONNECTED". The send
+     * result stands until the next event or a fresh login
+     * clears it. A failed send never reads as a grab.
      */
-    private fun onObjectTouch(event: ObjectTouchEvent) {
-        val sent = regionConnect?.touchObject(event.hit) ?: false
-        touchStatus = if (sent) {
-            "TOUCHED ${event.hit.localId} face ${event.hit.faceIndex}"
-        } else {
-            "NOT CONNECTED"
+    private fun onObjectDrag(event: ObjectDragEvent) {
+        when (event) {
+            is ObjectDragEvent.Grabbed -> {
+                val sent = regionConnect?.grabObject(event) ?: false
+                touchStatus = if (sent) {
+                    "GRABBED ${event.hit.localId}"
+                } else {
+                    "NOT CONNECTED"
+                }
+                runOnUiThread { renderStatus() }
+            }
+            is ObjectDragEvent.Moved -> {
+                regionConnect?.updateGrabbedObject(event)
+            }
+            is ObjectDragEvent.Released -> {
+                val sent = regionConnect?.releaseGrabbedObject(event) ?: false
+                touchStatus = when {
+                    !sent -> "NOT CONNECTED"
+                    event.updatesSent > 0 -> "MOVED ${event.hit.localId}"
+                    else -> "TOUCHED ${event.hit.localId} face ${event.hit.faceIndex}"
+                }
+                runOnUiThread { renderStatus() }
+            }
         }
-        runOnUiThread { renderStatus() }
     }
 
     /** The five text fields — the ones the VR keyboard types into. */
@@ -3495,15 +3515,17 @@ class QuestVrActivity : Activity() {
 
     /**
      * " — object hover 1234 face 2" while a controller hovers a
-     * world object, plus the last touch's send result ("TOUCHED
-     * 1234 face 2" / "NOT CONNECTED") once a tap has fired — or
-     * "" before the first stepped frame and whenever no panel is
-     * down in-world (docs/M6-OBJECT-TOUCH.md, step 23). The
-     * hover is the live one; the send result stands until the
-     * next tap or a fresh login clears it.
+     * world object, plus the last drag's send result ("GRABBED
+     * 1234" / "MOVED 1234" / "TOUCHED 1234 face 2" / "NOT
+     * CONNECTED") once a grab has fired — or "" before the
+     * first stepped frame and whenever no panel is down
+     * in-world (docs/M6-OBJECT-DRAG.md, step 24). The hover is
+     * the live one (the held object while a grab is held); the
+     * send result stands until the next event or a fresh login
+     * clears it.
      */
     private fun touchLine(loop: FrameLoop): String {
-        val touch = loop.lastObjectTouch
+        val touch = loop.lastObjectDrag
         if (touch == null && touchStatus.isEmpty()) return ""
         val parts = ArrayList<String>()
         if (touch?.hovering == true && touch.hit != null) {
@@ -3511,8 +3533,8 @@ class QuestVrActivity : Activity() {
         }
         if (touchStatus.isNotEmpty()) {
             parts += touchStatus
-        } else if (touch != null && touch.touches > 0) {
-            parts += "touched ×${touch.touches}"
+        } else if (touch != null && touch.grabs > 0) {
+            parts += "grabbed ×${touch.grabs}"
         }
         if (parts.isEmpty()) return ""
         return " — object " + parts.joinToString(", ")
@@ -4078,7 +4100,7 @@ class QuestVrActivity : Activity() {
                                         // A tap on a world object
                                         // sends the grab+degrab
                                         // pair (M6 step 23).
-                                        onObjectTouch = { event -> onObjectTouch(event) },
+                                        onObjectDrag = { event -> onObjectDrag(event) },
                                         // The capture toggles (M5
                                         // step 4): the loop reads
                                         // the effective toggles

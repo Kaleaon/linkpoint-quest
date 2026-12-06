@@ -98,6 +98,13 @@ and the laser ends at the hit.
 - The touch is a tap only: grab followed at once by degrab.
   Grab-and-hold (dragging an object, moving it) is a later
   step — the grab is released the same frame it is sent.
+  **Landed as step 24 (docs/M6-OBJECT-DRAG.md):** the press
+  edge now grabs and holds, the release degrabs, and the moves
+  in between ride ObjectGrabUpdate — a tap is a short hold
+  through the drag state machine (`VrObjectDrag.kt`), and the
+  step-23 `ObjectTouch` state machine + `RegionConnect
+  .touchObject` are retired. The pick in this doc (ray–OBB,
+  face numbers, UV / st, laser) is unchanged.
 - Touching another resident's avatar is selection, not a
   grab, and is not in this step; HUDs have their own touch
   path (their faces are not world objects).
@@ -107,6 +114,7 @@ and the laser ends at the hit.
 - First run on a Quest (the ray, the face number, the UV
   orientation, and the grab+degrab pair against a real
   scripted prim).
-- Grab-and-hold / drag.
+- Grab-and-hold / drag — **landed as step 24
+  (docs/M6-OBJECT-DRAG.md)**.
 - A touch highlight on the struck object (the laser ends at
   the hit; the object itself does not answer yet).

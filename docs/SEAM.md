@@ -375,7 +375,7 @@ Dec 4, 2026 — the remote main head read this run).
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `d05d757d4178244daba83bfeebfda882d3a2567e`
+  — blob `a6d03770e152677fb506284c21af00274a9e42a9`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
@@ -387,7 +387,12 @@ Dec 4, 2026 — the remote main head read this run).
   linkpoint-base — the android trunk parses no inbound
   `AgentWearablesUpdate`, so this file diverges from the
   trunk pin by that port until a trunk re-vendor brings it
-  in.
+  in. The blob moved again Dec 6, 2026 (M6 step 24): the file
+  now also carries `objectGrabUpdate` (Low 118), ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it — and `objectGrab` takes the real
+  grab offset (default zero, so the touch's call is
+  unchanged); same divergence class as the step-16 port.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

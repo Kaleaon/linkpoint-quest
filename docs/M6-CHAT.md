@@ -129,7 +129,7 @@ tree is clean after a build.
 
 ## Step 3 — instant messages: receive + log + send
 
-Landed Dec 5, 2026 (remote — see STATE.md). The IM data plane:
+Landed Dec 5, 2026 (remote 6cd2877e). The IM data plane:
 a 1:1 message arrives, is logged in its correspondent's thread,
 and the wearer can send one back — but the thread view + reply
 composer is the next step, not this one (see above).

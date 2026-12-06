@@ -151,6 +151,8 @@ import app.linkpoint.quest.xr.attachmentPointPageRows
 import app.linkpoint.quest.xr.renderAttachmentPickerPixels
 import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
 import app.linkpoint.quest.xr.InventoryEntry
+import app.linkpoint.quest.xr.InventoryDelete
+import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
@@ -1317,6 +1319,16 @@ class QuestVrActivity : Activity() {
     private var inventoryStatusError: Boolean = false
 
     /**
+     * The inventory delete arm (M6 step 38 —
+     * docs/M6-INVENTORY.md): whether DELETE is latched and
+     * which item id waits for its confirming second tap.
+     * Loop-thread only, like the view flags above — the
+     * pixels provider reads it, panel clicks step it, a
+     * fresh login disarms it.
+     */
+    private var inventoryDelete: InventoryDelete = InventoryDelete.EMPTY
+
+    /**
      * The folder whose contents a fetch is in flight for, or
      * null when none is (M6 step 14) — written by the loop
      * thread when it launches a fetch and by the region scope
@@ -2233,6 +2245,8 @@ class QuestVrActivity : Activity() {
                 playingAnimationIds = playingAnimationIds,
                 activeGestureItemIds = activeGestureItemIds,
                 mutedCount = mutedObjects.mutedObjectIds.size,
+                deleteArmed = inventoryDelete.armed,
+                pendingDeleteId = inventoryDelete.pendingId,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2737,18 +2751,34 @@ class QuestVrActivity : Activity() {
                     muteListStatus = ""
                     muteListStatusError = false
                 }
+                InventoryPanelHit.Delete -> {
+                    // DELETE: latch — or drop — the delete arm
+                    // (M6 step 38). Arming clears any pending
+                    // mark, so a re-arm never carries a stale
+                    // confirm; disarming clears the status, so
+                    // a stale "TAP AGAIN" never stands.
+                    inventoryDelete = inventoryDelete.toggleArmed()
+                    inventoryStatus =
+                        if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
+                    inventoryStatusError = false
+                }
                 InventoryPanelHit.Back -> {
                     // BACK: up one level — to the parent folder
                     // when the open folder has one in the
                     // inventory, else to the chat view (the root
                     // has no parent, and neither does a folder
                     // the inventory does not know). The status
-                    // clears with the step up.
+                    // clears with the step up. The pending mark
+                    // clears too — a confirm never rides into
+                    // another folder — and leaving the view
+                    // disarms outright.
+                    inventoryDelete = inventoryDelete.clearPending()
                     val parent = folderId?.let { inventory.folders[it]?.parentId }
                     if (parent == null) {
                         inventoryOpen = false
                         inventoryFolderId = null
                         closePointPicker()
+                        inventoryDelete = inventoryDelete.disarm()
                         inventoryStatus = ""
                     } else {
                         openInventoryFolder(parent)
@@ -2758,10 +2788,30 @@ class QuestVrActivity : Activity() {
                     val entries = folderId?.let { inventory.listedEntries(it) } ?: emptyList()
                     val entry = entries.getOrNull(hit.index) ?: return
                     // A folder opens; an item wears (or
-                    // detaches, when this login rezzed it).
+                    // detaches, when this login rezzed it) —
+                    // unless the delete arm is latched (M6 step
+                    // 38): then a folder opens and clears the
+                    // pending mark, and an item row marks
+                    // pending on its first tap and deletes on
+                    // its confirming second.
                     when (entry) {
-                        is InventoryEntry.Folder -> openInventoryFolder(entry.folder.id)
-                        is InventoryEntry.Item -> wearItem(entry.item)
+                        is InventoryEntry.Folder -> {
+                            inventoryDelete = inventoryDelete.clearPending()
+                            openInventoryFolder(entry.folder.id)
+                        }
+                        is InventoryEntry.Item -> {
+                            val (next, tap) = inventoryDelete.tap(entry.item.id)
+                            inventoryDelete = next
+                            when (tap) {
+                                InventoryDeleteTap.NotArmed -> wearItem(entry.item)
+                                is InventoryDeleteTap.FirstTap -> {
+                                    inventoryStatus =
+                                        "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
+                                    inventoryStatusError = false
+                                }
+                                is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
+                            }
+                        }
                     }
                 }
             }
@@ -4305,6 +4355,41 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Deletes one inventory item from the inventory view
+     * (M6 step 38 — docs/M6-INVENTORY.md), loop thread,
+     * after the delete arm's confirming second tap. The
+     * send goes first: a failed send keeps the item — and
+     * the pending mark with it, so the wearer can retry —
+     * and only a send that returned true drops the local
+     * record (the step-37 unmute rule). The drop covers
+     * every local set the item can stand in — the folder's
+     * items, the worn attachments, the worn clothing, the
+     * outfit's pre-login attachments, the active gestures,
+     * the playing animations by asset id — so no row keeps
+     * marking a deleted item. The grid detaches a worn
+     * attachment as a side effect of deleting its item,
+     * which is why the worn sets drop here too.
+     */
+    private fun deleteInventoryItem(item: InventoryItem) {
+        val name = wearDisplayName(item)
+        val sent = regionConnect?.removeInventoryItem(item.id) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        inventory = inventory.withoutItem(item.id)
+        wear = wear.withoutWorn(item.id)
+        wearables = wearables.withoutWorn(item.id)
+        outfit = outfit.withoutWorn(item.id)
+        activeGestureItemIds = activeGestureItemIds - item.id
+        if (item.assetId != null) playingAnimationIds = playingAnimationIds - item.assetId
+        inventoryDelete = inventoryDelete.clearPending()
+        inventoryStatus = "DELETED $name"
+        inventoryStatusError = false
+    }
+
+    /**
      * Plays — or stops — one inventory animation from the
      * inventory view (M6 step 33 —
      * docs/M6-ANIMATIONS.md), loop thread. The tap toggles
@@ -5746,6 +5831,12 @@ class QuestVrActivity : Activity() {
                         // so a fresh login starts unworn instead
                         // of standing a stale outfit.
                         wearables = VrWearables.EMPTY
+                        // The delete arm goes with it (M6,
+                        // step 38): it names an item from the
+                        // old account's inventory, so a fresh
+                        // login disarms it instead of offering
+                        // the old item's confirm.
+                        inventoryDelete = InventoryDelete.EMPTY
                         // The playing animations go with it (M6,
                         // step 33): the set belongs to the old
                         // session — the grid re-sends it when the

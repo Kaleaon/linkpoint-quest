@@ -349,6 +349,8 @@ import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.CALLING_CARD_FOLDER_TYPE
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
+import app.linkpoint.quest.xr.InventoryDelete
+import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
@@ -18474,6 +18476,118 @@ fun main(args: Array<String>) {
         val scope = connectScope()
         val rc = RegionConnect(feedSession(), scope, connectFactory(created))
         val ok = !rc.unmuteObject(dialogId(1), "Vendor 1") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+
+    // --- 92. M6, step 38 — delete inventory items from VR
+    // (docs/M6-INVENTORY.md): DELETE on the inventory
+    // view's bottom row (right of BACK, the mirror of
+    // MUTED) latches the delete arm; a tap on an item row
+    // marks it pending, a second tap on the same row
+    // deletes it through a reliable RemoveInventoryItem
+    // (Low 270 — the flat viewer's own delete route), and
+    // the local record drops only when the send returns
+    // true. A tap on a different row re-targets, a folder
+    // tap or BACK clears the pending mark, and closing the
+    // view or a fresh login disarms outright.
+    check("delete arm starts disarmed with nothing pending") {
+        val arm = InventoryDelete.EMPTY
+        !arm.armed && arm.pendingId == null
+    }
+    check("DELETE toggles the arm and a re-arm clears the pending mark") {
+        val armed = InventoryDelete.EMPTY.toggleArmed()
+        val (marked, _) = armed.tap(invItemZebra)
+        val rearmed = marked.toggleArmed()
+        val disarmed = rearmed.toggleArmed()
+        armed.armed && marked.pendingId == invItemZebra &&
+            !rearmed.armed && rearmed.pendingId == null &&
+            disarmed.armed && disarmed.pendingId == null
+    }
+    check("a tap while disarmed is not a delete tap") {
+        val (next, tap) = InventoryDelete.EMPTY.tap(invItemZebra)
+        tap is InventoryDeleteTap.NotArmed && next == InventoryDelete.EMPTY
+    }
+    check("first tap marks the item pending, a second tap on it confirms") {
+        val armed = InventoryDelete.EMPTY.toggleArmed()
+        val (marked, first) = armed.tap(invItemZebra)
+        val (_, second) = marked.tap(invItemZebra)
+        first is InventoryDeleteTap.FirstTap &&
+            (first as InventoryDeleteTap.FirstTap).itemId == invItemZebra &&
+            marked.pendingId == invItemZebra &&
+            second is InventoryDeleteTap.Confirm &&
+            (second as InventoryDeleteTap.Confirm).itemId == invItemZebra
+    }
+    check("a tap on a different item re-targets instead of confirming") {
+        val armed = InventoryDelete.EMPTY.toggleArmed()
+        val (marked, _) = armed.tap(invItemZebra)
+        val (retargeted, second) = marked.tap(invItemApple)
+        val (_, third) = retargeted.tap(invItemZebra)
+        second is InventoryDeleteTap.FirstTap &&
+            (second as InventoryDeleteTap.FirstTap).itemId == invItemApple &&
+            retargeted.pendingId == invItemApple &&
+            third is InventoryDeleteTap.FirstTap &&
+            (third as InventoryDeleteTap.FirstTap).itemId == invItemZebra
+    }
+    check("BACK clears the pending mark but keeps the arm; disarm clears both") {
+        val armed = InventoryDelete.EMPTY.toggleArmed()
+        val (marked, _) = armed.tap(invItemZebra)
+        val backed = marked.clearPending()
+        backed.armed && backed.pendingId == null &&
+            marked.disarm() == InventoryDelete.EMPTY
+    }
+    check("withoutItem drops only that item from its folder") {
+        val merged = invMerged()
+        val dropped = merged.withoutItem(invItemZebra)
+        dropped.state.items[invRoot]?.map { it.id } == listOf(invItemApple) &&
+            dropped.folders.size == merged.folders.size &&
+            invRoot in dropped.state.loaded &&
+            dropped.state.items[invRoot]?.size == 1
+    }
+    check("withoutItem with an unknown id changes nothing") {
+        val merged = invMerged()
+        merged.withoutItem(dialogId(9)) == merged
+    }
+    check("inventory layout: DELETE hits bottom-right, MUTED BACK and rows still hit") {
+        InventoryPanelLayout.hitAt(0.8360f, 0.8086f) == InventoryPanelHit.Delete &&
+            InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
+            InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back &&
+            InventoryPanelLayout.hitAt(0.5f, 0.1211f) == InventoryPanelHit.EntryRow(0) &&
+            InventoryPanelLayout.hitAt(0.5f, 0.65f) == null
+    }
+    check("inventory render draws DELETE teal bottom-right, lit while armed") {
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val armed = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, deleteArmed = true), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 856, 414), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 856, 414), 94, 234, 212)
+    }
+    check("removeInventoryItem sends a reliable RemoveInventoryItem with agent, session and item") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.removeInventoryItem(dialogId(1))
+        val msg = created[0].sent.firstOrNull { it.id == Msg.RemoveInventoryItem }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), count 1, the item id.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 1 && r?.uuid() == dialogId(1)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("removeInventoryItem before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.removeInventoryItem(dialogId(1)) && created.isEmpty()
         scope.cancel()
         ok
     }

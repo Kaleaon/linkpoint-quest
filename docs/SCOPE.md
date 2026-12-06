@@ -1136,6 +1136,27 @@ section, docs/M2-RIG-PLACEMENT.md.
   Host-verified by ProbeHarness section 91 (11
   checks, harness 1466 total). Still owed: first run
   on a Quest.
+- [x] Delete inventory items from VR, step 38
+  (landed Dec 6, 2026 — docs/M6-INVENTORY.md): the
+  pure-Kotlin `InventoryDelete` arm (DELETE latches it,
+  a tap on an item row marks it pending, a second tap on
+  the same row confirms, a tap on a different row
+  re-targets, a folder tap or BACK clears the pending
+  mark, closing the view or a fresh login disarms it)
+  + `VrInventory.withoutItem` (drops the item from its
+  folder's list, an unknown id changes nothing) + the
+  region connect's `removeInventoryItem` (reliable
+  `RemoveInventoryItem`, Low 270 — the flat viewer's own
+  delete route, already in the vendored trunk) + the
+  activity's send-first delete (the local record drops
+  only when the send returns true, from the folder's
+  items and every worn / active / playing set) + the
+  DELETE button on the inventory view's bottom row,
+  right of BACK (the mirror of MUTED), lit while armed,
+  with the pending row reading " (DELETE?)".
+  Host-verified by ProbeHarness section 92 (12
+  checks, harness 1478 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -1929,6 +1929,28 @@ class RegionConnect(
     }
 
     /**
+     * Delete one inventory item on the grid (M6 step 38 —
+     * docs/M6-INVENTORY.md): a reliable
+     * RemoveInventoryItem (Low 270) carrying the item's id
+     * — the flat viewer's own delete route (the base's
+     * `UdpInventoryDataSource.deleteItem` sends exactly
+     * this message), so the delete stands on the flat
+     * viewer too and across logins. Returns false — and
+     * sends nothing — when not CONNECTED or with no
+     * circuit. The caller owns the local record — and
+     * unlike a mute, the local delete waits for this send:
+     * a failed send keeps the item, because the grid
+     * would still hold it and a row that silently returns
+     * reads as broken.
+     */
+    fun removeInventoryItem(itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.removeInventoryItem(agentId(), sessionId(), itemId))
+        return true
+    }
+
+    /**
      * Ask the simulator for the resident's mute list (M6
      * step 36 — docs/M6-MUTE-SEED.md): a reliable
      * `MuteListRequest` (Low 262) carrying the CRC of

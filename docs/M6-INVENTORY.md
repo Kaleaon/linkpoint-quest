@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -6,12 +6,93 @@ bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
 Step 16 landed Dec 6, 2026 (remote
 ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed Dec 6, 2026 (remote
 d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
-ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
-host-verified by ProbeHarness sections 66 (11 checks) + 67
+ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
+— see the docs follow-up for the sha). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
++ 38 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
-checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total).
+checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
+(12 checks, harness 1478 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 38 — deleting inventory items from the view
+
+The inventory view could wear, detach, play and activate — but
+never throw anything away: clearing clutter meant leaving VR
+for the flat viewer. This step is the delete. Deleting is
+destructive — the grid drops the item outright on
+`RemoveInventoryItem` (Low 270) — so the view never deletes
+on a single tap: DELETE latches an arm, a tap on an item row
+marks it pending, and only a second tap on the same row
+deletes it.
+
+- **The wire (vendored trunk — nothing re-derived)** —
+  `Messages.removeInventoryItem` (Low 270) was already in
+  the vendored trunk, carrying agent + session + count 1 +
+  the item id. It is the flat viewer's own delete route:
+  the base's `UdpInventoryDataSource.deleteItem` sends
+  exactly this message, and the flat viewer's
+  `InventoryRepository.deleteItem` falls back to it
+  whenever the AIS capability is absent — so the delete
+  stands on the flat viewer too and across logins. No new
+  wire was ported for this step; the rename wire
+  (`UpdateInventoryItem`, Low 266) is still unported and
+  belongs to a rename step, and the move wire
+  (`MoveInventoryItem`, Low 268) to a move step.
+- **The model** — `app/linkpoint/quest/xr/VrInventoryDelete.kt`:
+  `InventoryDelete` is the arm (latched or not, and the
+  pending item id, if any) with its transitions: DELETE
+  toggles the arm and clears the pending mark, a tap while
+  disarmed is not a delete tap, the first tap on an item
+  marks it pending, the second tap on the same item
+  confirms, a tap on a different item re-targets instead
+  of confirming, BACK or opening a folder clears the
+  pending mark, and closing the view or a fresh login
+  disarms outright. The confirm is by item id, never by
+  name: two items sharing a name are distinct deletes, and
+  a rename between the two taps never deletes the wrong
+  one. `VrInventory.withoutItem` drops one item from
+  whichever folder list holds it (an unknown id changes
+  nothing; the folder stays in `loaded` — an empty list is
+  a fetched answer, not an unfetched one).
+- **The connect** — `RegionConnect.removeInventoryItem`
+  (reliable `RemoveInventoryItem`, false + nothing sent
+  when not CONNECTED or with no circuit). The caller owns
+  the local record — and unlike a mute, the local delete
+  waits for this send: a failed send keeps the item (and
+  the pending mark, so the wearer can retry), because the
+  grid would still hold it and a row that silently returns
+  reads as broken. A re-fetch of the folder would drop the
+  item anyway (the trunk's wholesale rule), so the local
+  drop is only the immediate echo of the send.
+- **The activity** — the `inventoryDelete` loop-thread var
+  (a fresh login disarms it — it names an item from the
+  old account's inventory) + the pixels provider passing
+  the arm and the pending id to the panel + the DELETE
+  branch in the click dispatch (latch / drop, with the
+  status reading "DELETE ARMED — TAP AN ITEM" while armed)
+  + the armed row branch (a folder opens and clears the
+  pending mark; an item row marks pending — "TAP AGAIN TO
+  DELETE <name>" on the status line — or deletes on its
+  confirming second tap; a disarmed tap wears as before)
+  + `deleteInventoryItem` (send-first; on success the
+  item drops from the folder's items and from every local
+  set it can stand in — the worn attachments, the worn
+  clothing, the outfit's pre-login attachments, the active
+  gestures, the playing animations by asset id — so no row
+  keeps marking a deleted item; the grid detaches a worn
+  attachment as a side effect of deleting its item, which
+  is why the worn sets drop here too; "DELETED <name>" on
+  the status line, "NOT CONNECTED" in red when the send
+  fails).
+- **The view** — the DELETE button, bottom row right of
+  BACK (the mirror of the MUTED button; the bottom row's
+  right half was free), teal, lit while armed; the pending
+  row reads " (DELETE?)" after its name, so the confirm
+  the wearer is about to give is visible on the row
+  itself, not only on the status line. The button draws
+  even when disarmed, so the wearer arms it to delete, not
+  only to check the arm.
 
 ## Step 37 note — the MUTED button (Dec 6, 2026)
 
@@ -711,4 +792,16 @@ two skeleton folders — Calling Cards (type 2) and Trash
   and the COF at folder type 46 is the route that yields
   the ids), the outfit record marks the rows, and the tap
   detaches by the resolved item id.
+- Deleting inventory items from the view — LANDED as step
+  38 above (Dec 6, 2026): the pure-Kotlin delete arm
+  (DELETE latches, first tap marks pending, second tap on
+  the same row confirms, a different row re-targets) + the
+  region connect's `removeInventoryItem` (reliable
+  `RemoveInventoryItem`, Low 270 — the flat viewer's own
+  delete route, already in the vendored trunk) + the
+  activity's send-first delete (the local record drops
+  only when the send returns true, from the folder's items
+  and every worn / active / playing set) + the DELETE
+  button bottom-right of BACK, lit while armed, with the
+  pending row reading " (DELETE?)".
 - First run on a Quest.

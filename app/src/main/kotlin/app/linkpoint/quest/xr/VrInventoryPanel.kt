@@ -173,9 +173,20 @@ data class InventoryPanelState(
      * empty, not only to unmute.
      */
     val mutedCount: Int = 0,
+    /**
+     * The delete arm (M6, step 38 —
+     * docs/M6-INVENTORY.md): [deleteArmed] says DELETE is
+     * latched, and [pendingDeleteId] is the item id waiting
+     * for its confirming second tap, if any. The pending
+     * row reads " (DELETE?)" after its name, so the confirm
+     * the wearer is about to give is visible on the row
+     * itself, not only on the status line.
+     */
+    val deleteArmed: Boolean = false,
+    val pendingDeleteId: UUID? = null,
 )
 
-/** One hit of the inventory list — an entry row (by visible index), the MUTED button, or BACK. */
+/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, or BACK. */
 sealed interface InventoryPanelHit {
     /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
@@ -186,6 +197,15 @@ sealed interface InventoryPanelHit {
      * the list returns here.
      */
     object Muted : InventoryPanelHit
+    /**
+     * The DELETE button (M6 step 38, docs/M6-INVENTORY.md)
+     * — latches the delete arm; a tap on an item row then
+     * marks it pending, and a second tap on the same row
+     * deletes it. The button draws even when nothing is
+     * armed — the wearer arms it to delete, not only to
+     * check the arm.
+     */
+    object Delete : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
 }
@@ -210,14 +230,25 @@ object InventoryPanelLayout {
     val mutedButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
+     * DELETE — bottom row, right of BACK, the mirror of the
+     * MUTED button (M6 step 38, docs/M6-INVENTORY.md):
+     * latches the delete arm. The bottom row's right half
+     * was free — MUTED sits left, BACK sits centred — so
+     * the button takes the free slot without moving
+     * anything the wearer's hand already knows.
+     */
+    val deleteButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
-     * lands on no hit (title, gaps, status line). MUTED wins
-     * over a row — the rects do not overlap, so the order is
-     * only a guard. A non-finite UV is no hit, never a crash.
+     * lands on no hit (title, gaps, status line). MUTED and
+     * DELETE win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): InventoryPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (mutedButton.contains(u, v)) return InventoryPanelHit.Muted
+        if (deleteButton.contains(u, v)) return InventoryPanelHit.Delete
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> InventoryPanelHit.Back
@@ -246,7 +277,11 @@ object InventoryPanelLayout {
  * 34), and the row reads " (WORN)" after the name then, or
  * " (PLAYING)" while the simulator's echo reports its asset
  * id active, or " (ACTIVE)" while this login's own record
- * holds its item id as an activated gesture. Or the empty hint when
+ * holds its item id as an activated gesture, or " (DELETE?)"
+ * while the delete arm waits for its confirming second tap
+ * on it (M6 step 38). DELETE latches the arm from the
+ * bottom row, right of BACK; MUTED opens the mute list
+ * from the bottom row, left of BACK. Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -318,12 +353,17 @@ fun renderInventoryPanelPixels(
             // record holds its item id as activated (M6 step
             // 34) — the grid sends no gesture-active echo, so
             // the mark follows the send, not an echo.
+            // A pending delete's row reads " (DELETE?)" after
+            // its name while the arm waits for its confirming
+            // second tap (M6 step 38) — the confirm the wearer
+            // is about to give is visible on the row itself.
             val text = entry.describe() +
                 if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.assetId != null &&
                     entry.item.assetId in state.playingAnimationIds
                 ) " (PLAYING)" else "" +
-                if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else ""
+                if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else ""
             drawText(
                 pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,
@@ -368,6 +408,27 @@ fun renderInventoryPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // DELETE: teal, bottom row right of BACK — latches the
+    // delete arm (M6 step 38, docs/M6-INVENTORY.md); lit
+    // while armed, so the wearer sees the arm is live
+    // before tapping a row. It draws even when disarmed,
+    // so the wearer arms it to delete, not only to check
+    // the arm.
+    val (dx, dy, dw, dh) = intArrayOf(
+        (InventoryPanelLayout.deleteButton.x * width).toInt(),
+        (InventoryPanelLayout.deleteButton.y * height).toInt(),
+        (InventoryPanelLayout.deleteButton.w * width).toInt(),
+        (InventoryPanelLayout.deleteButton.h * height).toInt(),
+    )
+    val deleteHovered = state.hover?.let { InventoryPanelLayout.deleteButton.contains(it.u, it.v) } ?: false
+    val deleteFill = if (state.deleteArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, dx, dy, dw, dh, if (deleteHovered) BUTTON_FILL_HOVER else deleteFill)
+    if (deleteHovered) {
+        drawRectOutline(pixels, width, height, dx, dy, dw, dh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val deleteY = dy + (dh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "DELETE", valueScale, dx + dw / 2, deleteY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

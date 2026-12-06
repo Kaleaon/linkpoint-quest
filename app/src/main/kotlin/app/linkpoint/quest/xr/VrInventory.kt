@@ -118,6 +118,28 @@ data class VrInventory(
         )
 
     /**
+     * Drop one item from the local record (M6, step 38 —
+     * docs/M6-INVENTORY.md): the folder holding it lists
+     * one item fewer; every other folder stands, and an
+     * unknown id changes nothing. The folder stays in
+     * `loaded` — it was fetched, and an empty list is a
+     * fetched answer, not an unfetched one. A re-fetch
+     * would drop it anyway (the trunk's wholesale rule),
+     * so this is only the immediate echo of a delete send
+     * that already returned true.
+     */
+    fun withoutItem(itemId: UUID): VrInventory {
+        val holder = state.items.entries.firstOrNull { (_, items) ->
+            items.any { it.id == itemId }
+        } ?: return this
+        return VrInventory(
+            state.copy(
+                items = state.items + (holder.key to holder.value.filter { it.id != itemId }),
+            ),
+        )
+    }
+
+    /**
      * The folder a friendship accept files the calling card
      * in — the flat viewer's chain: the folder with
      * `typeDefault == 2`, then the inventory root, then the

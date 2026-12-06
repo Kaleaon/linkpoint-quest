@@ -204,7 +204,7 @@ no wire code — only the shell-side shape around it.
 
 ## Step 4 — the IM thread view + reply composer
 
-Landed Dec 5, 2026 (remote — see STATE.md). The wearer can
+Landed Dec 5, 2026 (remote 7a8f6c1f). The wearer can
 pick a thread and type a reply in VR now — the IM data plane
 step 3 built gets its view, on the same panel the chat view
 rides.

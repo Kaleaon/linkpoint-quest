@@ -1,5 +1,7 @@
 # M6, step 34 — activate / deactivate our own inventory gestures (Dec 6, 2026)
 
+Remote: f5c99a78f5cc611029918ed5c8be545fbc811537 (tree f5c8429cb834034ab558f50a4379869e13dd8d0e, parent df3ea8868300452549532f54695c18a0b08980c4).
+
 The wearer's gestures, tapped in the inventory view to
 activate — or deactivate, when this login already
 activated one — through the region connect. A gesture

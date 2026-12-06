@@ -1935,6 +1935,26 @@ class RegionConnect(
         return true
     }
 
+    /**
+     * Start or stop one of our avatar's animations (M6
+     * inventory, step 33 — docs/M6-ANIMATIONS.md): a reliable
+     * AgentAnimation (High 5) carrying the animation asset id
+     * — the inventory item's asset id, not the item id (the
+     * trunk builder's shape, and the base's) — with `start`
+     * true to play and false to stop. False when not
+     * connected, so the caller's status can say so instead of
+     * claiming the animation played. The simulator answers
+     * through the AvatarAnimation echo (M6 step 32), which is
+     * how the shell learns the animation is actually active —
+     * this send only asks.
+     */
+    fun playAnimation(animationAssetId: UUID, start: Boolean = true): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.agentAnimation(agentId(), sessionId(), animationAssetId, start))
+        return true
+    }
+
     /** The trunk's agentUpdateLoop: an idle update every second while connected. */
     private suspend fun agentUpdateLoop() {
         while (scope.isActive) {

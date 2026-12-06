@@ -1044,6 +1044,20 @@ section, docs/M2-RIG-PLACEMENT.md.
   pose when one stands). Host-verified by ProbeHarness
   section 86 (9 checks, harness 1400 total). Still owed:
   first run on a Quest.
+- [x] Play / stop our own inventory animations, step 33
+  (landed Dec 6, 2026 — docs/M6-ANIMATIONS.md): the
+  pure-Kotlin `VrAnimations` model (the Animations folder,
+  `typeDefault == 20`, and its asset-type-20 items, sorted
+  by name) + the region connect's `playAnimation` (reliable
+  `AgentAnimation`, High 5, carrying the item's asset id,
+  never the item id) + the activity's `toggleAnimation`
+  (a tap plays, a tap on one the echo already reports
+  active stops; the status names the request, the row's
+  " (PLAYING)" mark follows the echo) + the inventory
+  view's animation branch in `wearItem` (an animation never
+  answers "NOT WEARABLE"). Host-verified by ProbeHarness
+  section 87 (11 checks, harness 1411 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

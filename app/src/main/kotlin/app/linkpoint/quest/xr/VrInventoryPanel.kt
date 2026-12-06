@@ -74,7 +74,7 @@ const val INVENTORY_PANEL_VISIBLE_ENTRIES: Int = 9
 sealed interface InventoryEntry {
     /** A subfolder — tapping it opens the folder. */
     data class Folder(val folder: InventoryFolder) : InventoryEntry
-    /** An item — tap opens the point picker (attachments) or detaches it (worn this login). */
+    /** An item — tap opens the point picker (attachments), detaches it (worn this login), or plays / stops it (an animation, M6 step 33). */
     data class Item(val item: InventoryItem) : InventoryEntry
 
     /**
@@ -145,6 +145,16 @@ data class InventoryPanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val wornItemIds: Set<UUID> = emptySet(),
+    /**
+     * The animation asset ids the simulator's AvatarAnimation
+     * echo (M6 step 32) currently reports active for our own
+     * avatar (M6, step 33 — docs/M6-ANIMATIONS.md): an
+     * animation item's row reads " (PLAYING)" while its asset
+     * id stands here. The set is the grid's word, never the
+     * tap's — a row only marks once the echo confirms the
+     * animation is playing.
+     */
+    val playingAnimationIds: Set<UUID> = emptySet(),
 )
 
 /** One hit of the inventory list — an entry row (by visible index) or BACK. */
@@ -193,8 +203,10 @@ object InventoryPanelLayout {
  * reads "NAME /" and draws bright (tapping it opens the
  * folder), an item row reads "NAME (TYPE)" and draws dim (an
  * item is not a folder — a tap opens the point picker, or
- * detaches it when this login already rezzed it, and the row
- * reads " (WORN)" after the name then). Or the empty hint when
+ * detaches it when this login already rezzed it, or plays /
+ * stops it when it is an animation (M6 step 33), and the row
+ * reads " (WORN)" after the name then, or " (PLAYING)" while
+ * the simulator's echo reports its asset id active). Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -258,8 +270,15 @@ fun renderInventoryPanelPixels(
             // " (WORN)" after its name, so the wearer sees
             // what is on (this login's record only — an
             // attachment worn before this login is not marked).
+            // An animation item's row reads " (PLAYING)" after
+            // its name while the simulator's echo reports its
+            // asset id active (M6 step 33) — the grid's word,
+            // not the tap's.
             val text = entry.describe() +
-                if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else ""
+                if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.assetId != null &&
+                    entry.item.assetId in state.playingAnimationIds
+                ) " (PLAYING)" else ""
             drawText(
                 pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,

@@ -196,6 +196,7 @@ import app.linkpoint.quest.xr.SitPanelState
 import app.linkpoint.quest.xr.SitPose
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
+import app.linkpoint.quest.xr.animationEntryOf
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.wearableTypeCodeOf
@@ -775,6 +776,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var wearables: VrWearables = VrWearables.EMPTY
+
+    /**
+     * The animation asset ids the simulator currently
+     * reports active for our own avatar (M6, step 33 —
+     * docs/M6-ANIMATIONS.md), as the AvatarAnimation echo
+     * (M6 step 32) carries them: the set is replaced wholesale
+     * on every echo, including the locomotion ids — the
+     * inventory view only marks a row whose animation asset
+     * id stands in it, so a walk or sit id never marks a row.
+     * Volatile, like [wearables]: written on the region scope
+     * (an echo lands) and read on the loop thread (the pixels
+     * provider marks the playing rows). A fresh login clears
+     * it — the set belongs to the old session, and the rows
+     * stay unmarked until the next echo says otherwise.
+     */
+    @Volatile
+    private var playingAnimationIds: Set<UUID> = emptySet()
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -2026,6 +2044,7 @@ class QuestVrActivity : Activity() {
                 status = inventoryStatus,
                 statusError = inventoryStatusError,
                 wornItemIds = wear.worn.keys + wearables.worn.keys + outfit.wornAttachmentIds,
+                playingAnimationIds = playingAnimationIds,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -3787,7 +3806,11 @@ class QuestVrActivity : Activity() {
      * an item with no known wearable slot says "NO SLOT" and
      * sends nothing. Anything else unwearable says "NOT
      * WEARABLE" — both refusals, red — and neither sends
-     * anything. The worn record is marked only after the
+     * anything. An animation item (M6 step 33) never reaches
+     * the wear dispatch at all: the tap plays or stops it
+     * through `toggleAnimation` instead, and the row's
+     * " (PLAYING)" mark follows the simulator's echo, not
+     * the tap. The worn record is marked only after the
      * send returns true, so a send with nowhere to go ("NOT
      * CONNECTED", red) never reads as worn or detached. The
      * send itself rides the circuit's thread-safe `send`, so
@@ -3800,6 +3823,17 @@ class QuestVrActivity : Activity() {
      * appearance update lands.
      */
     private fun wearItem(item: InventoryItem) {
+        // An animation item plays or stops instead of
+        // wearing (M6 step 33 — docs/M6-ANIMATIONS.md): the
+        // tap toggles it through the region connect, and the
+        // row's " (PLAYING)" mark follows the simulator's
+        // echo. Without this branch an animation would fall
+        // through to "NOT WEARABLE", because no wear kind
+        // claims it.
+        if (animationEntryOf(item) != null) {
+            toggleAnimation(item)
+            return
+        }
         when (wearKindOf(item)) {
             WearKind.WEARABLE -> {
                 val name = wearDisplayName(item)
@@ -3851,6 +3885,37 @@ class QuestVrActivity : Activity() {
         pointPickerItem = item
         pointPickerPage = 0
         inventoryStatus = ""
+        inventoryStatusError = false
+    }
+
+    /**
+     * Plays — or stops — one inventory animation from the
+     * inventory view (M6 step 33 —
+     * docs/M6-ANIMATIONS.md), loop thread. The tap toggles
+     * on the echo's word: an animation whose asset id the
+     * simulator currently reports active stops, any other
+     * plays, through the region connect's `playAnimation`
+     * (reliable AgentAnimation, High 5, carrying the asset
+     * id). The status names the request ("PLAYING <name>" /
+     * "STOPPED <name>") the moment the send succeeds — the
+     * same request-side wording the wear path uses — and a
+     * send with nowhere to go says "NOT CONNECTED", red,
+     * and sends nothing. The row's " (PLAYING)" mark is not
+     * set here: it follows the simulator's AvatarAnimation
+     * echo ([playingAnimationIds]), so a refused play never
+     * reads as playing. The view stays open — the wearer
+     * sees the row gain (or lose) its mark on the next echo.
+     */
+    private fun toggleAnimation(item: InventoryItem) {
+        val entry = animationEntryOf(item) ?: return
+        val start = entry.assetId !in playingAnimationIds
+        val sent = regionConnect?.playAnimation(entry.assetId, start) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        inventoryStatus = if (start) "PLAYING ${entry.label}" else "STOPPED ${entry.label}"
         inventoryStatusError = false
     }
 
@@ -5178,6 +5243,13 @@ class QuestVrActivity : Activity() {
                         // so a fresh login starts unworn instead
                         // of standing a stale outfit.
                         wearables = VrWearables.EMPTY
+                        // The playing animations go with it (M6,
+                        // step 33): the set belongs to the old
+                        // session — the grid re-sends it when the
+                        // set next changes — so a fresh login
+                        // starts with no row marked playing
+                        // instead of standing a stale one.
+                        playingAnimationIds = emptySet()
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
@@ -5554,6 +5626,13 @@ class QuestVrActivity : Activity() {
                                             animation.animations,
                                             System.currentTimeMillis(),
                                         )
+                                        // The same echo is the playing
+                                        // set for the inventory view
+                                        // (M6 step 33): replaced
+                                        // wholesale, locomotion ids
+                                        // included — only an animation
+                                        // asset id ever marks a row.
+                                        playingAnimationIds = animation.animations.toSet()
                                         runOnUiThread { renderStatus() }
                                     }
                                 },

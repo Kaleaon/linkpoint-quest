@@ -397,6 +397,11 @@ import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.LANDMARKS_FOLDER_TYPE
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
 import app.linkpoint.quest.xr.LANDMARK_PICKER_VISIBLE_ROWS
+import app.linkpoint.quest.xr.ANIMATIONS_FOLDER_TYPE
+import app.linkpoint.quest.xr.ANIMATION_ASSET_TYPE
+import app.linkpoint.quest.xr.AnimationEntry
+import app.linkpoint.quest.xr.animationEntryOf
+import app.linkpoint.quest.xr.animations
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -17613,6 +17618,164 @@ fun main(args: Array<String>) {
             rc.state == RegionConnectState.CONNECTED
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 87. M6, step 33 — play / stop our own inventory
+    // animations (docs/M6-ANIMATIONS.md): the Animations
+    // folder's animation items, tapped in the inventory view
+    // to play (or stop, when the echo already reports the
+    // animation active) through a reliable AgentAnimation
+    // (High 5) carrying the item's asset id — never the item
+    // id. The row's " (PLAYING)" mark follows the echo, not
+    // the tap, so a refused play never reads as playing.
+    check("animations folder type is FT_ANIMATION (20) and the animation asset type is 20") {
+        ANIMATIONS_FOLDER_TYPE == 20 && ANIMATION_ASSET_TYPE == 20
+    }
+    val animFolder = UUID.fromString("81818181-8181-8181-8181-818181818181")
+    val animWaveAsset = UUID.fromString("82828282-8282-8282-8282-828282828282")
+    val animWaveItem = UUID.fromString("83838383-8383-8383-8383-838383838383")
+    val animBowAsset = UUID.fromString("84848484-8484-8484-8484-848484848484")
+    val animBowItem = UUID.fromString("85858585-8585-8585-8585-858585858585")
+    val animGestureItem = UUID.fromString("86868686-8686-8686-8686-868686868686")
+    val animTextureItem = UUID.fromString("87878787-8787-8787-8787-878787878787")
+    val animNoAssetItem = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    fun animInventory() = VrInventory.fromLogin(
+        invRoot.toString(),
+        listOf(invFolder(animFolder, "Animations", ANIMATIONS_FOLDER_TYPE)),
+    ).withContents(
+        FolderContents(
+            animFolder,
+            items = listOf(
+                InventoryItem(animWaveItem, animFolder, "Wave", 20, 20, "", animWaveAsset),
+                InventoryItem(animBowItem, animFolder, "Bow", 20, 20, "", animBowAsset),
+                InventoryItem(animGestureItem, animFolder, "A gesture", 21, 21, "", animWaveAsset),
+                InventoryItem(animTextureItem, animFolder, "A texture", 0, 0, "", null),
+                InventoryItem(animNoAssetItem, animFolder, "No asset", 20, 20, "", null),
+            ),
+        ),
+    )
+    check("animations lists the Animations folder's animation items, sorted by name") {
+        val found = animations(animInventory())
+        found.size == 2 &&
+            found[0].itemId == animBowItem && found[0].assetId == animBowAsset &&
+            found[0].name == "Bow" &&
+            found[1].itemId == animWaveItem && found[1].assetId == animWaveAsset &&
+            found[1].name == "Wave"
+    }
+    check("animations is empty without an Animations folder in the skeleton") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2)),
+        )
+        animations(inv).isEmpty()
+    }
+    check("animations is empty until the folder's contents are fetched") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(animFolder, "Animations", ANIMATIONS_FOLDER_TYPE)),
+        )
+        animations(inv).isEmpty()
+    }
+    check("animations excludes non-animation asset types and null asset ids in the folder") {
+        val found = animations(animInventory())
+        found.none { it.itemId == animGestureItem } &&
+            found.none { it.itemId == animTextureItem } &&
+            found.none { it.itemId == animNoAssetItem }
+    }
+    check("animation entry labels a blank name UNNAMED ANIMATION and keeps a real name") {
+        AnimationEntry(animWaveItem, animWaveAsset, "").label == "UNNAMED ANIMATION" &&
+            AnimationEntry(animWaveItem, animWaveAsset, "Wave").label == "Wave"
+    }
+    check("animationEntryOf returns null for a non-animation item and for a null asset id") {
+        animationEntryOf(InventoryItem(animGestureItem, animFolder, "A gesture", 21, 21, "", animWaveAsset)) == null &&
+            animationEntryOf(InventoryItem(animNoAssetItem, animFolder, "No asset", 20, 20, "", null)) == null &&
+            animationEntryOf(InventoryItem(animWaveItem, animFolder, "Wave", 20, 20, "", animWaveAsset)) ==
+                AnimationEntry(animWaveItem, animWaveAsset, "Wave")
+    }
+    check("playAnimation sends a reliable AgentAnimation with the animation asset id and start true") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.playAnimation(animWaveAsset)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.AgentAnimation }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), one animation, the
+        // asset id, start true, no physical-avatar events.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 1 && r?.uuid() == animWaveAsset && r?.bool() == true && r?.u8() == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("playAnimation with start false sends the stop") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.playAnimation(animWaveAsset, start = false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.AgentAnimation }
+        val r = msg?.let { WireReader(it.body) }
+        // Skip AgentData + the count + the asset id to reach
+        // the start flag.
+        r?.uuid(); r?.uuid(); r?.u8(); r?.uuid()
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && r?.bool() == false && r?.u8() == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("playAnimation before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.playAnimation(animWaveAsset) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("inventory list render marks a playing animation row and leaves the others plain") {
+        val entries = animInventory().listedEntries(animFolder)
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "ANIMATIONS",
+                entries = entries,
+                hasInventory = true,
+            ),
+            1024, 512,
+        )
+        val playing = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "ANIMATIONS",
+                entries = entries,
+                hasInventory = true,
+                playingAnimationIds = setOf(animWaveAsset),
+            ),
+            1024, 512,
+        )
+        // The " (PLAYING)" suffix extends one row's text, so
+        // the two renders must differ inside the list area —
+        // and a playing set holding an id no row carries must
+        // change nothing, so the mark follows the row's own
+        // asset id, never any active animation.
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        val areaDiffers = (ly until ly + lh).any { y ->
+            (lx until lx + lw).any { x ->
+                val i = (y * 1024 + x) * 4
+                plain[i] != playing[i] || plain[i + 1] != playing[i + 1] ||
+                    plain[i + 2] != playing[i + 2]
+            }
+        }
+        val unrelated = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "ANIMATIONS",
+                entries = entries,
+                hasInventory = true,
+                playingAnimationIds = setOf(walkAnim),
+            ),
+            1024, 512,
+        )
+        plain.size == playing.size && areaDiffers && plain.contentEquals(unrelated)
     }
 
     println()

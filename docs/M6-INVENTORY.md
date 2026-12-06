@@ -9,8 +9,7 @@ d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
 ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
 4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Step 40 landed Dec 6, 2026 (remote
 b8e0d7facd4835a07566b5494de2385fd407082a). Step 41 landed Dec 6, 2026 (remote
-8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote
-—). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
+8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote f87cb17be7bbc6b6bdcaad261e8c7bb8d71c36f4). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
 + 38 + 40 + 41 + 42 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92

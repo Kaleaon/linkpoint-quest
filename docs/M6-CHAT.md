@@ -270,7 +270,7 @@ owed.
 
 ## Step 5 — group sessions: receive + log + send
 
-Landed Dec 5, 2026 (remote — see STATE.md). The group data
+Landed Dec 5, 2026 (remote 83a04952). The group data
 plane: simulator group lines arrive, are logged per session,
 and the wearer can send — but the composer UI is the next
 step, not this one (see below).

@@ -4323,14 +4323,17 @@ class QuestVrActivity : Activity() {
      * " — sitting" while the wearer sits on the ground, " —
      * sitting on object 1234" while seated on an object, or
      * "" while standing (docs/M6-SIT.md). The pose is the
-     * requested one — the simulator answers a sit through the
-     * AvatarAnimation echo, which the shell does not listen
-     * for yet — so the line reads what the wearer asked for.
-     * The flat status line names the same state the sit view
-     * shows, so the wearer sees it with the panel hidden.
+     * grid-confirmed one when the AvatarAnimation echo has
+     * spoken (M6 step 32), else the requested one — the grid
+     * is the truth about the avatar, and while no echo has
+     * confirmed anything since the last request the line reads
+     * what the wearer asked for. The flat status line names
+     * the same state the sit view shows, so the wearer sees
+     * it with the panel hidden.
      */
     private fun sitLine(): String {
-        return when (sitState.pose) {
+        val pose = sitState.confirmedPose ?: sitState.pose
+        return when (pose) {
             SitPose.STANDING -> ""
             SitPose.SITTING_GROUND -> " — sitting"
             SitPose.SITTING_OBJECT -> " — sitting on object ${sitState.sittingObjectLocalId ?: "?"}"
@@ -5532,6 +5535,25 @@ class QuestVrActivity : Activity() {
                                 onWearables = { update ->
                                     if (update.agentId == viewerSession?.agentUuid) {
                                         wearables = wearables.apply(update)
+                                        runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // The AvatarAnimation echo (M6 sit,
+                                // step 32 — docs/M6-SIT.md): the
+                                // simulator's answer to a sit (or a
+                                // stand) — the active animation set
+                                // for our own avatar confirms the
+                                // pose the sit view shows. An update
+                                // for another avatar is not ours and
+                                // is ignored. The callback fires on
+                                // the region scope, so the rewrite
+                                // posts to the UI thread.
+                                onAvatarAnimation = { animation ->
+                                    if (animation.avatarId == viewerSession?.agentUuid) {
+                                        sitState = sitState.withEcho(
+                                            animation.animations,
+                                            System.currentTimeMillis(),
+                                        )
                                         runOnUiThread { renderStatus() }
                                     }
                                 },

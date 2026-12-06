@@ -133,17 +133,110 @@ the decode in the doc is the corrected one.
   decode read a phantom circuit-code u32 that agentData does
   not carry, see above.)
 
+## Step 32 — the AvatarAnimation echo (Dec 6, 2026)
+
+Step 31 recorded the *requested* pose: the view said sitting
+as soon as the pulse went out, and if the simulator refused
+the sit (no sit target, a no-sit parcel) the view still said
+sitting. The simulator answers every sit through the
+AvatarAnimation echo — the active animation set for our own
+avatar — and this step listens for it, so the view says what
+the grid says, not only what the wearer asked for.
+
+## The echo, as the trunk has it
+
+`AvatarAnimation` (High 20, Trusted, Zerocoded): the avatar
+id, a count, then one animation UUID + AnimSequenceID per
+active animation. The vendored trunk already decodes it
+(`Messages.parse`, `Incoming.AvatarAnimation`) — the connect
+never routed it anywhere, so it fell into the dispatch's
+`else` arm until now. The trunk's `AvatarAnimations` table
+(`llcharacter/llanimationstates.cpp`) classifies the set:
+SIT_GROUND ids (`ANIM_AGENT_SIT_GROUND`,
+`ANIM_AGENT_SIT_GROUND_CONSTRAINED`) mean sitting on the
+ground, SIT ids (`ANIM_AGENT_SIT`, `ANIM_AGENT_SIT_FEMALE`,
+`ANIM_AGENT_SIT_GENERIC`) mean sitting on an object, any
+other set means standing. The base reads sittingOnPrim from
+the seat root of the self avatar's parent chain; the shell
+classifies from the animation ids, which is the same truth
+one step removed — the sit animations only play while seated.
+An empty set confirms nothing: the simulator sends the full
+active set, and an empty one carries no posture information,
+so it leaves the last confirmation standing rather than
+claiming the avatar stands.
+
+## What landed
+
+- `VrSitState` (pure Kotlin, `xr/VrSit.kt`): `confirmedPose`
+  (`SitPose?`, null while no echo has confirmed anything
+  since the last request) + `confirmedAtMs` (wall clock, as
+  the activity passes it) + `withEcho(animations, nowMs)`
+  (classifies through the trunk's `AvatarAnimations` at 0
+  m/s — the echo carries no speed, so the ids alone decide;
+  an empty set returns the state untouched) +
+  `confirmationLine` ("" while standing with nothing to
+  confirm, "WAITING FOR THE GRID" while a sit or stand is
+  requested but unconfirmed, "CONFIRMED BY THE GRID" once
+  the echo agrees, "GRID SAYS ..." when the echo disagrees
+  — the grid's word, not the request's). A new request
+  (`afterSitOnGround` / `afterStandUp` / `afterSitOnObject`)
+  clears the confirmation until the next echo, so the view
+  never shows a stale "CONFIRMED" for a pose the wearer has
+  already re-asked. `stateLine` now shares one `lineFor`
+  helper with the confirmation line.
+- `VrSitPanel.kt`: the confirmation line drawn centred under
+  the state line (y ~100, between the state line at y 64 and
+  the toggle at y 144), in the secondary text colour — blank
+  while standing with nothing to confirm, so the view stays
+  quiet there.
+- `RegionConnect` (`session/RegionConnect.kt`):
+  `onAvatarAnimation` listener + the dispatch arm for
+  `Incoming.AvatarAnimation` (after the wearables arm, the
+  same null-means-dropped discipline as every other
+  listener).
+- `QuestVrActivity.kt`: the `onAvatarAnimation` callback
+  (our own avatar only — an update for another avatar is
+  ignored, the same filter as the wearables listener —
+  feeding the echo into `sitState.withEcho` with
+  `System.currentTimeMillis()` and re-rendering the status
+  on the UI thread) + `sitLine()` reading the confirmed pose
+  when one stands, else the requested one (the grid is the
+  truth about the avatar; the sit view carries the detail —
+  WAITING / CONFIRMED / GRID SAYS — the flat line carries
+  the pose). The sit view reads `sitState` live each frame,
+  so the confirmation appears on the next frame after the
+  echo, with no explicit refresh.
+- `tools/ProbeHarness.kt` section 86 (9 checks, harness
+  1400 total): the echo confirms ground sit / object sit /
+  standing from the trunk's own animation UUIDs, an empty
+  set confirms nothing, a new request clears a confirmation,
+  a disagreeing echo names what the grid says, the render
+  draws the confirmation line in its band (y 95..115 —
+  the state line and the toggle both sit outside it, so the
+  band isolates the line), and the connect delivers the echo
+  to its listener (and drops it silently without one).
+- The `SceneStore`'s `applyAvatarAnimation` is still unwired
+  — nothing feeds the store's per-avatar animation map, so
+  this step feeds the sit state only, not the store. Wiring
+  the store (other avatars' posture display) is a later
+  step, not this one's.
+
+## Verification
+
+- Full run (bare `bash .../verify.sh`, no redirect, no
+  decoration): harness 1400/1400, 0 failures (9 new
+  section-86 checks); Android compile clean; NDK compile clean
+  (real + stub); host probe 5/5 + 4/4, session 23/23 + 25/25,
+  swapchain 17/17 + 18/18, copy 22/22 + 23/23, frame 19/19 +
+  20/20, sample 19/19 + 20/20, filament 13/13 + 19/19, quad
+  36/36 + 37/37, face 18/18 + 19/19. (Verified Dec 6, 2026 —
+  verify run 1, exit 0, "M2 verify OK".)
+
 ## Still owed
 
 - First run on a Quest (a real sit on the ground, a stand,
   a sit on a touched chair, the toggle re-sending after a
   lost packet, the flat status line naming the seat).
-- The grid-confirmed sit state: the shell does not listen
-  for the AvatarAnimation echo yet, so the pose is the
-  requested one — if the simulator refuses a sit (no sit
-  target, a no-sit parcel), the view still says sitting.
-  Listening for the echo (the base's sittingOnPrim rule)
-  turns the state line into a confirmed one.
 - A sit offset for the object sit: the request carries zero
   for now, the base's default — a chair whose sit target
   sits away from its origin needs the offset the sim offers.

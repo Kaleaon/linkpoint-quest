@@ -17507,6 +17507,114 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 86. M6 sit, step 32 — the AvatarAnimation echo
+    // (docs/M6-SIT.md): the simulator answers a sit through
+    // AvatarAnimation (High 20) — the active animation set
+    // for our own avatar — and the shell confirms the pose
+    // from it: SIT_GROUND ids confirm sitting on the ground,
+    // SIT ids confirm sitting on an object, any other set
+    // confirms standing, and an empty set confirms nothing.
+    // A new request clears the confirmation until the next
+    // echo, and the region connect delivers the echo to a
+    // listener. The UUIDs are the trunk's own
+    // `AvatarAnimations` table (llcharacter /
+    // llanimationstates.cpp), not invented here.
+    val sitGroundAnim = UUID.fromString("1c7600d6-661f-b87b-efe2-d7421eb93c86") // ANIM_AGENT_SIT_GROUND
+    val sitAnim = UUID.fromString("1a5fe8ac-a804-8a5d-7cbd-56bd83184568") // ANIM_AGENT_SIT
+    val walkAnim = UUID.fromString("6ed24bd8-91aa-4b12-ccc7-c97c857ab4e0") // ANIM_AGENT_WALK
+    check("sit echo with a sit-ground animation confirms sitting on the ground") {
+        val sit = VrSitState.EMPTY.afterSitOnGround().withEcho(listOf(sitGroundAnim), 1000L)
+        sit.confirmedPose == SitPose.SITTING_GROUND && sit.confirmedAtMs == 1000L &&
+            sit.confirmationLine == "CONFIRMED BY THE GRID"
+    }
+    check("sit echo with a sit animation confirms sitting on an object") {
+        val sit = VrSitState.EMPTY.withTouchedObject(sitTargetId, 1234L)
+            .afterSitOnObject(sitTargetId, 1234L).withEcho(listOf(sitAnim), 2000L)
+        sit.confirmedPose == SitPose.SITTING_OBJECT && sit.confirmedAtMs == 2000L &&
+            sit.confirmationLine == "CONFIRMED BY THE GRID"
+    }
+    check("sit echo with a walking animation confirms standing") {
+        val sit = VrSitState.EMPTY.afterStandUp().withEcho(listOf(walkAnim), 3000L)
+        sit.confirmedPose == SitPose.STANDING && sit.confirmedAtMs == 3000L &&
+            sit.confirmationLine == "CONFIRMED BY THE GRID"
+    }
+    check("sit echo with an empty set confirms nothing") {
+        val sit = VrSitState.EMPTY.afterSitOnGround().withEcho(emptyList(), 4000L)
+        sit.confirmedPose == null && sit.confirmedAtMs == 0L &&
+            sit.confirmationLine == "WAITING FOR THE GRID"
+    }
+    check("sit unconfirmed reads waiting and a new request clears a confirmation") {
+        val waiting = VrSitState.EMPTY.afterSitOnGround()
+        val confirmed = waiting.withEcho(listOf(sitGroundAnim), 1000L)
+        val reasked = confirmed.afterStandUp()
+        waiting.confirmationLine == "WAITING FOR THE GRID" &&
+            confirmed.confirmationLine == "CONFIRMED BY THE GRID" &&
+            reasked.confirmedPose == null && reasked.confirmedAtMs == 0L &&
+            reasked.confirmationLine == ""
+    }
+    check("sit echo disagreeing with the request names what the grid says") {
+        val sit = VrSitState.EMPTY.afterSitOnGround().withEcho(listOf(walkAnim), 1000L)
+        sit.pose == SitPose.SITTING_GROUND && sit.confirmedPose == SitPose.STANDING &&
+            sit.confirmationLine == "GRID SAYS STANDING"
+    }
+    check("sit render draws the confirmation line under the state line") {
+        val plain = renderSitPanelPixels(SitPanelState(), 1024, 512)
+        val waiting = renderSitPanelPixels(
+            SitPanelState(sit = VrSitState.EMPTY.afterSitOnGround()), 1024, 512,
+        )
+        // The confirmation line ("WAITING FOR THE GRID") sits at
+        // y ~100, between the state line (y 64) and the toggle
+        // (y 144) — the two renders must differ inside that band
+        // and the band alone isolates it: the state line (y 64)
+        // and the toggle label (y 144) both sit outside it.
+        val bandDiffers = (95..115).any { y ->
+            (0 until 1024).any { x ->
+                val i = (y * 1024 + x) * 4
+                plain[i] != waiting[i] || plain[i + 1] != waiting[i + 1] ||
+                    plain[i + 2] != waiting[i + 2]
+            }
+        }
+        plain.size == waiting.size && bandDiffers
+    }
+    check("region connect delivers AvatarAnimation to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.AvatarAnimation>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onAvatarAnimation = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // The body is the trunk's decode shape: the avatar id,
+        // the count, then one uuid + sequence id per animation.
+        val body = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .u8(1).uuid(sitGroundAnim).s32(0).toByteArray()
+        created[0].emitReceived(Msg.AvatarAnimation, body)
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 &&
+            seen[0].avatarId == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            seen[0].animations == listOf(sitGroundAnim)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("region connect without an animation listener drops the echo silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val body = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .u8(1).uuid(sitAnim).s32(0).toByteArray()
+        created[0].emitReceived(Msg.AvatarAnimation, body)
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

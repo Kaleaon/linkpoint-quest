@@ -14,23 +14,27 @@ import kotlin.math.max
  * pointer (PanelPointer) as the form, the keyboard and the
  * other chat views — no native change rides this step.
  *
- * The view: the requested pose as a state line, the main
- * button (SIT ON GROUND while standing, STAND UP while
- * sitting — one button, a toggle, so the wearer never hunts
- * for the opposite action), the SIT ON OBJECT button (the
- * last grabbed object's local id in its label; dimmed while
- * nothing is touched, and a tap then says TOUCH AN OBJECT
- * FIRST instead of sending), BACK. Tapping a button sends
- * first and records the pose only after the send succeeds, so
- * a failed send never reads as sitting — the same discipline
- * as the offer / friend answers. The layout is the single
- * source of truth for both the pixels and the hit test, the
- * same discipline as the form, the keyboard and the other
- * views: [SitPanelLayout] owns the rects in panel fractions,
- * the rasterizer draws them, and [SitPanelLayout.itemAt]
- * maps a click's UV to the item — so the drawn view and the
- * clickable view can never drift. The view shares the panel
- * palette + the 5×7 font with the form (PanelPixels.kt).
+ * The view: the requested pose as a state line, the grid's
+ * confirmation under it (step 32 — "WAITING FOR THE GRID"
+ * while the request is unconfirmed, "CONFIRMED BY THE GRID"
+ * once the AvatarAnimation echo agrees, "GRID SAYS ..."
+ * when the echo disagrees), the main button (SIT ON GROUND
+ * while standing, STAND UP while sitting — one button, a
+ * toggle, so the wearer never hunts for the opposite action),
+ * the SIT ON OBJECT button (the last grabbed object's local
+ * id in its label; dimmed while nothing is touched, and a tap
+ * then says TOUCH AN OBJECT FIRST instead of sending), BACK.
+ * Tapping a button sends first and records the pose only
+ * after the send succeeds, so a failed send never reads as
+ * sitting — the same discipline as the offer / friend
+ * answers. The layout is the single source of truth for both
+ * the pixels and the hit test, the same discipline as the
+ * form, the keyboard and the other views: [SitPanelLayout]
+ * owns the rects in panel fractions, the rasterizer draws
+ * them, and [SitPanelLayout.itemAt] maps a click's UV to the
+ * item — so the drawn view and the clickable view can never
+ * drift. The view shares the panel palette + the 5×7 font
+ * with the form (PanelPixels.kt).
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -50,11 +54,12 @@ sealed interface SitPanelHit {
  * definition the rasterizer draws and [itemAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (title at y 20, the
- * state line at y 64, the toggle at y 144..196, SIT ON OBJECT
- * at y 216..268, the touch hint at y 320 when nothing is
- * touched, BACK at y 392..436 — the chat DONE's spot, so the
- * close button sits in the same place across views — and the
- * status line at y 478), so the layout survives any panel size.
+ * state line at y 64, the confirmation line at y 100, the
+ * toggle at y 144..196, SIT ON OBJECT at y 216..268, the touch
+ * hint at y 320 when nothing is touched, BACK at y 392..436 — the
+ * chat DONE's spot, so the close button sits in the same place
+ * across views — and the status line at y 478), so the layout
+ * survives any panel size.
  */
 object SitPanelLayout {
     /** The toggle — SIT ON GROUND / STAND UP — wide and centred, the two buttons' width. */
@@ -136,6 +141,20 @@ fun renderSitPanelPixels(
         pixels, width, height, state.sit.stateLine, valueScale,
         width / 2, (0.125f * height).toInt(), VALUE_TEXT,
     )
+
+    // The grid's confirmation, centred under the state line
+    // (step 32): "WAITING FOR THE GRID" while the request is
+    // unconfirmed, "CONFIRMED BY THE GRID" once the echo
+    // agrees, "GRID SAYS ..." when it disagrees. Blank while
+    // standing with nothing to confirm, so the view stays
+    // quiet there — and the line sits between the state line
+    // and the toggle, clear of both.
+    if (state.sit.confirmationLine.isNotEmpty()) {
+        drawTextCentred(
+            pixels, width, height, state.sit.confirmationLine, labelScale,
+            width / 2, (0.1953f * height).toInt(), LABEL_TEXT,
+        )
+    }
 
     // The toggle: teal, always live — sitting sends the
     // STAND_UP pulse, standing the SIT_ON_GROUND pulse, and a

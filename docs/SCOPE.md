@@ -1027,6 +1027,23 @@ section, docs/M2-RIG-PLACEMENT.md.
   target, the flat status line's sit line). Host-verified by
   ProbeHarness section 85 (11 checks, harness 1391 total).
   Still owed: first run on a Quest.
+- [x] The AvatarAnimation echo, step 32 (landed
+  Dec 6, 2026 — docs/M6-SIT.md): the simulator's answer to
+  a sit — the active animation set for our own avatar over
+  `AvatarAnimation` (High 20), classified through the trunk's
+  `AvatarAnimations` table (SIT_GROUND ids confirm sitting on
+  the ground, SIT ids sitting on an object, any other set
+  standing, an empty set confirming nothing) + the
+  pure-Kotlin `VrSitState` confirmation (`confirmedPose` /
+  `confirmedAtMs` / `withEcho` / `confirmationLine` — WAITING
+  FOR THE GRID / CONFIRMED BY THE GRID / GRID SAYS ..., a new
+  request clearing the old confirmation) + the confirmation
+  line under the sit view's state line + the region connect's
+  `onAvatarAnimation` listener + the activity wiring (our own
+  avatar only, the flat status line reading the confirmed
+  pose when one stands). Host-verified by ProbeHarness
+  section 86 (9 checks, harness 1400 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

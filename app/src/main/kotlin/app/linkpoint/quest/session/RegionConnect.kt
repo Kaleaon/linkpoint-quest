@@ -495,6 +495,20 @@ class RegionConnect(
      */
     private val onWearables: ((Incoming.AgentWearablesUpdate) -> Unit)? = null,
     /**
+     * Called with each avatar-animation update (M6 sit, step 32 —
+     * docs/M6-SIT.md): the decoded `Incoming.AvatarAnimation`
+     * (AvatarAnimation, High 20), as the circuit delivers it. The
+     * simulator sends it whenever an avatar's active animation
+     * set changes — including our own avatar's, which is how the
+     * shell learns whether a sit it asked for actually took: the
+     * listener's model classifies the set through the trunk's
+     * `AvatarAnimations` (SIT / SIT_GROUND ids) and confirms the
+     * pose. Null means nobody listens: the update is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread itself.
+     */
+    private val onAvatarAnimation: ((Incoming.AvatarAnimation) -> Unit)? = null,
+    /**
      * Called when the simulator starts a teleport we asked for
      * (M6 teleport, step 19 — docs/M6-TELEPORT.md): the decoded
      * `Incoming.TeleportStart`, as the circuit delivers it. The
@@ -1318,6 +1332,16 @@ class RegionConnect(
                 // own, and a missing listener drops the update
                 // without affecting the connection.
                 onWearables?.invoke(m)
+            }
+            is Incoming.AvatarAnimation -> {
+                // The active-animation echo (M6 sit, step 32 —
+                // docs/M6-SIT.md): the set goes to the listener
+                // (the activity's sit state, which confirms the
+                // pose from it); the connect itself never answers
+                // an animation on its own, and a missing listener
+                // drops the update without affecting the
+                // connection.
+                onAvatarAnimation?.invoke(m)
             }
             is Incoming.MapBlocks -> {
                 // The region-name lookup's answer (M6 teleport,

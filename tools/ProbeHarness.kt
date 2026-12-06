@@ -346,6 +346,15 @@ import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
 import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
+import app.linkpoint.quest.xr.ATTACHMENT_PICKER_VISIBLE_POINTS
+import app.linkpoint.quest.xr.AttachmentPickerHit
+import app.linkpoint.quest.xr.AttachmentPickerLayout
+import app.linkpoint.quest.xr.AttachmentPickerPanelState
+import app.linkpoint.quest.xr.attachmentPointDisplayName
+import app.linkpoint.quest.xr.attachmentPointPageCount
+import app.linkpoint.quest.xr.attachmentPointPageRows
+import app.linkpoint.quest.xr.attachmentPointRows
+import app.linkpoint.quest.xr.renderAttachmentPickerPixels
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.WearKind
@@ -14457,6 +14466,164 @@ fun main(args: Array<String>) {
         wornIds.size == 2 && !worn.contentEquals(unworn) &&
             formCount(worn, 1024, lx, ly, lw, lh, 203, 213, 225) >
                 formCount(unworn, 1024, lx, ly, lw, lh, 203, 213, 225)
+    }
+
+    // --- 71. M6, step 17 — the attachment-point picker
+    // (docs/M6-INVENTORY.md): the pure-Kotlin picker model
+    // (DEFAULT first, then every point in the trunk's
+    // 55-point table by id, HUD points marked, paged at
+    // nine rows), the footer hit test (PREV / BACK / NEXT
+    // around the list layout's BACK), the picker renderer
+    // (bright rows, dimmed PREV / NEXT past either end),
+    // and the worn record the picker fills in (the point
+    // each item was rezzed at — the activity's wear at the
+    // picked point rides the step-15 `wearAttachment`, which
+    // section 69 already checks carries an explicit point).
+    check("picker rows are DEFAULT first, then all 55 table points by id") {
+        val rows = attachmentPointRows()
+        rows.size == 56 &&
+            rows[0] == app.linkpoint.quest.xr.AttachmentPointRow(0, "DEFAULT (LAST POINT)") &&
+            rows.map { it.pointId } == listOf(0) + (1..55).toList() &&
+            rows[1].label == "Chest" && rows[2].label == "Skull" &&
+            rows[30].label == "Right Pec" && rows[55].label == "Right Hind Foot"
+    }
+    check("picker rows mark the HUD points and no body point") {
+        val rows = attachmentPointRows()
+        val hud = rows.filter { it.pointId in 31..38 }
+        val body = rows.filter { it.pointId !in 0..0 && it.pointId !in 31..38 }
+        hud.size == 8 && hud.all { it.label.endsWith(" (HUD)") } &&
+            hud.map { it.label } == listOf(
+                "Center 2 (HUD)", "Top Right (HUD)", "Top (HUD)", "Top Left (HUD)",
+                "Center (HUD)", "Bottom Left (HUD)", "Bottom (HUD)", "Bottom Right (HUD)",
+            ) &&
+            body.all { !it.label.endsWith(" (HUD)") }
+    }
+    check("picker page count is 7 at nine rows a page") {
+        attachmentPointPageCount() == 7 &&
+            ATTACHMENT_PICKER_VISIBLE_POINTS == 9 &&
+            ATTACHMENT_PICKER_VISIBLE_POINTS == INVENTORY_PANEL_VISIBLE_ENTRIES
+    }
+    check("picker page 0 carries DEFAULT + the first eight body points") {
+        val page = attachmentPointPageRows(0)
+        page.size == 9 && page.first().pointId == 0 && page.last().pointId == 8 &&
+            page.last().label == "Right Foot"
+    }
+    check("picker last page carries the last two points") {
+        val page = attachmentPointPageRows(6)
+        page.size == 2 && page[0].pointId == 54 && page[0].label == "Left Hind Foot" &&
+            page[1].pointId == 55 && page[1].label == "Right Hind Foot"
+    }
+    check("picker page clamps a negative page to the first and a past page to the last") {
+        attachmentPointPageRows(-1) == attachmentPointPageRows(0) &&
+            attachmentPointPageRows(99) == attachmentPointPageRows(6) &&
+            attachmentPointPageRows(7) == attachmentPointPageRows(6)
+    }
+    check("picker display name is DEFAULT for 0, the table name, POINT id for unknown") {
+        attachmentPointDisplayName(0) == "DEFAULT" &&
+            attachmentPointDisplayName(2) == "Skull" &&
+            attachmentPointDisplayName(35) == "Center" &&
+            attachmentPointDisplayName(55) == "Right Hind Foot" &&
+            attachmentPointDisplayName(99) == "POINT 99" &&
+            attachmentPointDisplayName(-1) == "POINT -1"
+    }
+    check("picker rows never offer a point the table does not know") {
+        val rows = attachmentPointRows()
+        val known = app.linkpoint.core.scene.AttachmentPoint.ALL.map { it.id }.toSet()
+        rows.all { it.pointId == 0 || it.pointId in known } &&
+            app.linkpoint.core.scene.AttachmentPoint.of(0) == null &&
+            rows.count { it.pointId == 0 } == 1
+    }
+    check("picker hitAt maps a row click to its point row") {
+        // Row 0's centre and row 8's centre, from the list
+        // layout's thread area (nine rows at 28 px pitch).
+        val area = ImPanelLayout.threadArea
+        val rowH = area.h / 9f
+        AttachmentPickerLayout.hitAt(0.5f, area.y + rowH / 2f) ==
+            AttachmentPickerHit.PointRow(0) &&
+            AttachmentPickerLayout.hitAt(0.5f, area.y + 8.5f * rowH) ==
+                AttachmentPickerHit.PointRow(8)
+    }
+    check("picker hitAt maps the footer buttons") {
+        fun centre(rect: PanelRect) = rect.x + rect.w / 2f to rect.y + rect.h / 2f
+        val (pu, pv) = centre(AttachmentPickerLayout.prevButton)
+        val (bu, bv) = centre(AttachmentPickerLayout.backButton)
+        val (nu, nv) = centre(AttachmentPickerLayout.nextButton)
+        AttachmentPickerLayout.hitAt(pu, pv) == AttachmentPickerHit.Prev &&
+            AttachmentPickerLayout.hitAt(bu, bv) == AttachmentPickerHit.Back &&
+            AttachmentPickerLayout.hitAt(nu, nv) == AttachmentPickerHit.Next &&
+            AttachmentPickerLayout.backButton == ImPanelLayout.backButton
+    }
+    check("picker hitAt ignores the title and non-finite UVs") {
+        AttachmentPickerLayout.hitAt(0.5f, 0.02f) == null &&
+            AttachmentPickerLayout.hitAt(Float.NaN, 0.5f) == null &&
+            AttachmentPickerLayout.hitAt(0.5f, Float.NaN) == null &&
+            AttachmentPickerLayout.hitAt(0.5f, 0.99f) == null
+    }
+    check("picker render differs across pages and draws the point rows bright") {
+        fun rendered(page: Int) = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (1/7)", rows = attachmentPointPageRows(page),
+                page = page, pageCount = attachmentPointPageCount(),
+            ),
+            1024, 512,
+        )
+        val first = rendered(0)
+        val second = rendered(1)
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        !first.contentEquals(second) &&
+            formCount(first, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(second, 1024, lx, ly, lw, lh, 235, 240, 245) > 0
+    }
+    check("picker render dims PREV on the first page and NEXT on the last") {
+        fun rendered(page: Int) = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA", rows = attachmentPointPageRows(page),
+                page = page, pageCount = attachmentPointPageCount(),
+            ),
+            1024, 512,
+        )
+        val first = rendered(0)
+        val last = rendered(6)
+        val (px, py, pw, ph) = formRectPx(AttachmentPickerLayout.prevButton, 1024, 512)
+        val (nx, ny, nw, nh) = formRectPx(AttachmentPickerLayout.nextButton, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(AttachmentPickerLayout.backButton, 1024, 512)
+        // Dimmed = BUTTON_FILL_BUSY (24, 90, 84); live =
+        // BUTTON_FILL teal (45, 212, 191). BACK is live on
+        // every page.
+        formCount(first, 1024, px, py, pw, ph, 24, 90, 84) > 0 &&
+            formCount(first, 1024, px, py, pw, ph, 45, 212, 191) == 0 &&
+            formCount(first, 1024, nx, ny, nw, nh, 45, 212, 191) > 0 &&
+            formCount(last, 1024, nx, ny, nw, nh, 24, 90, 84) > 0 &&
+            formCount(last, 1024, nx, ny, nw, nh, 45, 212, 191) == 0 &&
+            formCount(last, 1024, px, py, pw, ph, 45, 212, 191) > 0 &&
+            formCount(first, 1024, bx, by, bw, bh, 45, 212, 191) > 0 &&
+            formCount(last, 1024, bx, by, bw, bh, 45, 212, 191) > 0
+    }
+    check("picker render at a small size still draws rows and footer") {
+        val pixels = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (1/7)", rows = attachmentPointPageRows(0),
+                page = 0, pageCount = attachmentPointPageCount(),
+            ),
+            256, 128,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 256, 128)
+        formCount(pixels, 256, lx, ly, lw, lh, 235, 240, 245) > 0
+    }
+    check("picker state equality is structural for the pixel cache") {
+        val a = AttachmentPickerPanelState(
+            title = "POINT FOR ZEBRA (1/7)", rows = attachmentPointPageRows(0),
+            page = 0, pageCount = 7,
+        )
+        val b = a.copy()
+        val c = a.copy(page = 1, rows = attachmentPointPageRows(1))
+        a == b && a != c
+    }
+    check("wear at a picked point records the point, and a re-wear at another keeps one entry") {
+        val wear = VrWear.EMPTY.withWorn(invItemZebra, 2).withWorn(invItemZebra, 5)
+        wear.pointFor(invItemZebra) == 5 && wear.worn.size == 1 &&
+            VrWear.EMPTY.withWorn(invItemZebra, DEFAULT_ATTACHMENT_POINT)
+                .pointFor(invItemZebra) == 0
     }
 
     println()

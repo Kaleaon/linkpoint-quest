@@ -737,8 +737,8 @@ for VR one at a time.
   resolver when the grid's appearance update lands. Host-
   verified by ProbeHarness section 69 (14 checks, harness
   1160 total). Still owed: wearing clothing / body parts
-  (the wearables flow — needs the inbound AgentWearablesUpdate
-  parse the vendored trunk lacks), an attachment-point picker,
+  (the wearables flow — landed as step 16 above), an
+  attachment-point picker (landed as step 17 above),
   detaching attachments worn before this login, first run on
   a Quest.
 - [x] Wear clothing / body parts via the wearables flow, step
@@ -763,6 +763,24 @@ for VR one at a time.
   harness 1175 total). Still owed: an attachment-point
   picker, detaching attachments worn before this login,
   first run on a Quest.
+- [x] Attachment-point picker, step 17 (landed Dec 6, 2026 —
+  docs/M6-INVENTORY.md): the pure-Kotlin picker model
+  (DEFAULT first, then every point in the trunk's 55-point
+  table by id, HUD points marked "(HUD)", paged at nine rows
+  — 7 pages) + the footer hit test (PREV / BACK / NEXT
+  around the list layout's BACK) + the picker renderer
+  (bright rows, dimmed PREV / NEXT past either end, the
+  title carrying the page) + the activity's wear at the
+  picked point (`wearItemAtPoint` through the step-15
+  `wearAttachment`, no new wire — the worn map already
+  carried the point). The tap on an unworn attachable
+  object opens the picker instead of rezzing at the default
+  point; DEFAULT is the old one-tap wear; a tap on a worn
+  attachment still detaches it from its row, so moving one
+  is detach, tap again, pick the new point. Host-verified
+  by ProbeHarness section 71 (16 checks, harness 1191
+  total). Still owed: detaching attachments worn before
+  this login, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -37,14 +37,14 @@ import kotlin.math.max
  *
  * Honesty rules: a folder row is bright — tapping it opens
  * the folder — and an item row is dim, because an item is
- * not a folder; a tap on an attachable object wears it
- * (M6 step 15 — RezSingleAttachmentFromInv at the item's
- * default point), and a tap on one this login already
- * rezzed detaches it — while a tap on clothing / a body
- * part says the wearables flow comes later and a tap on
- * anything else unwearable says so, instead of pretending
- * to wear it. A worn item's row reads " (WORN)" after its
- * name. A folder whose contents have not loaded yet still
+ * not a folder; a tap on an attachable object opens the
+ * point picker (M6 step 17 — the wearer picks the point,
+ * DEFAULT is the item's default point), and a tap on one
+ * this login already rezzed detaches it — while a tap on
+ * clothing / a body part toggles it in the wearables flow
+ * (M6 step 16) and a tap on anything else unwearable says
+ * so, instead of pretending to wear it. A worn item's row
+ * reads " (WORN)" after its name. A folder whose contents have not loaded yet still
  * lists the subfolders the skeleton already knows, with
  * "LOADING..." on the status line until the fetch lands —
  * the pixels provider reads the live inventory each frame,
@@ -64,9 +64,9 @@ const val INVENTORY_PANEL_VISIBLE_ENTRIES: Int = 9
 
 /**
  * One row of the inventory list — a subfolder, or an item.
- * Folders open when tapped; items wear on tap (M6 step 15):
- * an attachable object rezzes at its default point, one
- * this login already rezzed detaches, and anything else
+ * Folders open when tapped; items wear on tap (M6 step 15 +
+ * step 17): an attachable object opens the point picker,
+ * one this login already rezzed detaches, and anything else
  * unwearable says so on the status line — so the rasterizer
  * draws them dim and the activity never pretends a tap wore
  * one.
@@ -74,7 +74,7 @@ const val INVENTORY_PANEL_VISIBLE_ENTRIES: Int = 9
 sealed interface InventoryEntry {
     /** A subfolder — tapping it opens the folder. */
     data class Folder(val folder: InventoryFolder) : InventoryEntry
-    /** An item — tap to wear it (attachments) or detach it (worn this login). */
+    /** An item — tap opens the point picker (attachments) or detaches it (worn this login). */
     data class Item(val item: InventoryItem) : InventoryEntry
 
     /**
@@ -192,10 +192,10 @@ object InventoryPanelLayout {
  * One row per entry — folders first, then items: a folder row
  * reads "NAME /" and draws bright (tapping it opens the
  * folder), an item row reads "NAME (TYPE)" and draws dim (an
- * item is not a folder — a tap wears it, or detaches it when
- * this login already rezzed it, and the row reads " (WORN)"
- * after the name then). Or the empty hint when the
- * folder has nothing to show yet: "NO INVENTORY" when login
+ * item is not a folder — a tap opens the point picker, or
+ * detaches it when this login already rezzed it, and the row
+ * reads " (WORN)" after the name then). Or the empty hint when
+ * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
  * loaded with nothing in it — so an empty folder reads as

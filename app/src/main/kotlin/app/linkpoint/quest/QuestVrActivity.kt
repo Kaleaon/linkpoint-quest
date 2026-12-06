@@ -97,6 +97,15 @@ import app.linkpoint.quest.xr.FriendPanelLayout
 import app.linkpoint.quest.xr.FriendPanelMode
 import app.linkpoint.quest.xr.FriendPanelState
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
+import app.linkpoint.core.scene.AttachmentPoint
+import app.linkpoint.quest.xr.AttachmentPickerHit
+import app.linkpoint.quest.xr.AttachmentPickerLayout
+import app.linkpoint.quest.xr.AttachmentPickerPanelState
+import app.linkpoint.quest.xr.attachmentPointDisplayName
+import app.linkpoint.quest.xr.attachmentPointPageCount
+import app.linkpoint.quest.xr.attachmentPointPageRows
+import app.linkpoint.quest.xr.renderAttachmentPickerPixels
+import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
@@ -938,6 +947,30 @@ class QuestVrActivity : Activity() {
     private var lastInventoryState: InventoryPanelState? = null
 
     /**
+     * The item the attachment-point picker is open for (M6
+     * step 17 — docs/M6-INVENTORY.md), or null when closed.
+     * Loop-thread only, like [inventoryOpen]: the picker is
+     * a sub-view of the inventory view — it replaces the
+     * folder list while open, and closes back to it.
+     */
+    private var pointPickerItem: InventoryItem? = null
+
+    /**
+     * The picker's page (0-based) over the point list (M6
+     * step 17) — loop-thread only, like the item above.
+     */
+    private var pointPickerPage: Int = 0
+
+    /**
+     * The last picker pixels rendered for the panel + the
+     * state they were rendered from (M6 step 17) —
+     * loop-thread only, the picker half of the inventory
+     * cache above.
+     */
+    private var lastPickerPixels: ByteArray? = null
+    private var lastPickerState: AttachmentPickerPanelState? = null
+
+    /**
      * The last capture pixels rendered for the panel + the state
      * they were rendered from (M5 step 4) — loop-thread only, the
      * capture half of the form's cache above.
@@ -1469,6 +1502,34 @@ class QuestVrActivity : Activity() {
             lastImState = state
             return pixels
         }
+        if (pointPickerItem != null) {
+            // The attachment-point picker (M6 step 17): the
+            // item the wearer tapped + the picker's page, read
+            // from the live state each frame, so a page turn
+            // swaps the rows at once. The title carries the
+            // page because the status line belongs to the wear
+            // result, not the paging.
+            val item = pointPickerItem!!
+            val pageCount = attachmentPointPageCount()
+            val page = pointPickerPage.coerceIn(0, pageCount - 1)
+            val state = AttachmentPickerPanelState(
+                title = "POINT FOR ${wearDisplayName(item)} (${page + 1}/$pageCount)",
+                rows = attachmentPointPageRows(page),
+                page = page,
+                pageCount = pageCount,
+                hover = hover,
+                status = inventoryStatus,
+                statusError = inventoryStatusError,
+            )
+            val cached = lastPickerPixels
+            if (cached != null && lastPickerState == state) return cached
+            val pixels = renderAttachmentPickerPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastPickerPixels = pixels
+            lastPickerState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -1697,6 +1758,36 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The attachment-point picker (M6 step 17): the
+        // point list for the item the wearer tapped — the
+        // click goes to its hits instead of the inventory
+        // list, and never to the keyboard (the picker has no
+        // composer, so no keyboard ever opens from it). A
+        // point row wears the item at that point and closes
+        // the picker back to the inventory view; PREV / NEXT
+        // walk the pages (a no-op past either end); BACK
+        // closes it without wearing.
+        if (pointPickerItem != null && keyboardField == null) {
+            val item = pointPickerItem!!
+            when (val hit = AttachmentPickerLayout.hitAt(click.u, click.v)) {
+                null -> return
+                AttachmentPickerHit.Back -> closePointPicker()
+                AttachmentPickerHit.Prev -> {
+                    pointPickerPage = (pointPickerPage - 1)
+                        .coerceAtLeast(0)
+                }
+                AttachmentPickerHit.Next -> {
+                    pointPickerPage = (pointPickerPage + 1)
+                        .coerceAtMost(attachmentPointPageCount() - 1)
+                }
+                is AttachmentPickerHit.PointRow -> {
+                    val row = attachmentPointPageRows(pointPickerPage)
+                        .getOrNull(hit.index) ?: return
+                    wearItemAtPoint(item, row.pointId)
+                }
+            }
+            return
+        }
         // The inventory view (M6 step 14): one folder's
         // entries — the click goes to its hits instead, and
         // never to the keyboard (the inventory view has no
@@ -1723,6 +1814,7 @@ class QuestVrActivity : Activity() {
                     if (parent == null) {
                         inventoryOpen = false
                         inventoryFolderId = null
+                        closePointPicker()
                         inventoryStatus = ""
                     } else {
                         openInventoryFolder(parent)
@@ -2388,31 +2480,35 @@ class QuestVrActivity : Activity() {
      * Wears — or detaches — one inventory item from the
      * inventory view (M6 step 15 — docs/M6-INVENTORY.md),
      * loop thread. An attachable object (`invType == 6`)
-     * rezzes at its default point through the region
-     * connect's `wearAttachment` (RezSingleAttachmentFromInv,
-     * Low 395); one this login already rezzed detaches
-     * through `detachAttachment` (DetachAttachmentIntoInv,
-     * Low 397) instead — the same tap toggles it off, so
-     * the wearer takes off what they put on from the same
-     * row. A clothing / body-part item (M6 step 16) toggles
-     * in the wearables set instead: the tap sends the full
-     * set with the item added — or removed, when it is
-     * already worn — through the region connect's
-     * `sendWearables` (AgentIsNowWearing, Low 383), and the
-     * grid's echo replaces the set wholesale; an item with
-     * no known wearable slot says "NO SLOT" and sends
-     * nothing. Anything else unwearable says "NOT WEARABLE"
-     * — both refusals, red — and neither sends anything. The
-     * worn record is marked only after the send returns true,
-     * so a send with nowhere to go ("NOT CONNECTED", red)
-     * never reads as worn or detached. The send itself rides
-     * the circuit's thread-safe `send`, so the loop thread may
-     * call it; the worn write is one volatile swap, like the
-     * region scope's own appends. The view stays open — the
-     * wearer sees the row gain (or lose) its " (WORN)"
-     * mark on the next frame, and the worn mesh follows
-     * through the existing WornMeshAttachments resolver
-     * when the grid's appearance update lands.
+     * opens the attachment-point picker (M6 step 17) when
+     * this login has not rezzed it yet — the wearer picks
+     * the point (DEFAULT is the old one-tap wear at point
+     * 0) and the picker's row wears it there through the
+     * region connect's `wearAttachment`
+     * (RezSingleAttachmentFromInv, Low 395); one this login
+     * already rezzed detaches through `detachAttachment`
+     * (DetachAttachmentIntoInv, Low 397) instead — the same
+     * tap toggles it off, so the wearer takes off what they
+     * put on from the same row. A clothing / body-part item
+     * (M6 step 16) toggles in the wearables set instead: the
+     * tap sends the full set with the item added — or
+     * removed, when it is already worn — through the region
+     * connect's `sendWearables` (AgentIsNowWearing, Low
+     * 383), and the grid's echo replaces the set wholesale;
+     * an item with no known wearable slot says "NO SLOT" and
+     * sends nothing. Anything else unwearable says "NOT
+     * WEARABLE" — both refusals, red — and neither sends
+     * anything. The worn record is marked only after the
+     * send returns true, so a send with nowhere to go ("NOT
+     * CONNECTED", red) never reads as worn or detached. The
+     * send itself rides the circuit's thread-safe `send`, so
+     * the loop thread may call it; the worn write is one
+     * volatile swap, like the region scope's own appends.
+     * The view stays open — the wearer sees the row gain (or
+     * lose) its " (WORN)" mark on the next frame, and the
+     * worn mesh follows through the existing
+     * WornMeshAttachments resolver when the grid's
+     * appearance update lands.
      */
     private fun wearItem(item: InventoryItem) {
         when (wearKindOf(item)) {
@@ -2457,15 +2553,54 @@ class QuestVrActivity : Activity() {
             inventoryStatusError = false
             return
         }
-        val sent = regionConnect?.wearAttachment(item) ?: false
+        // Not worn yet: the point picker (M6 step 17) — the
+        // wearer picks the point instead of the item rezzing
+        // at its default; DEFAULT on the picker is the old
+        // one-tap wear. The picker replaces the folder list
+        // until a point is picked or BACK closes it.
+        pointPickerItem = item
+        pointPickerPage = 0
+        inventoryStatus = ""
+        inventoryStatusError = false
+    }
+
+    /**
+     * Wears one inventory item at the point the picker
+     * chose (M6 step 17 — docs/M6-INVENTORY.md), loop
+     * thread. The send is the same `wearAttachment` the
+     * one-tap wear used (RezSingleAttachmentFromInv, Low
+     * 395), now at the picked point; the worn record keeps
+     * the point ([VrWear.withWorn]), so the row's " (WORN)"
+     * mark and any later re-wear know where it landed. The
+     * picker closes on a successful send and the status
+     * names the point ("WEARING <name> @ CHEST", "WEARING
+     * <name> @ DEFAULT"); a send with nowhere to go ("NOT
+     * CONNECTED", red) leaves the picker open on the same
+     * point, so the wearer retries from there instead of
+     * losing it.
+     */
+    private fun wearItemAtPoint(item: InventoryItem, point: Int) {
+        val name = wearDisplayName(item)
+        val sent = regionConnect?.wearAttachment(item, point) ?: false
         if (!sent) {
             inventoryStatus = "NOT CONNECTED"
             inventoryStatusError = true
             return
         }
-        wear = wear.withWorn(item.id)
-        inventoryStatus = "WEARING $name"
+        wear = wear.withWorn(item.id, point)
+        closePointPicker()
+        inventoryStatus = "WEARING $name @ ${attachmentPointDisplayName(point)}"
         inventoryStatusError = false
+    }
+
+    /**
+     * Closes the attachment-point picker (M6 step 17) back
+     * to the inventory view — loop thread. The page resets
+     * with it, so the next item opens on the first page.
+     */
+    private fun closePointPicker() {
+        pointPickerItem = null
+        pointPickerPage = 0
     }
 
     /**
@@ -2483,7 +2618,9 @@ class QuestVrActivity : Activity() {
      * the chat view's FRIENDS button next time. The inventory
      * view goes with it too (M6 step 14) — the open folder
      * resets to the root, and the wearer browses it again from
-     * the chat view's INVENTORY button next time.
+     * the chat view's INVENTORY button next time. The point
+     * picker goes with it too (M6 step 17) — an unworn pick
+     * is not a wear, so it closes with the view.
      */
     private fun closeChatPanel() {
         chatOpen = false
@@ -2499,6 +2636,7 @@ class QuestVrActivity : Activity() {
         friendSessionId = null
         inventoryOpen = false
         inventoryFolderId = null
+        closePointPicker()
         inventoryStatus = ""
         panelController?.hide()
     }
@@ -3452,6 +3590,12 @@ class QuestVrActivity : Activity() {
                         // sends the item id back, so the shell
                         // cannot re-derive it).
                         wear = VrWear.EMPTY
+                        // The point picker goes with it (M6,
+                        // step 17): it names an item from the old
+                        // account's inventory, so a fresh login
+                        // closes it instead of offering the old
+                        // item's points.
+                        closePointPicker()
                         // The worn clothing goes with it (M6,
                         // step 16): the record belongs to the
                         // login — the grid re-sends the full set

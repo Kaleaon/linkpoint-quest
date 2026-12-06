@@ -1,15 +1,134 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
 9030934ffa82801ed3eed531c36496b0096b63d1 for step 15).
 Step 16 landed Dec 6, 2026 (remote
-ba74ae881e36c36a87cf66568af245e3adafb922). Steps 12 + 13 +
-14 + 15 + 16 host-verified by ProbeHarness sections 66 (11
-checks) + 67 (17 checks) + 68 (13 checks) + 69 (14 checks)
-+ 70 (15 checks, harness 1175 total).
+ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed
+Dec 6, 2026 (remote TBD — filled in by the follow-up docs
+commit after landing). Steps 12 + 13 + 14 + 15 + 16 + 17
+host-verified by ProbeHarness sections 66 (11 checks) + 67
+(17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
+checks) + 71 (16 checks, harness 1191 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 17 — the attachment-point picker
+
+Step 15 wore every attachment at its default point (0 —
+its last point, or the right hand when it has none), with
+no way to choose where it went. This step is the choice:
+the tap on an unworn attachable object opens the point
+picker — the same quad panel, the same list layout, the
+same laser + trigger-click pointer as the inventory list —
+and the wearer picks the point. DEFAULT is the old one-tap
+wear (point 0); the other 55 rows are the trunk's
+attachment-point table by id, HUD points marked "(HUD)".
+Tapping a point wears the item there and closes the picker
+back to the inventory view; BACK closes it without
+wearing. A tap on an attachment this login already rezzed
+still detaches it straight from its inventory row — the
+picker is only for wearing, never for taking off, so
+moving an attachment is detach, tap again, pick the new
+point.
+
+- **The model** — `app/linkpoint/quest/xr
+  /VrAttachmentPointPicker.kt`: `attachmentPointRows()` is
+  DEFAULT first ("DEFAULT (LAST POINT)") then every point
+  in `AttachmentPoint.ALL` by id, HUD points reading "NAME
+  (HUD)"; `attachmentPointPageCount()` is 7 pages at the
+  list layout's nine rows a page; `attachmentPointPageRows
+  (page)` is the page's slice, the page clamped into range
+  so a stale page never reads past the list;
+  `attachmentPointDisplayName(pointId)` is "DEFAULT" for 0,
+  the table's name for a known point, "POINT <id>" for one
+  the table does not know — never a blank, never a guessed
+  name. The table is the single source of truth: a point
+  the table does not know never appears as a row.
+- **The layout + renderer** — `AttachmentPickerLayout`
+  reuses the IM thread list's layout (`ImPanelLayout`):
+  the same nine rows at 28 px pitch, the same BACK rect —
+  with PREV and NEXT flanking BACK in the same footer
+  band — and its own hit type (`AttachmentPickerHit`:
+  `PointRow` / `Prev` / `Next` / `Back`) so the activity's
+  `when` reads as picker, not inventory.
+  `renderAttachmentPickerPixels` draws the rows bright
+  (every row wears when tapped), the title carrying the
+  page ("POINT FOR <name> (2/7)") because the status line
+  belongs to the wear result, and PREV / NEXT dimmed
+  (`BUTTON_FILL_BUSY`, the offer view's dimmed-button
+  idiom) past either end, so a button that does nothing
+  says so before it is tapped.
+- **The activity** — the `pointPickerItem` / `pointPicker
+  Page` state (loop-thread only, a sub-view of the
+  inventory view) + the pixel cache + `wearItem`'s
+  ATTACHMENT branch: an unworn attachable object opens
+  the picker instead of rezzing, a worn one still detaches
+  from the same row. The click dispatch takes the picker's
+  hits before the inventory list's — a point row wears
+  through `wearItemAtPoint(item, point)` (the step-15
+  `wearAttachment`, now at the picked point — no new wire
+  rides this step), PREV / NEXT walk the pages (a no-op
+  past either end), BACK closes it without wearing.
+  `wearItemAtPoint` marks the worn record only after the
+  send returns true (`VrWear.withWorn(item.id, point)` —
+  the worn map already carried the point, so the picker
+  fills it in without changing that shape), closes the
+  picker, and names the point on the status line ("WEARING
+  <name> @ CHEST", "WEARING <name> @ DEFAULT"); a send
+  with nowhere to go says "NOT CONNECTED" (red) and leaves
+  the picker open on the same point, so the wearer retries
+  from there instead of losing it. The picker closes with
+  the chat panel, on a fresh login, and when the inventory
+  view walks back to the chat view — it names an item from
+  the open inventory, so it never outlives the view.
+- **The row mark** — unchanged from step 15: a worn item's
+  row reads " (WORN)" after its name, still dim. The
+  pixels provider's `wornItemIds` is still the union of the
+  two worn sets, and the pixel cache keys on the picker
+  state, so a page turn swaps the rows the same frame.
+
+## The wire (vendored trunk — nothing re-derived)
+
+No new wire code: `Messages.rezSingleAttachmentFromInv`
+(Low 395) already took the point (step 15 sent it as 0,
+the default); this step sends the picked point through
+the same builder, and `RegionConnect.wearAttachment`
+already carried the `attachmentPt` parameter — section 69
+already checks it carries an explicit point. The
+`AttachmentPoint` table is the vendored trunk's own
+(`app/linkpoint/core/scene/AttachmentPoint.kt`, Lumiya
+heritage — the same 56-point table the official viewer
+carries, ids 31–38 the HUD points).
+
+## Honesty rules (all harness-checked)
+
+- The picker lists the trunk's table and nothing else: 56
+  rows — DEFAULT + 55 points — in id order, every
+  table point exactly once, HUD points marked "(HUD)".
+  A point id the table does not know never appears as a
+  row, and a wear at one is never offered.
+- DEFAULT is point 0, the item's own default — never a
+  guessed point (the base's ViewerSession.rezAttachment
+  doc: 0 means the item's default point, its last point,
+  or the right hand when it has none). Picking it is the
+  old one-tap wear, byte for byte.
+- The wear is marked only after the send returns true, at
+  the picked point; a failed send leaves the row unmarked,
+  says "NOT CONNECTED", and leaves the picker open on the
+  same point. A re-wear at another point keeps one worn
+  entry, at the new point.
+- Moving an attachment is detach, tap again, pick the new
+  point: the picker never detaches, and a tap on a worn
+  attachment still detaches it straight from its row —
+  the picker is only for wearing. (Whether a fresh
+  RezSingleAttachmentFromInv moves an already-worn
+  attachment is not asserted here — the sim's answer to
+  that is untested on this VM, so the shell does not rely
+  on it.)
+- A page past either end clamps, never reads past the
+  list; a disabled PREV / NEXT draws dimmed and taps to a
+  no-op, never to a wrapped page.
 
 ## Step 16 — wearing clothing / body parts via the wearables flow
 
@@ -160,7 +279,9 @@ Step 14 left items read-only — a tap did nothing instead
 of pretending to wear one. This step is the wear action:
 a tap on an attachable object rezzes it at its default
 point, and a tap on one this login already rezzed detaches
-it back into inventory. Clothing and body parts are not
+it back into inventory. Step 17 supersedes the first half:
+the tap now opens the point picker, and DEFAULT on it is
+this same default-point wear. Clothing and body parts are not
 worn here — they ride the wearables flow, a later step —
 and anything else unwearable says so on the status line.
 
@@ -209,13 +330,15 @@ and anything else unwearable says so on the status line.
   <name>"), a clothing / body-part item says "WEARABLES
   LATER" and anything else unwearable says "NOT WEARABLE"
   (both refusals, red, sending nothing), and a send with
-  nowhere to go says "NOT CONNECTED" (red). The view stays
-  open — the row gains (or loses) its " (WORN)" mark on the
-  next frame, and the worn mesh follows through the existing
-  WornMeshAttachments resolver (M3 mesh fetch) when the
-  grid's appearance update lands — no new mesh code rides
-  this step. The `wear` volatile clears on a fresh login,
-  next to the inventory skeleton.
+  nowhere to go says "NOT CONNECTED" (red). Step 17
+  supersedes the rez half: the tap now opens the point
+  picker, and picking DEFAULT is this same rez at point 0.
+  The view stays open — the row gains (or loses) its
+  " (WORN)" mark on the next frame, and the worn mesh
+  follows through the existing WornMeshAttachments resolver
+  (M3 mesh fetch) when the grid's appearance update lands
+  — no new mesh code rides this step. The `wear` volatile
+  clears on a fresh login, next to the inventory skeleton.
 - **The row mark** — `InventoryPanelState.wornItemIds` (the
   ids this login rezzed, read off `wear` by the pixels
   provider each frame): a worn item's row reads " (WORN)"
@@ -475,8 +598,14 @@ two skeleton folders — Calling Cards (type 2) and Trash
   the `VrWearables` model, the connect's `onWearables` +
   `sendWearables`, and the toggle tap.
 - An attachment-point picker (wear at a chosen point
-  instead of the item's default point 0) — the worn map
-  already carries the point, so this is a UI fill-in.
+  instead of the item's default point 0) — LANDED as step
+  17 above (Dec 6, 2026): the pure-Kotlin picker model
+  (DEFAULT first, then every point in the trunk's 55-point
+  table by id, HUD points marked, paged at nine rows) +
+  the footer hit test (PREV / BACK / NEXT) + the picker
+  renderer + the activity's wear at the picked point
+  (the worn map already carried the point, so the picker
+  fills it in).
 - Detaching an attachment worn before this login (the
   item id from the inventory — the base's ViewerSession
   doc names the invType-17 route) — the worn set only

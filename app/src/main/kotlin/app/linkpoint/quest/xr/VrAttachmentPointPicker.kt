@@ -1,0 +1,288 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.AttachmentPoint
+import kotlin.math.max
+
+/**
+ * M6 parity, step 17 — the attachment-point picker
+ * (docs/M6-INVENTORY.md, step 17).
+ *
+ * Pure Kotlin, no Android imports: the tap on an
+ * attachable object in the inventory view (step 15) wore
+ * it at its default point (0 — its last point, or the
+ * right hand when it has none), with no way to choose
+ * where it went. Now the tap opens this picker instead —
+ * the same quad panel, the same list layout, the same
+ * laser + trigger-click pointer as the inventory list —
+ * and the wearer picks the point: DEFAULT (the old
+ * one-tap wear, point 0) first, then every point in the
+ * trunk's 55-point table ([AttachmentPoint.ALL]) by id,
+ * HUD points marked "(HUD)" so a body object never lands
+ * on the screen by accident. Tapping a point wears the
+ * item there through the region connect's `wearAttachment`
+ * (RezSingleAttachmentFromInv, Low 395 — it already took
+ * the point, step 15) and closes the picker back to the
+ * inventory view; BACK closes it without wearing. A tap
+ * on an attachment this login already rezzed still
+ * detaches it straight from its inventory row (step 15) —
+ * the picker is only for wearing, never for taking off,
+ * so moving an attachment is detach, tap again, pick the
+ * new point.
+ *
+ * The list is 56 rows — DEFAULT + 55 points — over the
+ * list layout's nine rows a page, so seven pages: PREV /
+ * NEXT walk them, BACK sits between them in the footer
+ * band. A page past either end clamps, never reads past
+ * the list, and a disabled PREV / NEXT draws dimmed
+ * ([BUTTON_FILL_BUSY], the offer view's dimmed-button
+ * idiom) so the wearer sees it does nothing before
+ * tapping it. The title carries the page ("POINT FOR
+ * <name> (2/7)") because the status line belongs to the
+ * wear result, not the paging.
+ *
+ * Honesty rules: the picker lists the trunk's table and
+ * nothing else — a point id the table does not know never
+ * appears as a row, and a wear at one is never offered;
+ * DEFAULT is point 0, the item's own default, never a
+ * guessed point (the base's ViewerSession.rezAttachment
+ * doc). The worn map ([VrWear]) already carried the point
+ * each item was rezzed at, so the picker fills it in
+ * without changing that shape — the row's " (WORN)" mark
+ * follows the wear, at whatever point it landed. A wear
+ * with nowhere to go ("NOT CONNECTED") leaves the picker
+ * open with the refusal on its status line, so the wearer
+ * retries from the same point instead of losing it.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many point rows the picker shows per page — the list layout's nine rows. */
+const val ATTACHMENT_PICKER_VISIBLE_POINTS: Int = 9
+
+/** One row of the picker — a point the wearer can wear at. */
+data class AttachmentPointRow(
+    /** The point id the wear sends (0 = the item's default point). */
+    val pointId: Int,
+    /** The row's text: the point's name, or "DEFAULT (LAST POINT)" for point 0. */
+    val label: String,
+)
+
+/**
+ * The picker's rows, in order: DEFAULT first — the old
+ * one-tap wear — then every point in the trunk's
+ * 55-point table by id, HUD points marked "(HUD)". The
+ * table is the single source of truth, so a point the
+ * table does not know never appears as a row.
+ */
+fun attachmentPointRows(): List<AttachmentPointRow> {
+    val rows = ArrayList<AttachmentPointRow>(AttachmentPoint.ALL.size + 1)
+    rows += AttachmentPointRow(DEFAULT_ATTACHMENT_POINT, "DEFAULT (LAST POINT)")
+    for (point in AttachmentPoint.ALL) {
+        val label = if (point.isHud) "${point.name} (HUD)" else point.name
+        rows += AttachmentPointRow(point.id, label)
+    }
+    return rows
+}
+
+/** The picker's page count over the rows — 7 pages for 56 rows at 9 per page. */
+fun attachmentPointPageCount(): Int {
+    val rows = attachmentPointRows().size
+    return (rows + ATTACHMENT_PICKER_VISIBLE_POINTS - 1) / ATTACHMENT_PICKER_VISIBLE_POINTS
+}
+
+/**
+ * The rows on one page — the page clamped into range, so
+ * a stale page (a picker left open across a table change
+ * that never happens, or a tap racing a page turn) never
+ * reads past the list. A negative page reads as the first,
+ * one past the end as the last.
+ */
+fun attachmentPointPageRows(page: Int): List<AttachmentPointRow> {
+    val rows = attachmentPointRows()
+    val count = attachmentPointPageCount()
+    val safe = page.coerceIn(0, count - 1)
+    val from = safe * ATTACHMENT_PICKER_VISIBLE_POINTS
+    val to = minOf(from + ATTACHMENT_PICKER_VISIBLE_POINTS, rows.size)
+    return rows.subList(from, to)
+}
+
+/**
+ * The name the status line shows for a point id:
+ * "DEFAULT" for 0, the table's name for a known point,
+ * "POINT <id>" for one the table does not know — never a
+ * blank, never a guessed name.
+ */
+fun attachmentPointDisplayName(pointId: Int): String {
+    if (pointId == DEFAULT_ATTACHMENT_POINT) return "DEFAULT"
+    return AttachmentPoint.of(pointId)?.name ?: "POINT $pointId"
+}
+
+/**
+ * One snapshot of the point picker, as the panel draws
+ * it. [title] is the item the picker is open for, with
+ * its page ("POINT FOR <name> (2/7)"); [rows] is the
+ * visible slice of the point list
+ * ([attachmentPointPageRows]); [page] / [pageCount] drive
+ * the PREV / NEXT dimming; [hover] is the loop thread's
+ * live hover; [status] is the one-line confirmation /
+ * refusal shown at the bottom.
+ */
+data class AttachmentPickerPanelState(
+    val title: String = "ATTACH POINT",
+    val rows: List<AttachmentPointRow> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the point picker — a point row (by visible index) or a footer button. */
+sealed interface AttachmentPickerHit {
+    /** A tap on the [index]-th visible point row — wears the item at that point. */
+    data class PointRow(val index: Int) : AttachmentPickerHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : AttachmentPickerHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : AttachmentPickerHit
+    /** BACK — closes the picker without wearing. */
+    object Back : AttachmentPickerHit
+}
+
+/**
+ * The picker's hit test — the IM thread list's layout
+ * ([ImPanelLayout]), shared by design: the same 1024×512
+ * panel, the same nine rows at 28 px pitch, the same BACK
+ * rect, so the lists can never drift. PREV and NEXT flank
+ * BACK in the same footer band. The hit type is the
+ * picker's own ([AttachmentPickerHit]) so the activity's
+ * `when` reads as picker, not inventory.
+ */
+object AttachmentPickerLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit,
+     * never a crash.
+     */
+    fun hitAt(u: Float, v: Float): AttachmentPickerHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return AttachmentPickerHit.Back
+        if (prevButton.contains(u, v)) return AttachmentPickerHit.Prev
+        if (nextButton.contains(u, v)) return AttachmentPickerHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return AttachmentPickerHit.PointRow(row)
+    }
+}
+
+/**
+ * Renders the point picker into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view and the inventory
+ * view, so the upload swizzles R↔B for a BGRA runtime
+ * exactly like the copy does. [width] / [height] must be
+ * positive (a programming error throws); any size works —
+ * the layout is fractional, the font scales with the
+ * height.
+ *
+ * One row per point — the point's name, bright, because
+ * every row wears when tapped; DEFAULT reads "DEFAULT
+ * (LAST POINT)" and HUD points read "NAME (HUD)". The
+ * footer carries PREV / BACK / NEXT: PREV draws dimmed
+ * on the first page and NEXT on the last, so a button
+ * that does nothing says so before it is tapped. A row
+ * longer than the list area clips to its prefix; a status
+ * longer than the panel clips to its centred prefix.
+ */
+fun renderAttachmentPickerPixels(
+    state: AttachmentPickerPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred — the item + its page, clipped to the
+    // panel like the status line, so a long item name never
+    // draws off the panel's edge.
+    val maxTitleChars = max(1, width / (6 * titleScale))
+    drawTextCentred(
+        pixels, width, height, state.title.take(maxTitleChars), titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The point rows: one row each, all bright — every row
+    // wears when tapped.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    val maxChars = max(1, lw / (6 * lineScale))
+    state.rows.take(ATTACHMENT_PICKER_VISIBLE_POINTS).forEachIndexed { i, row ->
+        val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+        drawText(
+            pixels, width, height, row.label.take(maxChars),
+            lineScale, lx, y, VALUE_TEXT,
+        )
+    }
+
+    // The footer: PREV / BACK / NEXT. A button past its end
+    // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
+    // dimmed-button idiom); a hovered live button wears the
+    // hover fill + outline.
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+        val (bx, by, bw, bh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx, by, bw, bh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+    }
+    drawFooterButton(AttachmentPickerLayout.prevButton, "PREV", state.page <= 0)
+    drawFooterButton(AttachmentPickerLayout.backButton, "BACK", false)
+    drawFooterButton(AttachmentPickerLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

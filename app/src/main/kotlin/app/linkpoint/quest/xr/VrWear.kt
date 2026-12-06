@@ -28,9 +28,11 @@ import java.util.UUID
  * is the item's default point — the base's
  * ViewerSession.rezAttachment doc: 0 means the item's
  * default point (its last point, or the right hand when it
- * has none). A point picker is a later step; the worn map
- * already carries the point each item was rezzed at, so
- * the picker fills it in without changing this shape.
+ * has none). The point picker (M6 step 17,
+ * [VrAttachmentPointPicker]) fills the point in: the tap
+ * opens it, DEFAULT is this same point 0, and the worn map
+ * already carries the point each item was rezzed at, so the
+ * picker changes no shape here.
  *
  * The worn set is this login's record only: the simulator
  * never sends the inventory item id back (the base's

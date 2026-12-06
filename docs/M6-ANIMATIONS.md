@@ -1,6 +1,6 @@
 # M6 parity, step 33 — play / stop our own inventory animations (Dec 6, 2026)
 
-Remote: (filled after landing).
+Remote: d226c7f379564919dddaca6fb77f813411d67297 (tree 6e209040, parent ba23a4e5).
 
 The wearer's own inventory animations, played and stopped from
 the inventory view: a tap on an animation item plays it; a tap

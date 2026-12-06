@@ -541,7 +541,7 @@ on a Quest is still owed.
 
 ## Step 8 — inventory offers: receive + log + accept/decline
 
-Landed Dec 5, 2026 (remote TBD). An inventory offer is
+Landed Dec 5, 2026 (remote 06cd9943). An inventory offer is
 something another resident — or a scripted object — wants to
 give us, which needs an explicit answer. It is not chat and
 never lands in any chat log: the step-3 log ignores dialogs

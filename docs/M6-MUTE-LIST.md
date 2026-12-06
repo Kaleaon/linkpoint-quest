@@ -1,6 +1,6 @@
 # M6, step 37 — the mute-list view + unmute from VR (Dec 6, 2026)
 
-Remote: (landed as the step-37 commit; sha recorded here in the follow-up commit, the step-36 pattern).
+Remote: a17efef8f83165372537acbf9e22c9b08bb58c23 (tree 96785d65729dbad3d38ef3a29ad47a1174a23fd5, parent 530db9b9ab3a3a160ba1eb68e7ac9bd2fa4e928c; 9 files).
 
 A mute made in VR — or on the flat viewer — can now be
 undone in VR: the inventory view gains a MUTED button

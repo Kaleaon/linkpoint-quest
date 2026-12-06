@@ -658,7 +658,7 @@ yet). First run on a Quest is still owed.
 
 ## Step 9 — the offer view + ACCEPT / DECLINE buttons
 
-Landed Dec 5, 2026 (remote TBD). The offer log step 8 built
+Landed Dec 5, 2026 (remote 7e13dbd0). The offer log step 8 built
 becomes something the wearer can read and answer while
 in-world: the chat view gains an OFFERS button that opens the
 offer list, and a row opens that offer — its sender, item,

@@ -1,5 +1,8 @@
 # M6 teleport — step 19 (Dec 6, 2026)
 
+Step 19 landed Dec 6, 2026 (remote
+284957e6e8c77d82c7d06520b1de3cdd69df5288).
+
 Teleport to a region by name + coordinates, and teleport home —
 the flat viewer's movement feature, rebuilt for VR one step at a
 time. The request half is complete; the cross-region arrival

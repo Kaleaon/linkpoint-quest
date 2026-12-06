@@ -14,7 +14,9 @@ import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.net.SimEvent
 import app.linkpoint.core.image.TextureFetcher
+import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
@@ -25,6 +27,9 @@ import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
+import app.linkpoint.quest.xr.MuteListFetch
+import app.linkpoint.quest.xr.MuteListFetchResult
+import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
@@ -592,6 +597,32 @@ class RegionConnect(
      * — a live lookup never waits less.
      */
     private val mapLookupTimeoutMs: Long = TELEPORT_MAP_LOOKUP_TIMEOUT_MS,
+    /**
+     * The cached mute list (the last downloaded file text +
+     * its CRC), so the seed fetch asks the simulator with
+     * the right CRC instead of re-downloading every login
+     * (M6 step 36 — docs/M6-MUTE-SEED.md). The activity
+     * passes a SharedPreferences-backed store (its own
+     * instance, one per login); the default is the
+     * in-memory store (the harness default — the cache
+     * then lives as long as this connect). Keyed by agent
+     * id, so a second account never reads the first one's
+     * list.
+     */
+    private val muteCacheStore: MuteCacheStore = InMemoryMuteCacheStore(),
+    /**
+     * Called with the grid's mute list once the seed fetch
+     * completes it (M6 step 36): the full parsed list, with
+     * the object ids that suppress dialogs / permission
+     * requests. The activity passes a lambda that merges
+     * it into this login's mute set (never a replace) and
+     * drops the queued entries the newly-seeded objects
+     * already sent. Null means nobody listens: the fetch
+     * still runs and still caches, the seed is dropped.
+     * Invoked on the circuit's collection scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onMuteListSeeded: ((MuteListSeed) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -621,6 +652,16 @@ class RegionConnect(
     /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog. */
     var lastError: String? = null
         private set
+
+    /**
+     * The grid mute-list seed fetch (M6 step 36 —
+     * docs/M6-MUTE-SEED.md): one request → one answer →
+     * at most one Xfer download, fed from [onMessage]
+     * on the collection scope. Reset when the circuit
+     * closes, so a re-enter starts a fresh request
+     * instead of waiting on a dead download.
+     */
+    private val muteListFetch = MuteListFetch()
 
     /**
      * The region-name lookup waiting for the simulator's
@@ -912,6 +953,13 @@ class RegionConnect(
                 updateJob = scope.launch { agentUpdateLoop() }
                 watchdogJob = scope.launch { watchdog() }
                 capsJob = scope.launch { fetchCapsAndEnvironment() }
+                // The grid mute list seeds this login's mute
+                // set (M6 step 36 — docs/M6-MUTE-SEED.md): the
+                // request goes out with the connect, like the
+                // caps fetch — a re-enter re-requests with the
+                // cached CRC, so the simulator usually answers
+                // UseCachedMuteList instead of a download.
+                requestMuteListSeed()
                 result
             }
             is RegionConnectResult.Failed -> {
@@ -979,6 +1027,12 @@ class RegionConnect(
         textureFetcher = null
         displayNames.clear()
         capabilities = emptyMap()
+        // The mute-list fetch belongs to this circuit too (M6
+        // step 36): a download in flight is dead with it, so
+        // the next connect starts a fresh request instead of
+        // waiting on packets that can never arrive. The cache
+        // store is NOT reset — it is the point of the CRC.
+        muteListFetch.reset()
         circuit?.close()
         circuit = null
     }
@@ -1304,6 +1358,46 @@ class RegionConnect(
                 // drops the request without affecting the
                 // connection.
                 onScriptQuestion?.invoke(m)
+            }
+            is Incoming.MuteListUpdate -> {
+                // The simulator announced a mute list file
+                // (M6 step 36 — docs/M6-MUTE-SEED.md): start
+                // its Xfer download; the seed lands when the
+                // last packet arrives (the SendXferPacket arm
+                // below). A second announcement while a
+                // download runs is ignored by the fetch.
+                deliverMuteFetch(muteListFetch.onMuteListUpdate(m.filename))
+            }
+            is Incoming.UseCachedMuteList -> {
+                // The simulator confirmed our cached mute list
+                // is current (M6 step 36): seed from it, no
+                // download — the cache store holds the text +
+                // CRC the request carried.
+                deliverMuteFetch(muteListFetch.onUseCached(muteCacheStore.load(agentId())))
+            }
+            is Incoming.SendXferPacket -> {
+                // One chunk of the mute list download (M6 step
+                // 36): the fetch confirms it, and completes
+                // the seed on the EOF packet. A chunk for
+                // another transfer is ignored, never appended.
+                deliverMuteFetch(muteListFetch.onPacket(m))
+            }
+            is Incoming.AbortXfer -> {
+                // The simulator aborted the mute list download
+                // (M6 step 36): the fetch ends without a seed.
+                // An abort for another transfer is ignored.
+                deliverMuteFetch(muteListFetch.onAbort(m.xferId))
+            }
+            is Incoming.GenericMessage -> {
+                // A `GenericMessage "emptymutelist"` (M6 step
+                // 36) says the grid's mute list is empty: seed
+                // empty, so a mute removed on the flat viewer
+                // never lingers in VR. Any other
+                // GenericMessage method is not this step's
+                // concern.
+                if (m.method == MuteListFetch.EMPTY_LIST_METHOD) {
+                    deliverMuteFetch(muteListFetch.onEmptyList())
+                }
             }
             is Incoming.AgentGroupData -> {
                 // The wearer's group list (M6 chat, step 6 —
@@ -1805,6 +1899,46 @@ class RegionConnect(
             ),
         )
         return true
+    }
+
+    /**
+     * Ask the simulator for the resident's mute list (M6
+     * step 36 — docs/M6-MUTE-SEED.md): a reliable
+     * `MuteListRequest` (Low 262) carrying the CRC of
+     * the list we have cached (0 when we have none), so
+     * the simulator answers `UseCachedMuteList` when
+     * our copy is current, `MuteListUpdate` when a file
+     * is ready to download, or a `GenericMessage`
+     * `"emptymutelist"` when the list is empty. Called
+     * once per connect (a re-enter re-requests). Sends
+     * nothing when not CONNECTED or with no circuit.
+     * Best-effort: no timeout, no retry — a simulator
+     * that never answers leaves the local set as it is,
+     * and the wearer can still mute in VR.
+     */
+    private fun requestMuteListSeed() {
+        val c = circuit ?: return
+        if (state != RegionConnectState.CONNECTED) return
+        val cached = muteCacheStore.load(agentId())
+        deliverMuteFetch(muteListFetch.request(agentId(), sessionId(), cached?.crc ?: 0L))
+    }
+
+    /**
+     * Deliver one [MuteListFetchResult]: send its
+     * outgoings on the circuit, and when it carries a
+     * seed, save the list to the cache store (the raw
+     * text + CRC, so the next login asks with the
+     * right CRC) and hand the seed to the listener
+     * (the activity merges it into this login's mute
+     * set). A failed fetch carries neither — nothing
+     * is saved, nothing is seeded.
+     */
+    private fun deliverMuteFetch(result: MuteListFetchResult) {
+        val c = circuit
+        result.sends.forEach { c?.send(it) }
+        val seed = result.seed ?: return
+        muteCacheStore.save(agentId(), seed.rawText, seed.crc)
+        onMuteListSeeded?.invoke(seed)
     }
 
     /**

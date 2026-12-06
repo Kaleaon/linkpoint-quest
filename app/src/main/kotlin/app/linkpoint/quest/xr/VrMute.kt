@@ -36,6 +36,12 @@ import java.util.UUID
  * failed is local-only for this login — the view's
  * status says so ("NOT SYNCED"), never silently.
  *
+ * The seed fetch landed as M6 step 36
+ * ([MuteListFetch], docs/M6-MUTE-SEED.md): it merges
+ * the grid's object ids in through [withSeeded] — a
+ * merge, never a replace, so a mute made in VR
+ * before the seed lands survives it.
+ *
  * Honesty rules, all harness-checked:
  * - Muting is by object id, never by name: two
  *   objects sharing a name are distinct mutes, and a
@@ -87,4 +93,13 @@ data class VrMute(
 
     /** Unmutes one object — unmuting one that was never muted changes nothing. */
     fun unmute(objectId: UUID): VrMute = copy(mutedObjectIds = mutedObjectIds - objectId)
+
+    /**
+     * Merges the grid's seeded object ids in (M6 step
+     * 36 — the seed fetch): a union, never a replace —
+     * a mute made in VR before the seed lands survives
+     * it, and the seed never unmutes anything.
+     */
+    fun withSeeded(objectIds: Set<UUID>): VrMute =
+        copy(mutedObjectIds = mutedObjectIds + objectIds)
 }

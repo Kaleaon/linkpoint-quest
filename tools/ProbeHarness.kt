@@ -7,9 +7,12 @@ import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
+import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.GroupInfo
+import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.MuteListCodec
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -408,6 +411,7 @@ import app.linkpoint.quest.xr.GestureEntry
 import app.linkpoint.quest.xr.gestureEntryOf
 import app.linkpoint.quest.xr.gestures
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
+import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
@@ -18064,6 +18068,301 @@ fun main(args: Array<String>) {
         val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = entry), 1024, 512)
         pixels.size == 1024 * 512 * 4 &&
             formIs(formPx(pixels, 1024, 758, 18), 45, 212, 191)
+    }
+
+    // --- 90. M6, step 36 — the grid mute-list seed fetch
+    // (docs/M6-MUTE-SEED.md): MuteListRequest carries the
+    // cached CRC, the simulator answers UseCachedMuteList
+    // (seed from the cache), MuteListUpdate (an Xfer
+    // download of the pipe-delimited file), or a
+    // GenericMessage "emptymutelist" (seed empty) — and
+    // only the file's object-type entries suppress
+    // dialogs in VR. The fetch is one request → one
+    // answer → at most one download; packets confirm
+    // each chunk and complete only on EOF at the
+    // announced size.
+    val muteAgent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val muteSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+    fun muteFileText(vararg lines: String) = lines.joinToString("") { "$it\n" }
+    fun xferPacket0(xferId: Long, total: Int, payload: ByteArray): Incoming.SendXferPacket {
+        val data = WireWriter().s32(total).bytes(payload).toByteArray()
+        return Incoming.SendXferPacket(xferId, 0L, data)
+    }
+    fun xferPacket(xferId: Long, num: Int, payload: ByteArray, last: Boolean): Incoming.SendXferPacket {
+        val packet = (num.toLong() and 0x0FFFFFFFL) or (if (last) 0x80000000L else 0L)
+        return Incoming.SendXferPacket(xferId, packet, payload)
+    }
+    check("seed request sends a reliable MuteListRequest with agent, session and the cached CRC") {
+        val fetch = MuteListFetch()
+        val result = fetch.request(muteAgent, muteSession, 12345L)
+        val msg = result.sends.singleOrNull()
+        val r = msg?.let { WireReader(it.body) }
+        fetch.state == MuteListFetch.State.REQUESTED &&
+            msg != null && msg.id == Msg.MuteListRequest && msg.reliable &&
+            r?.uuid() == muteAgent && r?.uuid() == muteSession && r?.u32() == 12345L
+    }
+    check("a second seed request while one is in flight sends nothing") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.request(muteAgent, muteSession, 0L).sends.isEmpty()
+    }
+    check("MuteListUpdate starts an Xfer download on LL_PATH_CACHE with the announced filename") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        val result = fetch.onMuteListUpdate("mutelist-123.dat")
+        val msg = result.sends.singleOrNull()
+        val r = msg?.let { WireReader(it.body) }
+        fetch.state == MuteListFetch.State.DOWNLOADING &&
+            msg != null && msg.id == Msg.RequestXfer && msg.reliable &&
+            r?.u64() == 1L && r?.str1() == "mutelist-123.dat" &&
+            r?.u8() == Messages.XFER_FILE_PATH_CACHE
+    }
+    check("a second MuteListUpdate while downloading sends nothing") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        fetch.onMuteListUpdate("mutelist-124.dat").sends.isEmpty()
+    }
+    check("packets assemble the file, confirm each chunk, and complete the seed on EOF") {
+        val text = muteFileText(
+            "2 ${dialogId(1)} Vendor 1|0",
+            "1 ${dialogId(2)} Resident Two|0",
+            "0 00000000-0000-0000-0000-000000000000 Some Name|",
+        )
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val half = bytes.size / 2
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        val first = fetch.onPacket(xferPacket0(1L, bytes.size, bytes.copyOfRange(0, half)))
+        val firstConfirm = first.sends.singleOrNull()
+        val fr = firstConfirm?.let { WireReader(it.body) }
+        val firstOk = first.seed == null && first.failed == null &&
+            firstConfirm != null && firstConfirm.id == Msg.ConfirmXferPacket &&
+            !firstConfirm.reliable && fr?.u64() == 1L && fr?.u32() == 0L
+        val last = fetch.onPacket(xferPacket(1L, 1, bytes.copyOfRange(half, bytes.size), true))
+        val lastConfirm = last.sends.singleOrNull()
+        val lr = lastConfirm?.let { WireReader(it.body) }
+        val seed = last.seed
+        firstOk && last.failed == null && seed != null &&
+            lastConfirm != null && lastConfirm.id == Msg.ConfirmXferPacket &&
+            lr?.u64() == 1L && lr?.u32() == 1L &&
+            seed.objectIds == setOf(dialogId(1)) && seed.entries.size == 3 &&
+            seed.crc == MuteListCodec.crc32(bytes) && seed.rawText == text
+    }
+    check("a duplicate packet re-confirms without appending twice") {
+        val text = muteFileText("2 ${dialogId(1)} Vendor 1|0")
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        val dup = fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        val confirm = dup.sends.singleOrNull()
+        val r = confirm?.let { WireReader(it.body) }
+        val dupOk = dup.seed == null && dup.failed == null &&
+            confirm != null && confirm.id == Msg.ConfirmXferPacket &&
+            r?.u64() == 1L && r?.u32() == 0L
+        val last = fetch.onPacket(xferPacket(1L, 1, byteArrayOf(), true))
+        dupOk && last.seed?.rawText == text && last.seed.objectIds == setOf(dialogId(1))
+    }
+    check("an out-of-order packet fails the fetch and a later request starts clean") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        val bad = fetch.onPacket(xferPacket(1L, 1, byteArrayOf(1, 2, 3), false))
+        val again = fetch.request(muteAgent, muteSession, 0L)
+        bad.seed == null && bad.failed != null &&
+            fetch.state == MuteListFetch.State.REQUESTED &&
+            again.sends.singleOrNull()?.id == Msg.MuteListRequest
+    }
+    check("a packet for another xfer id is ignored") {
+        val text = muteFileText("2 ${dialogId(1)} Vendor 1|0")
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        val stray = fetch.onPacket(xferPacket(99L, 0, bytes, true))
+        val real = fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        stray.sends.isEmpty() && stray.seed == null && stray.failed == null &&
+            real.seed == null && fetch.state == MuteListFetch.State.DOWNLOADING
+    }
+    check("a simulator abort fails the download and a later request starts clean") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        val aborted = fetch.onAbort(1L)
+        val again = fetch.request(muteAgent, muteSession, 0L)
+        aborted.seed == null && aborted.failed != null &&
+            fetch.state == MuteListFetch.State.REQUESTED &&
+            again.sends.singleOrNull()?.id == Msg.MuteListRequest
+    }
+    check("a truncated download fails without a seed") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        // Packet 0 announces 10 bytes, carries 5, and claims EOF.
+        val data = WireWriter().s32(10).bytes("01234".toByteArray(Charsets.UTF_8)).toByteArray()
+        val done = fetch.onPacket(Incoming.SendXferPacket(1L, 0x80000000L, data))
+        done.seed == null && done.failed != null && fetch.state == MuteListFetch.State.IDLE
+    }
+    check("UseCachedMuteList seeds from the cache without any send") {
+        val text = muteFileText("2 ${dialogId(1)} Vendor 1|0", "2 ${dialogId(2)} Vendor 2|0")
+        val cached = CachedMuteList(text, 777L)
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 777L)
+        val result = fetch.onUseCached(cached)
+        result.sends.isEmpty() && result.failed == null &&
+            result.seed?.objectIds == setOf(dialogId(1), dialogId(2)) &&
+            result.seed?.crc == 777L && result.seed?.rawText == text
+    }
+    check("UseCachedMuteList with no cache seeds empty") {
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        val result = fetch.onUseCached(null)
+        result.sends.isEmpty() && result.seed?.objectIds?.isEmpty() == true &&
+            result.seed?.crc == 0L && result.seed?.rawText == ""
+    }
+    check("emptymutelist seeds empty, only while requested") {
+        val fetch = MuteListFetch()
+        val stray = fetch.onEmptyList()
+        fetch.request(muteAgent, muteSession, 0L)
+        val result = fetch.onEmptyList()
+        stray.seed == null && stray.sends.isEmpty() &&
+            result.seed?.objectIds?.isEmpty() == true && result.seed?.crc == 0L
+    }
+    check("withSeeded merges without unmuting and seeding empty changes nothing") {
+        val muted = VrMute.EMPTY.mute(dialogId(1))
+        val seeded = muted.withSeeded(setOf(dialogId(1), dialogId(2)))
+        val again = seeded.withSeeded(emptySet())
+        seeded.isMuted(dialogId(1)) && seeded.isMuted(dialogId(2)) &&
+            seeded.mutedObjectIds.size == 2 && again == seeded
+    }
+    check("the mute file codec parses object, resident and by-name lines and skips malformed ones") {
+        val text = muteFileText(
+            "2 ${dialogId(1)} Vendor 1|0",
+            "1 ${dialogId(2)} Resident Two|0",
+            "0 00000000-0000-0000-0000-000000000000 Some Name|",
+            "garbage line with no fields",
+            "9 ${dialogId(3)} Unknown Type|0",
+        )
+        val entries = MuteListCodec.parse(text)
+        entries.size == 4 &&
+            entries[0].type == app.linkpoint.core.model.MuteType.OBJECT &&
+            entries[0].name == "Vendor 1" &&
+            entries[1].type == app.linkpoint.core.model.MuteType.AGENT &&
+            entries[2].type == app.linkpoint.core.model.MuteType.BY_NAME &&
+            entries[2].id == MuteListCodec.NULL_UUID &&
+            entries[3].type == app.linkpoint.core.model.MuteType.BY_NAME &&
+            MuteListCodec.crc32(byteArrayOf()) == 0L
+    }
+    check("connect sends MuteListRequest with the stored CRC right after CONNECTED") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val store = InMemoryMuteCacheStore()
+        store.save(muteAgent, muteFileText("2 ${dialogId(1)} Vendor 1|0"), 999L)
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), muteCacheStore = store)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val msg = created[0].sent.firstOrNull { it.id == Msg.MuteListRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && msg != null && msg.reliable &&
+            r?.uuid() == muteAgent && r?.uuid() == muteSession && r?.u32() == 999L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect with no cache sends MuteListRequest with CRC 0") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val msg = created[0].sent.firstOrNull { it.id == Msg.MuteListRequest }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session) precedes the CRC.
+        val ok = result is RegionConnectResult.Connected && msg != null &&
+            r?.uuid() == muteAgent && r?.uuid() == muteSession && r?.u32() == 0L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("the full download through the connect seeds the listener and saves the cache") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val store = InMemoryMuteCacheStore()
+        val seeded = mutableListOf<app.linkpoint.quest.xr.MuteListSeed>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            muteCacheStore = store, onMuteListSeeded = { seeded += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val text = muteFileText("2 ${dialogId(1)} Vendor 1|0")
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val half = bytes.size / 2
+        created[0].emitReceived(
+            Msg.MuteListUpdate,
+            Messages.muteListUpdate(muteAgent, "mutelist-123.dat").body,
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val xfer = created[0].sent.firstOrNull { it.id == Msg.RequestXfer }
+        val xr = xfer?.let { WireReader(it.body) }
+        val xferOk = xr?.u64() == 1L && xr?.str1() == "mutelist-123.dat"
+        created[0].emitReceived(
+            Msg.SendXferPacket,
+            Messages.sendXferPacket(1L, 0, bytes.copyOfRange(0, half), false, bytes.size).body,
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        created[0].emitReceived(
+            Msg.SendXferPacket,
+            Messages.sendXferPacket(1L, 1, bytes.copyOfRange(half, bytes.size), true).body,
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val saved = store.load(muteAgent)
+        val ok = result is RegionConnectResult.Connected && xferOk &&
+            seeded.singleOrNull()?.objectIds == setOf(dialogId(1)) &&
+            saved?.rawText == text && saved?.crc == MuteListCodec.crc32(bytes)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("UseCachedMuteList through the connect seeds from the store without a download") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val store = InMemoryMuteCacheStore()
+        val text = muteFileText("2 ${dialogId(1)} Vendor 1|0")
+        store.save(muteAgent, text, 4242L)
+        val seeded = mutableListOf<app.linkpoint.quest.xr.MuteListSeed>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            muteCacheStore = store, onMuteListSeeded = { seeded += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.UseCachedMuteList,
+            Messages.useCachedMuteList(muteAgent).body,
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            created[0].sent.none { it.id == Msg.RequestXfer } &&
+            seeded.singleOrNull()?.objectIds == setOf(dialogId(1)) &&
+            seeded.singleOrNull()?.crc == 4242L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("emptymutelist through the connect seeds empty") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seeded = mutableListOf<app.linkpoint.quest.xr.MuteListSeed>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onMuteListSeeded = { seeded += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.GenericMessage,
+            Messages.genericMessage(muteAgent, muteSession, "emptymutelist").body,
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seeded.singleOrNull()?.objectIds?.isEmpty() == true
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

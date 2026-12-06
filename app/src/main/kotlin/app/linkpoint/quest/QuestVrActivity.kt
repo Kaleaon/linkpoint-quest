@@ -2,6 +2,7 @@ package app.linkpoint.quest
 
 import android.app.Activity
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.text.Editable
@@ -15,7 +16,9 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
@@ -120,6 +123,7 @@ import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
 import app.linkpoint.quest.xr.ScriptQuestionPanelState
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
+import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
@@ -1462,9 +1466,38 @@ class QuestVrActivity : Activity() {
             .apply()
     }
 
+    /**
+     * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
+     * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
+     * CRC, keyed by agent id, so a cold start asks the simulator
+     * with the right CRC instead of re-downloading every login. One
+     * entry per agent id: the text under the id itself, the CRC
+     * under "<id>_crc". A load whose CRC does not match its text is
+     * still returned — the simulator answers MuteListUpdate and the
+     * fetch re-downloads, so a torn write self-heals.
+     */
+    private class SharedPreferencesMuteCacheStore(
+        private val prefs: SharedPreferences,
+    ) : MuteCacheStore {
+        override fun load(agentId: UUID): CachedMuteList? {
+            val rawText = prefs.getString(agentId.toString(), null) ?: return null
+            return CachedMuteList(rawText, prefs.getLong("${agentId}_crc", 0L))
+        }
+
+        override fun save(agentId: UUID, rawText: String, crc: Long) {
+            prefs.edit()
+                .putString(agentId.toString(), rawText)
+                .putLong("${agentId}_crc", crc)
+                .apply()
+        }
+    }
+
     companion object {
         /** SharedPreferences file for the capture toggles (booleans only). */
         private const val CAPTURE_PREFS = "linkpoint_quest_capture"
+
+        /** SharedPreferences file for the cached mute list (text + CRC). */
+        private const val MUTE_CACHE_PREFS = "linkpoint_quest_mute_cache"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -3390,6 +3423,36 @@ class QuestVrActivity : Activity() {
             else "MUTED ${entry.describe().uppercase()} (NOT SYNCED)"
         questionStatusError = false
         closeQuestionViewIfEmpty()
+    }
+
+    /**
+     * Merges the grid's seeded mute list into this login's mute set (M6
+     * step 36 — region scope): the seeded object ids join the set — a
+     * merge, never a replace, so a mute made in VR before the seed
+     * landed survives it — and the queued dialogs / permission
+     * requests the newly-seeded objects already sent drop at once,
+     * the same drop a MUTE tap performs. Only newly added objects
+     * drop queues (an object already muted had its entries dropped
+     * when it was muted). The status line names the seed when it
+     * added anything, so the wearer knows what went quiet; an empty
+     * seed — or one that added nothing — changes no status. The
+     * views close when their queues empty, the same as a MUTE tap.
+     * The status rewrite posts to the UI thread; the queue and set
+     * swaps follow the listeners' discipline (volatile + immutable
+     * values, written on the region scope).
+     */
+    private fun seedMutedObjects(seed: MuteListSeed) {
+        val added = seed.objectIds - mutedObjects.mutedObjectIds
+        if (added.isEmpty()) return
+        mutedObjects = mutedObjects.withSeeded(seed.objectIds)
+        for (objectId in added) {
+            scriptDialogs = scriptDialogs.withoutObject(objectId)
+            scriptQuestions = scriptQuestions.withoutObject(objectId)
+        }
+        muteStatus = "${added.size} object(s) from the grid"
+        closeDialogViewIfEmpty()
+        closeQuestionViewIfEmpty()
+        runOnUiThread { renderStatus() }
     }
 
     /**
@@ -5926,6 +5989,22 @@ class QuestVrActivity : Activity() {
                                         renderStatus()
                                     }
                                 },
+                                // The grid mute list, seeded from the
+                                // simulator (M6 step 36 —
+                                // docs/M6-MUTE-SEED.md): the cached
+                                // list lives in SharedPreferences, so
+                                // a cold start asks with the right CRC
+                                // instead of re-downloading.
+                                muteCacheStore = SharedPreferencesMuteCacheStore(
+                                    getSharedPreferences(MUTE_CACHE_PREFS, Context.MODE_PRIVATE),
+                                ),
+                                // The seed merges into this login's
+                                // mute set (M6 step 36): a mute made
+                                // on the flat viewer now suppresses
+                                // in VR too. The callback fires on
+                                // the region scope, so the rewrite
+                                // posts to the UI thread.
+                                onMuteListSeeded = { seed -> seedMutedObjects(seed) },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

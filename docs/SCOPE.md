@@ -1093,6 +1093,27 @@ section, docs/M2-RIG-PLACEMENT.md.
   (unmute from VR) are the named follow-ups. Host-verified
   by ProbeHarness section 89 (13 checks, harness 1435
   total). Still owed: first run on a Quest.
+- [x] The grid mute-list seed fetch, step 36 (landed
+  Dec 6, 2026 — docs/M6-MUTE-SEED.md): the
+  pure-Kotlin `MuteListFetch` state machine (one
+  request → one answer → at most one Xfer download:
+  `MuteListRequest` carrying the cached CRC →
+  `UseCachedMuteList` seeds from the cache,
+  `MuteListUpdate` starts an `LL_PATH_CACHE` Xfer
+  download confirmed packet by packet,
+  `GenericMessage "emptymutelist"` seeds empty) +
+  the region connect sending the request once per
+  connect (a re-enter re-requests with the cached
+  CRC) and saving each completed list to the
+  SharedPreferences cache store + the activity
+  merging the seed into this login's mute set
+  (`VrMute.withSeeded` — a merge, never a replace)
+  and dropping the queued entries the newly-seeded
+  objects already sent. Only object-type entries
+  suppress; resident / group / by-name entries are
+  parsed and cached but never seed. Host-verified
+  by ProbeHarness section 90 (20 checks, harness
+  1454 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

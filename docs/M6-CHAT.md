@@ -1,4 +1,4 @@
-# M6 parity — in-world chat, steps 1–8: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model
+# M6 parity — in-world chat, steps 1–9: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model + the offer view + ACCEPT / DECLINE buttons
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
@@ -7,7 +7,7 @@ harness 976 total); step 4 by section 58 (19 checks, harness 995
 total); step 5 by section 59 (20 checks, harness 1015 total);
 step 6 by section 60 (18 checks, harness 1033 total); step 7 by
 section 61 (16 checks, harness 1049 total); step 8 by section
-62 (17 checks, harness 1066 total).
+62 (17 checks, harness 1066 total); step 9 by section 63 (11 checks, harness 1077 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
@@ -655,3 +655,86 @@ its step comes. The face-driven social cues for others over
 Layer 2 are still blocked on the base surface (linkpoint-base
 remote main unchanged at `f251ca87`, no gaze→LookAt surface
 yet). First run on a Quest is still owed.
+
+## Step 9 — the offer view + ACCEPT / DECLINE buttons
+
+Landed Dec 5, 2026 (remote TBD). The offer log step 8 built
+becomes something the wearer can read and answer while
+in-world: the chat view gains an OFFERS button that opens the
+offer list, and a row opens that offer — its sender, item,
+type and answer state — with ACCEPT and DECLINE side by side
+and BACK under them. The answer rides the region connect's
+`answerInventoryOffer` path step 8 built; this step adds no
+wire code — only the shell-side view around it.
+
+- **The pure panel** — `app/linkpoint/quest/xr/VrOfferPanel.kt`:
+  `OfferPanelMode` (LIST / OFFER), `OfferPanelState` (the
+  visible slice of the log, or the open offer, plus hover and
+  the status line), `VrOfferLog.listedOffers` (the latest
+  offer first, then the rest newest-created first — the same
+  order the thread and session lists use), `OfferPanelLayout`
+  (the list's hit test, shared with the IM thread list's
+  layout — the same nine rows at 28 px pitch, the same BACK
+  rect), and `OfferDetailLayout` (the detail's hit test:
+  ACCEPT / DECLINE on the composer row, BACK on the form's
+  button rect). The list rows read "Pyn: a gift", with
+  " (ACCEPTED)" / " (DECLINED)" while answered — unanswered
+  rows bright, answered rows dim, so the eye finds the
+  unanswered first. The detail shows FROM, ITEM (the grid's
+  own text, or the asset-type label when the grid sent none),
+  TYPE (the asset-type label, with " — TASK" for an object
+  offer), and STATUS (PENDING / ACCEPTED / DECLINED).
+- **The chat view's OFFERS button** — `VrChatPanel.kt`:
+  `ChatPanelItem.OFFERS` + `ChatPanelLayout.offerButton` (top
+  row, right of GROUPS, clear of the centred title) + the
+  `offerUnanswered` badge on `ChatPanelState`, drawn with the
+  IMS / GROUPS buttons and hidden with them in the thread /
+  session views. The badge is the same unanswered count the
+  flat status line names, so the wearer sees it before
+  opening the panel.
+- **The activity** — `QuestVrActivity.kt`: `offerOpen` /
+  `offerSessionId` + the offer pixels provider (the offer is
+  read from the live log each frame, so an answer landing
+  while the view is open dims its buttons the same frame; a
+  log cleared under an open offer falls back to the list) +
+  the click dispatch (a row opens that offer, BACK returns to
+  the chat view from the list or to the list from an offer) +
+  `answerOffer` (the offer + accept through
+  `RegionConnect.answerInventoryOffer`, the entry marked only
+  after the send succeeds, "ACCEPTED" / "DECLINED" on the
+  view's status line, "NOT CONNECTED" when the send has
+  nowhere to go). The offer view closes with the chat panel
+  (`closeChatPanel`) and clears on a fresh login, like the IM
+  and group views; an unanswered offer stays unanswered
+  across a close.
+- **Status line** — the flat line keeps naming the latest
+  offer + the unanswered count; the count clears offer by
+  offer as the wearer answers them, and the status line
+  itself never clears it.
+
+## Honesty rules (all harness-checked)
+
+- Opening an offer marks nothing — only ACCEPT / DECLINE
+  answers it, and the unanswered count clears offer by offer
+  as the answers land. The list is not a reader.
+- An answered offer still opens — the wearer can see what
+  they answered — but its buttons draw dimmed and are inert:
+  a tap on them sends nothing, so answering twice can never
+  give the item twice. The model refuses a second answer
+  too (`VrOfferLog.markAnswered` is a no-op on an answered
+  session).
+- A failed send never reads as answered: the entry is marked
+  only after `answerInventoryOffer` returns true, and the
+  view says "NOT CONNECTED" instead.
+- The OFFERS badge and the flat status line name the same
+  count — the log's `totalUnanswered` — so the panel and the
+  line can never disagree.
+
+## NOT in this step (after step 9)
+
+Friendship offers are still not chat and are never logged as
+such — each gets its own model when its step comes. The
+face-driven social cues for others over Layer 2 are still
+blocked on the base surface (linkpoint-base remote main
+unchanged at `f251ca87`, no gaze→LookAt surface yet). First
+run on a Quest is still owed.

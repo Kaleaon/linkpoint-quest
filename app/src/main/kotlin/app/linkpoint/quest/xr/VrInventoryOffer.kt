@@ -72,14 +72,13 @@ import java.util.UUID
  *   and the activity marks the entry only after the send
  *   succeeds, so a failed send never reads as answered.
  *
- * NOT in this step: the offer view + ACCEPT / DECLINE buttons
- * (the wearer cannot answer in VR yet — that is step 9, on
- * the same panel the chat, IM and group views ride). The flat
- * status line names the latest offer meanwhile
- * (QuestVrActivity.offerLine), and [VrOfferLog.totalUnanswered]
- * is the count the panel will clear. Friendship offers (38)
- * are their own model when their step comes. First run on a
- * Quest is still owed.
+ * The offer view + ACCEPT / DECLINE buttons landed as step 9
+ * (docs/M6-CHAT.md, `VrOfferPanel.kt`) — the wearer answers
+ * in VR now, and the unanswered count clears offer by offer
+ * as the answers land. The flat status line names the latest
+ * offer meanwhile (QuestVrActivity.offerLine). Friendship
+ * offers (38) are their own model when their step comes.
+ * First run on a Quest is still owed.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */

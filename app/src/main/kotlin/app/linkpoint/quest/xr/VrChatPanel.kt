@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, or GROUPS. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, or OFFERS. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -67,6 +67,13 @@ enum class ChatPanelItem {
      * while any session is unread.
      */
     GROUPS,
+    /**
+     * Opens the inventory-offer list (M6 step 9) — the wearer
+     * reads and answers offers from there; BACK returns here.
+     * The label carries the unanswered count while any offer
+     * waits for an answer.
+     */
+    OFFERS,
 }
 
 /**
@@ -95,6 +102,13 @@ object ChatPanelLayout {
      * so the badged label ("GROUPS (99+)") still fits its rect.
      */
     val groupButton = PanelRect(0.0469f, 0.0195f, 0.1719f, 0.0586f)
+    /**
+     * OFFERS — top row, right of GROUPS and clear of the
+     * centred title; opens the inventory-offer list (M6 step
+     * 9). The same width as GROUPS so the badged label
+     * ("OFFERS (99+)") still fits its rect.
+     */
+    val offerButton = PanelRect(0.2344f, 0.0195f, 0.1719f, 0.0586f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -103,6 +117,7 @@ object ChatPanelLayout {
         ChatPanelItem.DONE -> doneButton
         ChatPanelItem.IMS -> imButton
         ChatPanelItem.GROUPS -> groupButton
+        ChatPanelItem.OFFERS -> offerButton
     }
 
     /**
@@ -137,6 +152,8 @@ data class ChatPanelState(
     val imUnread: Int = 0,
     /** Total unread group lines across sessions — the GROUPS button's count badge (M6 step 6). */
     val groupUnread: Int = 0,
+    /** Offers still waiting for an answer — the OFFERS button's count badge (M6 step 9). */
+    val offerUnanswered: Int = 0,
     /** "Pyn is typing..." — the IM thread view's presence line (M6 step 7); blank when nobody is typing. */
     val typingLine: String = "",
 )
@@ -193,10 +210,11 @@ class ChatPanelToggle {
  * passes its peer's name, M6 step 4, the group session view
  * its group's display name, M6 step 6), [doneLabel] the bottom
  * button's label ("DONE" — the thread / session views pass
- * "BACK"), and [showImButton] whether the IMS and GROUPS
- * buttons draw (the thread / session views are already inside
- * the IMs / groups, so they hide both). The defaults are the
- * chat view itself, so existing callers are unchanged.
+ * "BACK"), and [showImButton] whether the IMS, GROUPS and
+ * OFFERS buttons draw (the thread / session views are already
+ * inside the IMs / groups, so they hide all three). The
+ * defaults are the chat view itself, so existing callers are
+ * unchanged.
  */
 fun renderChatPanelPixels(
     state: ChatPanelState,
@@ -265,6 +283,28 @@ fun renderChatPanelPixels(
         val groupLabel = if (state.groupUnread > 0) "GROUPS ($groupCount)" else "GROUPS"
         val groupY = gy + (gh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, groupLabel, lineScale, gx + gw / 2, groupY, BUTTON_TEXT)
+
+        // OFFERS — top row, right of GROUPS, opens the
+        // inventory-offer list (M6 step 9); the label carries
+        // the unanswered count while any offer waits for an
+        // answer ("OFFERS (2)"), capped at 99+ so it fits the
+        // button. The offer view hides it: it is already inside
+        // the offers.
+        val (ox, oy, ow, oh) = intArrayOf(
+            (ChatPanelLayout.offerButton.x * width).toInt(),
+            (ChatPanelLayout.offerButton.y * height).toInt(),
+            (ChatPanelLayout.offerButton.w * width).toInt(),
+            (ChatPanelLayout.offerButton.h * height).toInt(),
+        )
+        val offerHovered = state.hover?.let { ChatPanelLayout.offerButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, ox, oy, ow, oh, if (offerHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (offerHovered) {
+            drawRectOutline(pixels, width, height, ox, oy, ow, oh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val offerCount = if (state.offerUnanswered > 99) "99+" else state.offerUnanswered.toString()
+        val offerLabel = if (state.offerUnanswered > 0) "OFFERS ($offerCount)" else "OFFERS"
+        val offerY = oy + (oh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, offerLabel, lineScale, ox + ow / 2, offerY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

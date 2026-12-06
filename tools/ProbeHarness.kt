@@ -329,6 +329,15 @@ import app.linkpoint.quest.xr.OFFER_MAX_ENTRIES
 import app.linkpoint.quest.xr.OfferAnswerState
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.VrOfferLog
+import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
+import app.linkpoint.quest.xr.OfferDetailHit
+import app.linkpoint.quest.xr.OfferDetailLayout
+import app.linkpoint.quest.xr.OfferPanelHit
+import app.linkpoint.quest.xr.OfferPanelLayout
+import app.linkpoint.quest.xr.OfferPanelMode
+import app.linkpoint.quest.xr.OfferPanelState
+import app.linkpoint.quest.xr.listedOffers
+import app.linkpoint.quest.xr.renderOfferPanelPixels
 import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_LINES
@@ -12889,6 +12898,156 @@ fun main(args: Array<String>) {
             created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
         scope.cancel()
         ok
+    }
+
+    // --- 63. M6 chat, step 9 — the offer view + ACCEPT /
+    // DECLINE buttons (docs/M6-CHAT.md, step 9): the offer
+    // list + one offer's details with ACCEPT / DECLINE on the
+    // same quad panel, reached from the chat view's OFFERS
+    // button, the answer riding the region connect's
+    // answerInventoryOffer path step 8 built.
+    check("offer listedOffers puts the latest first, then the rest newest-created first") {
+        var log = VrOfferLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(
+                offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "gift $i", 6, offerItem, UUID(0, i.toLong())),
+                chatOwn,
+            )
+        }
+        VrOfferLog.EMPTY.listedOffers().isEmpty() &&
+            log.listedOffers().size == 12 &&
+            log.listedOffers().take(OFFER_PANEL_VISIBLE_OFFERS).size == OFFER_PANEL_VISIBLE_OFFERS &&
+            log.listedOffers().first().sessionId == UUID(0, 11) &&
+            log.listedOffers()[1].sessionId == UUID(0, 10)
+    }
+    check("offer list hitAt maps rows and BACK, and no hit outside them") {
+        val row0 = OfferPanelLayout.hitAt(0.5f, 0.1211f)
+        val row8 = OfferPanelLayout.hitAt(0.5f, 0.5586f)
+        val back = OfferPanelLayout.hitAt(0.5f, 0.8086f)
+        row0 == OfferPanelHit.OfferRow(0) &&
+            row8 == OfferPanelHit.OfferRow(8) &&
+            back == OfferPanelHit.Back &&
+            OfferPanelLayout.hitAt(0.5f, 0.9f) == null &&
+            OfferPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            OfferPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("offer detail hitAt maps ACCEPT, DECLINE and BACK, and no hit outside them") {
+        val accept = OfferDetailLayout.hitAt(0.2618f, 0.6758f)
+        val decline = OfferDetailLayout.hitAt(0.7383f, 0.6758f)
+        val back = OfferDetailLayout.hitAt(0.5f, 0.8086f)
+        accept == OfferDetailHit.Accept &&
+            decline == OfferDetailHit.Decline &&
+            back == OfferDetailHit.Back &&
+            OfferDetailLayout.hitAt(0.5f, 0.3f) == null &&
+            OfferDetailLayout.hitAt(0.5f, 0.9f) == null &&
+            OfferDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            OfferDetailLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("chat panel itemAt hits the OFFERS button centre and the button sits clear of the other rects") {
+        val button = ChatPanelLayout.offerButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.logArea, ChatPanelLayout.composerBox,
+            ChatPanelLayout.sendButton, ChatPanelLayout.doneButton,
+            ChatPanelLayout.imButton, ChatPanelLayout.groupButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        ChatPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == ChatPanelItem.OFFERS &&
+            inside && !overlap
+    }
+    check("chat panel render draws the OFFERS button, teal, top row") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.offerButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("chat panel render badges the OFFERS button with the unanswered count") {
+        val plain = renderChatPanelPixels(ChatPanelState(offerUnanswered = 0), 1024, 512)
+        val badged = renderChatPanelPixels(ChatPanelState(offerUnanswered = 2), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.offerButton, 1024, 512)
+        formCount(badged, 1024, x, y, w, h, 13, 17, 23) >
+            formCount(plain, 1024, x, y, w, h, 13, 17, 23)
+    }
+    check("offer list render draws the rows, unanswered bright, answered dim") {
+        val log = VrOfferLog.EMPTY
+            .appendIncoming(
+                offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "one", 6, offerItem, offerSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                offerIncoming("Sen", imSen, chatOwn, ImDialog.INVENTORY_OFFERED, "hey", 7, offerItem, offerSession2),
+                chatOwn,
+            )
+            .markAnswered(offerSession2, true)
+        val pixels = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.LIST, offers = log.listedOffers()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("offer list render shows NO OFFERS YET for an empty log and not for a full one") {
+        val empty = renderOfferPanelPixels(OfferPanelState(mode = OfferPanelMode.LIST), 1024, 512)
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "hello", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val full = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.LIST, offers = log.listedOffers()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("offer detail render draws the details and ACCEPT / DECLINE, teal while pending") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.TASK_INVENTORY_OFFERED, "a prize", 10, offerItem, offerSession),
+            chatOwn,
+        )
+        val entry = log.entry(offerSession)!!
+        val pixels = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.OFFER, offer = entry), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(OfferDetailLayout.detailArea, 1024, 512)
+        val (ax, ay, aw, ah) = formRectPx(OfferDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(OfferDetailLayout.declineButton, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formIs(formPx(pixels, 1024, ax + 3, ay + 2), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0 &&
+            formCount(pixels, 1024, dx, dy, dw, dh, 13, 17, 23) > 0
+    }
+    check("offer detail render dims ACCEPT / DECLINE once answered, and draws BACK teal") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).markAnswered(offerSession, true)
+        val entry = log.entry(offerSession)!!
+        val pixels = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.OFFER, offer = entry), 1024, 512,
+        )
+        val (ax, ay, aw, ah) = formRectPx(OfferDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(OfferDetailLayout.declineButton, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(OfferDetailLayout.backButton, 1024, 512)
+        formIs(formPx(pixels, 1024, ax + 3, ay + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0
+    }
+    check("offer panel render requires a positive size") {
+        runCatching {
+            renderOfferPanelPixels(OfferPanelState(mode = OfferPanelMode.LIST), 0, 512)
+        }.isFailure &&
+            runCatching {
+                renderOfferPanelPixels(OfferPanelState(mode = OfferPanelMode.LIST), 1024, 0)
+            }.isFailure &&
+            runCatching {
+                renderOfferPanelPixels(OfferPanelState(mode = OfferPanelMode.OFFER), 0, 512)
+            }.isFailure
     }
 
     println()

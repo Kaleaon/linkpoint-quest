@@ -626,8 +626,21 @@ for VR one at a time.
   offer's own binary bucket echoed back, false when not
   CONNECTED), and the latest offer on the flat status line with
   the unanswered count. Host-verified by ProbeHarness section
-  62 (17 checks, harness 1066 total). Still owed: the offer
-  view + ACCEPT / DECLINE buttons, first run on a Quest.
+  62 (17 checks, harness 1066 total). Still owed: first run on
+  a Quest.
+- [x] The offer view + ACCEPT / DECLINE buttons, step 9
+  (landed Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin
+  `VrOfferPanel` (the offer list + one offer's details —
+  FROM / ITEM / TYPE / STATUS — with ACCEPT and DECLINE on
+  the same quad panel, reached from the chat view's OFFERS
+  button, badged with the unanswered count), the answer riding
+  the region connect's `answerInventoryOffer` path (the entry
+  marked only after the send succeeds, an answered offer's
+  buttons dimmed and inert so answering twice can never give
+  the item twice), and the unanswered count clearing offer by
+  offer as the wearer answers. Host-verified by ProbeHarness
+  section 63 (11 checks, harness 1077 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

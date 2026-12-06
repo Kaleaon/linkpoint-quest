@@ -80,6 +80,14 @@ import app.linkpoint.quest.xr.ImPanelLayout
 import app.linkpoint.quest.xr.ImPanelMode
 import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
+import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
+import app.linkpoint.quest.xr.OfferDetailHit
+import app.linkpoint.quest.xr.OfferDetailLayout
+import app.linkpoint.quest.xr.OfferPanelHit
+import app.linkpoint.quest.xr.OfferPanelLayout
+import app.linkpoint.quest.xr.OfferPanelMode
+import app.linkpoint.quest.xr.OfferPanelState
+import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
@@ -119,6 +127,7 @@ import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderChatPanelPixels
 import app.linkpoint.quest.xr.renderGroupPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
+import app.linkpoint.quest.xr.renderOfferPanelPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.toggleEyeBones
@@ -584,8 +593,9 @@ class QuestVrActivity : Activity() {
      * an immutable value, so one volatile write swaps the whole
      * log — no torn reads. A fresh login starts a fresh log (a
      * new region is a new conversation); a disconnect clears it
-     * with the session. The offer view (step 9) will be the
-     * reader that clears the unanswered count offer by offer.
+     * with the session. The offer view (step 9) is the reader
+     * that clears the unanswered count offer by offer, as the
+     * wearer answers them.
      */
     @Volatile
     private var offerLog: VrOfferLog = VrOfferLog.EMPTY
@@ -704,6 +714,44 @@ class QuestVrActivity : Activity() {
      */
     private var lastGroupPixels: ByteArray? = null
     private var lastGroupState: GroupPanelState? = null
+
+    /**
+     * Whether the panel shows the offer view instead of the
+     * chat view (M6 step 9 — docs/M6-CHAT.md) — the offer
+     * list, or one offer when [offerSessionId] is set.
+     * Volatile: the frame loop thread reads it (the pixels
+     * provider) while the loop thread writes it (a panel click,
+     * the chat view's OFFERS button); the loop thread also
+     * writes it so the next frame's pixels switch at once. The
+     * offer view's own state (the open offer) is stepped on the
+     * loop thread (panel clicks) and read on the loop thread
+     * (the pixels provider) — the same thread, so no
+     * cross-thread write races it. The log itself ([offerLog])
+     * is the region scope's volatile swap.
+     */
+    @Volatile
+    var offerOpen: Boolean = false
+        private set
+
+    /**
+     * The offer the offer view shows, or null for the offer
+     * list (M6 step 9) — loop-thread only, like [offerOpen].
+     */
+    @Volatile
+    var offerSessionId: UUID? = null
+        private set
+
+    /** The offer view's status line (M6 step 9) — loop-thread only, like the view flags above. */
+    private var offerStatus: String = ""
+    private var offerStatusError: Boolean = false
+
+    /**
+     * The last offer pixels rendered for the panel + the state
+     * they were rendered from (M6 step 9) — loop-thread only,
+     * the offer half of the chat's cache above.
+     */
+    private var lastOfferPixels: ByteArray? = null
+    private var lastOfferState: OfferPanelState? = null
 
     /**
      * The last capture pixels rendered for the panel + the state
@@ -1079,6 +1127,42 @@ class QuestVrActivity : Activity() {
             lastKeyboardState = state
             return pixels
         }
+        if (offerOpen) {
+            // The offer view (M6 step 9): the offer list, or
+            // one offer when an offer is open — the offer is
+            // read from the live log each frame, so an answer
+            // landing while the view is open shows at once (its
+            // buttons dim the frame it is answered). An offer
+            // whose log cleared under it falls back to the
+            // list, never a dead view.
+            val sessionId = offerSessionId
+            val entry = sessionId?.let { offerLog.entry(it) }
+            val state = if (entry != null) {
+                OfferPanelState(
+                    mode = OfferPanelMode.OFFER,
+                    offer = entry,
+                    hover = hover,
+                    status = offerStatus,
+                    statusError = offerStatusError,
+                )
+            } else {
+                OfferPanelState(
+                    mode = OfferPanelMode.LIST,
+                    offers = offerLog.listedOffers().take(OFFER_PANEL_VISIBLE_OFFERS),
+                    hover = hover,
+                    status = offerStatus,
+                    statusError = offerStatusError,
+                )
+            }
+            val cached = lastOfferPixels
+            if (cached != null && lastOfferState == state) return cached
+            val pixels = renderOfferPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastOfferPixels = pixels
+            lastOfferState = state
+            return pixels
+        }
         if (groupOpen) {
             // The group view (M6 step 6): the session list, or
             // one session when a session is open — the session
@@ -1175,6 +1259,7 @@ class QuestVrActivity : Activity() {
                 statusError = chatStatusError,
                 imUnread = imLog.totalUnread,
                 groupUnread = groupLog.totalUnread,
+                offerUnanswered = offerLog.totalUnanswered,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -1239,9 +1324,63 @@ class QuestVrActivity : Activity() {
      * it read), BACK returns to the chat view from the list or
      * to the list from a session, the session's composer opens
      * the VR keyboard on the group draft, SEND sends the reply,
-     * and a tap on the log itself does nothing.
+     * and a tap on the log itself does nothing. While the offer
+     * view is up (M6 step 9), the click goes to its hits
+     * instead — the offer view has no composer, so the keyboard
+     * never opens from it: a row opens that offer, BACK returns
+     * to the chat view from the list or to the list from an
+     * offer, and ACCEPT / DECLINE answers it (a tap on an
+     * already-answered offer sends nothing).
      */
     private fun onPanelClick(click: PanelClick) {
+        // The offer view (M6 step 9): the offer list, or one
+        // offer's ACCEPT / DECLINE — the click goes to its
+        // hits instead, and never to the keyboard (the offer
+        // view has no composer, so no keyboard ever opens from
+        // it). A row opens that offer; BACK returns to the chat
+        // view from the list or to the list from an offer; an
+        // answer tap sends the answer and marks the entry only
+        // after the send succeeds, so a failed send never reads
+        // as answered — and a tap on an already-answered offer
+        // sends nothing at all.
+        if (offerOpen && keyboardField == null) {
+            val sessionId = offerSessionId
+            if (sessionId != null) {
+                // One offer: ACCEPT, DECLINE, BACK.
+                when (OfferDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    OfferDetailHit.Back -> {
+                        // BACK to the offer list — the status
+                        // clears with the view.
+                        offerSessionId = null
+                        offerStatus = ""
+                    }
+                    OfferDetailHit.Accept -> answerOffer(sessionId, true)
+                    OfferDetailHit.Decline -> answerOffer(sessionId, false)
+                }
+                return
+            }
+            when (val hit = OfferPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                OfferPanelHit.Back -> {
+                    // BACK to the chat view — the status clears
+                    // with the view.
+                    offerOpen = false
+                    offerSessionId = null
+                    offerStatus = ""
+                }
+                is OfferPanelHit.OfferRow -> {
+                    val offers = offerLog.listedOffers().take(OFFER_PANEL_VISIBLE_OFFERS)
+                    val offer = offers.getOrNull(hit.index) ?: return
+                    // Opening an offer marks nothing — only an
+                    // answer clears the unanswered count, offer
+                    // by offer.
+                    offerSessionId = offer.sessionId
+                    offerStatus = ""
+                }
+            }
+            return
+        }
         // The group view (M6 step 6): the session list, or one
         // session's log + composer — but only when the keyboard
         // is not up from it (the keyboard's keys are panel
@@ -1276,6 +1415,9 @@ class QuestVrActivity : Activity() {
                     // empty title row.
                     ChatPanelItem.IMS -> return
                     ChatPanelItem.GROUPS -> return
+                    // The OFFERS button is the chat view's too —
+                    // same discipline as IMS / GROUPS (M6 step 9).
+                    ChatPanelItem.OFFERS -> return
                 }
                 return
             }
@@ -1334,6 +1476,9 @@ class QuestVrActivity : Activity() {
                     // The GROUPS button is the chat view's too —
                     // same discipline as IMS (M6 step 6).
                     ChatPanelItem.GROUPS -> return
+                    // The OFFERS button is the chat view's too —
+                    // same discipline as IMS / GROUPS (M6 step 9).
+                    ChatPanelItem.OFFERS -> return
                 }
                 return
             }
@@ -1392,6 +1537,16 @@ class QuestVrActivity : Activity() {
                     groupOpen = true
                     groupSessionId = null
                     groupStatus = ""
+                }
+                ChatPanelItem.OFFERS -> {
+                    // The inventory-offer list (M6 step 9) — the
+                    // panel switches from the chat view to the
+                    // offers; BACK returns here. Opening the
+                    // list answers nothing: only ACCEPT /
+                    // DECLINE on an offer answers it.
+                    offerOpen = true
+                    offerSessionId = null
+                    offerStatus = ""
                 }
             }
             return
@@ -1688,13 +1843,49 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Answers one inventory offer (M6 step 9) — loop thread.
+     * The answer rides the region connect's
+     * `answerInventoryOffer` (dialog 5 / 6, or 10 / 11 for a
+     * task offer, on the offer's session id, the offer's own
+     * binary bucket echoed back). An unknown session, an
+     * already-answered offer, or a send with nowhere to go (not
+     * connected) sends nothing — the first two say nothing (the
+     * tap was on a dimmed button), the last says so on the
+     * view's status line. A sent answer is marked at once in
+     * the log, so the unanswered count drops offer by offer and
+     * the buttons dim — the wearer sees the answer in the
+     * offer, which is the confirmation. The send itself rides
+     * the circuit's thread-safe `send` (atomic sequence +
+     * channel), so the loop thread may call it; the log write
+     * is one volatile swap, like the region scope's own
+     * appends.
+     */
+    private fun answerOffer(sessionId: UUID, accept: Boolean) {
+        val entry = offerLog.entry(sessionId) ?: return
+        if (entry.isAnswered) return
+        val sent = regionConnect?.answerInventoryOffer(
+            entry, accept, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            offerStatus = "NOT CONNECTED"
+            offerStatusError = true
+            return
+        }
+        offerLog = offerLog.markAnswered(sessionId, accept)
+        offerStatus = if (accept) "ACCEPTED" else "DECLINED"
+        offerStatusError = false
+    }
+
+    /**
      * Closes the chat view and hides the panel (M6 step 2) —
      * loop thread. The draft stands: closing the panel is not
      * discarding unsent text (it clears on the next login
      * instead, with the log). The IM view goes with it (M6 step
      * 4) — its draft stands the same way — and the group view
      * goes with it too (M6 step 6), its draft standing the same
-     * way.
+     * way. The offer view goes with it too (M6 step 9) — an
+     * unanswered offer stays unanswered, and the wearer answers
+     * it from the chat view's OFFERS button next time.
      */
     private fun closeChatPanel() {
         chatOpen = false
@@ -1704,6 +1895,8 @@ class QuestVrActivity : Activity() {
         imPeer = null
         groupOpen = false
         groupSessionId = null
+        offerOpen = false
+        offerSessionId = null
         panelController?.hide()
     }
 
@@ -2041,12 +2234,11 @@ class QuestVrActivity : Activity() {
     /**
      * " — Offer: Pyn: a gift" while any inventory offer is
      * logged, or "" before the first offer arrives — plus
-     * " (2 unanswered)" while offers wait for an answer (no
-     * offer view exists yet to answer them — step 9's panel
-     * will clear the count offer by offer; the status line is
-     * the only reader until then, and it does not clear it:
-     * an offer is not public chat, not a 1:1 IM, and not a
-     * group line).
+     * " (2 unanswered)" while offers wait for an answer (the
+     * offer view — step 9's panel — clears the count offer by
+     * offer as the wearer answers them; the status line is not
+     * a reader and never clears it: an offer is not public
+     * chat, not a 1:1 IM, and not a group line).
      */
     private fun offerLine(): String {
         val latest = offerLog.latestEntry ?: return ""
@@ -2640,6 +2832,15 @@ class QuestVrActivity : Activity() {
                         groupDraft = ""
                         groupCursor = 0
                         groupStatus = ""
+                        // The offer view goes with it too (M6
+                        // chat, step 9): the offer view closes
+                        // with the panel — an unanswered offer
+                        // stays unanswered, and the log is fresh
+                        // with the region anyway.
+                        offerOpen = false
+                        offerSessionId = null
+                        offerStatus = ""
+                        offerStatusError = false
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +

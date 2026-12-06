@@ -329,6 +329,10 @@ import app.linkpoint.quest.xr.OFFER_MAX_ENTRIES
 import app.linkpoint.quest.xr.OfferAnswerState
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.VrOfferLog
+import app.linkpoint.quest.xr.FRIEND_MAX_ENTRIES
+import app.linkpoint.quest.xr.FriendAnswerState
+import app.linkpoint.quest.xr.FriendSend
+import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
 import app.linkpoint.quest.xr.OfferDetailHit
 import app.linkpoint.quest.xr.OfferDetailLayout
@@ -13048,6 +13052,328 @@ fun main(args: Array<String>) {
             runCatching {
                 renderOfferPanelPixels(OfferPanelState(mode = OfferPanelMode.OFFER), 0, 512)
             }.isFailure
+    }
+
+    // --- 64. M6 chat, step 10 — friendship offers as their own
+    // accept/decline model (docs/M6-CHAT.md, step 10): dialog
+    // 38 feeds a per-session friend log, and the answer rides
+    // the low AcceptFriendship (297) / DeclineFriendship (298)
+    // messages with the offer's session id as the transaction
+    // id — never an ImprovedInstantMessage (dialogs 39/40 are
+    // what the grid sends the offerer).
+    val friendSession = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    val friendSession2 = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    fun friendIncoming(
+        fromName: String,
+        fromAgentId: UUID,
+        toAgentId: UUID,
+        dialog: Int,
+        message: String,
+        sessionId: UUID,
+    ) = Incoming.InstantMessage(
+        false, fromAgentId, toAgentId, imRegion,
+        floatArrayOf(128f, 128f, 30f), 0, dialog,
+        sessionId, 0L,
+        fromName, message, ByteArray(0),
+    )
+    /** A minimal ImprovedInstantMessage body carrying dialog 38 on the offer's session id. */
+    fun friendBody(
+        fromName: String,
+        fromAgentId: UUID,
+        dialog: Int,
+        message: String,
+        sessionId: UUID,
+    ): ByteArray {
+        val toAgentId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        return WireWriter().uuid(fromAgentId).uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+            .bool(false).uuid(toAgentId).u32(0).uuid(UUID(0, 0))
+            .vec3(0f, 0f, 0f).u8(0).u8(dialog)
+            .uuid(sessionId).u32(0)
+            .str1(fromName).str2(message).bin2(ByteArray(0)).u32(0).toByteArray()
+    }
+    check("friend dialog 38 appends with the sender and the offer text") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "Pyn has offered you friendship", friendSession),
+            chatOwn,
+        )
+        val entry = log.entry(friendSession)
+        log.entries.size == 1 && log.latestSessionId == friendSession &&
+            entry?.fromId == chatOther && entry?.fromName == "Pyn" &&
+            entry?.text == "Pyn has offered you friendship" &&
+            entry?.answer == FriendAnswerState.PENDING && log.totalUnanswered == 1 &&
+            log.latestEntry == entry &&
+            entry?.describe() == "Pyn: Pyn has offered you friendship"
+    }
+    check("friend ignores every dialog that is not a friendship offer") {
+        val offered = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val others = listOf(
+            ImDialog.MESSAGE_FROM_AGENT, ImDialog.SESSION_SEND,
+            ImDialog.INVENTORY_OFFERED, ImDialog.TASK_INVENTORY_OFFERED,
+            ImDialog.TYPING_START, ImDialog.TYPING_STOP,
+            ImDialog.FRIENDSHIP_ACCEPTED, ImDialog.FRIENDSHIP_DECLINED,
+        )
+        val after = others.fold(offered) { log, dialog ->
+            log.appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, dialog, "hello", friendSession2),
+                chatOwn,
+            )
+        }
+        after == offered && VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello", friendSession),
+            chatOwn,
+        ) == VrFriendLog.EMPTY
+    }
+    check("friend ignores our own offer") {
+        VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Test Resident", chatOwn, chatOther, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ) == VrFriendLog.EMPTY
+    }
+    check("friend blank sender reads Resident and upgrades on a re-offer, and a blank name never overwrites a real one") {
+        val log = VrFriendLog.EMPTY
+            .appendIncoming(
+                friendIncoming("", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+                chatOwn,
+            )
+        log.entries.size == 1 && log.entry(friendSession)?.fromName == "Pyn" &&
+            log.entry(friendSession)?.describe() == "Pyn: be my friend"
+    }
+    check("friend blank offer text still stands, and the display falls back to the sender alone") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "   ", friendSession),
+            chatOwn,
+        )
+        val entry = log.entry(friendSession)
+        log.entries.size == 1 && entry?.text == "   " &&
+            entry?.describe() == "Pyn" && log.totalUnanswered == 1
+    }
+    check("friend re-offer of an unanswered session replaces it, and a re-offer of an answered session is ignored") {
+        val offered = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val refreshed = offered.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "please be my friend", friendSession),
+            chatOwn,
+        )
+        val answered = refreshed.markAnswered(friendSession, true)
+        val reoffered = answered.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend again", friendSession),
+            chatOwn,
+        )
+        refreshed.entries.size == 1 &&
+            refreshed.entry(friendSession)?.text == "please be my friend" &&
+            refreshed.entry(friendSession)?.answer == FriendAnswerState.PENDING &&
+            reoffered == answered &&
+            reoffered.entry(friendSession)?.text == "please be my friend"
+    }
+    check("friend markAnswered accepts then a second answer is a no-op, and decline marks DECLINED") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val accepted = log.markAnswered(friendSession, true)
+        val again = accepted.markAnswered(friendSession, false)
+        val other = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Sen", imSen, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession2),
+            chatOwn,
+        ).markAnswered(friendSession2, false)
+        accepted.entry(friendSession)?.answer == FriendAnswerState.ACCEPTED &&
+            accepted.totalUnanswered == 0 &&
+            again === accepted &&
+            log.markAnswered(friendSession2, true) === log &&
+            other.entry(friendSession2)?.answer == FriendAnswerState.DECLINED &&
+            other.totalUnanswered == 0
+    }
+    check("friend log caps at 20 entries, oldest dropped, latest kept") {
+        var log = VrFriendLog.EMPTY
+        repeat(FRIEND_MAX_ENTRIES + 1) { i ->
+            log = log.appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "friend $i", UUID(0, i.toLong())),
+                chatOwn,
+            )
+        }
+        log.entries.size == FRIEND_MAX_ENTRIES &&
+            log.entry(UUID(0, 0)) == null &&
+            log.entry(UUID(0, 1)) != null &&
+            log.latestSessionId == UUID(0, FRIEND_MAX_ENTRIES.toLong()) &&
+            log.latestEntry?.text == "friend $FRIEND_MAX_ENTRIES"
+    }
+    check("friend clear empties the log") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        log.clear() == VrFriendLog.EMPTY && log.totalUnanswered == 1
+    }
+    check("friend send accept builds a reliable AcceptFriendship 297 with the transaction id, the accept flag and the calling-card folder") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val cards = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val entry = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).entry(friendSession)!!
+        val out = FriendSend(entry, true, cards).toOutgoing(chatOwn, loginSession)
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val transaction = r.uuid()
+        val flag = r.u8()
+        val folder = r.uuid()
+        out.id == Msg.AcceptFriendship && out.reliable &&
+            agent == chatOwn && sess == loginSession &&
+            transaction == friendSession && flag == 1 &&
+            folder == cards
+    }
+    check("friend send accept defaults the calling-card folder to the zero UUID until the inventory skeleton lands") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).entry(friendSession)!!
+        val out = FriendSend(entry, true).toOutgoing(chatOwn, loginSession)
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.uuid(); r.u8()
+        out.id == Msg.AcceptFriendship && r.uuid() == UUID(0, 0)
+    }
+    check("friend send decline builds a reliable DeclineFriendship 298 with only the transaction id, and never an ImprovedInstantMessage") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).entry(friendSession)!!
+        val out = FriendSend(entry, false).toOutgoing(chatOwn, loginSession)
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val transaction = r.uuid()
+        out.id == Msg.DeclineFriendship && out.reliable &&
+            out.id != Msg.ImprovedInstantMessage &&
+            agent == chatOwn && sess == loginSession &&
+            transaction == friendSession
+    }
+    check("friend dialog 38 does not land in the offer log, and the offer log's own dialogs do not land in the friend log") {
+        val inOffer = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", 6, offerItem, friendSession),
+            chatOwn,
+        )
+        val inFriend = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", friendSession),
+            chatOwn,
+        )
+        inOffer == VrOfferLog.EMPTY && inFriend == VrFriendLog.EMPTY
+    }
+    check("connect delivers a friendship offer to onFriendshipOffer and onInstantMessage still hears it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardFriend = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onFriendshipOffer = { heardFriend += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Pyn", chatOther, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Sen", imSen, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession2),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardFriend.size == 2 &&
+            heardFriend[0].dialog == ImDialog.FRIENDSHIP_OFFERED &&
+            heardFriend[0].sessionId == friendSession &&
+            heardFriend[0].fromAgentId == chatOther &&
+            heardFriend[0].message == "be my friend" &&
+            heardFriend[1].sessionId == friendSession2 &&
+            heardIm.size == 2 &&
+            VrImLog.EMPTY.appendIncoming(heardFriend[0], chatOwn) == VrImLog.EMPTY
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onFriendshipOffer drops friendship offers silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Pyn", chatOther, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("answerFriendshipOffer sends a reliable AcceptFriendship 297, and a decline sends DeclineFriendship 298") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).entry(friendSession)!!
+        val other = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Sen", imSen, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession2),
+            chatOwn,
+        ).entry(friendSession2)!!
+        val cards = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val accepted = rc.answerFriendshipOffer(entry, true, cards)
+        val declined = rc.answerFriendshipOffer(other, false)
+        val sent = created[0].sent.filter { it.id == Msg.AcceptFriendship || it.id == Msg.DeclineFriendship }
+        fun transactionOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid()
+            return r.uuid()
+        }
+        fun folderOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.uuid(); r.u8()
+            return r.uuid()
+        }
+        val ok = result is RegionConnectResult.Connected && accepted && declined &&
+            sent.size == 2 && sent.all { it.reliable } &&
+            sent[0].id == Msg.AcceptFriendship &&
+            transactionOf(sent[0]) == friendSession &&
+            folderOf(sent[0]) == cards &&
+            sent[1].id == Msg.DeclineFriendship &&
+            transactionOf(sent[1]) == friendSession2
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("answerFriendshipOffer before connect and after disconnect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val entry = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).entry(friendSession)!!
+        val before = rc.answerFriendshipOffer(entry, true)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = rc.answerFriendshipOffer(entry, true)
+        val ok = !before && result is RegionConnectResult.Connected && !after &&
+            created[0].sent.none { it.id == Msg.AcceptFriendship || it.id == Msg.DeclineFriendship }
+        scope.cancel()
+        ok
     }
 
     println()

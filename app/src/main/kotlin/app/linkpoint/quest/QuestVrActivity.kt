@@ -111,6 +111,7 @@ import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.VrChatLog
+import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrOfferLog
@@ -599,6 +600,22 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var offerLog: VrOfferLog = VrOfferLog.EMPTY
+
+    /**
+     * The friendship-offer log (M6 chat, step 10 —
+     * docs/M6-CHAT.md): one entry per friendship offer, fed by
+     * the region connect's onFriendshipOffer listener.
+     * Volatile, like offerLog: the region scope writes it while
+     * the UI thread reads it (the status line), and the log is
+     * an immutable value, so one volatile write swaps the whole
+     * log — no torn reads. A fresh login starts a fresh log (a
+     * new region is a new conversation); a disconnect clears it
+     * with the session. The friend view (step 11) is the reader
+     * that clears the unanswered count offer by offer, as the
+     * wearer answers them.
+     */
+    @Volatile
+    private var friendLog: VrFriendLog = VrFriendLog.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -2097,6 +2114,7 @@ class QuestVrActivity : Activity() {
             imLine() +
             groupLine() +
             offerLine() +
+            friendLine() +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -2244,6 +2262,21 @@ class QuestVrActivity : Activity() {
         val latest = offerLog.latestEntry ?: return ""
         return " — Offer: ${latest.describe()}" +
             if (offerLog.totalUnanswered > 0) " (${offerLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Friend request: Pyn" while any friendship offer is
+     * logged, or "" before the first offer arrives — plus
+     * " (2 unanswered)" while offers wait for an answer (the
+     * friend view — step 11's panel — clears the count offer
+     * by offer as the wearer answers them; the status line is
+     * not a reader and never clears it: a friendship offer is
+     * not public chat, not a 1:1 IM, and not a group line).
+     */
+    private fun friendLine(): String {
+        val latest = friendLog.latestEntry ?: return ""
+        return " — Friend request: ${latest.describe()}" +
+            if (friendLog.totalUnanswered > 0) " (${friendLog.totalUnanswered} unanswered)" else ""
     }
 
     /**
@@ -2811,6 +2844,11 @@ class QuestVrActivity : Activity() {
                         // an offer from the old region is not
                         // waiting in the new one.
                         offerLog = VrOfferLog.EMPTY
+                        // The friend log goes with it (M6 chat,
+                        // step 10): same fresh-conversation rule —
+                        // a friendship offer from the old region
+                        // is not waiting in the new one.
+                        friendLog = VrFriendLog.EMPTY
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
@@ -3000,6 +3038,19 @@ class QuestVrActivity : Activity() {
                                 // the UI thread.
                                 onInventoryOffer = { im ->
                                     offerLog = offerLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Friendship offers (M6 chat, step
+                                // 10): dialog-38 offers go to the
+                                // friend log (the 1:1 log ignores
+                                // them). The status line names the
+                                // latest offer meanwhile; the friend
+                                // view (step 11) will answer them.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onFriendshipOffer = { im ->
+                                    friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
                                     runOnUiThread { renderStatus() }
                                 },
                             )

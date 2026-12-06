@@ -14,6 +14,8 @@ import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
+import app.linkpoint.quest.xr.FriendSend
+import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
@@ -383,6 +385,21 @@ class RegionConnect(
      * itself.
      */
     private val onInventoryOffer: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each friendship offer (M6 chat, step 10 —
+     * docs/M6-CHAT.md): the decoded `Incoming.InstantMessage`
+     * with dialog [ImDialog.FRIENDSHIP_OFFERED] (38), as the
+     * circuit delivers it. The connect delivers every
+     * ImprovedInstantMessage to [onInstantMessage] as well —
+     * an offer reaches both listeners, and each log decides
+     * what counts (the 1:1 log ignores dialog 38, the friend
+     * log ignores everything else). Null means nobody
+     * listens: the offer is dropped, the connect itself is
+     * unaffected, and the connect never answers an offer on
+     * its own. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onFriendshipOffer: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
@@ -888,6 +905,14 @@ class RegionConnect(
                 if (m.dialog == ImDialog.INVENTORY_OFFERED || m.dialog == ImDialog.TASK_INVENTORY_OFFERED) {
                     onInventoryOffer?.invoke(m)
                 }
+                // Friendship offers (M6 chat, step 10): dialog
+                // 38 goes to the friend listener too — the 1:1
+                // log ignores it, the friend log ignores
+                // everything else, so each listener is the filter
+                // for its own model.
+                if (m.dialog == ImDialog.FRIENDSHIP_OFFERED) {
+                    onFriendshipOffer?.invoke(m)
+                }
             }
             is Incoming.AgentGroupData -> {
                 // The wearer's group list (M6 chat, step 6 —
@@ -1040,6 +1065,37 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(OfferSend(offer, accept).toOutgoing(agentId(), sessionId(), fromName))
+        return true
+    }
+
+    /**
+     * Answer one friendship offer (M6 chat, step 10 —
+     * docs/M6-CHAT.md): a reliable low-priority message on
+     * the offer's session id as the transaction id —
+     * AcceptFriendship (297) carrying [callingCardFolder],
+     * or DeclineFriendship (298) carrying nothing but the
+     * transaction. Not an ImprovedInstantMessage: dialogs
+     * 39/40 are what the grid sends the offerer, not what we
+     * send. [callingCardFolder] is the inventory folder the
+     * calling card is filed in — the flat viewer's chain is
+     * the folder with `typeDefault == 2`, then the inventory
+     * root, then the zero UUID; this shell has no inventory
+     * skeleton yet, so it defaults to the zero UUID until
+     * that chunk lands. Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: an answer before
+     * the movement completes, or after a disconnect, has
+     * nowhere to go. The caller owns the answer state (the
+     * activity marks the entry only after this returns true,
+     * so a failed send never reads as answered).
+     */
+    fun answerFriendshipOffer(
+        offer: FriendshipOfferEntry,
+        accept: Boolean,
+        callingCardFolder: UUID = UUID(0, 0),
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(FriendSend(offer, accept, callingCardFolder).toOutgoing(agentId(), sessionId()))
         return true
     }
 

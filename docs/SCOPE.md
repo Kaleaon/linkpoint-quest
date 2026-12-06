@@ -641,6 +641,23 @@ for VR one at a time.
   offer as the wearer answers. Host-verified by ProbeHarness
   section 63 (11 checks, harness 1077 total). Still owed:
   first run on a Quest.
+- [x] Friendship offers, step 10 — receive + log +
+  accept/decline (landed Dec 5, 2026 — docs/M6-CHAT.md): the
+  pure-Kotlin `VrFriendLog` (one entry per offer, keyed by the
+  wire session id — the transaction id the answer rides — capped
+  at 20, blank sender as "Resident" with upgrade, a re-offer of
+  an answered session ignored so the answer stands) fed by the
+  region connect's `onFriendshipOffer` listener (dialog 38
+  only), the `answerFriendshipOffer` path on the circuit
+  (reliable AcceptFriendship 297 carrying the calling-card
+  folder — zero UUID until the inventory skeleton lands — or
+  DeclineFriendship 298, false when not CONNECTED), and the
+  latest offer on the flat status line with the unanswered
+  count. The answer is not an ImprovedInstantMessage: dialogs
+  39/40 are what the grid sends the offerer. Host-verified by
+  ProbeHarness section 64 (17 checks, harness 1094 total).
+  Still owed: the friend view + ACCEPT / DECLINE buttons,
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

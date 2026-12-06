@@ -1,4 +1,4 @@
-# M6 parity — in-world chat, steps 1–9: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model + the offer view + ACCEPT / DECLINE buttons
+# M6 parity — in-world chat, steps 1–10: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model + the offer view + ACCEPT / DECLINE buttons + friendship offers as their own accept/decline model
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
@@ -7,7 +7,8 @@ harness 976 total); step 4 by section 58 (19 checks, harness 995
 total); step 5 by section 59 (20 checks, harness 1015 total);
 step 6 by section 60 (18 checks, harness 1033 total); step 7 by
 section 61 (16 checks, harness 1049 total); step 8 by section
-62 (17 checks, harness 1066 total); step 9 by section 63 (11 checks, harness 1077 total).
+62 (17 checks, harness 1066 total); step 9 by section 63 (11 checks, harness 1077 total); step 10 by section
+64 (17 checks, harness 1094 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
@@ -732,9 +733,92 @@ wire code — only the shell-side view around it.
 
 ## NOT in this step (after step 9)
 
-Friendship offers are still not chat and are never logged as
-such — each gets its own model when its step comes. The
-face-driven social cues for others over Layer 2 are still
+The face-driven social cues for others over Layer 2 are still
 blocked on the base surface (linkpoint-base remote main
 unchanged at `f251ca87`, no gaze→LookAt surface yet). First
 run on a Quest is still owed.
+
+## Step 10 — friendship offers: receive + log + accept/decline
+
+Landed Dec 5, 2026 (remote TBD). A friendship offer is its
+own model, the way an inventory offer got its own in step 8:
+another resident asking to be on our friends list, which
+needs an explicit answer — never chat, never a 1:1 IM, never
+a group line.
+
+- **The pure model** — `app/linkpoint/quest/xr/VrFriendshipOffer.kt`:
+  `VrFriendLog` + `FriendshipOfferEntry` + `FriendAnswerState`
+  + `FriendSend`: one entry per offer, keyed by the wire
+  session id (the transaction id the answer rides back on),
+  capped at 20 entries, a blank sender reading "Resident"
+  with upgrade on a re-offer, a re-offer of an unanswered
+  session replacing the entry and a re-offer of an answered
+  session ignored, an answer moving once (PENDING → ACCEPTED
+  or DECLINED). The offer's text is the message the grid
+  sent; when it is blank the entry still stands and the
+  display falls back to the sender's name alone.
+- **The answer is not an IM** — dialogs 39 / 40
+  (`FRIENDSHIP_ACCEPTED` / `FRIENDSHIP_DECLINED`) are what
+  the grid sends the *offerer* when an offer they sent is
+  answered (the flat viewer's `ViewerSession.onInstantMessage`
+  reads them that way — 39 adds the accepter to our friends
+  list, 40 is only a notice). The wearer's answer rides the
+  low-priority AcceptFriendship (297) / DeclineFriendship
+  (298) messages instead — the same two calls the flat
+  viewer's `acceptOffer` / `declineOffer` send — with the
+  offer's session id as the transaction id. Accepting also
+  carries the calling-card folder: the flat viewer files the
+  card in the inventory folder whose `typeDefault == 2`,
+  falling back to the inventory root, then to the zero UUID.
+  This shell has no inventory skeleton yet, so the folder is
+  a caller-supplied parameter (`FriendSend.callingCardFolder`,
+  zero UUID until the inventory skeleton lands) — the send is
+  well-formed either way, and the folder upgrades to the real
+  one when the skeleton chunk lands instead of being invented
+  here.
+- **The region connect** — `RegionConnect.kt`:
+  `onFriendshipOffer` (dialog 38 goes to the friend listener
+  too — the 1:1 log ignores it, the friend log ignores
+  everything else) + `answerFriendshipOffer` (the offer +
+  accept + calling-card folder through `FriendSend`,
+  false — and nothing sent — when not CONNECTED or with no
+  circuit).
+- **The activity** — `QuestVrActivity.kt`: `friendLog`
+  (volatile, like the other logs) + `friendLine()` on the
+  flat status line (" — Friend request: Pyn (1 unanswered)"),
+  clearing on a fresh login like the other logs.
+
+## Honesty rules (all harness-checked)
+
+- Only dialog 38 counts. A 1:1 message, a group line, a
+  typing notice, an inventory offer, and the answer dialogs
+  39 / 40 — none of them is a friendship offer, and none of
+  them moves this log. Dialog 38 does not land in the offer
+  log either, and the offer log's own dialogs do not land in
+  the friend log.
+- An offer from ourselves is ignored: we do not befriend
+  ourselves, and a relay echo is not a pending request.
+- A re-offer of an answered session is ignored — the answer
+  stands, and answering twice would befriend twice. The
+  model refuses a second answer too (`VrFriendLog
+  .markAnswered` is a no-op on an answered session).
+- A failed send never reads as answered: the entry is marked
+  only after `answerFriendshipOffer` returns true.
+- The calling-card folder is the zero UUID until the
+  inventory skeleton lands — the shell does not invent a
+  folder id, and the doc says so instead of hiding it.
+- Divergence noted, not copied: the flat viewer's
+  `onInstantMessage` lumps dialogs 38 and 41 in one arm (a
+  friendship offer and a typing-start notice share a
+  `system()` line). This shell keeps them separate — 41/42
+  belong to the typing presence step 7 built — so a typing
+  notice never reads as a friendship offer here.
+
+## NOT in this step (after step 10)
+
+The friend view + ACCEPT / DECLINE buttons are the next step
+(step 11), on the same panel the chat, IM, group and offer
+views ride. The face-driven social cues for others over Layer
+2 are still blocked on the base surface (linkpoint-base remote
+main unchanged at `f251ca87`, no gaze→LookAt surface yet).
+First run on a Quest is still owed.

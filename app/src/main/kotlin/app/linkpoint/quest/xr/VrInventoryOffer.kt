@@ -77,7 +77,9 @@ import java.util.UUID
  * in VR now, and the unanswered count clears offer by offer
  * as the answers land. The flat status line names the latest
  * offer meanwhile (QuestVrActivity.offerLine). Friendship
- * offers (38) are their own model when their step comes.
+ * offers (38) are their own model — step 10
+ * (docs/M6-CHAT.md, `VrFriendshipOffer.kt`) — the wearer
+ * answers in VR from the friend view in step 11.
  * First run on a Quest is still owed.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.

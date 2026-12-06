@@ -19,6 +19,8 @@ import app.linkpoint.quest.xr.CaptureIndicatorPlan
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.quest.xr.Nameplate
 import app.linkpoint.quest.xr.PanelLaser
+import app.linkpoint.quest.xr.RigPlacement
+import app.linkpoint.quest.xr.placeLaserInRegion
 import app.linkpoint.quest.xr.planPanelLaser
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.nameplateFace
@@ -93,6 +95,15 @@ class SyncedWorldScene(
      * locomotion intent (`FrameLoop.lastLocomotion`), read once
      * per frame. Null (or no intent yet) is 0 — the avatar
      * faces play-space +X, as before.
+     *
+     * Since the rig placement landed (M2 follow-up,
+     * docs/M2-RIG-PLACEMENT.md) this is the whole frame offset
+     * — snap-turn plus the pose-calibration offset — not the
+     * snap-turn alone: the body is drawn in region space now,
+     * so its entity rotation must carry the same rotation as
+     * the camera, or the body would face a different way than
+     * the wearer looks. The bone rotations themselves stay raw
+     * (the entity transform carries the offset).
      */
     private val yawOffsetProvider: (() -> Float)? = null,
     /**
@@ -135,6 +146,16 @@ class SyncedWorldScene(
      * so the laser vanishes with the panel.
      */
     private val panelLaserProvider: (() -> PanelLaser?)? = null,
+    /**
+     * The rig placement the frame loop used this frame (M2
+     * follow-up, docs/M2-RIG-PLACEMENT.md): the laser is drawn
+     * in the same space as the camera, so its LOCAL endpoints
+     * are placed into region space when a placement stands.
+     * Null (before login — no placement yet) draws the laser
+     * unplaced, in LOCAL space, next to the unplaced camera —
+     * consistent, as before.
+     */
+    private val rigPlacementProvider: (() -> RigPlacement?)? = null,
     /**
      * The capture indicator's plan (M5 step 5,
      * docs/M5-CAPTURE-INDICATOR.md): the frame loop's mirrored
@@ -647,7 +668,17 @@ class SyncedWorldScene(
      * the laser never wedges a frame.
      */
     private fun updateLaser() {
-        val plan = panelLaserProvider?.invoke()?.let { planPanelLaser(it) }
+        // The laser's endpoints are LOCAL (the pointer's space);
+        // the scene is region space once the camera is placed, so
+        // the endpoints are placed with the frame loop's mirrored
+        // placement (M2 rig placement) — without it the beam would
+        // draw at the tracking origin, ~180 m from a placed
+        // camera. No placement yet (before login) draws the beam
+        // unplaced, next to the unplaced camera, as before.
+        val laser = panelLaserProvider?.invoke()?.let { raw ->
+            rigPlacementProvider?.invoke()?.let { rig -> placeLaserInRegion(raw, rig) } ?: raw
+        }
+        val plan = laser?.let { planPanelLaser(it) }
         if (plan == null) {
             clearLaser()
             return

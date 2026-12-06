@@ -101,6 +101,7 @@ import app.linkpoint.quest.xr.FriendPanelMode
 import app.linkpoint.quest.xr.FriendPanelState
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
 import app.linkpoint.core.scene.AttachmentPoint
+import app.linkpoint.core.scene.Vec3
 import app.linkpoint.quest.xr.AttachmentPickerHit
 import app.linkpoint.quest.xr.AttachmentPickerLayout
 import app.linkpoint.quest.xr.AttachmentPickerPanelState
@@ -204,6 +205,7 @@ import app.linkpoint.quest.xr.NativeXrSwapchain
 import app.linkpoint.quest.xr.QuadImageSourceAdapter
 import app.linkpoint.quest.xr.QuestProbe
 import app.linkpoint.quest.xr.QuestVrSession
+import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.StereoFrameDriver
 import app.linkpoint.quest.xr.SwapchainEyeImagesAdapter
 import app.linkpoint.quest.xr.SwapchainLayout
@@ -1124,6 +1126,30 @@ class QuestVrActivity : Activity() {
      */
     fun effectiveCaptureToggles(): CaptureToggles =
         captureToggles.effective(session.captureCapabilities)
+
+    /**
+     * The rig's placement in the region for this frame (M2
+     * follow-up, docs/M2-RIG-PLACEMENT.md): the avatar's region
+     * position (feet, from the region connect) plus the frame
+     * rotation — the snap-turn offset from the frame loop's
+     * mirrored locomotion intent plus the pose-calibration
+     * offset — the same rotation the grid egress applies to the
+     * body yaw, so the wearer sees the world from the facing
+     * the grid sees. Null when not connected (no region connect
+     * yet): the frame loop then renders the verbatim LOCAL pose,
+     * the pre-placement behaviour. Read on the loop thread once
+     * per iteration; the snap-turn offset is the loop's own
+     * mirrored intent (sticky across a failed sample, like the
+     * AgentUpdate path), the calibration is the activity's
+     * volatile current calibration.
+     */
+    fun currentRigPlacement(): RigPlacement? {
+        val rc = regionConnect ?: return null
+        val pos = rc.avatarPosition()
+        val offset = (frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f) +
+            poseCalibration.yawOffsetRadians
+        return RigPlacement(Vec3(pos[0], pos[1], pos[2]), offset)
+    }
 
     /** Loads the stored capture toggles (SharedPreferences — booleans only). */
     private fun loadCaptureToggles(): CaptureToggles {
@@ -3839,7 +3865,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { currentRigPlacement()?.frameOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -3996,6 +4022,12 @@ class QuestVrActivity : Activity() {
                                         // flip takes effect the
                                         // same frame.
                                         togglesProvider = { effectiveCaptureToggles() },
+                                        // The rig placement (M2
+                                        // follow-up): the loop reads
+                                        // it once per iteration, so
+                                        // the camera sits in region
+                                        // space once logged in.
+                                        rigPlacementProvider = { currentRigPlacement() },
                                     )
                                     frameLoop = loop
                                     val loopThread = Thread { loop.run() }

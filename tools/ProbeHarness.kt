@@ -149,7 +149,9 @@ import app.linkpoint.quest.xr.FrameLoop
 import app.linkpoint.quest.xr.FrameLoopResult
 import app.linkpoint.quest.xr.GazePose
 import app.linkpoint.quest.xr.LocalAvatarDrive
+import app.linkpoint.quest.xr.CAPTURE_INDICATOR_DOT_SIZE_M
 import app.linkpoint.quest.xr.CaptureIndicatorKind
+import app.linkpoint.quest.xr.CaptureIndicatorPlan
 import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.NAMEPLATE_FALLBACK_TEXT
 import app.linkpoint.quest.xr.NAMEPLATE_HEIGHT_ABOVE_M
@@ -403,6 +405,12 @@ import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
+import app.linkpoint.quest.xr.RigPlacement
+import app.linkpoint.quest.xr.placeCaptureIndicatorPlan
+import app.linkpoint.quest.xr.placeHeadPose
+import app.linkpoint.quest.xr.placeLaserInRegion
+import app.linkpoint.quest.xr.placePointInRegion
+import app.linkpoint.quest.xr.placeRotationInRegion
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
@@ -15576,6 +15584,257 @@ fun main(args: Array<String>) {
         val ok = !rc.teleportLandmark(lmHome) && created.isEmpty()
         scope.cancel()
         ok
+    }
+
+    // --- 76. M2 follow-up — rig placement (docs/M2-RIG-PLACEMENT.md):
+    // the tracked head + controllers live in LOCAL space, the world
+    // in region space; the placement carries the render camera (and
+    // the laser + indicator dots) into region space, while the
+    // sampler, the panel quad layer, and the indicator plan's input
+    // stay LOCAL. The torso yaw cancels out (region yaw − torso yaw
+    // = snap-turn + calibration), so the placement needs no solved
+    // pose — only the located head pose, the avatar's region feet,
+    // and the frame offset.
+    fun rigPlacementVec(a: Vec3, x: Float, y: Float, z: Float, eps: Float = 1e-3f): Boolean =
+        kotlin.math.abs(a.x - x) <= eps &&
+            kotlin.math.abs(a.y - y) <= eps &&
+            kotlin.math.abs(a.z - z) <= eps
+    val rigAvatar = Vec3(128f, 128f, 30f)
+    fun rigHeadPose(
+        position: DoubleArray = doubleArrayOf(0.0, 1.6, 0.0),
+        orientation: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        leftEye: StereoEyePose? = StereoEyePose(
+            doubleArrayOf(-0.032, 1.6, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        ),
+        rightEye: StereoEyePose? = StereoEyePose(
+            doubleArrayOf(0.032, 1.6, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+        ),
+    ) = StereoHeadPose(
+        position = position,
+        orientation = orientation,
+        leftFov = XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8),
+        rightFov = XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8),
+        leftEyePose = leftEye,
+        rightEyePose = rightEye,
+        predictedDisplayTimeNs = 123456789L,
+    )
+    check("rig placement puts a standing head over the avatar's feet at identity offset") {
+        val placed = placeHeadPose(rigHeadPose(), RigPlacement(rigAvatar, 0f))
+        placed != null &&
+            approxVec(placed.position, doubleArrayOf(128.0, 128.0, 31.6), 1e-6) &&
+            approxVec(placed.orientation, doubleArrayOf(0.0, 0.0, 0.0, 1.0), 1e-6) &&
+            placed.predictedDisplayTimeNs == 123456789L
+    }
+    check("rig placement turns the head's facing by the frame offset, not its height") {
+        val placed = placeHeadPose(
+            rigHeadPose(), RigPlacement(rigAvatar, (Math.PI / 2).toFloat()),
+        )
+        val forward = placed?.let {
+            Quat(
+                it.orientation[0].toFloat(), it.orientation[1].toFloat(),
+                it.orientation[2].toFloat(), it.orientation[3].toFloat(),
+            ).rotate(Vec3(1f, 0f, 0f))
+        }
+        placed != null &&
+            approxVec(placed.position, doubleArrayOf(128.0, 128.0, 31.6), 1e-6) &&
+            forward != null && rigPlacementVec(forward, 0f, 1f, 0f, 1e-4f)
+    }
+    check("rig placement carries a forward step into region space through the frame offset") {
+        val forward = rigHeadPose(position = doubleArrayOf(0.0, 1.6, -0.5))
+        val plain = placeHeadPose(forward, RigPlacement(rigAvatar, 0f))
+        val turned = placeHeadPose(forward, RigPlacement(rigAvatar, (Math.PI / 2).toFloat()))
+        plain != null && approxVec(plain.position, doubleArrayOf(128.5, 128.0, 31.6), 1e-6) &&
+            turned != null && approxVec(turned.position, doubleArrayOf(128.0, 128.5, 31.6), 1e-6)
+    }
+    check("rig placement places both eye poses and carries the FOVs through") {
+        // The placed eyes round-trip through Float Vec3, whose
+        // ulp near 128 m is ~1.5e-5 — so the tolerance is 1e-4,
+        // not 1e-6: the check asserts the placement, not Float
+        // exactness (a 1e-6 tolerance fails on the rounding
+        // alone, as the first verify run showed).
+        val placed = placeHeadPose(rigHeadPose(), RigPlacement(rigAvatar, 0f))
+        val left = placed?.leftEyePose
+        val right = placed?.rightEyePose
+        placed != null && left != null && right != null &&
+            approxVec(left.position, doubleArrayOf(128.0, 128.032, 31.6), 1e-4) &&
+            approxVec(right.position, doubleArrayOf(128.0, 127.968, 31.6), 1e-4) &&
+            placed.leftFov.angleLeft == -0.8 && placed.rightFov.angleRight == 0.8
+    }
+    check("rig placement keeps null eye poses null") {
+        val placed = placeHeadPose(
+            rigHeadPose(leftEye = null, rightEye = null), RigPlacement(rigAvatar, 0f),
+        )
+        placed != null && placed.leftEyePose == null && placed.rightEyePose == null &&
+            approxVec(placed.position, doubleArrayOf(128.0, 128.0, 31.6), 1e-6)
+    }
+    check("rig placement refuses a malformed pose or placement instead of guessing") {
+        val badPosition = rigHeadPose(position = doubleArrayOf(0.0, 1.6))
+        val badOrientation = rigHeadPose(
+            orientation = doubleArrayOf(0.0, 0.0, 0.0, Double.NaN),
+        )
+        val oneEye = rigHeadPose(rightEye = null)
+        val badAvatar = RigPlacement(Vec3(Float.NaN, 128f, 30f), 0f)
+        val badOffset = RigPlacement(rigAvatar, Float.NaN)
+        placeHeadPose(badPosition, RigPlacement(rigAvatar, 0f)) == null &&
+            placeHeadPose(badOrientation, RigPlacement(rigAvatar, 0f)) == null &&
+            placeHeadPose(oneEye, RigPlacement(rigAvatar, 0f)) == null &&
+            placeHeadPose(rigHeadPose(), badAvatar) == null &&
+            placeHeadPose(rigHeadPose(), badOffset) == null
+    }
+    check("rig placement maps a LOCAL point through the avatar-local basis into the region") {
+        val plain = placePointInRegion(Vec3(0.2f, 1.5f, -0.3f), RigPlacement(rigAvatar, 0f))
+        val turned = placePointInRegion(
+            Vec3(0.2f, 1.5f, -0.3f), RigPlacement(rigAvatar, (Math.PI / 2).toFloat()),
+        )
+        rigPlacementVec(plain, 128.3f, 127.8f, 31.5f) &&
+            rigPlacementVec(turned, 128.2f, 128.3f, 31.5f) &&
+            // A non-finite point stays where it was — never a
+            // thrown frame, never an invented position.
+            placePointInRegion(
+                Vec3(Float.NaN, 1.5f, -0.3f), RigPlacement(rigAvatar, 0f),
+            ).let { it.x.isNaN() && it.y == 1.5f && it.z == -0.3f }
+    }
+    check("rig placement composes a LOCAL rotation with the frame offset") {
+        val plain = placeRotationInRegion(
+            Quat(0f, 0f, 0f, 1f), RigPlacement(rigAvatar, 0f),
+        )
+        val turned = placeRotationInRegion(
+            Quat(0f, 0f, 0f, 1f), RigPlacement(rigAvatar, (Math.PI / 2).toFloat()),
+        )
+        rigPlacementVec(plain.rotate(Vec3(1f, 0f, 0f)), 1f, 0f, 0f, 1e-4f) &&
+            rigPlacementVec(plain.rotate(Vec3(0f, 0f, 1f)), 0f, 0f, 1f, 1e-4f) &&
+            rigPlacementVec(turned.rotate(Vec3(1f, 0f, 0f)), 0f, 1f, 0f, 1e-4f) &&
+            rigPlacementVec(turned.rotate(Vec3(0f, 0f, 1f)), 0f, 0f, 1f, 1e-4f)
+    }
+    check("rig placement places both laser endpoints in region space") {
+        val placed = placeLaserInRegion(
+            PanelLaser(Vec3(0.2f, 1.5f, -0.3f), Vec3(0.2f, 1.5f, -1.3f)),
+            RigPlacement(rigAvatar, 0f),
+        )
+        rigPlacementVec(placed.start, 128.3f, 127.8f, 31.5f) &&
+            rigPlacementVec(placed.end, 129.3f, 127.8f, 31.5f)
+    }
+    check("rig placement places the indicator dots and keeps their scale and kind") {
+        val plan = planCaptureIndicator(
+            doubleArrayOf(0.0, 1.6, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            eyeLive = true, faceLive = false,
+        )
+        val placed = plan?.let { placeCaptureIndicatorPlan(it, RigPlacement(rigAvatar, 0f)) }
+        val dot = placed?.dots?.singleOrNull()
+        plan != null && placed != null && dot != null &&
+            dot.kind == CaptureIndicatorKind.EYE &&
+            rigPlacementVec(dot.center, 128.9f, 127.7f, 31.38f) &&
+            dot.scale == Vec3(
+                CAPTURE_INDICATOR_DOT_SIZE_M,
+                CAPTURE_INDICATOR_DOT_SIZE_M,
+                CAPTURE_INDICATOR_DOT_SIZE_M * 0.25f,
+            ) &&
+            placeCaptureIndicatorPlan(
+                CaptureIndicatorPlan(emptyList()), RigPlacement(rigAvatar, 0f),
+            ).dots.isEmpty()
+    }
+    fun rigLoopViews(): XrFrameViewsFacts = goodFrameViewsFacts().copy(
+        headPosition = doubleArrayOf(0.0, 1.6, 0.0),
+        views = listOf(
+            XrFrameView(
+                doubleArrayOf(-0.032, 1.6, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+                XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), true, true,
+            ),
+            XrFrameView(
+                doubleArrayOf(0.032, 1.6, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+                XrCameraRig.XrFov(-0.8, 0.8, 0.8, -0.8), true, true,
+            ),
+        ),
+    )
+    fun rigLoop(
+        locateFacts: XrFrameViewsFacts = rigLoopViews(),
+        panel: VrPanelController? = null,
+        capture: CaptureSampler? = null,
+        placement: (() -> RigPlacement?)? = null,
+    ): Triple<FrameLoop, FakeFrameBridge, MutableMap<XrCameraRig.XrEye, DoubleArray>> {
+        val bridge = FakeFrameBridge(locateFacts = locateFacts)
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val eyes = mutableMapOf<XrCameraRig.XrEye, DoubleArray>()
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, eye -> eyes[eye.eye] = eye.view.eye.copyOf() },
+            images, null, capture, panel = panel,
+            rigPlacementProvider = placement,
+        )
+        return Triple(loop, bridge, eyes)
+    }
+    check("frame loop renders the placed camera when a placement stands") {
+        // 1e-4 on the placed eyes, as above: the placement
+        // round-trips through Float Vec3.
+        val (loop, _, eyes) = rigLoop(placement = { RigPlacement(rigAvatar, 0f) })
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED &&
+            loop.lastRigPlacement == RigPlacement(rigAvatar, 0f) &&
+            eyes[XrCameraRig.XrEye.LEFT]?.let {
+                approxVec(it, doubleArrayOf(128.0, 128.032, 31.6), 1e-4)
+            } == true &&
+            eyes[XrCameraRig.XrEye.RIGHT]?.let {
+                approxVec(it, doubleArrayOf(128.0, 127.968, 31.6), 1e-4)
+            } == true
+    }
+    check("frame loop renders the verbatim LOCAL camera with no placement") {
+        val (loop, _, eyes) = rigLoop(placement = null)
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED &&
+            loop.lastRigPlacement == null &&
+            eyes[XrCameraRig.XrEye.LEFT]?.let {
+                approxVec(it, doubleArrayOf(-0.032, 1.6, 0.0), 1e-9)
+            } == true &&
+            eyes[XrCameraRig.XrEye.RIGHT]?.let {
+                approxVec(it, doubleArrayOf(0.032, 1.6, 0.0), 1e-9)
+            } == true
+    }
+    check("frame loop falls back to the LOCAL camera when the placement goes away") {
+        var calls = 0
+        val (loop, _, eyes) = rigLoop(
+            placement = { if (calls++ == 0) RigPlacement(rigAvatar, 0f) else null },
+        )
+        val first = loop.runOnce()
+        val firstLeft = eyes[XrCameraRig.XrEye.LEFT]?.copyOf()
+        val second = loop.runOnce()
+        val secondLeft = eyes[XrCameraRig.XrEye.LEFT]?.copyOf()
+        first == FrameLoopResult.RENDERED && second == FrameLoopResult.RENDERED &&
+            firstLeft?.let { approxVec(it, doubleArrayOf(128.0, 128.032, 31.6), 1e-4) } == true &&
+            secondLeft?.let { approxVec(it, doubleArrayOf(-0.032, 1.6, 0.0), 1e-9) } == true &&
+            loop.lastRigPlacement == null
+    }
+    check("frame loop keeps the panel quad layer in LOCAL space while the camera is placed") {
+        val source = FakeQuadSource(next = 3)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val (loop, bridge, _) = rigLoop(panel = panel, placement = { RigPlacement(rigAvatar, 0f) })
+        val result = loop.runOnce()
+        val quad = bridge.lastEndQuad
+        result == FrameLoopResult.RENDERED && quad != null &&
+            approxVec(quad.position, doubleArrayOf(0.0, 1.6, -1.2), 1e-6) &&
+            quad.imageIndex == 3
+    }
+    check("frame loop places the capture indicator dots with the camera") {
+        // The sampler needs a valid gaze, or the eye dot is
+        // never live and the plan is empty (the first verify
+        // run wired goodSampleFacts() with gazeValid false).
+        val sampler = feedSampler(goodSampleFacts(gazeValid = true))
+        val (loop, _, _) = rigLoop(
+            capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
+        )
+        val result = loop.runOnce()
+        val dot = loop.lastCaptureIndicator?.dots?.singleOrNull()
+        result == FrameLoopResult.RENDERED && dot != null &&
+            dot.kind == CaptureIndicatorKind.EYE &&
+            rigPlacementVec(dot.center, 128.9f, 127.7f, 31.38f)
     }
 
     println()

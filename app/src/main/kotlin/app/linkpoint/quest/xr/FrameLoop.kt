@@ -152,6 +152,19 @@ class FrameLoop(
      * capabilities.
      */
     private val togglesProvider: (() -> CaptureToggles)? = null,
+    /**
+     * The rig's placement in the region (M2 follow-up,
+     * docs/M2-RIG-PLACEMENT.md): read once per iteration, after
+     * the capture sample, so the snap-turn offset is this
+     * frame's. Null means no placement — the camera stays on
+     * the raw LOCAL pose, the pre-placement behaviour (before
+     * login, when there is no region connect yet, and the world
+     * is sky-only anyway). A non-null placement moves the render
+     * camera into region space; the sampler, the panel quad
+     * layer, and the indicator plan's input all stay LOCAL, and
+     * the indicator plan itself is placed before mirroring.
+     */
+    private val rigPlacementProvider: (() -> RigPlacement?)? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -260,6 +273,17 @@ class FrameLoop(
      */
     @Volatile
     var lastPanelPointer: PanelPointerState? = null
+        private set
+
+    /**
+     * The rig placement the render camera used this frame, null
+     * before the first placed frame (or while no placement is
+     * wired — before login). Volatile: the world scene reads it
+     * while the loop thread writes it (M2 rig placement — the
+     * laser is drawn in the same space as the camera).
+     */
+    @Volatile
+    var lastRigPlacement: RigPlacement? = null
         private set
 
     /** Panel clicks delivered to [onPanelClick] so far (M4 step 4). */
@@ -490,6 +514,25 @@ class FrameLoop(
             }
         }
 
+        // 6b2. Rig placement (M2 follow-up,
+        // docs/M2-RIG-PLACEMENT.md): the placement for this frame
+        // — read after the capture sample, so the snap-turn offset
+        // it carries is this frame's. The render camera is built
+        // from the placed pose below; the sampler already ran on
+        // the LOCAL pose, the panel quad layer still takes the
+        // LOCAL pose at the end, and the indicator plan is
+        // planned from the LOCAL pose and placed at 6e. A null
+        // placement (or a placement that cannot place this pose)
+        // renders the verbatim LOCAL pose — the pre-placement
+        // behaviour, never a crash and never a guessed pose.
+        val rigPlacement = rigPlacementProvider?.invoke()
+        lastRigPlacement = rigPlacement
+        val renderPose = if (rigPlacement != null) {
+            placeHeadPose(pose, rigPlacement) ?: pose
+        } else {
+            pose
+        }
+
         // 6c. Face sampling (M5): the face tracker + the smoother
         // become the face frame for this frame. It runs after the
         // capture sample and before the driver builds the frame —
@@ -539,16 +582,22 @@ class FrameLoop(
         // (a dropped gaze is head-gaze, never live); face live
         // means the face toggle is on AND a face frame stands.
         // The plan is head-locked from this frame's located head
-        // pose; a malformed pose plans nothing and the previous
-        // plan stands. It is mirrored even on a frame the driver
-        // then skips, so the dots never flicker on a skipped frame.
+        // pose (LOCAL — the plan's math is LOCAL-convention, so
+        // it is planned from the LOCAL pose and then placed into
+        // region space, like the laser, so the dots stay
+        // head-locked once the camera is placed); a malformed
+        // pose plans nothing and the previous plan stands. It is
+        // mirrored even on a frame the driver then skips, so the
+        // dots never flicker on a skipped frame.
         lastCaptureIndicator = planCaptureIndicator(
             pose.position, pose.orientation,
             eyeLive = toggles.eyeBones && solvedThisFrame?.gaze != null,
             faceLive = toggles.face && lastFace != null,
-        ) ?: lastCaptureIndicator
+        )?.let { plan ->
+            if (rigPlacement != null) placeCaptureIndicatorPlan(plan, rigPlacement) else plan
+        } ?: lastCaptureIndicator
 
-        val stereoFrame = driver.beginFrame(pose)
+        val stereoFrame = driver.beginFrame(renderPose)
         if (stereoFrame == null) {
             framesSkipped++
             return endEmpty(FrameLoopResult.SKIPPED)

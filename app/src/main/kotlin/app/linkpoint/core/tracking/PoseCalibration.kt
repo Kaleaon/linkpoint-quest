@@ -19,10 +19,15 @@ import kotlin.math.roundToInt
  * docs/M5-CAPTURE-TOGGLE.md). That moment's head yaw becomes
  * grid-forward: the calibration is the offset that brings it to
  * zero, and every grid-facing body yaw after that is the raw yaw
- * plus the offset. The local avatar is NOT calibrated — it is
- * drawn in play space, pinned to the tracked head, so it must
+ * plus the offset. The local avatar's bones are NOT calibrated
+ * — the mesh head is pinned to the tracked head, so the bones
  * keep the raw pose; only the grid egress
- * ([PoseAgentUpdate] via [RegionConnect]) applies the offset.
+ * ([PoseAgentUpdate] via [RegionConnect]) applies the offset
+ * to the body yaw. Since the rig placement landed
+ * (docs/M2-RIG-PLACEMENT.md) the body is drawn in region space,
+ * so its *entity rotation* carries the whole frame offset
+ * (snap-turn + calibration) — the same rotation as the camera —
+ * while the bones stay raw.
  *
  * The head rotation relative to the body is invariant under
  * calibration: rotating the whole avatar by the offset moves

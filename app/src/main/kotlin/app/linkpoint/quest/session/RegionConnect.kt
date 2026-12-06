@@ -750,6 +750,18 @@ class RegionConnect(
     private var facts: RegionFacts? = null
     private var cameraPosition = floatArrayOf(128f, 128f, 30f)
 
+    /**
+     * The avatar's region position (feet) the camera sits over —
+     * a copy of [cameraPosition], for the frame loop's rig
+     * placement (docs/M2-RIG-PLACEMENT.md). Read once per frame;
+     * the loop thread reads it while the circuit's IO scope
+     * writes it, so a copy (never the array itself) crosses the
+     * thread. The 128/128/30 default is the region default, not
+     * a measurement — the first AgentMovementComplete replaces
+     * it, and `followOwnAvatar` keeps it on our avatar after.
+     */
+    fun avatarPosition(): FloatArray = cameraPosition.copyOf()
+
     private fun agentId(): UUID = facts!!.agentId
     private fun sessionId(): UUID = facts!!.sessionId
     private fun circuitCode(): Int = facts!!.circuitCode

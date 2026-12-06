@@ -75,13 +75,21 @@ space it was measured against.
 
 ## What does NOT change
 
-- **The local avatar is NOT calibrated.** It is drawn in play
-  space, pinned to the tracked head — it must keep the raw
-  pose, or the mesh head would drift off the tracked head.
-  Only the grid egress applies the offset.
+- **The local avatar's bones are NOT calibrated.** The bone
+  rotations stay raw — the mesh head is pinned to the tracked
+  head and must keep the raw pose, or it would drift off it.
+  What changed with the rig placement (M2 follow-up,
+  docs/M2-RIG-PLACEMENT.md): the body is drawn in region space
+  now, so its *entity rotation* carries the whole frame offset
+  (snap-turn + calibration) — the same rotation as the camera —
+  and the raw bones compose with it. Only the grid egress
+  applies the offset to the body yaw; the entity rotation is
+  what puts the body in the same space as the camera.
 - **The snap-turn offset is untouched.** `AvatarTurn` still
   turns the mesh about the tracked head's vertical line; the
-  calibration only shifts what the grid sees.
+  calibration only shifts what the grid sees — and, since the
+  rig placement, what the local body faces (its entity rotation
+  is the frame offset, snap-turn + calibration).
 - **LookAt still waits on the base surface.** Gaze is never
   folded into the head rotation here — eyes move relative to
   the head, the head rotation is the head pose only.

@@ -512,11 +512,21 @@ for VR one at a time.
   the circuit (reliable `ChatFromViewer`, channel 0, false
   when not CONNECTED), and the latest line on the flat status
   line. Host-verified by ProbeHarness section 55 (20 checks,
-  harness 942 total). Still owed: the chat panel view +
-  composer (the VR keyboard is tied to the login form's fields
-  and the panel hides on login success — showing chat after
-  login needs the panel re-summonable), instant messages,
-  first run on a Quest.
+  harness 942 total). Still owed: instant messages, first run
+  on a Quest.
+- [x] In-world chat, step 2 — panel view + composer (landed
+  Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin `VrChatPanel`
+  (newest 9 lines, composer + SEND + DONE, "NO CHAT YET" when
+  empty, SEND dimmed on a blank draft) toggled by the Y button
+  after login (held Y never re-fires; Menu left to Horizon OS,
+  X unbound), the composer opening the VR keyboard on the CHAT
+  field (zero rect, never a form hit), SEND parsing via
+  `ChatSend.parse` through `RegionConnect.sendChat`, the draft
+  standing across close and clearing on login success / Exit
+  VR, opening the panel marking the log read and the flat
+  status line now showing the unread count. Host-verified by
+  ProbeHarness section 56 (15 checks, harness 957 total).
+  Still owed: instant messages, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -825,7 +825,7 @@ First run on a Quest is still owed.
 
 ## Step 11 — the friend view + ACCEPT / DECLINE buttons
 
-Landed Dec 5, 2026. The friend log step 10 built becomes
+Landed Dec 5, 2026 (remote b54dd900). The friend log step 10 built becomes
 something the wearer can read and answer while in-world: the
 chat view gains a FRIENDS button that opens the friend list,
 and a row opens that request — its sender, message and answer

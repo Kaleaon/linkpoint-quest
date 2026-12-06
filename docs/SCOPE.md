@@ -576,6 +576,27 @@ for VR one at a time.
   Host-verified by ProbeHarness section 59 (20 checks, harness
   1015 total). Still owed: the group view + reply composer,
   the group-name resolution, first run on a Quest.
+- [x] Group sessions, step 6 — session view + reply composer +
+  group-name resolution (landed Dec 5, 2026 —
+  docs/M6-CHAT.md): the pure-Kotlin `VrGroupPanel` (session
+  list + one session's log + composer on the same quad panel,
+  latest session first then newest-created first, newest 9
+  sessions / 9 lines, unread rows bright and read rows dim,
+  "NO GROUPS YET" when empty) reached from the chat view's
+  GROUPS button (top-left, badged with the total unread count),
+  the session's composer opening the VR keyboard on the GROUP
+  field (zero rect, never a form hit), SEND parsing via
+  `GroupSend.parse` through `RegionConnect.sendGroupMessage`,
+  the draft standing across close and clearing on login success
+  / Exit VR, opening a session marking it read and lines
+  arriving while it is open marked read at once — and the
+  group-name resolution: the region connect's
+  `onAgentGroupData` listener (the vendored trunk's
+  AgentGroupDataUpdate decode) naming the sessions from the
+  wearer's group list, by group id, applied only when the list
+  is ours. Host-verified by ProbeHarness section 60 (18
+  checks, harness 1033 total). Still owed: first run on a
+  Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

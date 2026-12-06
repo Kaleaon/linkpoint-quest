@@ -349,6 +349,18 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onGroupMessage: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with the wearer's group list (M6 chat, step 6 —
+     * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
+     * (AgentGroupDataUpdate), as the circuit delivers it. The
+     * simulator sends it on login and whenever the list
+     * changes; the listener names the group sessions from it
+     * (the group's name, by group id). Null means nobody
+     * listens: the update is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onAgentGroupData: ((Incoming.AgentGroupData) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -826,6 +838,15 @@ class RegionConnect(
                 if (m.dialog == ImDialog.SESSION_SEND) {
                     onGroupMessage?.invoke(m)
                 }
+            }
+            is Incoming.AgentGroupData -> {
+                // The wearer's group list (M6 chat, step 6 —
+                // docs/M6-CHAT.md): the names go to the listener
+                // (the activity's group log); the connect itself
+                // never answers a group list on its own, and a
+                // missing listener drops the update without
+                // affecting the connection.
+                onAgentGroupData?.invoke(m)
             }
             else -> { /* not the connect step's concern */ }
         }

@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
@@ -66,8 +67,9 @@ import java.util.UUID
  * NOT in this step: the group view + reply composer (the
  * wearer cannot pick a session or type a reply in VR yet —
  * that is step 6, on the same panel the chat and IM views
- * ride). The flat status line names the latest group line
- * meanwhile (QuestVrActivity.groupLine), and
+ * ride — docs/M6-CHAT.md, landed Dec 5, 2026, VrGroupPanel.kt).
+ * The flat status line names the latest group line meanwhile
+ * (QuestVrActivity.groupLine), and
  * [VrGroupLog.totalUnread] is the count the panel will clear.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
@@ -246,6 +248,49 @@ data class VrGroupLog(
     fun markAllRead(): VrGroupLog {
         if (totalUnread == 0) return this
         return copy(sessions = sessions.mapValues { (_, s) -> s.markRead() })
+    }
+
+    /**
+     * The sessions of one group named (M6 step 6 — the
+     * group-name resolution): every session whose groupId is
+     * [groupId] takes [name] through [GroupSession.named]. A
+     * blank name names nothing, and a group with no session
+     * here names nothing — the list shows conversations, not
+     * the wearer's whole group list, so a group with no lines
+     * never opens a session. Returns this log unchanged when
+     * nothing names.
+     */
+    fun namedByGroup(groupId: UUID, name: String): VrGroupLog {
+        if (name.isBlank()) return this
+        var updated = sessions
+        var changed = false
+        for ((id, session) in sessions) {
+            if (session.groupId != groupId) continue
+            val named = session.named(name)
+            if (named !== session) {
+                updated = updated + (id to named)
+                changed = true
+            }
+        }
+        return if (changed) copy(sessions = updated) else this
+    }
+
+    /**
+     * The wearer's group list applied (M6 step 6 — the
+     * group-name resolution, from AgentGroupDataUpdate): each
+     * [GroupInfo] names the sessions of its group, in list
+     * order — a later entry for the same group wins, like a
+     * later update from the grid. A group the log never heard
+     * from names nothing; a blank name names nothing. The
+     * sessions' lines and unread counts are untouched — naming
+     * is a label change, never a read.
+     */
+    fun applyGroupData(groups: List<GroupInfo>): VrGroupLog {
+        var log = this
+        for (group in groups) {
+            log = log.namedByGroup(group.id, group.name)
+        }
+        return log
     }
 
     /** The log emptied (a disconnect clears it — a new region is a new conversation). */

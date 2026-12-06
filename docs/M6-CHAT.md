@@ -1,10 +1,11 @@
-# M6 parity — in-world chat, steps 1–5: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions
+# M6 parity — in-world chat, steps 1–6: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
 (15 checks, harness 957 total); step 3 by section 57 (19 checks,
 harness 976 total); step 4 by section 58 (19 checks, harness 995
-total); step 5 by section 59 (20 checks, harness 1015 total).
+total); step 5 by section 59 (20 checks, harness 1015 total);
+step 6 by section 60 (18 checks, harness 1033 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
@@ -352,10 +353,104 @@ same split this log makes.
 
 The group view + reply composer (the wearer cannot pick a
 session or type a reply in VR yet — that is step 6, on the
-same panel the chat and IM views ride). The group-name
-resolution (from AgentGroupDataUpdate) is owed with it: the
-`named()` seam is in the model, the connect does not surface
-the group list yet. Inventory offers, friendship offers and
-typing notices are still not group chat and are never logged
-as such — each gets its own model when its step comes. First
-run on a Quest is still owed.
+same panel the chat and IM views ride — landed Dec 5, 2026,
+see below). The group-name resolution (from
+AgentGroupDataUpdate) is owed with it: the `named()` seam is
+in the model, the connect does not surface the group list yet.
+Inventory offers, friendship offers and typing notices are
+still not group chat and are never logged as such — each gets
+its own model when its step comes. First run on a Quest is
+still owed.
+
+## Step 6 — the group view + reply composer + the group-name resolution
+
+Landed Dec 5, 2026 (remote TBD). The wearer can pick a
+session and type a reply in VR now — the group data plane
+step 5 built gets its view, on the same panel the chat and IM
+views ride — and the sessions take their real names from the
+wearer's group list, so "Group chat" is only the label while
+the grid has not named the session yet.
+
+- **The pure model** — `app/linkpoint/quest/xr/VrGroupPanel.kt`:
+  `GroupPanelMode` (LIST / SESSION), `GroupPanelState`,
+  `GroupPanelLayout` (the session rows + BACK on the IM list's
+  layout — the same 1024×512 panel, the same nine rows at 28
+  px pitch, the same BACK rect, so the two lists can never
+  drift), `GroupPanelHit` (SessionRow / Back),
+  `VrGroupLog.listedSessions()` (the latest session first,
+  then the rest newest-created first), `GroupSession
+  .panelLines()` (the newest 9 lines), and
+  `renderGroupPanelPixels` (the list view; the session view
+  reuses the chat view's rasterizer with the group's display
+  name as the title and BACK for DONE, and no IMS / GROUPS
+  button — the session view is already inside the groups).
+- **The binding** — the chat view's GROUPS button (top-left,
+  `ChatPanelItem.GROUPS`, its label badged "GROUPS (n)" while
+  any session is unread, capped at 99+) opens the session
+  list; a row opens that session (and marks it read — the
+  wearer is looking at it); BACK returns to the chat view from
+  the list, or to the list from a session. The session's
+  composer opens the VR keyboard on the group draft
+  (`LoginFormField.GROUP`, zero rect, never a form hit — the
+  same discipline as CHAT and IM); SEND parses via
+  `GroupSend.parse` and sends through
+  `RegionConnect.sendGroupMessage`; DONE on the keyboard
+  returns to the session view. The draft stands across close;
+  it clears on login success / Exit VR with the log.
+- **Read state** — opening a session marks it read, and lines
+  arriving while it is open are marked read at once (in the
+  `onGroupMessage` listener). Opening the list marks nothing
+  read: the wearer has not read any session yet. The flat
+  status line keeps naming the latest group line + the total
+  unread count; the count clears session by session as the
+  wearer opens them. The chat view's GROUPS badge is the same
+  count, so the wearer sees it before opening the panel.
+- **The group-name resolution** — `RegionConnect` takes an
+  `onAgentGroupData` listener (the same shape as
+  `onGroupMessage`) and calls it with each decoded
+  `Incoming.AgentGroupData` from the circuit's message flow.
+  The activity wires it to `groupLog` (`applyGroupData`:
+  each `GroupInfo` names the sessions of its group, by group
+  id — a later entry for the same group wins, a group with no
+  session names nothing, a blank name names nothing, and the
+  lines and unread counts are untouched) and re-renders the
+  status line, so a named session reads "Group \<name>:" there
+  too. The update is applied only when its agent id is ours —
+  a list about anyone else is not ours to apply. The trunk's
+  `Messages.parse` already decoded AgentGroupDataUpdate
+  (agent id, group id, powers, accept-notices, insignia,
+  contribution, name — a NULL_UUID group is skipped by the
+  decode); this step adds no wire code — only the shell-side
+  shape around it.
+
+## Honesty rules (all harness-checked)
+
+- A session row shows the group's display name — its real
+  name once the grid has given it, "Group chat" only while
+  unnamed — the unread count while any, and the latest line
+  as its preview — never a name the grid did not give us (the
+  `named()` seam from step 5, upgraded here by the group list).
+- Unread rows draw bright, read rows dim — the eye finds the
+  unread first, and a read row never shouts.
+- The list shows at most 9 sessions, the session view at most
+  9 lines — the newest, oldest first.
+- A tap on an empty row opens nothing; a tap on BACK always
+  goes back; a blank draft sends nothing ("NOTHING TO SEND");
+  a send with nowhere to go says "NOT CONNECTED".
+- A session whose log cleared under it falls back to the list,
+  never a dead view.
+- The GROUPS button never overlaps the chat view's other rects,
+  and the session view never draws it (nor the IMS button): a
+  hit on either rect there is a tap on an empty title row,
+  never a navigation.
+- Naming is a label change, never a read: applying the group
+  list moves no unread count and drops no line.
+
+## NOT in this step (after step 6)
+
+Inventory offers, friendship offers and typing notices are
+still not group chat and are never logged as such — each gets
+its own model when its step comes. The face-driven social cues
+for others over Layer 2 are still blocked on the base surface
+(linkpoint-base remote main unchanged at `f251ca87`, no
+gaze→LookAt surface yet). First run on a Quest is still owed.

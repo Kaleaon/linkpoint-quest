@@ -7,6 +7,7 @@ import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
+import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -324,10 +325,18 @@ import app.linkpoint.quest.xr.ImSend
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
+import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_LINES
+import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_SESSIONS
+import app.linkpoint.quest.xr.GroupPanelHit
+import app.linkpoint.quest.xr.GroupPanelLayout
+import app.linkpoint.quest.xr.GroupPanelMode
+import app.linkpoint.quest.xr.GroupPanelState
 import app.linkpoint.quest.xr.GroupSend
 import app.linkpoint.quest.xr.GroupSession
 import app.linkpoint.quest.xr.VrGroupLog
+import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
+import app.linkpoint.quest.xr.renderGroupPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -12050,6 +12059,277 @@ fun main(args: Array<String>) {
             created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
         scope.cancel()
         ok
+    }
+
+    // --- 60. M6 chat, step 6 — the group session view + reply
+    // composer + the group-name resolution (docs/M6-CHAT.md,
+    // step 6): the session list + one session's log + composer
+    // on the same quad panel, reached from the chat view's
+    // GROUPS button, the VR keyboard typing the group draft,
+    // and the sessions named from AgentGroupDataUpdate via the
+    // region connect's onAgentGroupData listener.
+    fun groupDataBody(agent: UUID, groups: List<Pair<UUID, String>>): ByteArray {
+        val w = WireWriter().uuid(agent).u8(groups.size)
+        for ((gid, name) in groups) {
+            w.uuid(gid).u64(0L).bool(true).uuid(UUID(0, 0)).s32(0).str1(name)
+        }
+        return w.toByteArray()
+    }
+    check("group listedSessions puts the latest first, then the rest newest-created first") {
+        var log = VrGroupLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, UUID(0, i.toLong()), ImDialog.SESSION_SEND, "hi"),
+                chatOwn,
+            )
+        }
+        VrGroupLog.EMPTY.listedSessions().isEmpty() &&
+            log.listedSessions().size == 12 &&
+            log.listedSessions().take(GROUP_PANEL_VISIBLE_SESSIONS).size == GROUP_PANEL_VISIBLE_SESSIONS &&
+            log.listedSessions().first().sessionId == UUID(0, 11) &&
+            log.listedSessions()[1].sessionId == UUID(0, 10)
+    }
+    check("group session panelLines shows the newest 9, oldest first") {
+        var log = VrGroupLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "line $i"), chatOwn,
+            )
+        }
+        val shown = log.session(groupA)?.panelLines() ?: emptyList()
+        shown.size == GROUP_PANEL_VISIBLE_LINES &&
+            shown.first().text == "line 3" &&
+            shown.last().text == "line 11" &&
+            VrGroupLog.EMPTY.session(groupA)?.panelLines() == null
+    }
+    check("group session view shows only its own session's lines") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "for a"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "for b"), chatOwn,
+            )
+        val a = log.session(groupA)?.panelLines() ?: emptyList()
+        val b = log.session(groupB)?.panelLines() ?: emptyList()
+        a.size == 1 && a[0].text == "for a" &&
+            b.size == 1 && b[0].text == "for b"
+    }
+    check("group keyboard field GROUP labels GROUP and is never a form hit") {
+        LoginFormLayout.label(LoginFormField.GROUP) == "GROUP" &&
+            LoginFormLayout.rect(LoginFormField.GROUP).let { it.w == 0f && it.h == 0f } &&
+            LoginFormLayout.fieldAt(0.5f, 0.5f) != LoginFormField.GROUP &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.GROUP
+    }
+    check("chat panel itemAt hits the GROUPS button centre and the button sits clear of the other rects") {
+        val button = ChatPanelLayout.groupButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.logArea, ChatPanelLayout.composerBox,
+            ChatPanelLayout.sendButton, ChatPanelLayout.doneButton,
+            ChatPanelLayout.imButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        ChatPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == ChatPanelItem.GROUPS &&
+            inside && !overlap
+    }
+    check("chat panel render draws the GROUPS button, teal, top-left") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.groupButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("chat panel render badges the GROUPS button with the unread count") {
+        val plain = renderChatPanelPixels(ChatPanelState(groupUnread = 0), 1024, 512)
+        val badged = renderChatPanelPixels(ChatPanelState(groupUnread = 2), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.groupButton, 1024, 512)
+        formCount(badged, 1024, x, y, w, h, 13, 17, 23) >
+            formCount(plain, 1024, x, y, w, h, 13, 17, 23)
+    }
+    check("group list render draws the rows, unread bright, read dim") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+            .markRead(groupB)
+        val pixels = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.LIST, sessions = log.listedSessions()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("group list render shows NO GROUPS YET for an empty log and not for a full one") {
+        val empty = renderGroupPanelPixels(GroupPanelState(mode = GroupPanelMode.LIST), 1024, 512)
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+        )
+        val full = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.LIST, sessions = log.listedSessions()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("group session render draws the group title, the lines, and BACK, and hides the IMS and GROUPS buttons") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+            .namedByGroup(groupA, "Titans")
+        val session = log.session(groupA)!!
+        val pixels = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = session.displayName(),
+                lines = session.panelLines(),
+            ),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ChatPanelLayout.logArea, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(ChatPanelLayout.doneButton, 1024, 512)
+        val (ix, iy, iw, ih) = formRectPx(ChatPanelLayout.imButton, 1024, 512)
+        val (gx, gy, gw, gh) = formRectPx(ChatPanelLayout.groupButton, 1024, 512)
+        formCount(pixels, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ix, iy, iw, ih, 45, 212, 191) == 0 &&
+            formCount(pixels, 1024, gx, gy, gw, gh, 45, 212, 191) == 0
+    }
+    check("group session render dims SEND while the draft is blank") {
+        val blank = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.SESSION, groupName = "Titans", draft = ""), 1024, 512,
+        )
+        val typed = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.SESSION, groupName = "Titans", draft = "hi"), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.sendButton, 1024, 512)
+        formIs(formPx(blank, 1024, x + 3, y + 2), 24, 90, 84) &&
+            formIs(formPx(typed, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(typed, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("group session render draws the draft and the caret in the composer") {
+        val empty = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.SESSION, groupName = "Titans", draft = ""), 1024, 512,
+        )
+        val typed = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.SESSION, groupName = "Titans", draft = "HELLO", cursor = 5),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.composerBox, 1024, 512)
+        formCount(typed, 1024, x, y, w, h, 235, 240, 245) >
+            formCount(empty, 1024, x, y, w, h, 235, 240, 245) &&
+            formCount(empty, 1024, x, y, w, h, 203, 213, 225) > 0
+    }
+    check("group list hitAt maps rows and BACK, and no hit outside them") {
+        val row0 = GroupPanelLayout.hitAt(0.5f, 0.1211f)
+        val row8 = GroupPanelLayout.hitAt(0.5f, 0.5586f)
+        val back = GroupPanelLayout.hitAt(0.5f, 0.8086f)
+        row0 == GroupPanelHit.SessionRow(0) &&
+            row8 == GroupPanelHit.SessionRow(8) &&
+            back == GroupPanelHit.Back &&
+            GroupPanelLayout.hitAt(0.5f, 0.9f) == null &&
+            GroupPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            GroupPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("group namedByGroup names every session of the group, and a blank or unknown name names nothing") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupA, groupSessionOther, ImDialog.SESSION_SEND, "two"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+        val named = log.namedByGroup(groupA, "Titans")
+        val blank = log.namedByGroup(groupA, "")
+        val unknown = log.namedByGroup(UUID(0, 42), "Ghost")
+        named.session(groupA)?.displayName() == "Titans" &&
+            named.session(groupSessionOther)?.displayName() == "Titans" &&
+            named.session(groupB)?.displayName() == GROUP_FALLBACK_NAME &&
+            named.session(groupA)?.lines?.size == 1 &&
+            named.session(groupA)?.unread == 1 &&
+            blank == log && unknown == log
+    }
+    check("group applyGroupData names from the group list and keeps the lines and unread counts") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+        val applied = log.applyGroupData(
+            listOf(
+                GroupInfo(groupA, "Titans", true),
+                GroupInfo(groupB, "", true),
+                GroupInfo(UUID(0, 42), "Ghost", true),
+            ),
+        )
+        applied.session(groupA)?.displayName() == "Titans" &&
+            applied.session(groupB)?.displayName() == GROUP_FALLBACK_NAME &&
+            applied.session(UUID(0, 42)) == null &&
+            applied.session(groupA)?.lines?.size == 1 &&
+            applied.session(groupA)?.unread == 1 &&
+            applied.session(groupB)?.unread == 1 &&
+            applied.totalUnread == 2 &&
+            VrGroupLog.EMPTY.applyGroupData(listOf(GroupInfo(groupA, "Titans", true))) == VrGroupLog.EMPTY
+    }
+    check("connect delivers AgentGroupDataUpdate to onAgentGroupData") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.AgentGroupData>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onAgentGroupData = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.AgentGroupDataUpdate,
+            groupDataBody(chatOwn, listOf(groupA to "Titans", groupB to "Second")),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].agentId == chatOwn &&
+            heard[0].groups.size == 2 &&
+            heard[0].groups[0] == GroupInfo(groupA, "Titans", true) &&
+            heard[0].groups[1] == GroupInfo(groupB, "Second", true)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onAgentGroupData drops group lists silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.AgentGroupDataUpdate,
+            groupDataBody(chatOwn, listOf(groupA to "Titans")),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("group panel render requires a positive size") {
+        runCatching {
+            renderGroupPanelPixels(GroupPanelState(mode = GroupPanelMode.LIST), 0, 512)
+        }.isFailure &&
+            runCatching {
+                renderGroupPanelPixels(GroupPanelState(mode = GroupPanelMode.LIST), 1024, 0)
+            }.isFailure
     }
 
     println()

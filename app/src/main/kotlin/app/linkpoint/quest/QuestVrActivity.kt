@@ -67,12 +67,19 @@ import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_SESSIONS
+import app.linkpoint.quest.xr.GroupPanelHit
+import app.linkpoint.quest.xr.GroupPanelLayout
+import app.linkpoint.quest.xr.GroupPanelMode
+import app.linkpoint.quest.xr.GroupPanelState
+import app.linkpoint.quest.xr.GroupSend
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
 import app.linkpoint.quest.xr.ImPanelHit
 import app.linkpoint.quest.xr.ImPanelLayout
 import app.linkpoint.quest.xr.ImPanelMode
 import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
+import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
@@ -107,6 +114,7 @@ import app.linkpoint.quest.xr.cursorOf
 import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderChatPanelPixels
+import app.linkpoint.quest.xr.renderGroupPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
@@ -620,6 +628,48 @@ class QuestVrActivity : Activity() {
     private var lastImState: ImPanelState? = null
 
     /**
+     * Whether the panel shows the group view instead of the
+     * chat view (M6 step 6 — docs/M6-CHAT.md) — the session
+     * list, or one session when [groupSessionId] is set.
+     * Volatile: the frame loop thread reads it (the pixels
+     * provider) while the loop thread writes it (a panel click,
+     * the chat view's GROUPS button); the loop thread also
+     * writes it so the next frame's pixels switch at once. The
+     * group view's own state (the open session, the draft) is
+     * stepped on the loop thread (panel clicks) and read on the
+     * loop thread (the pixels provider) — the same thread, so
+     * no cross-thread write races it. The log itself
+     * ([groupLog]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var groupOpen: Boolean = false
+        private set
+
+    /**
+     * The session the group view shows, or null for the session
+     * list (M6 step 6) — loop-thread only, like [groupOpen].
+     */
+    @Volatile
+    var groupSessionId: UUID? = null
+        private set
+
+    /** The group composer's unsent draft (M6 step 6) — loop-thread only, like the chat draft. */
+    private var groupDraft: String = ""
+    private var groupCursor: Int = 0
+
+    /** The group view's status line (M6 step 6) — loop-thread only, like the view flags above. */
+    private var groupStatus: String = ""
+    private var groupStatusError: Boolean = false
+
+    /**
+     * The last group pixels rendered for the panel + the state
+     * they were rendered from (M6 step 6) — loop-thread only,
+     * the group half of the chat's cache above.
+     */
+    private var lastGroupPixels: ByteArray? = null
+    private var lastGroupState: GroupPanelState? = null
+
+    /**
      * The last capture pixels rendered for the panel + the state
      * they were rendered from (M5 step 4) — loop-thread only, the
      * capture half of the form's cache above.
@@ -962,17 +1012,20 @@ class QuestVrActivity : Activity() {
             // state, not a form field: the keyboard types it when
             // its field is CHAT, and the form snapshot's value is
             // never read for it. The IM draft (M6 step 4) is the
-            // same, on the IM field.
+            // same, on the IM field; the group draft (M6 step 6)
+            // the same again, on the GROUP field.
             val state = VrKeyboardState(
                 field = keyboardField,
                 value = when (keyboardField) {
                     LoginFormField.CHAT -> chatDraft
                     LoginFormField.IM -> imDraft
+                    LoginFormField.GROUP -> groupDraft
                     else -> snapshot.valueOf(keyboardField)
                 },
                 cursor = when (keyboardField) {
                     LoginFormField.CHAT -> chatCursor
                     LoginFormField.IM -> imCursor
+                    LoginFormField.GROUP -> groupCursor
                     else -> snapshot.cursorOf(keyboardField)
                 },
                 shift = keyboard.shift,
@@ -988,6 +1041,44 @@ class QuestVrActivity : Activity() {
             )
             lastKeyboardPixels = pixels
             lastKeyboardState = state
+            return pixels
+        }
+        if (groupOpen) {
+            // The group view (M6 step 6): the session list, or
+            // one session when a session is open — the session
+            // is read from the live log each frame, so a line
+            // arriving while the view is open shows at once. A
+            // session whose log cleared under it falls back to
+            // the list, never a dead view.
+            val sessionId = groupSessionId
+            val session = sessionId?.let { groupLog.session(it) }
+            val state = if (session != null) {
+                GroupPanelState(
+                    mode = GroupPanelMode.SESSION,
+                    groupName = session.displayName(),
+                    lines = session.panelLines(),
+                    draft = groupDraft,
+                    cursor = groupCursor,
+                    hover = hover,
+                    status = groupStatus,
+                    statusError = groupStatusError,
+                )
+            } else {
+                GroupPanelState(
+                    mode = GroupPanelMode.LIST,
+                    sessions = groupLog.listedSessions().take(GROUP_PANEL_VISIBLE_SESSIONS),
+                    hover = hover,
+                    status = groupStatus,
+                    statusError = groupStatusError,
+                )
+            }
+            val cached = lastGroupPixels
+            if (cached != null && lastGroupState == state) return cached
+            val pixels = renderGroupPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastGroupPixels = pixels
+            lastGroupState = state
             return pixels
         }
         if (imOpen) {
@@ -1037,6 +1128,7 @@ class QuestVrActivity : Activity() {
                 status = chatStatus,
                 statusError = chatStatusError,
                 imUnread = imLog.totalUnread,
+                groupUnread = groupLog.totalUnread,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -1095,8 +1187,72 @@ class QuestVrActivity : Activity() {
      * from the list or to the list from a thread, the thread's
      * composer opens the VR keyboard on the IM draft, SEND sends
      * the reply, and a tap on the log itself does nothing.
+     * While the group view is up (M6 step 6), the click goes
+     * to its items instead — but only when the keyboard is not
+     * up from it: a session row opens that session (and marks
+     * it read), BACK returns to the chat view from the list or
+     * to the list from a session, the session's composer opens
+     * the VR keyboard on the group draft, SEND sends the reply,
+     * and a tap on the log itself does nothing.
      */
     private fun onPanelClick(click: PanelClick) {
+        // The group view (M6 step 6): the session list, or one
+        // session's log + composer — but only when the keyboard
+        // is not up from it (the keyboard's keys are panel
+        // clicks too, and they belong to the keyboard block
+        // below, which types the draft).
+        if (groupOpen && keyboardField == null) {
+            val sessionId = groupSessionId
+            if (sessionId != null) {
+                // One session: the chat view's shape — the log,
+                // the composer, SEND, and BACK (its DONE slot).
+                val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
+                when (item) {
+                    ChatPanelItem.LOG -> return // the log is read, not pressed
+                    ChatPanelItem.COMPOSER -> {
+                        // The composer opens the VR keyboard on
+                        // the draft — DONE on the keyboard
+                        // returns here.
+                        this.keyboardField = LoginFormField.GROUP
+                        keyboard.reset()
+                    }
+                    ChatPanelItem.SEND -> sendGroupDraft()
+                    ChatPanelItem.DONE -> {
+                        // BACK to the session list — the draft
+                        // stands, like the chat draft across
+                        // close.
+                        groupSessionId = null
+                        groupStatus = ""
+                    }
+                    // The IMS and GROUPS buttons are the chat
+                    // view's, not the session's — neither draws
+                    // here, so a hit on either rect is a tap on
+                    // empty title row.
+                    ChatPanelItem.IMS -> return
+                    ChatPanelItem.GROUPS -> return
+                }
+                return
+            }
+            when (val hit = GroupPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                GroupPanelHit.Back -> {
+                    // BACK to the chat view — the draft stands.
+                    groupOpen = false
+                    groupSessionId = null
+                    groupStatus = ""
+                }
+                is GroupPanelHit.SessionRow -> {
+                    val sessions = groupLog.listedSessions().take(GROUP_PANEL_VISIBLE_SESSIONS)
+                    val session = sessions.getOrNull(hit.index) ?: return
+                    // Opening a session marks it read — the
+                    // wearer is looking at it.
+                    groupSessionId = session.sessionId
+                    groupLog = groupLog.markRead(session.sessionId)
+                    groupStatus = ""
+                }
+            }
+            return
+        }
         // The IM view (M6 step 4): the thread list, or one
         // thread's log + composer — but only when the keyboard
         // is not up from it (the keyboard's keys are panel
@@ -1129,6 +1285,9 @@ class QuestVrActivity : Activity() {
                     // thread's — it does not draw here, so a hit
                     // on its rect is a tap on empty title row.
                     ChatPanelItem.IMS -> return
+                    // The GROUPS button is the chat view's too —
+                    // same discipline as IMS (M6 step 6).
+                    ChatPanelItem.GROUPS -> return
                 }
                 return
             }
@@ -1177,6 +1336,16 @@ class QuestVrActivity : Activity() {
                     imOpen = true
                     imPeer = null
                     imStatus = ""
+                }
+                ChatPanelItem.GROUPS -> {
+                    // The group session list (M6 step 6) — the
+                    // panel switches from the chat view to the
+                    // sessions; BACK returns here. Opening the
+                    // list marks nothing read: the wearer has
+                    // not read any session yet.
+                    groupOpen = true
+                    groupSessionId = null
+                    groupStatus = ""
                 }
             }
             return
@@ -1284,6 +1453,18 @@ class QuestVrActivity : Activity() {
                         imCursor = result.cursor
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP) {
+                        // The group draft is the same, on the
+                        // GROUP field (M6 step 6): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the session view, not the
+                        // form.
+                        val result = applyKeyboardEdit(groupDraft, groupCursor, edit) ?: return
+                        groupDraft = result.text
+                        groupCursor = result.cursor
+                        return
+                    }
                     val field = fieldForTyping(keyboardField) ?: return
                     runOnUiThread {
                         val current = field.text.toString()
@@ -1330,6 +1511,9 @@ class QuestVrActivity : Activity() {
                 // IM is unreachable here too — the same zero-rect
                 // discipline as CHAT (M6 step 4).
                 LoginFormField.IM -> {}
+                // GROUP is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 6).
+                LoginFormField.GROUP -> {}
             }
             refreshFormSnapshot()
         }
@@ -1421,11 +1605,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Sends the group draft (M6 step 6) — loop thread. The draft
+     * parses to a send ([GroupSend.parse]); a blank draft sends
+     * nothing and says so on the view's status line; a send with
+     * nowhere to go (not connected) says so too. A sent line is
+     * logged at once in the session (the simulator does not
+     * echo group sends back) and the draft clears — the wearer
+     * sees the line in the session, which is the confirmation.
+     * The send itself rides the circuit's thread-safe `send`
+     * (atomic sequence + channel), so the loop thread may call
+     * it; the log write is one volatile swap, like the region
+     * scope's own appends.
+     */
+    private fun sendGroupDraft() {
+        val sessionId = groupSessionId ?: return
+        val session = groupLog.session(sessionId) ?: return
+        val send = GroupSend.parse(sessionId, session.groupId, groupDraft)
+        if (send == null) {
+            groupStatus = "NOTHING TO SEND"
+            groupStatusError = false
+            return
+        }
+        val sent = regionConnect?.sendGroupMessage(
+            send.sessionId, send.groupId, send.text, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            groupStatus = "NOT CONNECTED"
+            groupStatusError = true
+            return
+        }
+        groupLog = groupLog.appendOwn(send.sessionId, send.groupId, send.text, viewerSession?.avatarName ?: "")
+        groupDraft = ""
+        groupCursor = 0
+        groupStatus = ""
+        groupStatusError = false
+    }
+
+    /**
      * Closes the chat view and hides the panel (M6 step 2) —
      * loop thread. The draft stands: closing the panel is not
      * discarding unsent text (it clears on the next login
      * instead, with the log). The IM view goes with it (M6 step
-     * 4) — its draft stands the same way.
+     * 4) — its draft stands the same way — and the group view
+     * goes with it too (M6 step 6), its draft standing the same
+     * way.
      */
     private fun closeChatPanel() {
         chatOpen = false
@@ -1433,6 +1656,8 @@ class QuestVrActivity : Activity() {
         keyboard.reset()
         imOpen = false
         imPeer = null
+        groupOpen = false
+        groupSessionId = null
         panelController?.hide()
     }
 
@@ -1932,6 +2157,9 @@ class QuestVrActivity : Activity() {
                     // (it clears on the next login). The IM view
                     // goes with it (M6 step 4) — its draft clears
                     // the same way, its log stands the same way.
+                    // The group view goes with it too (M6 step
+                    // 6) — its draft clears the same way, its log
+                    // stands the same way.
                     chatOpen = false
                     chatDraft = ""
                     chatCursor = 0
@@ -1941,6 +2169,11 @@ class QuestVrActivity : Activity() {
                     imDraft = ""
                     imCursor = 0
                     imStatus = ""
+                    groupOpen = false
+                    groupSessionId = null
+                    groupDraft = ""
+                    groupCursor = 0
+                    groupStatus = ""
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -2317,7 +2550,9 @@ class QuestVrActivity : Activity() {
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
                         // log. The IM view goes with it (M6 step
-                        // 4) — its draft clears with its log.
+                        // 4) — its draft clears with its log. The
+                        // group view goes with it too (M6 step
+                        // 6) — its draft clears with its log.
                         chatOpen = false
                         chatDraft = ""
                         chatCursor = 0
@@ -2327,6 +2562,11 @@ class QuestVrActivity : Activity() {
                         imDraft = ""
                         imCursor = 0
                         imStatus = ""
+                        groupOpen = false
+                        groupSessionId = null
+                        groupDraft = ""
+                        groupCursor = 0
+                        groupStatus = ""
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +
@@ -2421,17 +2661,40 @@ class QuestVrActivity : Activity() {
                                 // Group sessions (M6 chat, step 5):
                                 // dialog-17 lines go to the group
                                 // log (the 1:1 log ignores them).
-                                // No group view exists yet to read
-                                // them, so the unread count stands
-                                // until step 6's panel clears it
-                                // session by session; the status
-                                // line names the latest line
-                                // meanwhile. The callback fires on
-                                // the region scope, so the rewrite
-                                // posts to the UI thread.
+                                // Lines that arrive while their
+                                // session is open are read at once
+                                // (M6 step 6) — the wearer is
+                                // looking at them, so they never
+                                // count as unread. The list is not
+                                // a reader: opening it marks
+                                // nothing. The status line names
+                                // the latest line meanwhile. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
                                 onGroupMessage = { im ->
                                     groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
                                     runOnUiThread { renderStatus() }
+                                },
+                                // The wearer's group list (M6
+                                // chat, step 6): the sessions take
+                                // their names from it, by group id
+                                // — a session shows its real name
+                                // once the grid has given it. The
+                                // update is about us (the agent id
+                                // is ours); a list about anyone
+                                // else is not ours to apply. The
+                                // status line re-renders: a named
+                                // session reads "Group <name>:".
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onAgentGroupData = { data ->
+                                    if (data.agentId == viewerSession?.agentUuid) {
+                                        groupLog = groupLog.applyGroupData(data.groups)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                             )
                             regionConnect = rc

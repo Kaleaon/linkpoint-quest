@@ -67,6 +67,13 @@ enum class LoginFormField {
      * never from a form tap.
      */
     IM,
+    /**
+     * The group draft (M6 step 6) — the VR keyboard's field
+     * when it types a group session's reply composer. Same
+     * discipline as CHAT: no form rect, opened from the
+     * session view, never from a form tap.
+     */
+    GROUP,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -148,17 +155,20 @@ object LoginFormLayout {
         LoginFormField.CAPTURE -> "CAPTURE"
         LoginFormField.CHAT -> "CHAT"
         LoginFormField.IM -> "IM"
+        LoginFormField.GROUP -> "GROUP"
     }
 
     /**
-     * The fields drawn on the form — every entry except CHAT
-     * and IM, which have no form rect (the keyboard opens on
-     * them from the chat / IM views, never from a form tap).
-     * [fieldAt] only ever returns one of these, and the layout
-     * checks only ever test these.
+     * The fields drawn on the form — every entry except CHAT,
+     * IM and GROUP, which have no form rect (the keyboard
+     * opens on them from the chat / IM / group views, never
+     * from a form tap). [fieldAt] only ever returns one of
+     * these, and the layout checks only ever test these.
      */
     val formFields: List<LoginFormField> =
-        LoginFormField.entries.filter { it != LoginFormField.CHAT && it != LoginFormField.IM }
+        LoginFormField.entries.filter {
+            it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP
+        }
 
     fun rect(field: LoginFormField): PanelRect = when (field) {
         LoginFormField.USERNAME -> usernameBox
@@ -177,6 +187,10 @@ object LoginFormLayout {
         // IM has no form rect either — same discipline as CHAT
         // (the keyboard opens on it from the IM thread view).
         LoginFormField.IM -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP has no form rect either — same discipline as
+        // CHAT (the keyboard opens on it from the group session
+        // view).
+        LoginFormField.GROUP -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

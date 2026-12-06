@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, or IMS. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, or GROUPS. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -60,6 +60,13 @@ enum class ChatPanelItem {
      * thread is unread.
      */
     IMS,
+    /**
+     * Opens the group session list (M6 step 6) — the wearer
+     * reads and replies to group messages from there; BACK
+     * returns here. The label carries the total unread count
+     * while any session is unread.
+     */
+    GROUPS,
 }
 
 /**
@@ -82,6 +89,12 @@ object ChatPanelLayout {
     val doneButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
     /** IMS — top-right, clear of the centred title; opens the IM thread list (M6 step 4). */
     val imButton = PanelRect(0.8281f, 0.0195f, 0.125f, 0.0586f)
+    /**
+     * GROUPS — top-left, clear of the centred title; opens the
+     * group session list (M6 step 6). Wider than the IMS button
+     * so the badged label ("GROUPS (99+)") still fits its rect.
+     */
+    val groupButton = PanelRect(0.0469f, 0.0195f, 0.1719f, 0.0586f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -89,6 +102,7 @@ object ChatPanelLayout {
         ChatPanelItem.SEND -> sendButton
         ChatPanelItem.DONE -> doneButton
         ChatPanelItem.IMS -> imButton
+        ChatPanelItem.GROUPS -> groupButton
     }
 
     /**
@@ -121,6 +135,8 @@ data class ChatPanelState(
     val statusError: Boolean = false,
     /** Total unread IMs across threads — the IMS button's count badge (M6 step 4). */
     val imUnread: Int = 0,
+    /** Total unread group lines across sessions — the GROUPS button's count badge (M6 step 6). */
+    val groupUnread: Int = 0,
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -172,11 +188,13 @@ class ChatPanelToggle {
  * clips to its centred prefix.
  *
  * [title] is the centred title ("CHAT" — the IM thread view
- * passes its peer's name, M6 step 4), [doneLabel] the bottom
- * button's label ("DONE" — the thread view passes "BACK"), and
- * [showImButton] whether the IMS button draws (the thread view
- * is already inside the IMs, so it hides it). The defaults are
- * the chat view itself, so existing callers are unchanged.
+ * passes its peer's name, M6 step 4, the group session view
+ * its group's display name, M6 step 6), [doneLabel] the bottom
+ * button's label ("DONE" — the thread / session views pass
+ * "BACK"), and [showImButton] whether the IMS and GROUPS
+ * buttons draw (the thread / session views are already inside
+ * the IMs / groups, so they hide both). The defaults are the
+ * chat view itself, so existing callers are unchanged.
  */
 fun renderChatPanelPixels(
     state: ChatPanelState,
@@ -224,6 +242,27 @@ fun renderChatPanelPixels(
         val imLabel = if (state.imUnread > 0) "IMS ($count)" else "IMS"
         val imY = iy + (ih - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, imLabel, lineScale, ix + iw / 2, imY, BUTTON_TEXT)
+
+        // GROUPS — top-left, opens the group session list (M6
+        // step 6); the label carries the total unread count
+        // while any session is unread ("GROUPS (2)"), capped at
+        // 99+ so it fits the button. The session view hides it:
+        // it is already inside the groups.
+        val (gx, gy, gw, gh) = intArrayOf(
+            (ChatPanelLayout.groupButton.x * width).toInt(),
+            (ChatPanelLayout.groupButton.y * height).toInt(),
+            (ChatPanelLayout.groupButton.w * width).toInt(),
+            (ChatPanelLayout.groupButton.h * height).toInt(),
+        )
+        val groupHovered = state.hover?.let { ChatPanelLayout.groupButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, gx, gy, gw, gh, if (groupHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (groupHovered) {
+            drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val groupCount = if (state.groupUnread > 99) "99+" else state.groupUnread.toString()
+        val groupLabel = if (state.groupUnread > 0) "GROUPS ($groupCount)" else "GROUPS"
+        val groupY = gy + (gh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, groupLabel, lineScale, gx + gw / 2, groupY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

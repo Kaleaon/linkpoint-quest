@@ -1,6 +1,6 @@
 # M6 step 28 — the whole-region radar from the coarse nearby feed
 
-Landed Dec 6, 2026. Remote: (filled in by the docs follow-up commit).
+Landed Dec 6, 2026. Remote: 303197038a4f0e3ac44a7796e121750a5c3c4b41.
 
 ## Why this step
 

@@ -740,7 +740,7 @@ run on a Quest is still owed.
 
 ## Step 10 — friendship offers: receive + log + accept/decline
 
-Landed Dec 5, 2026 (remote TBD). A friendship offer is its
+Landed Dec 5, 2026 (remote ca8da193). A friendship offer is its
 own model, the way an inventory offer got its own in step 8:
 another resident asking to be on our friends list, which
 needs an explicit answer — never chat, never a 1:1 IM, never

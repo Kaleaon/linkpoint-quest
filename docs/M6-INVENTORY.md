@@ -1,7 +1,7 @@
 # M6 parity — the inventory skeleton, step 12, and folder contents, step 13
 
-Landed Dec 5, 2026 (remote 8099ab12 for step 12; step 13 remote
-sha below). Steps 12 + 13 host-verified by ProbeHarness
+Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
+bf0cd7a2 for step 13). Steps 12 + 13 host-verified by ProbeHarness
 sections 66 (11 checks) + 67 (17 checks, harness 1133 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.

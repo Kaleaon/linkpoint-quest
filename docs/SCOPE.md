@@ -803,6 +803,28 @@ for VR one at a time.
   from its row by the resolved id. Host-verified by
   ProbeHarness section 72 (16 checks, harness 1207
   total). Still owed: first run on a Quest.
+- [x] Teleport, step 19 (landed Dec 6, 2026 —
+  docs/M6-TELEPORT.md): the pure-Kotlin `TeleportForm`
+  (region + X / Y / Z, parsed with the base's 128 / 128 / 30
+  defaults and 0..256 / 0..4096 ranges — an unparseable form
+  sends nothing, with the refusal naming the field) + the
+  region-name lookup (`lookupRegionHandle`: MapNameRequest →
+  MapBlockReply, the handle the base's way — the first
+  case-insensitive match, `((block.x * 256L) shl 32) or
+  (block.y * 256L)`) + `teleportTo` / `teleportHome` (reliable
+  TeleportLocationRequest / TeleportLandmarkRequest, false when
+  not CONNECTED) + the TeleportStart / TeleportProgress /
+  TeleportFailed / TeleportLocal listeners (TeleportLocal moves
+  the camera + sends an AgentUpdate at once) + the teleport
+  view on the quad panel (the four fields on the VR keyboard,
+  TELEPORT + HOME, BACK in the chat DONE's spot), reached from
+  the chat view's TELEPORT button (bottom row, right of DONE —
+  the last free slot on the chat view) + the last result on the
+  flat status line. Host-verified by ProbeHarness section 73
+  (29 checks, harness 1236 total). Still owed: the event queue
+  + TeleportFinish arrival for a cross-region teleport (until
+  then the view + status say the wearer logs in again after
+  the move), landmark teleport, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

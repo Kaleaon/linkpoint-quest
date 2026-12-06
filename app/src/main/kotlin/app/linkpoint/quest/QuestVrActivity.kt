@@ -49,6 +49,7 @@ import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
+import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.WornMeshAttachments
@@ -145,6 +146,13 @@ import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
+import app.linkpoint.quest.xr.TeleportField
+import app.linkpoint.quest.xr.TeleportForm
+import app.linkpoint.quest.xr.TeleportPanelItem
+import app.linkpoint.quest.xr.TeleportPanelLayout
+import app.linkpoint.quest.xr.TeleportPanelState
+import app.linkpoint.quest.xr.isCrossRegion
+import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.wearableTypeCodeOf
@@ -970,6 +978,42 @@ class QuestVrActivity : Activity() {
     private var lastInventoryState: InventoryPanelState? = null
 
     /**
+     * Whether the panel shows the teleport view instead of
+     * the chat view (M6 step 19 — docs/M6-TELEPORT.md) — a
+     * region name + coordinates, or home. Volatile: the frame
+     * loop thread reads it (the pixels provider) while the loop
+     * thread writes it (a panel click, the chat view's TELEPORT
+     * button); the loop thread also writes it so the next
+     * frame's pixels switch at once. The view's own state (the
+     * form) is stepped on the loop thread (panel clicks) and
+     * read on the loop thread (the pixels provider) — the same
+     * thread, so no cross-thread write races it. The status is
+     * written by the region scope too (the teleport listeners),
+     * so it is volatile for that cross-thread read.
+     */
+    @Volatile
+    var teleportOpen: Boolean = false
+        private set
+
+    /** The teleport form's four texts + carets (M6 step 19) — loop-thread only, like the chat draft. */
+    private var teleportForm: TeleportForm = TeleportForm()
+
+    /** The teleport view's status line (M6 step 19) — loop-thread + region scope, like the inventory's loading flag. */
+    @Volatile
+    private var teleportStatus: String = ""
+    @Volatile
+    private var teleportStatusError: Boolean = false
+
+    /**
+     * The last teleport pixels rendered for the panel + the
+     * state they were rendered from (M6 step 19) —
+     * loop-thread only, the teleport half of the chat's cache
+     * above.
+     */
+    private var lastTeleportPixels: ByteArray? = null
+    private var lastTeleportState: TeleportPanelState? = null
+
+    /**
      * The item the attachment-point picker is open for (M6
      * step 17 — docs/M6-INVENTORY.md), or null when closed.
      * Loop-thread only, like [inventoryOpen]: the picker is
@@ -1337,19 +1381,29 @@ class QuestVrActivity : Activity() {
             // its field is CHAT, and the form snapshot's value is
             // never read for it. The IM draft (M6 step 4) is the
             // same, on the IM field; the group draft (M6 step 6)
-            // the same again, on the GROUP field.
+            // the same again, on the GROUP field; the teleport
+            // form's four fields (M6 step 19) the same again, on
+            // the TELEPORT_* fields.
             val state = VrKeyboardState(
                 field = keyboardField,
                 value = when (keyboardField) {
                     LoginFormField.CHAT -> chatDraft
                     LoginFormField.IM -> imDraft
                     LoginFormField.GROUP -> groupDraft
+                    LoginFormField.TELEPORT_REGION -> teleportForm.region
+                    LoginFormField.TELEPORT_X -> teleportForm.x
+                    LoginFormField.TELEPORT_Y -> teleportForm.y
+                    LoginFormField.TELEPORT_Z -> teleportForm.z
                     else -> snapshot.valueOf(keyboardField)
                 },
                 cursor = when (keyboardField) {
                     LoginFormField.CHAT -> chatCursor
                     LoginFormField.IM -> imCursor
                     LoginFormField.GROUP -> groupCursor
+                    LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
+                    LoginFormField.TELEPORT_X -> teleportForm.xCursor
+                    LoginFormField.TELEPORT_Y -> teleportForm.yCursor
+                    LoginFormField.TELEPORT_Z -> teleportForm.zCursor
                     else -> snapshot.cursorOf(keyboardField)
                 },
                 shift = keyboard.shift,
@@ -1587,6 +1641,31 @@ class QuestVrActivity : Activity() {
             lastInventoryState = state
             return pixels
         }
+        if (teleportOpen) {
+            // The teleport view (M6 step 19): the region +
+            // coordinates the wearer types, with the status of
+            // the last lookup / request / arrival. The form is
+            // read live each frame, so a keyboard edit shows on
+            // the next frame, and a teleport event landing while
+            // the view is open rewrites its status line at once.
+            // The region is prefilled with the current region's
+            // name when the view opens (the chat view's TELEPORT
+            // button), so a same-region teleport needs no typing.
+            val state = TeleportPanelState(
+                form = teleportForm,
+                hover = hover,
+                status = teleportStatus,
+                statusError = teleportStatusError,
+            )
+            val cached = lastTeleportPixels
+            if (cached != null && lastTeleportState == state) return cached
+            val pixels = renderTeleportPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastTeleportPixels = pixels
+            lastTeleportState = state
+            return pixels
+        }
         if (chatOpen) {
             val state = ChatPanelState(
                 lines = chatLog.panelLines(),
@@ -1682,7 +1761,13 @@ class QuestVrActivity : Activity() {
      * yet), an item row does nothing (items are read-only here
      * for now — wearing is a later step), and BACK walks back
      * up: to the parent folder from a subfolder, to the chat
-     * view from the root.
+     * view from the root. While the teleport view is up (M6
+     * step 19), the click goes to its items instead — but only
+     * when the keyboard is not up from it: a field opens the VR
+     * keyboard on that field (DONE on the keyboard returns to
+     * the teleport view), TELEPORT sends the parsed form (the
+     * region lookup, then the request), HOME sends the
+     * teleport-home request, and BACK returns to the chat view.
      */
     private fun onPanelClick(click: PanelClick) {
         // The offer view (M6 step 9): the offer list, or one
@@ -1899,6 +1984,9 @@ class QuestVrActivity : Activity() {
                     // The INVENTORY button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS (M6 step 14).
                     ChatPanelItem.INVENTORY -> return
+                    // The TELEPORT button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
+                    ChatPanelItem.TELEPORT -> return
                 }
                 return
             }
@@ -1966,6 +2054,9 @@ class QuestVrActivity : Activity() {
                     // The INVENTORY button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS (M6 step 14).
                     ChatPanelItem.INVENTORY -> return
+                    // The TELEPORT button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
+                    ChatPanelItem.TELEPORT -> return
                 }
                 return
             }
@@ -1986,6 +2077,42 @@ class QuestVrActivity : Activity() {
                     imLog = imLog.markRead(thread.peerId)
                     imStatus = ""
                 }
+            }
+            return
+        }
+        // The teleport view (M6 step 19): the four fields,
+        // TELEPORT, HOME, BACK — but only when the keyboard is
+        // not up from it (the keyboard's keys are panel clicks
+        // too, and they belong to the keyboard block below,
+        // which types the field). A field tap opens the VR
+        // keyboard on that field — DONE on the keyboard returns
+        // here; TELEPORT sends the parsed form (the region
+        // lookup, then the request); HOME sends the
+        // teleport-home request with no form; BACK returns to
+        // the chat view (the form + the status stand, so the
+        // wearer can read the last result without retyping).
+        if (teleportOpen && keyboardField == null) {
+            val item = TeleportPanelLayout.itemAt(click.u, click.v) ?: return
+            when (item) {
+                TeleportPanelItem.REGION -> {
+                    this.keyboardField = LoginFormField.TELEPORT_REGION
+                    keyboard.reset()
+                }
+                TeleportPanelItem.X -> {
+                    this.keyboardField = LoginFormField.TELEPORT_X
+                    keyboard.reset()
+                }
+                TeleportPanelItem.Y -> {
+                    this.keyboardField = LoginFormField.TELEPORT_Y
+                    keyboard.reset()
+                }
+                TeleportPanelItem.Z -> {
+                    this.keyboardField = LoginFormField.TELEPORT_Z
+                    keyboard.reset()
+                }
+                TeleportPanelItem.TELEPORT -> sendTeleport()
+                TeleportPanelItem.HOME -> sendTeleportHome()
+                TeleportPanelItem.BACK -> teleportOpen = false
             }
             return
         }
@@ -2055,6 +2182,23 @@ class QuestVrActivity : Activity() {
                     // step 13 promised on open.
                     inventoryOpen = true
                     openInventoryFolder(inventory.rootId)
+                }
+                ChatPanelItem.TELEPORT -> {
+                    // The teleport view (M6 step 19) — the panel
+                    // switches from the chat view to the region +
+                    // coordinates form; BACK returns here. The
+                    // region is prefilled with the current
+                    // region's name, so a same-region teleport
+                    // needs no typing; the form + the status
+                    // stand across close, and the status clears
+                    // on open so a stale result never reads as
+                    // this visit's.
+                    teleportOpen = true
+                    teleportForm = teleportForm.withRegion(
+                        regionConnect?.region?.name ?: "",
+                    )
+                    teleportStatus = ""
+                    teleportStatusError = false
                 }
             }
             return
@@ -2164,14 +2308,38 @@ class QuestVrActivity : Activity() {
                     }
                     if (keyboardField == LoginFormField.GROUP) {
                         // The group draft is the same, on the
-                        // GROUP field (M6 step 6): the edit
-                        // applies here, on the loop thread, and
-                        // the next frame's pixels show it. DONE
-                        // returns to the session view, not the
-                        // form.
+                        // GROUP field (M6 step 6): the edit applies
+                        // here, on the loop thread, and the next
+                        // frame's pixels show it. DONE returns to
+                        // the session view, not the form.
                         val result = applyKeyboardEdit(groupDraft, groupCursor, edit) ?: return
                         groupDraft = result.text
                         groupCursor = result.cursor
+                        return
+                    }
+                    if (keyboardField == LoginFormField.TELEPORT_REGION ||
+                        keyboardField == LoginFormField.TELEPORT_X ||
+                        keyboardField == LoginFormField.TELEPORT_Y ||
+                        keyboardField == LoginFormField.TELEPORT_Z
+                    ) {
+                        // The teleport form (M6 step 19) is the
+                        // same, on its four fields: the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the teleport view, not the
+                        // form.
+                        val field = when (keyboardField) {
+                            LoginFormField.TELEPORT_REGION -> TeleportField.REGION
+                            LoginFormField.TELEPORT_X -> TeleportField.X
+                            LoginFormField.TELEPORT_Y -> TeleportField.Y
+                            else -> TeleportField.Z
+                        }
+                        val result = applyKeyboardEdit(
+                            teleportForm.textOf(field),
+                            teleportForm.cursorOf(field),
+                            edit,
+                        ) ?: return
+                        teleportForm = teleportForm.withEdit(field, result.text, result.cursor)
                         return
                     }
                     val field = fieldForTyping(keyboardField) ?: return
@@ -2223,6 +2391,14 @@ class QuestVrActivity : Activity() {
                 // GROUP is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 6).
                 LoginFormField.GROUP -> {}
+                // The teleport fields are unreachable here too —
+                // the same zero-rect discipline as CHAT (M6 step
+                // 19): the keyboard opens on them from the
+                // teleport view, never from a form tap.
+                LoginFormField.TELEPORT_REGION -> {}
+                LoginFormField.TELEPORT_X -> {}
+                LoginFormField.TELEPORT_Y -> {}
+                LoginFormField.TELEPORT_Z -> {}
             }
             refreshFormSnapshot()
         }
@@ -2274,6 +2450,90 @@ class QuestVrActivity : Activity() {
         chatCursor = 0
         chatStatus = ""
         chatStatusError = false
+    }
+
+    /**
+     * Send the teleport form (M6 step 19 — docs/M6-TELEPORT.md):
+     * the region-name lookup, then the teleport request. The
+     * lookup runs on the region scope (it waits up to 15 s for
+     * the simulator's MapBlockReply); the refusal for an
+     * unparseable form answers at once, on the loop thread, so
+     * the wearer fixes the form instead of waiting. A lookup
+     * that finds no such region, or times out, says so on the
+     * view's status line — the request never goes out without a
+     * handle. A cross-region request says on the status line
+     * that the wearer logs in again after the move (the arrival
+     * handover waits on the event queue); a same-region one
+     * just says TELEPORTING... until the simulator answers with
+     * TeleportLocal or TeleportFailed.
+     */
+    private fun sendTeleport() {
+        val form = teleportForm
+        val destination = form.parse()
+        if (destination == null) {
+            teleportStatus = form.refusal() ?: "CANNOT TELEPORT"
+            teleportStatusError = true
+            runOnUiThread { renderStatus() }
+            return
+        }
+        val currentRegion = regionConnect?.region?.name ?: ""
+        val crossRegion = isCrossRegion(destination.region, currentRegion)
+        teleportStatus = "TELEPORTING..."
+        teleportStatusError = false
+        runOnUiThread { renderStatus() }
+        regionScope.launch {
+            when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                null, RegionLookup.NotConnected -> {
+                    teleportStatus = "NOT CONNECTED"
+                    teleportStatusError = true
+                }
+                RegionLookup.TimedOut -> {
+                    teleportStatus = "REGION LOOKUP TIMED OUT"
+                    teleportStatusError = true
+                }
+                RegionLookup.NoSuchRegion -> {
+                    teleportStatus = "NO REGION NAMED ${destination.region.uppercase()}"
+                    teleportStatusError = true
+                }
+                is RegionLookup.Found -> {
+                    val sent = regionConnect?.teleportTo(
+                        lookup.regionHandle, destination.x, destination.y, destination.z,
+                    ) ?: false
+                    if (!sent) {
+                        teleportStatus = "NOT CONNECTED"
+                        teleportStatusError = true
+                    } else if (crossRegion) {
+                        teleportStatus = "TELEPORTING TO ${destination.region.uppercase()} - " +
+                            "LOG IN AGAIN AFTER THE MOVE"
+                        teleportStatusError = false
+                    } else {
+                        teleportStatus = "TELEPORTING..."
+                        teleportStatusError = false
+                    }
+                }
+            }
+            runOnUiThread { renderStatus() }
+        }
+    }
+
+    /**
+     * Teleport home (M6 step 19): the null-landmark request, no
+     * form and no lookup. Home is usually another region, so the
+     * status says TELEPORTING HOME... and the arrival handover
+     * waits on the event queue — the wearer logs in again after
+     * the move (docs/M6-TELEPORT.md). A failed send (not
+     * connected) says so at once.
+     */
+    private fun sendTeleportHome() {
+        val sent = regionConnect?.teleportHome() ?: false
+        if (!sent) {
+            teleportStatus = "NOT CONNECTED"
+            teleportStatusError = true
+        } else {
+            teleportStatus = "TELEPORTING HOME..."
+            teleportStatusError = false
+        }
+        runOnUiThread { renderStatus() }
     }
 
     /**
@@ -2694,6 +2954,7 @@ class QuestVrActivity : Activity() {
         friendOpen = false
         friendSessionId = null
         inventoryOpen = false
+        teleportOpen = false
         inventoryFolderId = null
         closePointPicker()
         inventoryStatus = ""
@@ -2898,6 +3159,7 @@ class QuestVrActivity : Activity() {
             groupLine() +
             offerLine() +
             friendLine() +
+            teleportLine()
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -3060,6 +3322,20 @@ class QuestVrActivity : Activity() {
         val latest = friendLog.latestEntry ?: return ""
         return " — Friend request: ${latest.describe()}" +
             if (friendLog.totalUnanswered > 0) " (${friendLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Teleport: ARRIVED" while a teleport status stands, or
+     * "" before the first teleport (M6 step 19) — the flat
+     * status line's teleport half. The status stands until the
+     * next teleport (or the next login, which resets the form)
+     * — the wearer can read the last result without reopening
+     * the view.
+     */
+    private fun teleportLine(): String {
+        val status = teleportStatus
+        if (status.isEmpty()) return ""
+        return " — Teleport: $status"
     }
 
     /**
@@ -3245,6 +3521,13 @@ class QuestVrActivity : Activity() {
                     groupDraft = ""
                     groupCursor = 0
                     groupStatus = ""
+                    // The teleport view goes with it too (M6 step
+                    // 19) — its form resets to the defaults the
+                    // same way, its status clears the same way.
+                    teleportOpen = false
+                    teleportForm = TeleportForm()
+                    teleportStatus = ""
+                    teleportStatusError = false
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -3722,6 +4005,17 @@ class QuestVrActivity : Activity() {
                         inventoryFolderId = null
                         inventoryStatus = ""
                         inventoryStatusError = false
+                        // The teleport view goes with it too (M6,
+                        // step 19): the view closes with the panel
+                        // and the form resets to the defaults — a
+                        // region + coordinates from the old login
+                        // never rides into the new one — while the
+                        // status clears with it, so a stale result
+                        // never reads as this login's.
+                        teleportOpen = false
+                        teleportForm = TeleportForm()
+                        teleportStatus = ""
+                        teleportStatusError = false
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +
@@ -3914,6 +4208,40 @@ class QuestVrActivity : Activity() {
                                         wearables = wearables.apply(update)
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // Teleport progress (M6 teleport, step 19 —
+                                // docs/M6-TELEPORT.md): the simulator's
+                                // start / progress / failure / same-region
+                                // landing each rewrite the teleport view's
+                                // status line (and the flat line, through
+                                // renderStatus). The callbacks fire on the
+                                // region scope, so the rewrite posts to
+                                // the UI thread. A cross-region landing
+                                // never arrives here — its arrival is
+                                // TeleportFinish over the event queue,
+                                // which this shell does not run yet — so
+                                // the status keeps saying TELEPORTING...
+                                // until the wearer logs in again.
+                                onTeleportStart = {
+                                    teleportStatus = "TELEPORTING..."
+                                    teleportStatusError = false
+                                    runOnUiThread { renderStatus() }
+                                },
+                                onTeleportProgress = { progress ->
+                                    teleportStatus = progress.message.ifBlank { "TELEPORTING..." }
+                                    teleportStatusError = false
+                                    runOnUiThread { renderStatus() }
+                                },
+                                onTeleportFailed = { failed ->
+                                    teleportStatus = "TELEPORT FAILED: " +
+                                        failed.reason.ifBlank { "UNKNOWN REASON" }
+                                    teleportStatusError = true
+                                    runOnUiThread { renderStatus() }
+                                },
+                                onTeleportLocal = {
+                                    teleportStatus = "ARRIVED"
+                                    teleportStatusError = false
+                                    runOnUiThread { renderStatus() }
                                 },
                             )
                             regionConnect = rc

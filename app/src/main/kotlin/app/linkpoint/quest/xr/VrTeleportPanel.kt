@@ -1,0 +1,284 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 19 — the teleport view (docs/M6-TELEPORT.md).
+ *
+ * Pure Kotlin, no Android imports: the teleport form ([TeleportForm])
+ * becomes something the wearer can see and type into while
+ * in-world. It is reached from the chat view's TELEPORT button
+ * (bottom row, right of DONE — the last free slot on the chat
+ * view) and BACK returns there; the panel is the same quad
+ * swapchain, the same panel geometry, the same laser +
+ * trigger-click pointer (PanelPointer) as the form, the keyboard
+ * and the other chat views — no native change rides this step.
+ *
+ * The view: a REGION field, X / Y / Z fields, TELEPORT + HOME
+ * buttons, BACK. Tapping a field opens the VR keyboard
+ * ([VrKeyboard]) with that field as its field
+ * ([LoginFormField.TELEPORT_REGION] / TELEPORT_X / TELEPORT_Y /
+ * TELEPORT_Z) — the keyboard's edits land on the form, DONE on
+ * the keyboard returns to the teleport view — and TELEPORT parses
+ * the form ([TeleportForm.parse]) and hands it to the region
+ * connect (the lookup, then the request), while HOME sends the
+ * teleport-home request with no form at all. The layout is the
+ * single source of truth for both the pixels and the hit test,
+ * the same discipline as the form, the keyboard and the other
+ * views: [TeleportPanelLayout] owns the rects in panel fractions,
+ * the rasterizer draws them, and [TeleportPanelLayout.itemAt]
+ * maps a click's UV to the item — so the drawn view and the
+ * clickable view can never drift. The view shares the panel
+ * palette + the 5×7 font with the form (PanelPixels.kt).
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, or BACK. */
+enum class TeleportPanelItem {
+    /** The region-name field — tapping it opens the VR keyboard on the region. */
+    REGION,
+    /** The X field — tapping it opens the VR keyboard on X. */
+    X,
+    /** The Y field — tapping it opens the VR keyboard on Y. */
+    Y,
+    /** The Z field — tapping it opens the VR keyboard on Z. */
+    Z,
+    /** Sends the parsed form: the region lookup, then the teleport request. */
+    TELEPORT,
+    /** Teleports home — no form, no lookup, the null-landmark request. */
+    HOME,
+    /** Closes the teleport view and returns to the chat view. */
+    BACK,
+}
+
+/**
+ * The teleport view's layout in panel fractions — the one
+ * definition the rasterizer draws and [itemAt] hit-tests. The
+ * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
+ * fractions are the 1024×512 pixel layout (title at y 20, the
+ * REGION label at y 48 with its box at y 64..116, the X / Y / Z
+ * labels at y 128 with their boxes at y 144..196, TELEPORT +
+ * HOME at y 216..268, the cross-region hint at y 320, BACK at y
+ * 392..436 — the chat DONE's spot, so the close button sits in
+ * the same place across views — and the status line at y 478),
+ * so the layout survives any panel size.
+ */
+object TeleportPanelLayout {
+    /** The region-name field — full width, like the chat composer box. */
+    val regionBox = PanelRect(0.0469f, 0.125f, 0.9062f, 0.1016f)
+    /** The X field — the left third of the coordinates row. */
+    val xBox = PanelRect(0.0469f, 0.2812f, 0.2812f, 0.1016f)
+    /** The Y field — the middle third of the coordinates row. */
+    val yBox = PanelRect(0.3594f, 0.2812f, 0.2812f, 0.1016f)
+    /** The Z field — the right third of the coordinates row. */
+    val zBox = PanelRect(0.6719f, 0.2812f, 0.2812f, 0.1016f)
+    /** TELEPORT — the left half of the action row. */
+    val teleportButton = PanelRect(0.0469f, 0.4219f, 0.4219f, 0.1016f)
+    /** HOME — the right half of the action row. */
+    val homeButton = PanelRect(0.5312f, 0.4219f, 0.4219f, 0.1016f)
+    /** BACK — centred, the chat DONE's spot. */
+    val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+
+    fun rect(item: TeleportPanelItem): PanelRect = when (item) {
+        TeleportPanelItem.REGION -> regionBox
+        TeleportPanelItem.X -> xBox
+        TeleportPanelItem.Y -> yBox
+        TeleportPanelItem.Z -> zBox
+        TeleportPanelItem.TELEPORT -> teleportButton
+        TeleportPanelItem.HOME -> homeButton
+        TeleportPanelItem.BACK -> backButton
+    }
+
+    /**
+     * The item at a click's UV, or null when the click lands on
+     * no item (title, labels, gaps, hint, status line). The
+     * rects do not overlap, so the first hit is the hit. A
+     * non-finite UV is no item, never a crash.
+     */
+    fun itemAt(u: Float, v: Float): TeleportPanelItem? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        return TeleportPanelItem.entries.firstOrNull { rect(it).contains(u, v) }
+    }
+}
+
+/**
+ * One snapshot of the teleport view, as the panel draws it.
+ * [form] is the four fields with their carets; [hover] is the
+ * loop thread's live hover; [status] is the one-line
+ * confirmation / refusal shown at the bottom.
+ */
+data class TeleportPanelState(
+    val form: TeleportForm = TeleportForm(),
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/**
+ * Renders the teleport view into RGBA8 pixels, top row first —
+ * the same convention as the form, the keyboard and the chat
+ * view, so the upload swizzles R↔B for a BGRA runtime exactly
+ * like the copy does. [width] / [height] must be positive (a
+ * programming error throws); any size works — the layout is
+ * fractional, the font scales with the height. A value longer
+ * than its box windows to the cursor (the window follows the
+ * caret so it stays visible); a status longer than the panel
+ * clips to its centred prefix. The font has no lowercase, so
+ * values render uppercased — the form still holds the true
+ * case, and the region lookup matches case-insensitively.
+ */
+fun renderTeleportPanelPixels(
+    state: TeleportPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val labelScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "TELEPORT", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The four fields: a label above each box, the box with its
+    // value windowed to the caret, and the caret itself — the
+    // same value-box discipline as the chat composer and the
+    // keyboard (M4 step 7). A blank field draws its hint instead
+    // of nothing, so the wearer can see the box is for typing.
+    drawTeleportField(pixels, width, height, state, TeleportField.REGION, "REGION", valueScale)
+    drawTeleportField(pixels, width, height, state, TeleportField.X, "X", valueScale)
+    drawTeleportField(pixels, width, height, state, TeleportField.Y, "Y", valueScale)
+    drawTeleportField(pixels, width, height, state, TeleportField.Z, "Z", valueScale)
+
+    // TELEPORT + HOME: teal, side by side on the action row.
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.teleportButton, "TELEPORT", valueScale,
+    )
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.homeButton, "HOME", valueScale,
+    )
+
+    // The cross-region hint, centred between the action row and
+    // BACK: the arrival handover for another region waits on
+    // the event queue (docs/M6-TELEPORT.md), so the wearer
+    // reads it here, before tapping — not after the move.
+    drawTextCentred(
+        pixels, width, height,
+        "ANOTHER REGION NEEDS A FRESH LOGIN AFTER THE MOVE",
+        labelScale, width / 2, (0.625f * height).toInt(), LABEL_TEXT,
+    )
+
+    // BACK: teal, centred — the chat DONE's spot.
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.backButton, "BACK", valueScale,
+    )
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}
+
+/** One field of the teleport view: its label, its box, its value + caret. */
+private fun drawTeleportField(
+    pixels: ByteArray,
+    width: Int,
+    height: Int,
+    state: TeleportPanelState,
+    field: TeleportField,
+    label: String,
+    valueScale: Int,
+) {
+    val rect = TeleportPanelLayout.rect(
+        when (field) {
+            TeleportField.REGION -> TeleportPanelItem.REGION
+            TeleportField.X -> TeleportPanelItem.X
+            TeleportField.Y -> TeleportPanelItem.Y
+            TeleportField.Z -> TeleportPanelItem.Z
+        },
+    )
+    val (x, y, w, h) = intArrayOf(
+        (rect.x * width).toInt(),
+        (rect.y * height).toInt(),
+        (rect.w * width).toInt(),
+        (rect.h * height).toInt(),
+    )
+    // The label sits just above the box, left-aligned with it.
+    val labelScale = pxScale(2, height)
+    drawText(
+        pixels, width, height, label, labelScale,
+        x, y - 8 * labelScale, LABEL_TEXT,
+    )
+    val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, x, y, w, h, if (hovered) BOX_FILL_HOVER else BOX_FILL)
+    drawRectOutline(pixels, width, height, x, y, w, h, pxScale(1, height), BOX_BORDER)
+    if (hovered) {
+        drawRectOutline(pixels, width, height, x, y, w, h, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val padding = max(2, (8 * width + 512) / 1024)
+    val valueY = y + (h - 7 * valueScale) / 2
+    val maxChars = max(0, (w - 2 * padding) / (6 * valueScale))
+    val value = state.form.textOf(field)
+    val cursor = state.form.cursorOf(field).coerceIn(0, value.length)
+    val windowStart = if (maxChars > 0) max(0, cursor - maxChars + 1) else 0
+    val shown = value.substring(
+        windowStart, minOf(value.length, windowStart + maxChars),
+    )
+    if (shown.isNotEmpty()) {
+        drawText(pixels, width, height, shown.uppercase(), valueScale, x + padding, valueY, VALUE_TEXT)
+    } else {
+        drawText(pixels, width, height, "TAP TO TYPE", valueScale, x + padding, valueY, LABEL_TEXT)
+    }
+    // The caret: a vertical bar at the cursor's slot — after
+    // the (cursor - windowStart)-th shown character, so it sits
+    // between characters (or at the start / end). It draws even
+    // for an empty value, so the wearer always sees where typing
+    // lands.
+    val caretX = x + padding + (cursor - windowStart) * 6 * valueScale
+    fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
+}
+
+/** One teal button of the teleport view (TELEPORT, HOME, BACK). */
+private fun drawTeleportButton(
+    pixels: ByteArray,
+    width: Int,
+    height: Int,
+    state: TeleportPanelState,
+    rect: PanelRect,
+    label: String,
+    valueScale: Int,
+) {
+    val (x, y, w, h) = intArrayOf(
+        (rect.x * width).toInt(),
+        (rect.y * height).toInt(),
+        (rect.w * width).toInt(),
+        (rect.h * height).toInt(),
+    )
+    val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, x, y, w, h, if (hovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (hovered) {
+        drawRectOutline(pixels, width, height, x, y, w, h, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val labelY = y + (h - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, label, valueScale, x + w / 2, labelY, BUTTON_TEXT)
+}

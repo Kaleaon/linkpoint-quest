@@ -77,6 +77,7 @@ import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.net.MapBlockInfo
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
@@ -106,6 +107,7 @@ import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionConnectState
 import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.RegionInfo
+import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
@@ -377,6 +379,17 @@ import app.linkpoint.quest.xr.OfferPanelMode
 import app.linkpoint.quest.xr.OfferPanelState
 import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.renderOfferPanelPixels
+import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_XY
+import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_Z
+import app.linkpoint.quest.xr.TeleportDestination
+import app.linkpoint.quest.xr.TeleportField
+import app.linkpoint.quest.xr.TeleportForm
+import app.linkpoint.quest.xr.TeleportPanelItem
+import app.linkpoint.quest.xr.TeleportPanelLayout
+import app.linkpoint.quest.xr.TeleportPanelState
+import app.linkpoint.quest.xr.isCrossRegion
+import app.linkpoint.quest.xr.regionHandleFor
+import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
@@ -14760,6 +14773,325 @@ fun main(args: Array<String>) {
             VrOutfit.fromContents(emptyList()).wornAttachmentIds.isEmpty()
     }
 
+    // --- 73. M6, step 19 — teleport (docs/M6-TELEPORT.md): the
+    // region-name lookup + the teleport / teleport-home request,
+    // with the simulator's start / progress / failure /
+    // same-region landing reported on the status line.
+    val tpBlocks = listOf(
+        MapBlockInfo(1000, 1000, "Test Region", 0, 0L, 20, 0, UUID(0, 0)),
+        MapBlockInfo(2000, 1500, "Elsewhere", 0, 0L, 20, 0, UUID(0, 0)),
+    )
+    check("teleport form defaults are the base's 128/128/30 with the region blank") {
+        val form = TeleportForm()
+        form.region.isEmpty() && form.x == "128" && form.y == "128" && form.z == "30" &&
+            form.parse() == null && form.refusal() == "NAME A REGION"
+    }
+    check("teleport form parses a valid destination, trimming whitespace") {
+        TeleportForm(region = "  Test Region ", x = "10", y = "20", z = "30").parse() ==
+            TeleportDestination("Test Region", 10f, 20f, 30f) &&
+            TeleportForm(region = "Test Region", x = "128.5", y = "0", z = "4096").parse() != null
+    }
+    check("teleport form refuses an unparseable coordinate") {
+        val form = TeleportForm(region = "Test Region", x = "ten", y = "20", z = "30")
+        form.parse() == null && form.refusal() == "X MUST BE A NUMBER" &&
+            TeleportForm(region = "Test Region", x = "10", y = "20", z = "high").parse() == null &&
+            TeleportForm(region = "Test Region", x = "10", y = "20", z = "high").refusal() == "Z MUST BE A NUMBER"
+    }
+    check("teleport form refuses a coordinate outside its range") {
+        TeleportForm(region = "Test Region", x = "257", y = "20", z = "30").refusal() == "X MUST BE 0-256" &&
+            TeleportForm(region = "Test Region", x = "10", y = "-1", z = "30").refusal() == "Y MUST BE 0-256" &&
+            TeleportForm(region = "Test Region", x = "10", y = "20", z = "4097").refusal() == "Z MUST BE 0-4096" &&
+            TeleportForm(region = "Test Region", x = "256", y = "256", z = "4096").parse() != null
+    }
+    check("teleport handle packs the block's grid coordinates the base's way") {
+        regionHandleFor(tpBlocks, "Test Region") == ((1000L * 256L) shl 32) or (1000L * 256L) &&
+            regionHandleFor(tpBlocks, "Elsewhere") == ((2000L * 256L) shl 32) or (1500L * 256L)
+    }
+    check("teleport lookup matches the name case-insensitively and takes the first match") {
+        regionHandleFor(tpBlocks, "test region") == regionHandleFor(tpBlocks, "Test Region") &&
+            regionHandleFor(
+                listOf(
+                    MapBlockInfo(1000, 1000, "test region", 0, 0L, 20, 0, UUID(0, 0)),
+                    MapBlockInfo(2000, 1500, "Test Region", 0, 0L, 20, 0, UUID(0, 0)),
+                ),
+                "TEST REGION",
+            ) == ((1000L * 256L) shl 32) or (1000L * 256L)
+    }
+    check("teleport lookup misses an unknown name") {
+        regionHandleFor(tpBlocks, "Nowhere") == null &&
+            regionHandleFor(emptyList(), "Test Region") == null
+    }
+    check("teleport cross-region test is case-insensitive and blank-current is not cross-region") {
+        !isCrossRegion("Test Region", "test region") &&
+            isCrossRegion("Elsewhere", "Test Region") &&
+            !isCrossRegion("Elsewhere", "") &&
+            !isCrossRegion("Test Region", "Test Region")
+    }
+    check("teleport form withRegion prefills and puts the cursor at the end") {
+        val form = TeleportForm().withRegion("Test Region")
+        form.region == "Test Region" && form.regionCursor == "Test Region".length &&
+            form.x == "128" && form.xCursor == 3
+    }
+    check("teleport form withEdit replaces one field only") {
+        val form = TeleportForm().withEdit(TeleportField.X, "42", 2)
+        form.x == "42" && form.xCursor == 2 &&
+            form.region.isEmpty() && form.y == "128" && form.z == "30" &&
+            form.textOf(TeleportField.X) == "42" && form.cursorOf(TeleportField.REGION) == 0
+    }
+    check("teleport coordinate bounds are the region's 256 m sides and 4096 m height") {
+        TELEPORT_COORD_MAX_XY == 256f && TELEPORT_COORD_MAX_Z == 4096f
+    }
+    check("teleport keyboard fields label REGION/X/Y/Z and are never form hits") {
+        LoginFormLayout.label(LoginFormField.TELEPORT_REGION) == "REGION" &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_X) == "X" &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_Y) == "Y" &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_Z) == "Z" &&
+            LoginFormLayout.rect(LoginFormField.TELEPORT_REGION).let { it.w == 0f && it.h == 0f } &&
+            LoginFormLayout.fieldAt(0.5f, 0.5f) != LoginFormField.TELEPORT_REGION &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.TELEPORT_X
+    }
+    check("teleport panel layout rects are inside the panel and do not overlap") {
+        val rects = TeleportPanelItem.entries.map { TeleportPanelLayout.rect(it) }
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("teleport panel itemAt hits each item centre") {
+        TeleportPanelItem.entries.all { item ->
+            val rect = TeleportPanelLayout.rect(item)
+            val u = rect.x + rect.w / 2f
+            val v = rect.y + rect.h / 2f
+            TeleportPanelLayout.itemAt(u, v) == item
+        }
+    }
+    check("teleport panel itemAt misses the gaps, the title, the hint, and the status line") {
+        TeleportPanelLayout.itemAt(0.5f, 0.05f) == null &&
+            TeleportPanelLayout.itemAt(0.5f, 0.625f) == null &&
+            TeleportPanelLayout.itemAt(0.5f, 0.95f) == null &&
+            TeleportPanelLayout.itemAt(0.5f, 0.74f) == null &&
+            TeleportPanelLayout.itemAt(0.01f, 0.01f) == null &&
+            TeleportPanelLayout.itemAt(Float.NaN, 0.5f) == null
+    }
+    check("teleport panel render draws the border, the title, and the fields") {
+        val pixels = renderTeleportPanelPixels(
+            TeleportPanelState(
+                form = TeleportForm(region = "Test Region", x = "10", y = "20", z = "30"),
+            ),
+            1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(TeleportPanelLayout.regionBox, 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 0, 0), 45, 212, 191) &&
+            formCount(pixels, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, rx, ry, rw, rh, 235, 240, 245) > 0
+    }
+    check("teleport panel render draws the value and the caret in a field") {
+        val empty = renderTeleportPanelPixels(
+            TeleportPanelState(form = TeleportForm(x = "", xCursor = 0)), 1024, 512,
+        )
+        val typed = renderTeleportPanelPixels(
+            TeleportPanelState(form = TeleportForm(x = "128", xCursor = 3)), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(TeleportPanelLayout.xBox, 1024, 512)
+        formCount(typed, 1024, x, y, w, h, 235, 240, 245) >
+            formCount(empty, 1024, x, y, w, h, 235, 240, 245) &&
+            formCount(empty, 1024, x, y, w, h, 203, 213, 225) > 0
+    }
+    check("teleport panel render shows the status, red when an error") {
+        val ok = renderTeleportPanelPixels(
+            TeleportPanelState(status = "ARRIVED"), 1024, 512,
+        )
+        val err = renderTeleportPanelPixels(
+            TeleportPanelState(status = "TELEPORT FAILED", statusError = true), 1024, 512,
+        )
+        formCount(ok, 1024, 0, 478, 1024, 34, 203, 213, 225) > 0 &&
+            formCount(err, 1024, 0, 478, 1024, 34, 248, 113, 113) > 0 &&
+            formCount(ok, 1024, 0, 478, 1024, 34, 248, 113, 113) == 0
+    }
+    check("chat panel TELEPORT button sits on the bottom row right of DONE and hits") {
+        val rect = ChatPanelLayout.rect(ChatPanelItem.TELEPORT)
+        val done = ChatPanelLayout.rect(ChatPanelItem.DONE)
+        val inventory = ChatPanelLayout.rect(ChatPanelItem.INVENTORY)
+        rect.x > done.x + done.w && rect.y == done.y && rect.w == done.w && rect.h == done.h &&
+            rect.x + rect.w <= 1f &&
+            rect.x > inventory.x + inventory.w &&
+            ChatPanelLayout.itemAt(rect.x + rect.w / 2f, rect.y + rect.h / 2f) == ChatPanelItem.TELEPORT
+    }
+    check("chat panel render draws the TELEPORT button label") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.teleportButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("lookupRegionHandle sends MapNameRequest and returns the handle") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].mapBlocks = tpBlocks
+        val lookup = runBlocking { rc.lookupRegionHandle("test region") }
+        val sent = created[0].sent.firstOrNull { it.id == Msg.MapNameRequest }
+        val r = sent?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected &&
+            lookup == RegionLookup.Found(((1000L * 256L) shl 32) or (1000L * 256L)) &&
+            sent != null && sent.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 0L && r?.u32() == 0L && r?.bool() == false &&
+            r?.str1() == "test region"
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("lookupRegionHandle reports NoSuchRegion for an unknown name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].mapBlocks = tpBlocks
+        val lookup = runBlocking { rc.lookupRegionHandle("Nowhere") }
+        val ok = result is RegionConnectResult.Connected &&
+            lookup == RegionLookup.NoSuchRegion
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("lookupRegionHandle times out when the grid does not answer") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created), mapLookupTimeoutMs = 200,
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // The fake answers nothing for MapNameRequest (no blocks set).
+        val lookup = runBlocking { rc.lookupRegionHandle("Test Region") }
+        val ok = result is RegionConnectResult.Connected &&
+            lookup == RegionLookup.TimedOut
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("lookupRegionHandle before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val lookup = runBlocking { rc.lookupRegionHandle("Test Region") }
+        val ok = lookup == RegionLookup.NotConnected && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("teleportTo sends a reliable TeleportLocationRequest with the handle and coordinates") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val handle = ((1000L * 256L) shl 32) or (1000L * 256L)
+        val sent = rc.teleportTo(handle, 10f, 20f, 30f)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.TeleportLocationRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u64() == handle &&
+            r?.vec3()?.contentEquals(floatArrayOf(10f, 20f, 30f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(0f, 1f, 0f)) == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("teleportHome sends a reliable TeleportLandmarkRequest with the null landmark") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.teleportHome()
+        val msg = created[0].sent.firstOrNull { it.id == Msg.TeleportLandmarkRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID(0, 0)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("teleportTo and teleportHome before connect send nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.teleportTo(987654321L, 10f, 20f, 30f) && !rc.teleportHome() &&
+            created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("connect delivers TeleportStart, TeleportProgress, TeleportFailed and TeleportLocal to the listeners") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val starts = java.util.concurrent.CopyOnWriteArrayList<Incoming.TeleportStart>()
+        val progresses = java.util.concurrent.CopyOnWriteArrayList<Incoming.TeleportProgress>()
+        val failures = java.util.concurrent.CopyOnWriteArrayList<Incoming.TeleportFailed>()
+        val locals = java.util.concurrent.CopyOnWriteArrayList<Incoming.TeleportLocal>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onTeleportStart = { starts += it },
+            onTeleportProgress = { progresses += it },
+            onTeleportFailed = { failures += it },
+            onTeleportLocal = { locals += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.TeleportStart, teleportStartBody())
+        created[0].emitReceived(Msg.TeleportProgress, teleportProgressBody("Teleporting..."))
+        created[0].emitReceived(Msg.TeleportFailed, teleportFailedBody("No such region"))
+        created[0].emitReceived(
+            Msg.TeleportLocal,
+            teleportLocalBody(floatArrayOf(10f, 20f, 30f), floatArrayOf(1f, 0f, 0f)),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        // The TeleportLocal handler sends an AgentUpdate at once,
+        // carrying the new position as the camera — the last one
+        // after the emit proves it, not the next idle tick.
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+        val last = updates.lastOrNull()?.let { WireReader(it.body) }
+        last?.uuid(); last?.uuid()
+        last?.vec3(); last?.vec3(); last?.u8()
+        val camera = last?.vec3()
+        val ok = result is RegionConnectResult.Connected &&
+            starts.size == 1 && progresses.size == 1 &&
+            progresses[0].message == "Teleporting..." &&
+            failures.size == 1 && failures[0].reason == "No such region" &&
+            locals.size == 1 &&
+            locals[0].position.contentEquals(floatArrayOf(10f, 20f, 30f)) &&
+            camera?.contentEquals(floatArrayOf(10f, 20f, 30f)) == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without teleport listeners drops the teleport messages silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.TeleportStart, teleportStartBody())
+        created[0].emitReceived(Msg.TeleportFailed, teleportFailedBody("No such region"))
+        created[0].emitReceived(
+            Msg.TeleportLocal,
+            teleportLocalBody(floatArrayOf(10f, 20f, 30f), floatArrayOf(1f, 0f, 0f)),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -15481,6 +15813,13 @@ private class FakeRegionCircuit(
     var port: Int = 0,
     /** The region handle the movement-complete answers with (one per circuit, so a re-enter lands somewhere new). */
     var movementHandle: Long = 987654321L,
+    /**
+     * The map blocks a MapNameRequest answers with (M6 teleport,
+     * step 19), or null when the lookup goes unanswered — the
+     * harness sets it for the lookup tests and leaves it null
+     * for the timeout test.
+     */
+    var mapBlocks: List<MapBlockInfo>? = null,
 ) : RegionCircuit {
     enum class ReplyMode { NORMAL, SILENT, HANDSHAKE_ONLY }
 
@@ -15515,6 +15854,8 @@ private class FakeRegionCircuit(
                             floatArrayOf(128f, 128f, 30f), floatArrayOf(1f, 0f, 0f), movementHandle,
                         ),
                     )
+                Msg.MapNameRequest ->
+                    mapBlocks?.let { emitReceived(Msg.MapBlockReply, mapBlockReplyBody(it)) }
                 else -> {}
             }
             ReplyMode.HANDSHAKE_ONLY -> when (msg.id) {
@@ -15551,6 +15892,44 @@ private fun agentMovementCompleteBody(position: FloatArray, lookAt: FloatArray, 
         .vec3(position[0], position[1], position[2])
         .vec3(lookAt[0], lookAt[1], lookAt[2])
         .u64(handle).toByteArray()
+
+/** A minimal MapBlockReply body (agent id, flags, block count, then one block each). */
+private fun mapBlockReplyBody(blocks: List<MapBlockInfo>): ByteArray {
+    val w = WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .u32(0).u8(blocks.size)
+    for (block in blocks) {
+        w.u16(block.x).u16(block.y).str1(block.name).u8(block.access)
+            .u32(block.regionFlags).u8(block.waterHeight).u8(block.agents)
+            .uuid(block.mapImageId)
+    }
+    return w.toByteArray()
+}
+
+/** A minimal TeleportStart body (flags only). */
+private fun teleportStartBody(): ByteArray =
+    WireWriter().u32(0).toByteArray()
+
+/** A minimal TeleportProgress body (agent id, flags, the simulator's status text). */
+private fun teleportProgressBody(message: String): ByteArray =
+    WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .u32(0).str1(message).toByteArray()
+
+/** A minimal TeleportFailed body (agent id, the reason). */
+private fun teleportFailedBody(reason: String): ByteArray =
+    WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .str1(reason).toByteArray()
+
+/** A minimal TeleportLocal body (agent id, flags, position, look direction, flags). */
+private fun teleportLocalBody(position: FloatArray, lookAt: FloatArray): ByteArray =
+    WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .u32(0)
+        .vec3(position[0], position[1], position[2])
+        .vec3(lookAt[0], lookAt[1], lookAt[2])
+        .u32(0).toByteArray()
 
 /** A minimal ChatFromSimulator body (str1 fromName, source + owner ids, sourceType, chatType, audible, position, str2 message). */
 private fun chatFromSimulatorBody(

@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, or INVENTORY. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, or TELEPORT. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -91,6 +91,16 @@ enum class ChatPanelItem {
      * FRIENDS / IMS), and the bottom row's left half was free.
      */
     INVENTORY,
+    /**
+     * Opens the teleport view (M6 step 19) — the wearer types
+     * a region + coordinates and teleports there, or home. It
+     * carries no badge: there is nothing to count in a
+     * teleport. It sits on the bottom row, right of DONE: the
+     * top row is full and the bottom row's left half is the
+     * inventory's, so this is the last free slot on the chat
+     * view — the next view lives inside another view.
+     */
+    TELEPORT,
 }
 
 /**
@@ -145,6 +155,15 @@ object ChatPanelLayout {
      * it, and the log area.
      */
     val inventoryButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * TELEPORT — bottom row, right of DONE; opens the
+     * teleport view (M6 step 19). The same size as DONE and
+     * INVENTORY, so the bottom row reads as three buttons; the
+     * label ("TELEPORT", 8 characters) fits with room. It sits
+     * clear of DONE (0.3828..0.6172), the composer row above
+     * it, and the log area.
+     */
+    val teleportButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -156,6 +175,7 @@ object ChatPanelLayout {
         ChatPanelItem.OFFERS -> offerButton
         ChatPanelItem.FRIENDS -> friendButton
         ChatPanelItem.INVENTORY -> inventoryButton
+        ChatPanelItem.TELEPORT -> teleportButton
     }
 
     /**
@@ -386,6 +406,24 @@ fun renderChatPanelPixels(
         }
         val inventoryY = ny + (nh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "INVENTORY", valueScale, nx + nw / 2, inventoryY, BUTTON_TEXT)
+
+        // TELEPORT — bottom row, right of DONE, opens the
+        // teleport view (M6 step 19); no badge — there is
+        // nothing to count in a teleport. The sub-views hide
+        // it: they are already inside the chat's views.
+        val (tx, ty, tw, th) = intArrayOf(
+            (ChatPanelLayout.teleportButton.x * width).toInt(),
+            (ChatPanelLayout.teleportButton.y * height).toInt(),
+            (ChatPanelLayout.teleportButton.w * width).toInt(),
+            (ChatPanelLayout.teleportButton.h * height).toInt(),
+        )
+        val teleportHovered = state.hover?.let { ChatPanelLayout.teleportButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, tx, ty, tw, th, if (teleportHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (teleportHovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val teleportY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "TELEPORT", valueScale, tx + tw / 2, teleportY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

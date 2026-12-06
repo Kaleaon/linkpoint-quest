@@ -5,6 +5,7 @@ import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.net.MapBlockInfo
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
@@ -22,7 +23,9 @@ import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
+import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.VrOutfit
+import app.linkpoint.quest.xr.regionHandleFor
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -140,6 +143,21 @@ sealed interface RegionChange {
     data class Crossed(val region: RegionInfo, val crossingCount: Int) : RegionChange
     /** The re-enter failed; [reason] is [RegionConnect.lastCrossingError]. */
     data class Failed(val reason: String) : RegionChange
+}
+
+/**
+ * What a region-name lookup came back with (M6 teleport,
+ * step 19 — docs/M6-TELEPORT.md). Carries no token.
+ */
+sealed interface RegionLookup {
+    /** The name matched a map block: the request's region handle. */
+    data class Found(val regionHandle: Long) : RegionLookup
+    /** The grid answered, but no block carries that name. */
+    data object NoSuchRegion : RegionLookup
+    /** The grid did not answer within the lookup timeout. */
+    data object TimedOut : RegionLookup
+    /** Not CONNECTED, or no circuit: the lookup never went out. */
+    data object NotConnected : RegionLookup
 }
 
 /**
@@ -432,6 +450,58 @@ class RegionConnect(
      * thread itself.
      */
     private val onWearables: ((Incoming.AgentWearablesUpdate) -> Unit)? = null,
+    /**
+     * Called when the simulator starts a teleport we asked for
+     * (M6 teleport, step 19 — docs/M6-TELEPORT.md): the decoded
+     * `Incoming.TeleportStart`, as the circuit delivers it. The
+     * simulator sends it once the request is accepted; a failed
+     * request reports through [onTeleportFailed] instead, never
+     * here. Null means nobody listens: the start is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onTeleportStart: ((Incoming.TeleportStart) -> Unit)? = null,
+    /**
+     * Called with the simulator's teleport progress (M6
+     * teleport, step 19): the decoded `Incoming
+     * .TeleportProgress`, carrying the simulator's own status
+     * text. Null means nobody listens: the progress is dropped,
+     * the connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onTeleportProgress: ((Incoming.TeleportProgress) -> Unit)? = null,
+    /**
+     * Called when the simulator refuses a teleport (M6 teleport,
+     * step 19): the decoded `Incoming.TeleportFailed`, carrying
+     * the reason. Null means nobody listens: the failure is
+     * dropped, the connect itself is unaffected. Invoked on the
+     * circuit's collection scope — the activity posts to the UI
+     * thread itself.
+     */
+    private val onTeleportFailed: ((Incoming.TeleportFailed) -> Unit)? = null,
+    /**
+     * Called when a teleport lands inside the current region (M6
+     * teleport, step 19): the decoded `Incoming.TeleportLocal`,
+     * carrying the new position + look direction. The connect
+     * itself moves the camera to that position and sends an
+     * AgentUpdate at once (the flat viewer's TeleportLocal
+     * handling), so the listener only has to report it. A
+     * teleport to another region never arrives here — its
+     * arrival is TeleportFinish over the event queue, which this
+     * shell does not run yet (docs/M6-TELEPORT.md). Null means
+     * nobody listens: the landing is dropped, the connect
+     * itself is unaffected. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onTeleportLocal: ((Incoming.TeleportLocal) -> Unit)? = null,
+    /**
+     * How long a region-name lookup waits for the simulator's
+     * MapBlockReply (the base's 15 s). Injected for the harness
+     * — a live lookup never waits less.
+     */
+    private val mapLookupTimeoutMs: Long = TELEPORT_MAP_LOOKUP_TIMEOUT_MS,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -461,6 +531,20 @@ class RegionConnect(
     /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog. */
     var lastError: String? = null
         private set
+
+    /**
+     * The region-name lookup waiting for the simulator's
+     * MapBlockReply (M6 teleport, step 19): set by
+     * [lookupRegionHandle] before it sends MapNameRequest, and
+     * completed by the dispatch arm when the reply arrives. One
+     * lookup at a time — a second lookup while one is in flight
+     * replaces the waiter, and the first caller times out on its
+     * own budget instead of ever reading the second lookup's
+     * answer (the deferred is cleared only when it is still
+     * ours). Null when no lookup is in flight.
+     */
+    @Volatile
+    private var mapReply: CompletableDeferred<List<MapBlockInfo>>? = null
 
     /**
      * The region's capability map, once fetched after CONNECTED
@@ -982,6 +1066,55 @@ class RegionConnect(
                 // without affecting the connection.
                 onWearables?.invoke(m)
             }
+            is Incoming.MapBlocks -> {
+                // The region-name lookup's answer (M6 teleport,
+                // step 19 — docs/M6-TELEPORT.md): the blocks go
+                // to the waiting lookup (the activity's
+                // [lookupRegionHandle]); a reply with no lookup
+                // in flight is dropped — the grid never sends
+                // one unasked. Completing a finished deferred
+                // is a no-op, so a duplicate reply cannot
+                // re-answer a lookup that already timed out.
+                mapReply?.complete(m.blocks)
+            }
+            is Incoming.TeleportStart -> {
+                // The simulator accepted our teleport request
+                // (M6 teleport, step 19): the start goes to the
+                // listener (the activity's teleport status); a
+                // missing listener drops it without affecting
+                // the connection.
+                onTeleportStart?.invoke(m)
+            }
+            is Incoming.TeleportProgress -> {
+                // The simulator's teleport progress (M6
+                // teleport, step 19): its own status text goes
+                // to the listener; a missing listener drops it
+                // without affecting the connection.
+                onTeleportProgress?.invoke(m)
+            }
+            is Incoming.TeleportFailed -> {
+                // The simulator refused our teleport (M6
+                // teleport, step 19): the reason goes to the
+                // listener; a missing listener drops it without
+                // affecting the connection.
+                onTeleportFailed?.invoke(m)
+            }
+            is Incoming.TeleportLocal -> {
+                // The teleport landed inside the current region
+                // (M6 teleport, step 19): the camera moves to
+                // the new position at once and an AgentUpdate
+                // goes out (the flat viewer's TeleportLocal
+                // handling), so the simulator hears the new
+                // spot without waiting for the next idle tick.
+                // The session's own-avatar record catches up
+                // from the object feed — the next loop tick's
+                // followOwnAvatar reads it — so the camera may
+                // sit on the sim's word for a tick, never on a
+                // guess. The landing goes to the listener too.
+                cameraPosition = m.position.copyOf()
+                sendAgentUpdate()
+                onTeleportLocal?.invoke(m)
+            }
             else -> { /* not the connect step's concern */ }
         }
     }
@@ -1222,6 +1355,73 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.agentIsNowWearing(agentId(), sessionId(), wearables))
+        return true
+    }
+
+    /**
+     * Resolve a region name to its region handle (M6 teleport,
+     * step 19): a MapNameRequest on the circuit, then the
+     * simulator's MapBlockReply, matched case-insensitively
+     * ([regionHandleFor] — the flat viewer's rule, first match
+     * wins). The wait is bounded by [mapLookupTimeoutMs] (the
+     * base's 15 s); a late reply completes a finished deferred
+     * and is dropped, never read by a later lookup. Returns
+     * [RegionLookup.NotConnected] — and sends nothing — when not
+     * CONNECTED or with no circuit: a lookup before the movement
+     * completes, or after a disconnect, has nowhere to go.
+     */
+    suspend fun lookupRegionHandle(name: String): RegionLookup {
+        val c = circuit ?: return RegionLookup.NotConnected
+        if (state != RegionConnectState.CONNECTED) return RegionLookup.NotConnected
+        val waiter = CompletableDeferred<List<MapBlockInfo>>()
+        mapReply = waiter
+        c.send(Messages.mapNameRequest(agentId(), sessionId(), name.trim()))
+        val blocks = try {
+            withTimeoutOrNull(mapLookupTimeoutMs) { waiter.await() }
+        } finally {
+            if (mapReply === waiter) mapReply = null
+        } ?: return RegionLookup.TimedOut
+        val handle = regionHandleFor(blocks, name) ?: return RegionLookup.NoSuchRegion
+        return RegionLookup.Found(handle)
+    }
+
+    /**
+     * Teleport to coordinates in a region (M6 teleport, step
+     * 19): a reliable TeleportLocationRequest on the circuit,
+     * carrying the region handle ([lookupRegionHandle] resolves
+     * the name) and the position + a forward look direction (the
+     * trunk builder's +Y look-at). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: a teleport
+     * before the movement completes, or after a disconnect, has
+     * nowhere to go. The simulator answers with TeleportStart /
+     * TeleportProgress, then TeleportLocal (same region) or
+     * TeleportFailed — a cross-region landing arrives as
+     * TeleportFinish over the event queue, which this shell does
+     * not run yet (docs/M6-TELEPORT.md).
+     */
+    fun teleportTo(regionHandle: Long, x: Float, y: Float, z: Float): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.teleportLocationRequest(agentId(), sessionId(), regionHandle, x, y, z))
+        return true
+    }
+
+    /**
+     * Teleport home (M6 teleport, step 19): a reliable
+     * TeleportLandmarkRequest with the null landmark (the
+     * trunk builder's "home" — the simulator reads the wearer's
+     * home location from the account). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit. The
+     * simulator answers the same way as [teleportTo]: home is
+     * usually another region, so its landing arrives as
+     * TeleportFinish over the event queue, which this shell does
+     * not run yet — the wearer logs in again after the move
+     * (docs/M6-TELEPORT.md).
+     */
+    fun teleportHome(): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.teleportHome(agentId(), sessionId()))
         return true
     }
 

@@ -74,6 +74,19 @@ enum class LoginFormField {
      * session view, never from a form tap.
      */
     GROUP,
+    /**
+     * The teleport region name (M6 step 19) — the VR keyboard's
+     * field when it types the teleport view's region. Same
+     * discipline as CHAT: no form rect, opened from the teleport
+     * view, never from a form tap.
+     */
+    TELEPORT_REGION,
+    /** The teleport X (M6 step 19) — same discipline as CHAT. */
+    TELEPORT_X,
+    /** The teleport Y (M6 step 19) — same discipline as CHAT. */
+    TELEPORT_Y,
+    /** The teleport Z (M6 step 19) — same discipline as CHAT. */
+    TELEPORT_Z,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -156,18 +169,25 @@ object LoginFormLayout {
         LoginFormField.CHAT -> "CHAT"
         LoginFormField.IM -> "IM"
         LoginFormField.GROUP -> "GROUP"
+        LoginFormField.TELEPORT_REGION -> "REGION"
+        LoginFormField.TELEPORT_X -> "X"
+        LoginFormField.TELEPORT_Y -> "Y"
+        LoginFormField.TELEPORT_Z -> "Z"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM and GROUP, which have no form rect (the keyboard
-     * opens on them from the chat / IM / group views, never
-     * from a form tap). [fieldAt] only ever returns one of
-     * these, and the layout checks only ever test these.
+     * IM, GROUP, and the four teleport fields, which have no
+     * form rect (the keyboard opens on them from the chat / IM /
+     * group / teleport views, never from a form tap). [fieldAt]
+     * only ever returns one of these, and the layout checks only
+     * ever test these.
      */
     val formFields: List<LoginFormField> =
         LoginFormField.entries.filter {
-            it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP
+            it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP &&
+                it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
+                it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
         }
 
     fun rect(field: LoginFormField): PanelRect = when (field) {
@@ -191,6 +211,13 @@ object LoginFormLayout {
         // CHAT (the keyboard opens on it from the group session
         // view).
         LoginFormField.GROUP -> PanelRect(0f, 0f, 0f, 0f)
+        // The teleport fields have no form rect either — same
+        // discipline as CHAT (the keyboard opens on them from
+        // the teleport view, M6 step 19).
+        LoginFormField.TELEPORT_REGION -> PanelRect(0f, 0f, 0f, 0f)
+        LoginFormField.TELEPORT_X -> PanelRect(0f, 0f, 0f, 0f)
+        LoginFormField.TELEPORT_Y -> PanelRect(0f, 0f, 0f, 0f)
+        LoginFormField.TELEPORT_Z -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

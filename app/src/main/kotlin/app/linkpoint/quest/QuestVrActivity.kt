@@ -122,6 +122,7 @@ import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
+import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
@@ -625,6 +626,22 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var friendLog: VrFriendLog = VrFriendLog.EMPTY
+
+    /**
+     * The inventory skeleton (M6, step 12 —
+     * docs/M6-INVENTORY.md): the login reply's inventory
+     * root + system folders, as [VrInventory]. Volatile,
+     * like friendLog: written once per login on the UI
+     * thread, read on the loop thread (answerFriend), and
+     * the model is an immutable value, so one volatile
+     * write swaps the whole skeleton — no torn reads. A
+     * fresh login replaces it (a new account is a new
+     * inventory); it stands across Exit VR like the logs
+     * stand until the next login — the skeleton belongs to
+     * the account, not the region.
+     */
+    @Volatile
+    private var inventory: VrInventory = VrInventory.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -2051,16 +2068,19 @@ class QuestVrActivity : Activity() {
      * Answers one friend request (M6 step 11) — loop thread.
      * The answer rides the region connect's
      * `answerFriendshipOffer` (AcceptFriendship 297 carrying
-     * the calling-card folder — the zero UUID until the
-     * inventory skeleton lands — or DeclineFriendship 298, on
-     * the request's session id as the transaction id). An
-     * unknown session, an already-answered request, or a send
-     * with nowhere to go (not connected) sends nothing — the
-     * first two say nothing (the tap was on a dimmed button),
-     * the last says so on the view's status line. A sent answer
-     * is marked at once in the log, so the unanswered count
-     * drops request by request and the buttons dim — the wearer
-     * sees the answer in the request, which is the
+     * the calling-card folder — the inventory's
+     * `callingCardFolderId` (M6 step 12,
+     * docs/M6-INVENTORY.md), the folder with `typeDefault
+     * == 2`, then the inventory root, then the zero UUID —
+     * or DeclineFriendship 298, on the request's session id
+     * as the transaction id). An unknown session, an
+     * already-answered request, or a send with nowhere to go
+     * (not connected) sends nothing — the first two say
+     * nothing (the tap was on a dimmed button), the last
+     * says so on the view's status line. A sent answer is
+     * marked at once in the log, so the unanswered count
+     * drops request by request and the buttons dim — the
+     * wearer sees the answer in the request, which is the
      * confirmation. The send itself rides the circuit's
      * thread-safe `send` (atomic sequence + channel), so the
      * loop thread may call it; the log write is one volatile
@@ -2069,7 +2089,7 @@ class QuestVrActivity : Activity() {
     private fun answerFriend(sessionId: UUID, accept: Boolean) {
         val entry = friendLog.entry(sessionId) ?: return
         if (entry.isAnswered) return
-        val sent = regionConnect?.answerFriendshipOffer(entry, accept) ?: false
+        val sent = regionConnect?.answerFriendshipOffer(entry, accept, inventory.callingCardFolderId) ?: false
         if (!sent) {
             friendStatus = "NOT CONNECTED"
             friendStatusError = true
@@ -3041,6 +3061,15 @@ class QuestVrActivity : Activity() {
                         // a friendship offer from the old region
                         // is not waiting in the new one.
                         friendLog = VrFriendLog.EMPTY
+                        // The inventory skeleton goes with it (M6,
+                        // step 12 — docs/M6-INVENTORY.md): the
+                        // login reply's inventory root + system
+                        // folders — the calling-card folder the
+                        // friend answers file into now comes from
+                        // here instead of the zero UUID. A new
+                        // account is a new inventory, so a fresh
+                        // login replaces the whole skeleton.
+                        inventory = VrInventory.fromLogin(result.inventoryRootId, result.inventorySkeleton)
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the

@@ -1079,14 +1079,16 @@ class RegionConnect(
      * send. [callingCardFolder] is the inventory folder the
      * calling card is filed in — the flat viewer's chain is
      * the folder with `typeDefault == 2`, then the inventory
-     * root, then the zero UUID; this shell has no inventory
-     * skeleton yet, so it defaults to the zero UUID until
-     * that chunk lands. Returns false — and sends nothing —
-     * when not CONNECTED or with no circuit: an answer before
-     * the movement completes, or after a disconnect, has
-     * nowhere to go. The caller owns the answer state (the
-     * activity marks the entry only after this returns true,
-     * so a failed send never reads as answered).
+     * root, then the zero UUID; the activity supplies the
+     * inventory skeleton's resolution of it (M6 step 12,
+     * docs/M6-INVENTORY.md), and the parameter default stays
+     * the zero UUID for a caller with no inventory. Returns
+     * false — and sends nothing — when not CONNECTED or with
+     * no circuit: an answer before the movement completes, or
+     * after a disconnect, has nowhere to go. The caller owns
+     * the answer state (the activity marks the entry only
+     * after this returns true, so a failed send never reads
+     * as answered).
      */
     fun answerFriendshipOffer(
         offer: FriendshipOfferEntry,

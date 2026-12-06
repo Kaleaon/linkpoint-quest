@@ -8,6 +8,7 @@ import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.model.GroupInfo
+import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -333,6 +334,8 @@ import app.linkpoint.quest.xr.FRIEND_MAX_ENTRIES
 import app.linkpoint.quest.xr.FriendAnswerState
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.VrFriendLog
+import app.linkpoint.quest.xr.CALLING_CARD_FOLDER_TYPE
+import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
 import app.linkpoint.quest.xr.OfferDetailHit
 import app.linkpoint.quest.xr.OfferDetailLayout
@@ -954,6 +957,11 @@ fun main(args: Array<String>) {
             "Test Resident",
             "11111111-1111-1111-1111-111111111111",
             LoginRegionFacts("127.0.0.1", 9000, 12345, "http://127.0.0.1:9000/seed", "22222222-2222-2222-2222-222222222222"),
+            inventoryRootId = "44444444-4444-4444-4444-444444444444",
+            inventorySkeleton = listOf(
+                InventoryFolder(UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Calling Cards", 2, 1),
+                InventoryFolder(UUID.fromString("66666666-6666-6666-6666-666666666666"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Trash", 14, 1),
+            ),
         ) &&
             http.lastUrl == "https://login.agni.lindenlab.com/cgi-bin/login.cgi" &&
             savedHash == "mfa-hash-abc" &&
@@ -13245,7 +13253,7 @@ fun main(args: Array<String>) {
             transaction == friendSession && flag == 1 &&
             folder == cards
     }
-    check("friend send accept defaults the calling-card folder to the zero UUID until the inventory skeleton lands") {
+    check("friend send accept defaults the calling-card folder to the zero UUID when no inventory is supplied") {
         val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
         val entry = VrFriendLog.EMPTY.appendIncoming(
             friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
@@ -13534,6 +13542,106 @@ fun main(args: Array<String>) {
             runCatching {
                 renderFriendPanelPixels(FriendPanelState(mode = FriendPanelMode.FRIEND), 0, 512)
             }.isFailure
+    }
+
+    // --- 66. M6, step 12 — the inventory skeleton
+    // (docs/M6-INVENTORY.md): the login reply's inventory
+    // root + system folders as VrInventory, and the
+    // calling-card folder the friend answers file into —
+    // the flat viewer's chain, never invented.
+    val invRoot = UUID.fromString("44444444-4444-4444-4444-444444444444")
+    val invCards = UUID.fromString("55555555-5555-5555-5555-555555555555")
+    val invTrash = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    val invCards2 = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    fun invFolder(id: UUID, name: String, type: Int) = InventoryFolder(id, invRoot, name, type, 1)
+    check("inventory EMPTY has no skeleton and the calling-card folder is the zero UUID") {
+        VrInventory.EMPTY.callingCardFolderId == UUID(0, 0) &&
+            !VrInventory.EMPTY.hasSkeleton &&
+            VrInventory.EMPTY.rootId == null &&
+            VrInventory.EMPTY.folders.isEmpty() &&
+            VrInventory.EMPTY.folderByType(CALLING_CARD_FOLDER_TYPE) == null
+    }
+    check("inventory fromLogin picks the type-2 folder as the calling-card folder") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        inv.hasSkeleton && inv.rootId == invRoot &&
+            inv.callingCardFolderId == invCards &&
+            inv.folderByType(14) == invTrash &&
+            inv.folders[invCards]?.name == "Calling Cards"
+    }
+    check("inventory fromLogin falls back to the root when no type-2 folder exists") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invTrash, "Trash", 14)),
+        )
+        inv.callingCardFolderId == invRoot && inv.folderByType(2) == null
+    }
+    check("inventory fromLogin falls back to the zero UUID when neither a type-2 folder nor a root exists") {
+        VrInventory.fromLogin(null, emptyList()).callingCardFolderId == UUID(0, 0) &&
+            VrInventory.fromLogin("not-a-uuid", emptyList()).callingCardFolderId == UUID(0, 0) &&
+            VrInventory.EMPTY == VrInventory.fromLogin(null, emptyList())
+    }
+    check("inventory fromLogin ignores an unparseable root string and still resolves the type-2 folder") {
+        val inv = VrInventory.fromLogin(
+            "not-a-uuid",
+            listOf(invFolder(invCards, "Calling Cards", 2)),
+        )
+        inv.rootId == null && inv.callingCardFolderId == invCards && inv.hasSkeleton
+    }
+    check("inventory folderByType finds a folder by its type and null for an absent type") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        inv.folderByType(14) == invTrash && inv.folderByType(99) == null
+    }
+    check("inventory hasSkeleton is true with a root or folders, false empty") {
+        VrInventory.fromLogin(invRoot.toString(), emptyList()).hasSkeleton &&
+            VrInventory.fromLogin(null, listOf(invFolder(invCards, "Calling Cards", 2))).hasSkeleton &&
+            !VrInventory.EMPTY.hasSkeleton
+    }
+    check("inventory first type-2 folder wins when two claim type 2") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invCards2, "Calling Cards 2", 2)),
+        )
+        inv.callingCardFolderId == invCards
+    }
+    check("inventory first folder wins on a duplicate folder id") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invCards, "Other Name", 3)),
+        )
+        inv.folders.size == 1 && inv.folders[invCards]?.name == "Calling Cards" &&
+            inv.folders[invCards]?.typeDefault == 2 && inv.callingCardFolderId == invCards
+    }
+    check("inventory login reply carries the skeleton to the calling-card folder end to end") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        val loggedIn = result as? CoreLoginResult.LoggedIn ?: return@check false
+        val inv = VrInventory.fromLogin(loggedIn.inventoryRootId, loggedIn.inventorySkeleton)
+        loggedIn.inventoryRootId == invRoot.toString() &&
+            loggedIn.inventorySkeleton.size == 2 &&
+            inv.callingCardFolderId == invCards &&
+            inv.folderByType(14) == invTrash
+    }
+    check("inventory friend send carries the resolved calling-card folder on the wire") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val entry = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).entry(friendSession)!!
+        val out = FriendSend(entry, true, inv.callingCardFolderId).toOutgoing(chatOwn, loginSession)
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.uuid(); r.u8()
+        out.id == Msg.AcceptFriendship && out.reliable && r.uuid() == invCards
     }
 
     println()
@@ -14391,7 +14499,19 @@ private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params>
 <member><name>inventory-root</name><value><array><data><value><struct>
 <member><name>folder_id</name><value><string>44444444-4444-4444-4444-444444444444</string></value></member>
 </struct></value></data></array></value></member>
-<member><name>inventory-skeleton</name><value><array><data></data></array></value></member>
+<member><name>inventory-skeleton</name><value><array><data><value><struct>
+<member><name>folder_id</name><value><string>55555555-5555-5555-5555-555555555555</string></value></member>
+<member><name>parent_id</name><value><string>44444444-4444-4444-4444-444444444444</string></value></member>
+<member><name>name</name><value><string>Calling Cards</string></value></member>
+<member><name>type_default</name><value><i4>2</i4></value></member>
+<member><name>version</name><value><i4>1</i4></value></member>
+</struct></value><value><struct>
+<member><name>folder_id</name><value><string>66666666-6666-6666-6666-666666666666</string></value></member>
+<member><name>parent_id</name><value><string>44444444-4444-4444-4444-444444444444</string></value></member>
+<member><name>name</name><value><string>Trash</string></value></member>
+<member><name>type_default</name><value><i4>14</i4></value></member>
+<member><name>version</name><value><i4>1</i4></value></member>
+</struct></value></data></array></value></member>
 <member><name>buddy-list</name><value><array><data></data></array></value></member>
 <member><name>mfa_hash</name><value><string>mfa-hash-abc</string></value></member>
 </struct></value></param></params></methodResponse>"""

@@ -1,5 +1,7 @@
 package app.linkpoint.quest.login
 
+import app.linkpoint.core.model.InventoryFolder
+
 /**
  * The shell-side login contract for linkpoint-quest (M1).
  *
@@ -52,6 +54,23 @@ sealed interface CoreLoginResult {
          * reports "no region" instead of connecting blind.
          */
         val region: LoginRegionFacts? = null,
+        /**
+         * The inventory root folder id as the login reply
+         * sent it (a string — the activity parses it into
+         * the inventory skeleton model). Null when the reply
+         * carried none; the skeleton below may still hold
+         * folders, and the model falls back to the zero UUID
+         * when neither is there.
+         */
+        val inventoryRootId: String? = null,
+        /**
+         * The inventory skeleton from the login reply — the
+         * system folders with their typeDefault values. Empty
+         * when the reply carried none; the model reads the
+         * calling-card folder from it (M6 step 12,
+         * docs/M6-INVENTORY.md).
+         */
+        val inventorySkeleton: List<InventoryFolder> = emptyList(),
     ) : CoreLoginResult
     data class Refused(val code: String, val message: String, val mfaRequired: Boolean) : CoreLoginResult
     data object NotLinked : CoreLoginResult

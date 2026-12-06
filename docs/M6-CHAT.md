@@ -770,12 +770,12 @@ a group line.
   carries the calling-card folder: the flat viewer files the
   card in the inventory folder whose `typeDefault == 2`,
   falling back to the inventory root, then to the zero UUID.
-  This shell has no inventory skeleton yet, so the folder is
-  a caller-supplied parameter (`FriendSend.callingCardFolder`,
-  zero UUID until the inventory skeleton lands) — the send is
-  well-formed either way, and the folder upgrades to the real
-  one when the skeleton chunk lands instead of being invented
-  here.
+  The shell reads that folder from the inventory skeleton
+  (M6 step 12, docs/M6-INVENTORY.md —
+  `VrInventory.callingCardFolderId`, built from the login
+  reply) and the activity supplies it on every accept — the
+  parameter default stays the zero UUID for a caller with no
+  inventory, and the send is well-formed either way.
 - **The region connect** — `RegionConnect.kt`:
   `onFriendshipOffer` (dialog 38 goes to the friend listener
   too — the 1:1 log ignores it, the friend log ignores
@@ -804,9 +804,11 @@ a group line.
   .markAnswered` is a no-op on an answered session).
 - A failed send never reads as answered: the entry is marked
   only after `answerFriendshipOffer` returns true.
-- The calling-card folder is the zero UUID until the
-  inventory skeleton lands — the shell does not invent a
-  folder id, and the doc says so instead of hiding it.
+- The calling-card folder is the real folder the grid sent
+  (M6 step 12, docs/M6-INVENTORY.md) — the folder with
+  `typeDefault == 2`, then the inventory root, then the zero
+  UUID when login carried neither. The shell does not invent
+  a folder id, and the doc says so instead of hiding it.
 - Divergence noted, not copied: the flat viewer's
   `onInstantMessage` lumps dialogs 38 and 41 in one arm (a
   friendship offer and a typing-start notice share a

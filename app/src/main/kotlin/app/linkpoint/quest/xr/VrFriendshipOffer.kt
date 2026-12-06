@@ -49,12 +49,14 @@ import java.util.UUID
  * session id as the transaction id. Accepting also carries
  * the calling-card folder: the flat viewer files the card in
  * the inventory folder whose `typeDefault == 2`, falling
- * back to the inventory root, then to the zero UUID. This
- * shell has no inventory skeleton yet, so the folder is a
- * caller-supplied parameter ([FriendSend.callingCardFolder],
- * zero UUID until the inventory skeleton lands) — the send
- * is well-formed either way, and the folder upgrades to the
- * real one when the skeleton chunk lands instead of being
+ * back to the inventory root, then to the zero UUID. The
+ * shell reads that folder from the inventory skeleton now
+ * (M6 step 12, docs/M6-INVENTORY.md —
+ * `VrInventory.callingCardFolderId`, built from the login
+ * reply), so the folder is a caller-supplied parameter
+ * ([FriendSend.callingCardFolder], zero UUID when the caller
+ * has no inventory) — the send is well-formed either way,
+ * and the folder is the real one the grid sent, never
  * invented here.
  *
  * Honesty rules, all harness-checked:
@@ -226,9 +228,11 @@ data class VrFriendLog(
  * transaction. [callingCardFolder] is the inventory folder
  * the card is filed in — the flat viewer's chain is the
  * folder with `typeDefault == 2`, then the inventory root,
- * then the zero UUID; this shell has no inventory skeleton
- * yet, so it defaults to the zero UUID until that chunk
- * lands.
+ * then the zero UUID; the activity supplies the inventory
+ * skeleton's resolution of it (M6 step 12,
+ * docs/M6-INVENTORY.md — `VrInventory
+ * .callingCardFolderId`), and the parameter defaults to the
+ * zero UUID for a caller with no inventory.
  */
 data class FriendSend(
     val offer: FriendshipOfferEntry,

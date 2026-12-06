@@ -68,6 +68,13 @@ class TrunkCoreLogin(
                     seedCapability = result.seedCapability,
                     sessionId = result.sessionId,
                 ),
+                // The inventory skeleton, straight from the login
+                // reply too (M6 step 12, docs/M6-INVENTORY.md) —
+                // the activity builds the skeleton model from it,
+                // so the friendship answer files the calling card
+                // in the real folder instead of the zero UUID.
+                inventoryRootId = result.inventoryRootId,
+                inventorySkeleton = result.inventorySkeleton,
             )
         } catch (e: LoginFailure) {
             CoreLoginResult.Refused(e.code, e.message, e.mfaRequired)

@@ -671,6 +671,19 @@ for VR one at a time.
   by request as the wearer answers. Host-verified by
   ProbeHarness section 65 (11 checks, harness 1105 total).
   Still owed: first run on a Quest.
+- [x] The inventory skeleton, step 12 (landed Dec 5, 2026 —
+  docs/M6-INVENTORY.md): the login reply's inventory root +
+  system folders kept as the pure-Kotlin `VrInventory`
+  (wrapping the trunk's `InventoryState`), the calling-card
+  folder resolved by the flat viewer's chain (the folder with
+  `typeDefault == 2`, then the inventory root, then the zero
+  UUID), carried from the reply through `CoreLoginResult
+  .LoggedIn` + `TrunkCoreLogin` into the activity — so an
+  accepted friendship offer now files the calling card in the
+  real folder instead of the zero UUID. Host-verified by
+  ProbeHarness section 66 (11 checks, harness 1116 total).
+  Still owed: folder contents (FetchInventoryDescendents2),
+  an inventory view in VR, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

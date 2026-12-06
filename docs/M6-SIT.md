@@ -1,6 +1,6 @@
 # M6 parity, step 31 — sit down / stand up
 
-Landed Dec 6, 2026 — remote: TBD (filled by the docs follow-up after landing) (UNVERIFIED-ON-DEVICE).
+Landed Dec 6, 2026 — remote: c23da23da4159311cd54952e61d61964518ef2b1 (UNVERIFIED-ON-DEVICE).
 
 ## Why this step
 

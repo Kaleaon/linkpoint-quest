@@ -137,6 +137,8 @@ data class ChatPanelState(
     val imUnread: Int = 0,
     /** Total unread group lines across sessions — the GROUPS button's count badge (M6 step 6). */
     val groupUnread: Int = 0,
+    /** "Pyn is typing..." — the IM thread view's presence line (M6 step 7); blank when nobody is typing. */
+    val typingLine: String = "",
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -373,6 +375,19 @@ fun renderChatPanelPixels(
             pixels, width, height, shown, statusScale,
             width / 2, (0.935f * height).toInt(),
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    // The typing line, centred at the bottom like the status —
+    // teal, shown only when no status is showing: a send
+    // confirmation or refusal matters more than presence, and
+    // the two never share the line. The IM thread view passes
+    // it (M6 step 7); the chat and group views leave it blank.
+    if (state.status.isEmpty() && state.typingLine.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.typingLine.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(), BUTTON_FILL,
         )
     }
     return pixels

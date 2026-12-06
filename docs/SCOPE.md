@@ -597,6 +597,19 @@ for VR one at a time.
   is ours. Host-verified by ProbeHarness section 60 (18
   checks, harness 1033 total). Still owed: first run on a
   Quest.
+- [x] Typing notices, step 7 — presence in the IM thread view
+  (landed Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin
+  `VrTyping` presence (dialogs 41/42, 15 s expiry, a repeat
+  start refreshes, a real message from the peer clears it
+  through `clearFor`) fed by the region connect's `onTyping`
+  listener (the 1:1 log ignores dialogs 41/42, the typing
+  presence ignores everything else), the IM list row reading
+  "(typing)" while the peer types and the open thread showing
+  "… is typing..." teal on its status line (hidden while a
+  send status is showing), the presence pruned with the frame
+  time in the pixels provider and cleared on each fresh login.
+  Host-verified by ProbeHarness section 61 (16 checks, harness
+  1049 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

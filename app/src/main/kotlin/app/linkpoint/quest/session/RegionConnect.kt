@@ -350,6 +350,21 @@ class RegionConnect(
      */
     private val onGroupMessage: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
+     * Called with each typing notice (M6 chat, step 7 —
+     * docs/M6-CHAT.md): the decoded `Incoming.InstantMessage`
+     * with dialog [ImDialog.TYPING_START] (41) or
+     * [ImDialog.TYPING_STOP] (42), as the circuit delivers it.
+     * The connect delivers every ImprovedInstantMessage to
+     * [onInstantMessage] as well — a typing notice reaches
+     * both listeners, and each log decides what counts (the
+     * 1:1 log ignores dialogs 41/42, the typing presence
+     * ignores everything else). Null means nobody listens:
+     * the notice is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onTyping: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
      * (AgentGroupDataUpdate), as the circuit delivers it. The
@@ -837,6 +852,14 @@ class RegionConnect(
                 onInstantMessage?.invoke(m)
                 if (m.dialog == ImDialog.SESSION_SEND) {
                     onGroupMessage?.invoke(m)
+                }
+                // Typing notices (M6 chat, step 7): dialogs
+                // 41/42 go to the typing listener too — the 1:1
+                // log ignores them, the typing presence ignores
+                // everything else, so each listener is the filter
+                // for its own model.
+                if (m.dialog == ImDialog.TYPING_START || m.dialog == ImDialog.TYPING_STOP) {
+                    onTyping?.invoke(m)
                 }
             }
             is Incoming.AgentGroupData -> {

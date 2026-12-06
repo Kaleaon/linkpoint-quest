@@ -15,6 +15,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.CaptureToggles
@@ -108,6 +109,7 @@ import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
 import app.linkpoint.quest.xr.VrKeyboardState
+import app.linkpoint.quest.xr.VrTyping
 import app.linkpoint.quest.xr.applyKeyboardEdit
 import app.linkpoint.quest.xr.captureUnavailableReason
 import app.linkpoint.quest.xr.cursorOf
@@ -539,6 +541,24 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var imLog: VrImLog = VrImLog.EMPTY
+
+    /**
+     * The typing presence (M6 chat, step 7 —
+     * docs/M6-CHAT.md): which correspondents are typing right
+     * now, fed by the region connect's onTyping listener
+     * (dialogs 41/42). Volatile, like imLog: the region scope
+     * writes it while the loop thread reads it (the pixels
+     * provider), and the presence is an immutable value, so one
+     * volatile write swaps the whole presence — no torn reads.
+     * A fresh login starts a fresh presence (a new region is a
+     * new conversation); a disconnect clears it with the
+     * session. The loop thread never writes it back: the pixels
+     * provider prunes a local copy with the frame time, so an
+     * expired entry vanishes from the panel without racing the
+     * region scope's next note.
+     */
+    @Volatile
+    private var typing: VrTyping = VrTyping.EMPTY
 
     /**
      * The group-session log (M6 chat, step 5 —
@@ -1087,7 +1107,15 @@ class QuestVrActivity : Activity() {
             // from the live log each frame, so a line arriving
             // while the view is open shows at once. A peer whose
             // thread vanished (the log cleared under it) falls
-            // back to the list, never a dead view.
+            // back to the list, never a dead view. Typing
+            // presence (M6 step 7) is pruned with the frame time
+            // into a local copy — the volatile is never written
+            // here — so an expired entry vanishes from the panel
+            // the frame it times out, a typing peer reads
+            // "(typing)" on their list row, and the open thread
+            // shows "… is typing..." on its status line.
+            val nowMs = System.currentTimeMillis()
+            val liveTyping = typing.prune(nowMs)
             val peer = imPeer
             val thread = peer?.let { imLog.thread(it) }
             val state = if (thread != null) {
@@ -1100,6 +1128,7 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = imStatus,
                     statusError = imStatusError,
+                    typingLine = liveTyping.typingLine(peer, nowMs) ?: "",
                 )
             } else {
                 ImPanelState(
@@ -1108,6 +1137,7 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = imStatus,
                     statusError = imStatusError,
+                    typingPeers = liveTyping.entries.keys,
                 )
             }
             val cached = lastImPixels
@@ -2542,6 +2572,11 @@ class QuestVrActivity : Activity() {
                         // 3): same fresh-conversation rule, one
                         // thread per correspondent.
                         imLog = VrImLog.EMPTY
+                        // The typing presence goes with it (M6
+                        // chat, step 7): same fresh-conversation
+                        // rule — nobody is typing in a conversation
+                        // that has not started yet.
+                        typing = VrTyping.EMPTY
                         // The group log goes with it (M6 chat,
                         // step 5): same fresh-conversation rule,
                         // one session per group conversation.
@@ -2656,6 +2691,14 @@ class QuestVrActivity : Activity() {
                                     }
                                     imLog = imLog.appendIncoming(im, ownId)
                                         .let { if (imOpen && imPeer == peerId) it.markRead(peerId) else it }
+                                    // A message from the peer ends
+                                    // their typing (M6 step 7): they
+                                    // sent the text, so the presence
+                                    // clears even when the simulator's
+                                    // stop notice never arrives.
+                                    if (im.dialog == ImDialog.MESSAGE_FROM_AGENT) {
+                                        typing = typing.clearFor(peerId)
+                                    }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Group sessions (M6 chat, step 5):
@@ -2676,6 +2719,17 @@ class QuestVrActivity : Activity() {
                                     groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
                                         .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
                                     runOnUiThread { renderStatus() }
+                                },
+                                // Typing notices (M6 chat, step 7):
+                                // dialogs 41/42 mark a correspondent
+                                // typing / done — presence for the IM
+                                // thread view, never a chat line. The
+                                // callback fires on the region scope;
+                                // the panel reads the volatile on the
+                                // loop thread and prunes it with the
+                                // frame time.
+                                onTyping = { m ->
+                                    typing = typing.note(m, viewerSession?.agentUuid, System.currentTimeMillis())
                                 },
                                 // The wearer's group list (M6
                                 // chat, step 6): the sessions take

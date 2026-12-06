@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import java.util.UUID
 import kotlin.math.max
 
 /**
@@ -60,6 +61,10 @@ enum class ImPanelMode {
  * after the last; out of range clamps in the rasterizer).
  * [hover] is the loop thread's live hover. [status] is the
  * one-line confirmation / refusal shown at the bottom.
+ * [typingPeers] is the set of peers typing right now (M6 step
+ * 7) — a list row reads "(typing)" while its peer types.
+ * [typingLine] is "Pyn is typing..." for the open thread's
+ * peer, or blank — the thread view's status line (M6 step 7).
  */
 data class ImPanelState(
     val mode: ImPanelMode,
@@ -71,6 +76,8 @@ data class ImPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val typingPeers: Set<UUID> = emptySet(),
+    val typingLine: String = "",
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -189,6 +196,7 @@ fun renderImPanelPixels(
                 hover = state.hover,
                 status = state.status,
                 statusError = state.statusError,
+                typingLine = state.typingLine,
             ),
             width, height,
             title = state.peerName.ifBlank { CHAT_FALLBACK_SENDER },
@@ -235,6 +243,10 @@ fun renderImPanelPixels(
                 append(thread.peerName)
                 if (thread.unread > 0) append(" (${thread.unread})")
                 if (preview.isNotEmpty()) append(": $preview")
+                // Typing presence (M6 step 7): the row names it
+                // while the peer types, beside the latest line —
+                // the line stays visible, the presence joins it.
+                if (thread.peerId in state.typingPeers) append(" (typing)")
             }
             // Unread rows draw bright, read rows dim — the eye
             // finds the unread first, and a read row never

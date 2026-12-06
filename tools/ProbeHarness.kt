@@ -323,6 +323,8 @@ import app.linkpoint.quest.xr.ImPanelMode
 import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
 import app.linkpoint.quest.xr.VrImLog
+import app.linkpoint.quest.xr.TYPING_TIMEOUT_MS
+import app.linkpoint.quest.xr.VrTyping
 import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_LINES
@@ -12330,6 +12332,218 @@ fun main(args: Array<String>) {
             runCatching {
                 renderGroupPanelPixels(GroupPanelState(mode = GroupPanelMode.LIST), 1024, 0)
             }.isFailure
+    }
+
+    // --- 61. M6 chat, step 7 — typing notices as presence in
+    // the IM thread view (docs/M6-CHAT.md, step 7): dialogs
+    // 41/42 feed a per-peer typing presence with a 15 s expiry,
+    // the region connect delivering them to an onTyping
+    // listener, and the IM panel showing "(typing)" on the
+    // peer's list row and "… is typing..." on their open thread.
+    check("typing start records the peer and the line reads 'Pyn is typing...'") {
+        val typing = VrTyping.EMPTY.note(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L,
+        )
+        typing.isTyping(chatOther, 1_000L) &&
+            typing.typingLine(chatOther, 1_000L) == "Pyn is typing..." &&
+            !typing.isTyping(imSen, 1_000L) &&
+            typing.typingLine(imSen, 1_000L) == null &&
+            typing.isTyping(chatOther)
+    }
+    check("typing start with a blank name reads Resident") {
+        val typing = VrTyping.EMPTY.note(
+            imIncoming("", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L,
+        )
+        typing.typingLine(chatOther, 1_000L) == "Resident is typing..."
+    }
+    check("typing stop clears the peer at once") {
+        val typing = VrTyping.EMPTY
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L)
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_STOP, ""), chatOwn, 2_000L)
+        !typing.isTyping(chatOther, 2_000L) && typing.typingLine(chatOther, 2_000L) == null &&
+            typing == VrTyping.EMPTY
+    }
+    check("typing ignores every dialog that is not a typing notice") {
+        val start = VrTyping.EMPTY.note(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L,
+        )
+        val others = listOf(
+            ImDialog.MESSAGE_FROM_AGENT, ImDialog.SESSION_SEND,
+            ImDialog.INVENTORY_OFFERED, ImDialog.FRIENDSHIP_OFFERED,
+        )
+        val after = others.fold(start) { t, dialog ->
+            t.note(imIncoming("Pyn", chatOther, chatOwn, dialog, "hello"), chatOwn, 2_000L)
+        }
+        after == start && VrTyping.EMPTY.note(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+            chatOwn, 1_000L,
+        ) == VrTyping.EMPTY
+    }
+    check("typing ignores our own start and stop") {
+        val started = VrTyping.EMPTY.note(
+            imIncoming("Test Resident", chatOwn, chatOther, ImDialog.TYPING_START, ""), chatOwn, 1_000L,
+        )
+        val withOther = VrTyping.EMPTY.note(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L,
+        )
+        val stopped = withOther.note(
+            imIncoming("Test Resident", chatOwn, chatOther, ImDialog.TYPING_STOP, ""), chatOwn, 2_000L,
+        )
+        started == VrTyping.EMPTY && stopped == withOther
+    }
+    check("typing stop for a peer who never started changes nothing") {
+        VrTyping.EMPTY.note(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_STOP, ""), chatOwn, 1_000L,
+        ) == VrTyping.EMPTY
+    }
+    check("typing start refreshes the entry so the timeout extends") {
+        val typing = VrTyping.EMPTY
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 0L)
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 10_000L)
+        typing.isTyping(chatOther, 20_000L) &&
+            typing.isTyping(chatOther, 25_000L) &&
+            !typing.isTyping(chatOther, 25_001L)
+    }
+    check("typing expires at the timeout boundary") {
+        val typing = VrTyping.EMPTY.note(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L,
+        )
+        typing.isTyping(chatOther, 1_000L + TYPING_TIMEOUT_MS) &&
+            typing.typingLine(chatOther, 1_000L + TYPING_TIMEOUT_MS) == "Pyn is typing..." &&
+            !typing.isTyping(chatOther, 1_000L + TYPING_TIMEOUT_MS + 1) &&
+            typing.typingLine(chatOther, 1_000L + TYPING_TIMEOUT_MS + 1) == null
+    }
+    check("typing prune drops expired entries, keeps fresh ones, and returns the same value when nothing expired") {
+        val typing = VrTyping.EMPTY
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 0L)
+            .note(imIncoming("Sen", imSen, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 10_000L)
+        val pruned = typing.prune(20_000L)
+        pruned.entries.size == 1 && pruned.isTyping(imSen, 20_000L) &&
+            !pruned.isTyping(chatOther, 20_000L) &&
+            pruned.prune(20_000L) === pruned
+    }
+    check("typing Resident entry upgrades to the real name on a later start, and a blank name never overwrites a real one") {
+        val typing = VrTyping.EMPTY
+            .note(imIncoming("", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 0L)
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 100L)
+            .note(imIncoming("", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 200L)
+        typing.typingLine(chatOther, 200L) == "Pyn is typing..."
+    }
+    check("typing clearFor ends one peer's typing and leaves the other, and clear empties the presence") {
+        val typing = VrTyping.EMPTY
+            .note(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L)
+            .note(imIncoming("Sen", imSen, chatOwn, ImDialog.TYPING_START, ""), chatOwn, 1_000L)
+        val cleared = typing.clearFor(chatOther)
+        cleared.entries.size == 1 && cleared.isTyping(imSen, 1_000L) &&
+            cleared.clearFor(chatOther) === cleared &&
+            typing.clear() == VrTyping.EMPTY
+    }
+    check("typing line is null for an unknown peer") {
+        VrTyping.EMPTY.typingLine(chatOther, 1_000L) == null
+    }
+    check("connect delivers typing notices to onTyping and onInstantMessage still hears them") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardTyping = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onTyping = { heardTyping += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.TYPING_START, ""),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.TYPING_STOP, ""),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardTyping.size == 2 &&
+            heardTyping[0].dialog == ImDialog.TYPING_START &&
+            heardTyping[1].dialog == ImDialog.TYPING_STOP &&
+            heardTyping[0].fromAgentId == chatOther &&
+            heardIm.size == 2 &&
+            VrImLog.EMPTY.appendIncoming(heardTyping[0], chatOwn) == VrImLog.EMPTY
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onTyping drops typing notices silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.TYPING_START, ""),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("im list render marks a typing peer's row with (typing)") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        ).markRead(chatOther)
+        val plain = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.LIST,
+                threads = log.listedThreads(),
+            ),
+            1024, 512,
+        )
+        val typed = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.LIST,
+                threads = log.listedThreads(),
+                typingPeers = setOf(chatOther),
+            ),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(typed, 1024, lx, ly, lw, lh, 203, 213, 225) >
+            formCount(plain, 1024, lx, ly, lw, lh, 203, 213, 225)
+    }
+    check("im thread render draws the typing line teal in the status area, and hides it when a status is showing") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = log.thread(chatOther)!!
+        val typing = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD,
+                peerName = thread.peerName,
+                lines = thread.panelLines(),
+                typingLine = "Pyn is typing...",
+            ),
+            1024, 512,
+        )
+        val plain = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD,
+                peerName = thread.peerName,
+                lines = thread.panelLines(),
+            ),
+            1024, 512,
+        )
+        val statused = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD,
+                peerName = thread.peerName,
+                lines = thread.panelLines(),
+                status = "SENT",
+                typingLine = "Pyn is typing...",
+            ),
+            1024, 512,
+        )
+        formCount(typing, 1024, 100, 465, 824, 30, 45, 212, 191) > 0 &&
+            formCount(plain, 1024, 100, 465, 824, 30, 45, 212, 191) == 0 &&
+            formCount(statused, 1024, 100, 465, 824, 30, 45, 212, 191) == 0
     }
 
     println()

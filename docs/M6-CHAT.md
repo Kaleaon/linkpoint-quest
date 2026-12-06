@@ -1,11 +1,12 @@
-# M6 parity — in-world chat, steps 1–6: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution
+# M6 parity — in-world chat, steps 1–7: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
 (15 checks, harness 957 total); step 3 by section 57 (19 checks,
 harness 976 total); step 4 by section 58 (19 checks, harness 995
 total); step 5 by section 59 (20 checks, harness 1015 total);
-step 6 by section 60 (18 checks, harness 1033 total).
+step 6 by section 60 (18 checks, harness 1033 total); step 7 by
+section 61 (16 checks, harness 1049 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
@@ -452,5 +453,86 @@ Inventory offers, friendship offers and typing notices are
 still not group chat and are never logged as such — each gets
 its own model when its step comes. The face-driven social cues
 for others over Layer 2 are still blocked on the base surface
+(linkpoint-base remote main unchanged at `f251ca87`, no
+gaze→LookAt surface yet). First run on a Quest is still owed.
+
+## Step 7 — typing notices as presence in the IM thread view
+
+Landed Dec 5, 2026 (remote — see below). A typing notice is
+presence, not text: the wearer sees that a correspondent is
+typing, in the thread where the message will land — the list
+row reads "Pyn (2): hello (typing)" while they type, and the
+open thread shows "Pyn is typing..." on its status line. Our
+own typing is never announced: no send path exists for it, and
+the model ignores our own notices outright.
+
+- **The pure model** — `app/linkpoint/quest/xr/VrTyping.kt`:
+  `VrTyping` (one `TypingEntry` per typing peer: the peer id,
+  their name, the wall-clock ms of the last start notice) with
+  a 15 s expiry (`TYPING_TIMEOUT_MS`): a start records or
+  refreshes the peer, a stop clears them at once, and a start
+  with no stop expires on its own — the peer's viewer may have
+  crashed or the stop may be lost, and presence must not stick
+  forever. The expiry is judged against the time the caller
+  passes in, so the model stays pure and the harness pins the
+  boundary exactly.
+- **The binding** — `RegionConnect` takes an `onTyping`
+  listener (the same shape as `onGroupMessage`) and calls it
+  with each decoded `Incoming.InstantMessage` whose dialog is
+  `TYPING_START` (41) or `TYPING_STOP` (42). The connect
+  delivers every ImprovedInstantMessage to `onInstantMessage`
+  as well — a typing notice reaches both listeners, and each
+  model decides what counts (the 1:1 log ignores dialogs
+  41/42, the typing presence ignores everything else). The
+  activity wires it to `typing` (appended on the region scope,
+  a volatile swap like the logs) and resets the presence on
+  each fresh login. A real 1:1 message from the peer clears
+  their typing in the `onInstantMessage` listener — they sent
+  the text, so the presence ends even when the simulator's
+  stop notice never arrives.
+- **The view** — the pixels provider prunes the presence with
+  the frame time into a local copy (the volatile is never
+  written by the loop thread, so no race with the region
+  scope's next note) and hands it to the panel state:
+  `ImPanelState.typingPeers` (the typing peers, by id) marks
+  the list rows, and `ImPanelState.typingLine` ("Pyn is
+  typing...") rides the thread view into the chat rasterizer's
+  new `ChatPanelState.typingLine`, drawn teal on the status
+  line — only when no status is showing, because a send
+  confirmation or refusal matters more than presence and the
+  two never share the line. The flat status line does not name
+  it: a typing notice is not a message, and the flat line
+  names messages.
+
+## Honesty rules (all harness-checked)
+
+- Only dialogs 41 / 42 count. A group line, an offer, a 1:1
+  message — none of them is a typing notice, and none of them
+  moves the presence (except through `clearFor`, below).
+- A notice from ourselves is ignored: our own typing is never
+  shown as someone else's.
+- A blank sender reads as "Resident" — the chat-log /
+  nameplate fallback — never a UUID fragment, never a name the
+  grid did not give us. A later start carrying a real name
+  upgrades a "Resident" entry; a blank name never overwrites
+  a real one.
+- A repeat start refreshes the entry: a peer still typing
+  re-sends the notice, and each one extends the presence. A
+  stop clears it at once; a start with no stop expires after
+  exactly 15 s (live at the boundary, gone 1 ms past it).
+- Pruning drops only the expired entries and returns the same
+  value when nothing expired, so the panel's pixel cache still
+  hits while nothing changes.
+- A message from the peer clears their typing (`clearFor`) —
+  the presence ends with the text it was waiting for.
+
+## NOT in this step (after step 7)
+
+Inventory offers and friendship offers are still not chat and
+are never logged as such — each gets its own model when its
+step comes. Announcing our own typing has no send path and is
+not in this step; typing in group sessions is not a grid
+thing — the notices are 1:1. The face-driven social cues for
+others over Layer 2 are still blocked on the base surface
 (linkpoint-base remote main unchanged at `f251ca87`, no
 gaze→LookAt surface yet). First run on a Quest is still owed.

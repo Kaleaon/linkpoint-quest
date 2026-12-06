@@ -684,6 +684,26 @@ for VR one at a time.
   ProbeHarness section 66 (11 checks, harness 1116 total).
   Still owed: folder contents (FetchInventoryDescendents2),
   an inventory view in VR, first run on a Quest.
+- [x] Folder contents, step 13 (landed Dec 5, 2026 —
+  docs/M6-INVENTORY.md): the pure-Kotlin `InventoryFetch`
+  client over the region's FetchInventoryDescendents2
+  capability (the flat viewer's `ViewerSession
+  .fetchInventoryFolder` wire, never re-derived — one LLSD
+  POST per folder, the reply's `categories` + `items` parsed
+  field-for-field the trunk's way, items sorted by name, a
+  zero `asset_id` reading as null, a malformed reply yielding
+  fewer contents instead of a crash), the `VrInventory
+  .withContents` merge (the trunk's wholesale rule — a
+  re-fetch replaces the folder's contents and the folder joins
+  `loaded`), the region connect's `fetchInventoryFolder` path
+  (throwing `IOException` when not connected or when the
+  region does not offer the capability), and the activity
+  loading the root folder's contents once per login (after
+  the caps map lands, bounded 15 s; best-effort — a failed
+  fetch leaves the skeleton standing and the inventory view
+  retries on open). Host-verified by ProbeHarness section 67
+  (17 checks, harness 1133 total). Still owed: an inventory
+  view in VR, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

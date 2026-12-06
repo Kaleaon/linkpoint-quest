@@ -21,6 +21,7 @@ import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -235,7 +236,9 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * [textureFetcher] reads [textureCapability] (`GetTexture`) on
  * every request, so a fetcher created before the caps land simply
  * waits — and the display-name lookup reads
- * [displayNameCapability] (`GetDisplayNames`) the same way. A failed caps fetch leaves the sky and the fetchers
+ * [displayNameCapability] (`GetDisplayNames`) the same way, and
+ * the inventory fetch reads [inventoryCapability]
+ * (`FetchInventoryDescendents2`) the same way. A failed caps fetch leaves the sky and the fetchers
  * alone — the connect still stands; the next connect
  * re-fetches. [disconnect] clears the caps and the fetchers
  * (with their caches — the next region's assets are not the old
@@ -514,6 +517,35 @@ class RegionConnect(
      */
     suspend fun resolveDisplayNames(ids: Set<UUID>): Map<UUID, String> =
         displayNames.lookup(http, displayNameCapability, ids)
+
+    /**
+     * The inventory capability URL: `FetchInventoryDescendents2`
+     * when the region offers it, else null. It IS in the trunk's
+     * [Caps.WANTED] list, so the seed fetch asks for it — no
+     * explicit ask needed, unlike GetDisplayNames.
+     */
+    val inventoryCapability: String? get() = capabilities["FetchInventoryDescendents2"]
+
+    /**
+     * Fetch one folder's contents (M6, step 13 —
+     * docs/M6-INVENTORY.md): the subfolders + items over the
+     * region's FetchInventoryDescendents2 capability, parsed by
+     * [InventoryFetch] — the trunk `ViewerSession
+     * .fetchInventoryFolder` wire, never re-derived. Throws
+     * [IOException] when not CONNECTED, with no HTTP client,
+     * or when the region does not offer the capability, and
+     * when the service answers non-2xx. Returns null when the
+     * reply carries no entry for [folderId] — the caller merges
+     * nothing and the folder stays unloaded, so a later retry
+     * still fetches.
+     */
+    @Throws(IOException::class)
+    suspend fun fetchInventoryFolder(folderId: UUID): FolderContents? {
+        if (state != RegionConnectState.CONNECTED) throw IOException("Not connected to a region")
+        val h = http ?: throw IOException("No HTTP client for the inventory fetch")
+        val url = inventoryCapability ?: throw IOException("This region does not offer inventory fetching")
+        return InventoryFetch.fetch(h, url, folderId, agentId())
+    }
 
     /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */
     var agentUpdatesWithPose: Int = 0

@@ -1,11 +1,71 @@
-# M6 parity — the inventory skeleton, step 12
+# M6 parity — the inventory skeleton, step 12, and folder contents, step 13
 
-Landed Dec 5, 2026 (remote 8099ab12). Step 12 host-verified by ProbeHarness
-section 66 (11 checks, harness 1116 total).
+Landed Dec 5, 2026 (remote 8099ab12 for step 12; step 13 remote
+sha below). Steps 12 + 13 host-verified by ProbeHarness
+sections 66 (11 checks) + 67 (17 checks, harness 1133 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
-## What landed
+## Step 13 — folder contents over FetchInventoryDescendents2
+
+The skeleton is only the folders login sent — not what is in
+them. This step fetches a folder's contents over the region's
+FetchInventoryDescendents2 capability (already in the trunk's
+`Caps.WANTED` list, so the seed fetch asks for it — no
+explicit ask needed, unlike GetDisplayNames).
+
+- **The fetch client** — `app/linkpoint/quest/session/InventoryFetch.kt`:
+  `InventoryFetch` mirrors the flat viewer's
+  `ViewerSession.fetchInventoryFolder` wire exactly, never
+  re-derived: the request is one LLSD POST,
+  `{"folders": [{"folder_id": …, "owner_id": <agent>,
+  "fetch_folders": true, "fetch_items": true, "sort_order": 1}]}`,
+  and the reply's `folders` array carries that folder's
+  `categories` + `items` (the flat viewer's MockGrid answers
+  exactly this shape at `/inv`). The parse follows the trunk's
+  field-for-field: a category with no `category_id` is skipped,
+  a missing `parent_id` reads as the entry's own folder, a
+  missing name reads as `""`, a missing `type_default` as -1,
+  a missing `version` as 0; an item with no `item_id` is
+  skipped, a missing `parent_id` reads as the entry's own
+  folder, a missing name / description reads as `""`, a missing
+  `type` / `inv_type` as -1, a missing or zero `asset_id` as
+  null; items sort by name, case-insensitively. `parseReply`
+  never throws — a malformed reply yields fewer contents, never
+  a crash. `fetch` throws `IOException` the trunk's way (a blank
+  capability URL, or a non-2xx answer with the trunk's message)
+  and returns null when the reply carries no entry for the asked
+  folder, so the caller merges nothing and a later retry still
+  fetches.
+- **The merge** — `VrInventory.withContents(contents)`: the
+  trunk's rule, wholesale — the subfolders join the skeleton
+  keyed by id, the items replace the folder's contents (a
+  re-fetch drops items the grid no longer lists), and the
+  folder joins `InventoryState.loaded`. A fetched category
+  whose id login already sent overwrites that folder's entry
+  with the fetched one (same id, same folder).
+- **The region connect** — `RegionConnect.inventoryCapability`
+  (`FetchInventoryDescendents2` from the caps map, null until
+  the caps land) + `fetchInventoryFolder(folderId)`: throws
+  `IOException` when not CONNECTED, with no HTTP client, or
+  when the region does not offer the capability; returns null
+  when the reply carries no entry for the folder.
+- **The activity** — `loadInventoryRoot(rc)`: after a
+  successful region connect, one POST loads the root folder's
+  contents so the top level is ready for the inventory view
+  step; deeper folders load on demand when the view opens
+  them. Best-effort and silent: no root, an already-loaded
+  root, a caps map that never lands, a region without the
+  capability, or a failed fetch all leave the skeleton standing
+  and the view retries on open. The caps land on the connect
+  scope's caps job just after `connect()` returns Connected, so
+  the load waits for the caps map itself (bounded — 15 s): once
+  the map stands, the answer is final, offered or not. The
+  inventory is per-account, so a root loaded once stays loaded
+  across region crossings; a fresh login replaces the inventory
+  and loads its own root.
+
+## What landed (step 12)
 
 The inventory skeleton: the login reply already carried the
 resident's inventory root folder id and the system folders
@@ -92,10 +152,10 @@ two skeleton folders — Calling Cards (type 2) and Trash
 
 ## Still owed
 
-- Folder contents: fetching a folder's descendents over the
-  FetchInventoryDescendents2 capability (already in the
-  trunk's `Caps.WANTED` list) — the skeleton is only the
-  folders, not what is in them.
 - An inventory view in VR (browsing folders, wearing items)
-  — that is a later M6 step, not this one.
+  — that is a later M6 step, not this one. It opens folders
+  through `RegionConnect.fetchInventoryFolder` (step 13) and
+  reads the loaded contents off `VrInventory`; the root's
+  contents are already loaded by the connect, deeper folders
+  load on demand.
 - First run on a Quest.

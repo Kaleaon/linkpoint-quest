@@ -55,6 +55,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 import app.linkpoint.quest.xr.AndroidQuestProbe
@@ -2031,6 +2032,41 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Load the inventory root's contents once (M6, step 13 —
+     * docs/M6-INVENTORY.md): the subfolders + items over the
+     * region's FetchInventoryDescendents2 capability, merged
+     * into [inventory] wholesale (the trunk's rule — a
+     * re-fetch replaces the folder's contents, so deleted
+     * items disappear). Best-effort and silent: no root, an
+     * already-loaded root, a caps map that never lands, a
+     * region that does not offer the capability, or a failed
+     * fetch all leave the skeleton standing — the inventory
+     * view retries on open. The caps land on the connect
+     * scope's caps job just after connect() returns
+     * Connected, so the wait is for the caps map itself
+     * (bounded — 15 s): once the map stands, the answer is
+     * final, offered or not. The inventory is per-account, so
+     * a root loaded once stays loaded across region crossings;
+     * a fresh login replaces [inventory] and loads its own
+     * root. Runs on the region scope, never the UI thread.
+     */
+    private suspend fun loadInventoryRoot(rc: RegionConnect) {
+        val root = inventory.rootId ?: return
+        if (root in inventory.state.loaded) return
+        var waited = 0
+        while (rc.capabilities.isEmpty() && waited < 60) {
+            delay(250)
+            waited++
+        }
+        val contents = try {
+            rc.fetchInventoryFolder(root)
+        } catch (_: Exception) {
+            return
+        } ?: return
+        inventory = inventory.withContents(contents)
+    }
+
+    /**
      * Answers one inventory offer (M6 step 9) — loop thread.
      * The answer rides the region connect's
      * `answerInventoryOffer` (dialog 5 / 6, or 10 / 11 for a
@@ -3307,7 +3343,7 @@ class QuestVrActivity : Activity() {
                             attachmentFaceTextures = AttachmentFaceTextures(viewerSession!!) { rc.textureFetcher }
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {
-                                    is RegionConnectResult.Connected ->
+                                    is RegionConnectResult.Connected -> {
                                         runOnUiThread {
                                             loginStatusView.text =
                                                 "Logged in as ${result.avatarName} — connected to " +
@@ -3315,6 +3351,20 @@ class QuestVrActivity : Activity() {
                                                     " (region ${connected.region.regionHandle})."
                                             refreshFormSnapshot()
                                         }
+                                        // The root folder's contents
+                                        // (M6, step 13 —
+                                        // docs/M6-INVENTORY.md): one
+                                        // FetchInventoryDescendents2
+                                        // POST so the top level is
+                                        // loaded for the inventory
+                                        // view step; deeper folders
+                                        // load on demand when the
+                                        // view opens them.
+                                        // Best-effort — a failed fetch
+                                        // leaves the skeleton standing
+                                        // and the view retries on open.
+                                        loadInventoryRoot(rc)
+                                    }
                                     is RegionConnectResult.Failed ->
                                         runOnUiThread {
                                             loginStatusView.text =

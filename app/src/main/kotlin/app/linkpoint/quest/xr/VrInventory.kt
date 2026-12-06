@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryState
+import app.linkpoint.quest.session.FolderContents
 import java.util.UUID
 
 /**
@@ -14,11 +15,14 @@ import java.util.UUID
  * folder id plus the skeleton, the system folders with
  * their `typeDefault` values (`InventoryFolder`, vendored
  * in the trunk's `app/linkpoint/core/model/Models.kt`).
- * Nothing here fetches folder contents: the descendents
- * of a folder arrive over the FetchInventoryDescendents2
- * capability, and that fetch is a later chunk. What this
- * step adds is the skeleton itself, and the one lookup the
- * shell already needed: the calling-card folder.
+ * Folder contents arrive over the FetchInventoryDescendents2
+ * capability ([app.linkpoint.quest.session.InventoryFetch],
+ * step 13) and merge in through [withContents] — the
+ * trunk's rule, wholesale: a re-fetch replaces the folder's
+ * contents, so deleted items disappear, and the folder joins
+ * `InventoryState.loaded`. What this step adds is the skeleton
+ * itself, and the one lookup the shell already needed: the
+ * calling-card folder.
  *
  * The calling-card folder is the flat viewer's chain,
  * never invented: the folder whose `typeDefault == 2`
@@ -92,6 +96,26 @@ data class VrInventory(
      */
     fun folderByType(typeDefault: Int): UUID? =
         state.folders.values.firstOrNull { it.typeDefault == typeDefault }?.id
+
+    /**
+     * Merge one folder's fetched contents (M6, step 13 —
+     * docs/M6-INVENTORY.md): the subfolders join the skeleton
+     * keyed by id, the items replace the folder's contents
+     * wholesale — the trunk's rule, so a re-fetch drops
+     * items the grid no longer lists — and the folder joins
+     * `InventoryState.loaded`. The skeleton folders stand:
+     * a fetched category with an id login already sent
+     * overwrites that folder's entry with the fetched one
+     * (same id, same folder — the grid sends each folder once).
+     */
+    fun withContents(contents: FolderContents): VrInventory =
+        VrInventory(
+            state.copy(
+                folders = state.folders + contents.folders.associateBy { it.id },
+                items = state.items + (contents.folderId to contents.items),
+                loaded = state.loaded + contents.folderId,
+            ),
+        )
 
     /**
      * The folder a friendship accept files the calling card

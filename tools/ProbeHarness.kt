@@ -9,6 +9,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.InventoryFolder
+import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -94,6 +95,8 @@ import app.linkpoint.quest.session.AttachmentFaceTextureState
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.BakedTextureState
 import app.linkpoint.quest.session.EnvironmentFetch
+import app.linkpoint.quest.session.FolderContents
+import app.linkpoint.quest.session.InventoryFetch
 import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionChange
 import app.linkpoint.quest.session.RegionCircuit
@@ -13642,6 +13645,226 @@ fun main(args: Array<String>) {
         val r = WireReader(out.body)
         r.uuid(); r.uuid(); r.uuid(); r.u8()
         out.id == Msg.AcceptFriendship && out.reliable && r.uuid() == invCards
+    }
+
+    // --- 67. M6, step 13 — folder contents over
+    // FetchInventoryDescendents2 (docs/M6-INVENTORY.md): the
+    // trunk `ViewerSession.fetchInventoryFolder` wire — one
+    // LLSD POST per folder — parsed the trunk's way, merged
+    // the trunk's way (wholesale), and fetched through the
+    // region connect's capability URL.
+    val invOwner = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    val invTextures = UUID.fromString("10101010-1010-1010-1010-101010101010")
+    val invObjects = UUID.fromString("20202020-2020-2020-2020-202020202020")
+    val invNotes = UUID.fromString("30303030-3030-3030-3030-303030303030")
+    val invItemZebra = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val invItemApple = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    val invItemAsset = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    // A MockGrid `/inv`-shaped reply (the flat viewer's mock
+    // answers exactly this): the asked folder's categories +
+    // items, two items deliberately unsorted by name.
+    fun invReplyXml(folderId: UUID): ByteArray {
+        val body = mapOf("folders" to listOf(mapOf(
+            "folder_id" to folderId, "owner_id" to invOwner, "version" to 1, "descendents" to 6,
+            "categories" to listOf(
+                mapOf("category_id" to invTextures, "parent_id" to folderId, "name" to "Textures", "type_default" to -1, "version" to 1),
+                mapOf("category_id" to invObjects, "parent_id" to folderId, "name" to "Objects", "type_default" to -1, "version" to 1),
+                mapOf("category_id" to invNotes, "parent_id" to folderId, "name" to "Notecards", "type_default" to -1, "version" to 1),
+                mapOf("category_id" to invCards, "parent_id" to folderId, "name" to "Calling Cards", "type_default" to 2, "version" to 1),
+            ),
+            "items" to listOf(
+                mapOf("item_id" to invItemZebra, "parent_id" to folderId, "name" to "Zebra", "type" to 0, "inv_type" to 0, "desc" to "Zebra (mock)", "asset_id" to invItemAsset),
+                mapOf("item_id" to invItemApple, "parent_id" to folderId, "name" to "apple", "type" to 0, "inv_type" to 0, "desc" to "apple (mock)", "asset_id" to UUID(0, 0)),
+            ),
+        )))
+        return Llsd.toXml(body).toByteArray(Charsets.UTF_8)
+    }
+    check("inventory fetch request body carries the trunk's shape") {
+        val parsed = Llsd.parseXml(InventoryFetch.requestBody(invRoot, invOwner)).asLlsdMap()
+        val entry = parsed?.get("folders").asLlsdList()?.firstOrNull().asLlsdMap()
+        entry?.get("folder_id") == invRoot &&
+            entry?.get("owner_id") == invOwner &&
+            entry?.get("fetch_folders") == true &&
+            entry?.get("fetch_items") == true &&
+            (entry?.get("sort_order") as? Number)?.toInt() == 1
+    }
+    check("inventory fetch parses a MockGrid-shaped reply") {
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(invReplyXml(invRoot)))
+        contents.size == 1 && contents[0].folderId == invRoot &&
+            contents[0].folders.size == 4 &&
+            contents[0].folders.map { it.name } == listOf("Textures", "Objects", "Notecards", "Calling Cards") &&
+            contents[0].folders.first { it.id == invCards }.typeDefault == 2 &&
+            contents[0].items.size == 2 &&
+            contents[0].items[0].name == "apple" &&
+            contents[0].items[1].name == "Zebra" &&
+            contents[0].items[1].assetId == invItemAsset &&
+            contents[0].items[1].description == "Zebra (mock)" &&
+            contents[0].items[0].assetType == 0 && contents[0].items[0].invType == 0
+    }
+    check("inventory fetch sorts items by name, case-insensitively") {
+        val body = mapOf("folders" to listOf(mapOf(
+            "folder_id" to invRoot,
+            "categories" to emptyList<Map<String, Any?>>(),
+            "items" to listOf(
+                mapOf("item_id" to invItemZebra, "name" to "Banana", "type" to 0, "inv_type" to 0),
+                mapOf("item_id" to invItemApple, "name" to "apple", "type" to 0, "inv_type" to 0),
+                mapOf("item_id" to invItemAsset, "name" to "cherry", "type" to 0, "inv_type" to 0),
+            ),
+        )))
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(body).toByteArray(Charsets.UTF_8)))
+        contents.size == 1 && contents[0].items.map { it.name } == listOf("apple", "Banana", "cherry")
+    }
+    check("inventory fetch reads a zero asset id as null, and a missing one too") {
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(invReplyXml(invRoot)))
+        val apple = contents[0].items.first { it.id == invItemApple }
+        val zebra = contents[0].items.first { it.id == invItemZebra }
+        apple.assetId == null && zebra.assetId == invItemAsset
+    }
+    check("inventory fetch defaults missing fields") {
+        val body = mapOf("folders" to listOf(mapOf(
+            "folder_id" to invRoot,
+            "categories" to listOf(mapOf("category_id" to invTextures)),
+            "items" to listOf(mapOf("item_id" to invItemZebra)),
+        )))
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(body).toByteArray(Charsets.UTF_8)))
+        contents.size == 1 &&
+            contents[0].folders.size == 1 &&
+            contents[0].folders[0].parentId == invRoot &&
+            contents[0].folders[0].name == "" &&
+            contents[0].folders[0].typeDefault == -1 &&
+            contents[0].folders[0].version == 0 &&
+            contents[0].items.size == 1 &&
+            contents[0].items[0].parentId == invRoot &&
+            contents[0].items[0].name == "" &&
+            contents[0].items[0].assetType == -1 &&
+            contents[0].items[0].invType == -1 &&
+            contents[0].items[0].description == "" &&
+            contents[0].items[0].assetId == null
+    }
+    check("inventory fetch skips entries without ids") {
+        val body = mapOf("folders" to listOf(
+            mapOf(
+                "categories" to listOf(mapOf("name" to "No id")),
+                "items" to listOf(mapOf("name" to "No id")),
+            ),
+            mapOf(
+                "folder_id" to invRoot,
+                "categories" to listOf(mapOf("name" to "No id"), mapOf("category_id" to invTextures, "name" to "Textures")),
+                "items" to listOf(mapOf("name" to "No id"), mapOf("item_id" to invItemZebra, "name" to "Zebra")),
+            ),
+        ))
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(body).toByteArray(Charsets.UTF_8)))
+        contents.size == 1 && contents[0].folders.size == 1 && contents[0].items.size == 1
+    }
+    check("inventory fetch parse never throws on malformed replies") {
+        InventoryFetch.parseReply(null).isEmpty() &&
+            InventoryFetch.parseReply("not a map").isEmpty() &&
+            InventoryFetch.parseReply(mapOf("folders" to "not a list")).isEmpty() &&
+            InventoryFetch.parseReply(mapOf<String, Any?>()).isEmpty()
+    }
+    check("inventory fetch returns null on a garbage reply body, never throws") {
+        val http = FakeHttp(HttpResponse(200, "not xml at all".toByteArray(Charsets.UTF_8)))
+        val contents = runBlocking {
+            InventoryFetch.fetch(http, "http://127.0.0.1:9000/inv", invRoot, invOwner)
+        }
+        contents == null && http.calls == 1
+    }
+    check("inventory fetch POSTs to the capability URL and returns the asked folder") {
+        val http = FakeHttp(HttpResponse(200, invReplyXml(invRoot)))
+        val contents = runBlocking {
+            InventoryFetch.fetch(http, "http://127.0.0.1:9000/inv", invRoot, invOwner)
+        }
+        http.calls == 1 && http.lastUrl == "http://127.0.0.1:9000/inv" &&
+            contents != null && contents.folderId == invRoot &&
+            contents.folders.size == 4 && contents.items.size == 2 &&
+            (Llsd.parseXml(http.lastBody!!.toByteArray(Charsets.UTF_8)).asLlsdMap()
+                ?.get("folders").asLlsdList()?.firstOrNull().asLlsdMap()
+                ?.get("folder_id") == invRoot)
+    }
+    check("inventory fetch throws the trunk's message on a non-2xx answer") {
+        val http = FakeHttp(HttpResponse(500, "boom".toByteArray(Charsets.UTF_8)))
+        val e = runBlocking {
+            runCatching { InventoryFetch.fetch(http, "http://127.0.0.1:9000/inv", invRoot, invOwner) }.exceptionOrNull()
+        }
+        e is java.io.IOException && e.message == "Inventory service answered HTTP 500"
+    }
+    check("inventory fetch throws on a blank capability URL") {
+        val http = FakeHttp(HttpResponse(200, invReplyXml(invRoot)))
+        val e = runBlocking {
+            runCatching { InventoryFetch.fetch(http, "", invRoot, invOwner) }.exceptionOrNull()
+        }
+        e is java.io.IOException && e.message == "This region does not offer inventory fetching" && http.calls == 0
+    }
+    check("inventory fetch returns null when the reply carries no entry for the asked folder") {
+        val http = FakeHttp(HttpResponse(200, invReplyXml(invTextures)))
+        val contents = runBlocking {
+            InventoryFetch.fetch(http, "http://127.0.0.1:9000/inv", invRoot, invOwner)
+        }
+        contents == null
+    }
+    check("inventory fetch parse returns one entry per folder asked for") {
+        val body = mapOf("folders" to listOf(
+            mapOf("folder_id" to invRoot, "categories" to emptyList<Map<String, Any?>>(), "items" to emptyList<Map<String, Any?>>()),
+            mapOf("folder_id" to invTextures, "categories" to emptyList<Map<String, Any?>>(), "items" to emptyList<Map<String, Any?>>()),
+        ))
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(body).toByteArray(Charsets.UTF_8)))
+        contents.size == 2 && contents.map { it.folderId } == listOf(invRoot, invTextures)
+    }
+    check("inventory withContents merges folders and items and marks the folder loaded") {
+        val skeleton = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(invReplyXml(invRoot)))[0]
+        val merged = skeleton.withContents(contents)
+        merged.folders.size == 5 &&
+            merged.folders[invTextures]?.name == "Textures" &&
+            merged.folders[invCards]?.name == "Calling Cards" &&
+            merged.state.items[invRoot]?.size == 2 &&
+            merged.state.items[invRoot]?.first()?.name == "apple" &&
+            invRoot in merged.state.loaded &&
+            merged.callingCardFolderId == invCards &&
+            merged.rootId == invRoot
+    }
+    check("inventory withContents replaces a folder's items wholesale on re-fetch") {
+        val skeleton = VrInventory.fromLogin(invRoot.toString(), emptyList())
+        val first = InventoryFetch.parseReply(Llsd.parseXml(invReplyXml(invRoot)))[0]
+        val once = skeleton.withContents(first)
+        val secondBody = mapOf("folders" to listOf(mapOf(
+            "folder_id" to invRoot,
+            "categories" to emptyList<Map<String, Any?>>(),
+            "items" to listOf(mapOf("item_id" to invItemApple, "name" to "apple", "type" to 0, "inv_type" to 0)),
+        )))
+        val second = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(secondBody).toByteArray(Charsets.UTF_8)))[0]
+        val twice = once.withContents(second)
+        twice.state.items[invRoot]?.size == 1 &&
+            twice.state.items[invRoot]?.first()?.id == invItemApple &&
+            invRoot in twice.state.loaded &&
+            twice.folders.size == once.folders.size
+    }
+    check("inventory skeleton plus contents browses end to end") {
+        val skeleton = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(invReplyXml(invRoot)))[0]
+        val merged = skeleton.withContents(contents)
+        merged.state.children(invRoot).map { it.name } ==
+            listOf("Calling Cards", "Notecards", "Objects", "Textures", "Trash") &&
+            merged.state.items[invRoot]?.map { it.name } == listOf("apple", "Zebra") &&
+            merged.state.folderBreadcrumb(invTextures) == "Textures" &&
+            merged.hasSkeleton
+    }
+    check("region connect fetchInventoryFolder throws when not connected") {
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope)
+        val e = runBlocking {
+            runCatching { rc.fetchInventoryFolder(invRoot) }.exceptionOrNull()
+        }
+        val ok = e is java.io.IOException && e.message == "Not connected to a region" &&
+            rc.inventoryCapability == null && rc.capabilities.isEmpty()
+        scope.cancel()
+        ok
     }
 
     println()

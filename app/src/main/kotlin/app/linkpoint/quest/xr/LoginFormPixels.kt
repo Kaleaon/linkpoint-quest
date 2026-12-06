@@ -94,6 +94,13 @@ enum class LoginFormField {
      * dialog view, never from a form tap.
      */
     DIALOG,
+    /**
+     * The rename draft (M6 step 41) — the VR keyboard's field
+     * when it types an inventory item's new name. Same
+     * discipline as CHAT: no form rect, opened from the
+     * inventory view, never from a form tap.
+     */
+    RENAME,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -181,20 +188,21 @@ object LoginFormLayout {
         LoginFormField.TELEPORT_Y -> "Y"
         LoginFormField.TELEPORT_Z -> "Z"
         LoginFormField.DIALOG -> "DIALOG"
+        LoginFormField.RENAME -> "RENAME"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / teleport views, never from a
+     * chat / IM / group / dialog / inventory / teleport views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
     val formFields: List<LoginFormField> =
         LoginFormField.entries.filter {
             it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP &&
-                it != LoginFormField.DIALOG &&
+                it != LoginFormField.DIALOG && it != LoginFormField.RENAME &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
                 it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
         }
@@ -231,6 +239,10 @@ object LoginFormLayout {
         // CHAT (the keyboard opens on it from the script
         // dialog view, M6 step 29).
         LoginFormField.DIALOG -> PanelRect(0f, 0f, 0f, 0f)
+        // RENAME has no form rect either — same discipline as
+        // CHAT (the keyboard opens on it from the inventory
+        // view, M6 step 41).
+        LoginFormField.RENAME -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

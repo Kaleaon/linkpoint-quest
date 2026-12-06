@@ -2004,6 +2004,38 @@ class RegionConnect(
     }
 
     /**
+     * Rename one inventory item on the grid (M6 step 41 —
+     * docs/M6-INVENTORY.md): a reliable UpdateInventoryItem
+     * (Low 266) carrying the item's full record with the new
+     * name — the flat viewer's own rename route (the base's
+     * `UdpInventoryDataSource.updateItem` sends exactly this
+     * message, and the flat viewer's `InventoryRepository`
+     * falls back to it whenever the AIS capability is absent),
+     * so the rename stands on the flat viewer too and across
+     * logins. Only a fetched item can be renamed this way:
+     * the update writes the whole record, so the caller must
+     * pass the item as the fetch carried it (permissions,
+     * sale info, creation date — the fetch keeps them all, so
+     * the write returns them unchanged); an item that was
+     * never fetched has no honest packet — the base throws
+     * instead of inventing one — and the activity only offers
+     * rename on rows it shows, which are fetched. The shell
+     * has no AIS3 client, so this is UDP-only; the base
+     * would try the AIS3 PATCH first. Returns false — and
+     * sends nothing — when not CONNECTED or with no circuit.
+     * The caller owns the local record — and like a delete,
+     * the local rename waits for this send: a failed send
+     * keeps the old name, because the grid would still hold
+     * it and a row that silently returns reads as broken.
+     */
+    fun renameInventoryItem(item: InventoryItem, newName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.updateInventoryItem(agentId(), sessionId(), listOf(item.copy(name = newName))))
+        return true
+    }
+
+    /**
      * Ask the simulator for the resident's mute list (M6
      * step 36 — docs/M6-MUTE-SEED.md): a reliable
      * `MuteListRequest` (Low 262) carrying the CRC of

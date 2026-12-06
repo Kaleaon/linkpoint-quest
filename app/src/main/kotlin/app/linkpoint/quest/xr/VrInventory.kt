@@ -175,6 +175,31 @@ data class VrInventory(
     }
 
     /**
+     * Rename one item's local record (M6, step 41 —
+     * docs/M6-INVENTORY.md): the folder holding it keeps
+     * the item under its new name, sorted by name like the
+     * fetch sorts them — a rename can move the row — and
+     * every other folder stands. An unknown id changes
+     * nothing. The folder stays in `loaded` — it was
+     * fetched, and the rename is only the immediate echo of
+     * a rename send that already returned true.
+     */
+    fun withRenamed(itemId: UUID, newName: String): VrInventory {
+        val holder = state.items.entries.firstOrNull { (_, items) ->
+            items.any { it.id == itemId }
+        } ?: return this
+        val item = holder.value.first { it.id == itemId }
+        val renamed = item.copy(name = newName)
+        return VrInventory(
+            state.copy(
+                items = state.items + (holder.key to holder.value
+                    .map { if (it.id == itemId) renamed else it }
+                    .sortedBy { it.name.lowercase() }),
+            ),
+        )
+    }
+
+    /**
      * The folder a friendship accept files the calling card
      * in — the flat viewer's chain: the folder with
      * `typeDefault == 2`, then the inventory root, then the

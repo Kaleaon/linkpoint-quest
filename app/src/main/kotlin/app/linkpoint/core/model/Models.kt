@@ -65,6 +65,34 @@ data class InventoryItem(
     /** Asset type: 0 texture, 1 sound, 3 landmark, 5 clothing, 6 object, 7 notecard, 10 script, 13 body part, 20 animation, 21 gesture, 49 mesh. */
     val assetType: Int, val invType: Int, val description: String, val assetId: UUID?,
     val flags: Int = 0,
+    // The full record, carried since M6 step 41 (docs/M6-INVENTORY.md):
+    // the UDP UpdateInventoryItem message (Low 266) writes the whole
+    // item — permissions, sale info, creation date — so the model
+    // holds it all, linkpoint-base's U-22 shape field-for-field.
+    // Fields a fetch did not carry keep the defaults; the
+    // folder-contents parser fills every one the service sends.
+    // A fetch that dropped them would corrupt an item on rename:
+    // the update would write zeros back over its real permissions.
+    // This file diverges from the android trunk pin by these
+    // defaulted fields until a trunk re-vendor brings them in
+    // (docs/SEAM.md) — every existing constructor call still
+    // compiles, because all of them are defaulted.
+    val creatorId: UUID = UUID(0, 0),
+    val ownerId: UUID = UUID(0, 0),
+    val groupId: UUID = UUID(0, 0),
+    /** Permission masks as U32 bit patterns (base / owner / group / everyone / next-owner). */
+    val baseMask: Int = 0,
+    val ownerMask: Int = 0,
+    val groupMask: Int = 0,
+    val everyoneMask: Int = 0,
+    val nextOwnerMask: Int = 0,
+    /** True when the item is owned by its group (the permissions' is_owner_group). */
+    val groupOwned: Boolean = false,
+    /** Sale type (0 not for sale, 1 original, 2 copy, 3 contents) and price in L$. */
+    val saleType: Int = 0,
+    val salePrice: Int = 0,
+    /** Creation time as Unix seconds, as the wire carries it. */
+    val creationDate: Int = 0,
 ) {
     /** Classic/BoM wearable slot index (`flags and 0xFF`) when [assetType] is Clothing (5) or Bodypart (13). */
     val wearableType: WearableType?

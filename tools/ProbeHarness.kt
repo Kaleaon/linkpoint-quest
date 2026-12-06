@@ -354,6 +354,9 @@ import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
+import app.linkpoint.quest.xr.InventoryRename
+import app.linkpoint.quest.xr.InventoryRenameTap
+import app.linkpoint.quest.xr.validateRename
 import app.linkpoint.quest.xr.MOVE_FOLDER_PICKER_VISIBLE_ROWS
 import app.linkpoint.quest.xr.MoveFolderHit
 import app.linkpoint.quest.xr.MoveFolderPanelLayout
@@ -1114,7 +1117,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Models blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==
-            "c11d76ecbfc150eb44932aa8506a227955d1287f"
+            "366e329c629541a41c3c18342462248ebabd27a3"
     }
     check("build version in sync") {
         QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
@@ -3058,7 +3061,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "7e5dacc19513386ddc46866b6a57522e147cb905"
+        gitBlobSha(bytes) == "0c4d0c4072fcca2af32bbe49c72496e8bf56b01b"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3066,7 +3069,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "1e2567bd081c742e8b372fd47087b304da91ae64"
+        gitBlobSha(bytes) == "04e9dcd490f6091c9918e1ddcb97b4ef9fd8033d"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -18955,6 +18958,236 @@ fun main(args: Array<String>) {
         // item/folder, 2 for the empty name (str1 length + NUL).
         out.id == Msg.MoveInventoryItem && out.reliable &&
             out.body.size == 68 && out.body[32] == 0.toByte()
+    }
+
+    // --- 95. M6, step 41 — rename inventory items from VR
+    // (docs/M6-INVENTORY.md): RENAME on the inventory view
+    // (the band between the rows and the bottom row, left of
+    // MOVE) latches the rename arm; a tap on an item row opens
+    // the VR keyboard prefilled with the item's name; DONE
+    // returns with the draft standing, and a tap on RENAME
+    // applies it through a reliable UpdateInventoryItem (Low
+    // 266 — the flat viewer's own rename route), carrying the
+    // item's full record with the new name. The fetch now
+    // carries that record (permissions / sale_info / flags /
+    // created_at, the base's U-22 shape), the CRC is pinned to
+    // linkpoint-base's golden value, and the local record takes
+    // the new name only when the send returns true.
+    // The golden-CRC fixture, ported from linkpoint-base's
+    // InventoryMessagesTest (every field ItemCRC reads pinned).
+    fun goldenRenameItem() = InventoryItem(
+        id = UUID.fromString("12345678-9abc-def0-1234-56789abcdef0"),
+        parentId = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff"),
+        name = "Golden Item", assetType = 5, invType = 18, description = "golden desc",
+        assetId = UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+        creatorId = UUID.fromString("11111111-2222-3333-4444-555555555555"),
+        ownerId = UUID.fromString("66666666-7777-8888-9999-000000000000"),
+        groupId = UUID(0, 0),
+        baseMask = 0x7FFFFFFF, ownerMask = 0x7FFFFFFF, groupMask = 0, everyoneMask = 0, nextOwnerMask = 0x7FFF,
+        groupOwned = false, flags = 0x30000, saleType = 1, salePrice = 10, creationDate = 1700000000,
+    )
+    check("rename arm starts disarmed with nothing pending") {
+        val arm = InventoryRename.EMPTY
+        !arm.armed && arm.pendingId == null
+    }
+    check("RENAME toggles the arm and a re-arm clears the pending mark") {
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val rearmed = picked.toggleArmed()
+        val disarmed = rearmed.toggleArmed()
+        armed.armed && picked.pendingId == invItemZebra &&
+            !rearmed.armed && rearmed.pendingId == null &&
+            disarmed.armed && disarmed.pendingId == null
+    }
+    check("a tap while disarmed is not a rename tap") {
+        val (next, tap) = InventoryRename.EMPTY.tap(invItemZebra)
+        tap is InventoryRenameTap.NotArmed && next == InventoryRename.EMPTY
+    }
+    check("a tap opens the keyboard for that item and a tap on a different item re-targets") {
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (picked, first) = armed.tap(invItemZebra)
+        val (retargeted, second) = picked.tap(invItemApple)
+        val (_, third) = retargeted.tap(invItemZebra)
+        first is InventoryRenameTap.OpenKeyboard &&
+            (first as InventoryRenameTap.OpenKeyboard).itemId == invItemZebra &&
+            picked.pendingId == invItemZebra &&
+            second is InventoryRenameTap.OpenKeyboard &&
+            (second as InventoryRenameTap.OpenKeyboard).itemId == invItemApple &&
+            retargeted.pendingId == invItemApple &&
+            third is InventoryRenameTap.OpenKeyboard &&
+            (third as InventoryRenameTap.OpenKeyboard).itemId == invItemZebra
+    }
+    check("BACK clears the pending mark but keeps the arm; disarm clears both") {
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val backed = picked.clearPending()
+        backed.armed && backed.pendingId == null &&
+            picked.disarm() == InventoryRename.EMPTY
+    }
+    check("validateRename refuses a blank draft and an unchanged name, and allows a new one") {
+        val item = goldenRenameItem()
+        validateRename(item, "") == "NAME CANNOT BE BLANK" &&
+            validateRename(item, "   ") == "NAME CANNOT BE BLANK" &&
+            validateRename(item, "Golden Item") == "NAME UNCHANGED" &&
+            validateRename(item, "Renamed Golden") == null
+    }
+    check("withRenamed renames and re-sorts the folder, and an unknown id changes nothing") {
+        val merged = invMerged()
+        val renamed = merged.withRenamed(invItemZebra, "Apple 2")
+        renamed.state.items[invRoot]?.map { it.name } == listOf("apple", "Apple 2") &&
+            merged.withRenamed(dialogId(9), "Nope") == merged
+    }
+    check("parseReply carries the full record: permissions, sale info, flags, creation date") {
+        val itemMap = mapOf(
+            "item_id" to invItemZebra, "parent_id" to invRoot, "name" to "Zebra",
+            "type" to 5, "inv_type" to 6, "desc" to "A zebra", "asset_id" to invItemAsset,
+            "permissions" to mapOf(
+                "creator_id" to UUID.fromString("11111111-2222-3333-4444-555555555555"),
+                "owner_id" to UUID.fromString("66666666-7777-8888-9999-000000000000"),
+                "group_id" to UUID(0, 0),
+                "base_mask" to 0x7FFFFFFF, "owner_mask" to 0x7FFF, "group_mask" to 0,
+                "everyone_mask" to 0, "next_owner_mask" to 0x7FFF, "is_owner_group" to false,
+            ),
+            "sale_info" to mapOf("sale_type" to "copy", "sale_price" to 250),
+            "flags" to byteArrayOf(0, 3, 0, 0),
+            "created_at" to 1700000000,
+        )
+        val body = mapOf("folders" to listOf(mapOf(
+            "folder_id" to invRoot, "categories" to emptyList<Map<String, Any?>>(),
+            "items" to listOf(itemMap),
+        )))
+        val item = InventoryFetch.parseReply(Llsd.parseXml(Llsd.toXml(body)))[0].items[0]
+        item.creatorId == UUID.fromString("11111111-2222-3333-4444-555555555555") &&
+            item.ownerId == UUID.fromString("66666666-7777-8888-9999-000000000000") &&
+            item.groupId == UUID(0, 0) &&
+            item.baseMask == 0x7FFFFFFF && item.ownerMask == 0x7FFF &&
+            item.groupMask == 0 && item.everyoneMask == 0 && item.nextOwnerMask == 0x7FFF &&
+            !item.groupOwned && item.flags == 0x30000 &&
+            item.saleType == 2 && item.salePrice == 250 && item.creationDate == 1700000000
+    }
+    check("parseReply with no permissions, sale, flags or creation date reads the defaults") {
+        val item = invMerged().state.items[invRoot]?.first { it.id == invItemZebra }!!
+        item.creatorId == UUID(0, 0) && item.ownerId == UUID(0, 0) && item.groupId == UUID(0, 0) &&
+            item.baseMask == 0 && item.ownerMask == 0 && item.groupMask == 0 &&
+            item.everyoneMask == 0 && item.nextOwnerMask == 0 && !item.groupOwned &&
+            item.flags == 0 && item.saleType == 0 && item.salePrice == 0 && item.creationDate == 0
+    }
+    check("itemCrc matches linkpoint-base's golden value") {
+        Messages.itemCrc(goldenRenameItem()) == 1469473303L
+    }
+    check("updateInventoryItem carries the full record and the CRC, field by field") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.updateInventoryItem(agent, session, listOf(goldenRenameItem()))
+        val r = WireReader(out.body)
+        out.id == Msg.UpdateInventoryItem && out.reliable &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == UUID(0, 0) && // message TransactionID: null, as Lumiya sends for edits
+            r.u8() == 1 && // one InventoryData block
+            r.uuid() == UUID.fromString("12345678-9abc-def0-1234-56789abcdef0") &&
+            r.uuid() == UUID.fromString("00112233-4455-6677-8899-aabbccddeeff") &&
+            r.u32() == 0L && // CallbackID
+            r.uuid() == UUID.fromString("11111111-2222-3333-4444-555555555555") &&
+            r.uuid() == UUID.fromString("66666666-7777-8888-9999-000000000000") &&
+            r.uuid() == UUID(0, 0) && // GroupID
+            r.u32() == 0x7FFFFFFFL && // BaseMask
+            r.u32() == 0x7FFFFFFFL && // OwnerMask
+            r.u32() == 0L && // GroupMask
+            r.u32() == 0L && // EveryoneMask
+            r.u32() == 0x7FFFL && // NextOwnerMask
+            r.u8() == 0 && // GroupOwned
+            r.uuid() == UUID(0, 0) && // per-item TransactionID (no upload transaction in the model)
+            r.u8() == 5 && // Type (asset type, S8)
+            r.u8() == 18 && // InvType (S8)
+            r.u32() == 0x30000L && // Flags
+            r.u8() == 1 && // SaleType
+            r.s32() == 10 && // SalePrice
+            r.str1() == "Golden Item" &&
+            r.str1() == "golden desc" &&
+            r.s32() == 1700000000 && // CreationDate
+            r.u32() == 1469473303L && // CRC
+            r.remaining == 0
+    }
+    check("updateInventoryItem with a renamed copy carries the new name and the same CRC") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val golden = goldenRenameItem()
+        val renamed = golden.copy(name = "Renamed Golden")
+        val out = Messages.updateInventoryItem(agent, session, listOf(renamed))
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.uuid(); r.u8()
+        r.uuid(); r.uuid(); r.u32()
+        r.uuid(); r.uuid(); r.uuid()
+        r.u32(); r.u32(); r.u32(); r.u32(); r.u32()
+        r.u8(); r.uuid()
+        r.u8(); r.u8(); r.u32(); r.u8(); r.s32()
+        Messages.itemCrc(renamed) == Messages.itemCrc(golden) &&
+            r.str1() == "Renamed Golden" && r.str1() == "golden desc" &&
+            r.s32() == 1700000000 && r.u32() == 1469473303L && r.remaining == 0
+    }
+    check("inventory layout: RENAME hits the band left of MOVE") {
+        InventoryPanelLayout.hitAt(0.1641f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.5f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.33f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
+            InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back
+    }
+    check("inventory render draws RENAME teal in the band, lit while armed") {
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val armed = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, renameArmed = true), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 168, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 168, 360), 94, 234, 212)
+    }
+    check("rename field has no form rect, so fieldAt never returns it") {
+        LoginFormLayout.rect(LoginFormField.RENAME) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.RENAME !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.RENAME) == "RENAME"
+    }
+    check("renameInventoryItem sends a reliable UpdateInventoryItem with the renamed item") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "Zebra (mock)", invItemAsset)
+        val sent = rc.renameInventoryItem(item, "Zebra 2")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.UpdateInventoryItem }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), message TransactionID
+        // zero, one block, the item's id + parent, CallbackID 0,
+        // zero permissions, GroupOwned 0, zero transaction id,
+        // type / inv_type / flags / sale, the new name, the old
+        // description, creation date 0, and the CRC — the same
+        // CRC the item carried before the rename, because the
+        // name is not in it.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID(0, 0) && r?.u8() == 1 &&
+            r?.uuid() == invItemZebra && r?.uuid() == invRoot && r?.u32() == 0L &&
+            r?.uuid() == UUID(0, 0) && r?.uuid() == UUID(0, 0) && r?.uuid() == UUID(0, 0) &&
+            r?.u32() == 0L && r?.u32() == 0L && r?.u32() == 0L && r?.u32() == 0L && r?.u32() == 0L &&
+            r?.u8() == 0 && r?.uuid() == UUID(0, 0) &&
+            r?.u8() == 0 && r?.u8() == 0 && r?.u32() == 0L && r?.u8() == 0 && r?.s32() == 0 &&
+            r?.str1() == "Zebra 2" && r?.str1() == "Zebra (mock)" &&
+            r?.s32() == 0 && r?.u32() == Messages.itemCrc(item.copy(name = "Zebra 2")) &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("renameInventoryItem before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "Zebra (mock)", invItemAsset)
+        val ok = !rc.renameInventoryItem(item, "Zebra 2") && created.isEmpty()
+        scope.cancel()
+        ok
     }
 
     println()

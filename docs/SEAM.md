@@ -41,8 +41,16 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   — blob `551cc90597eecde8b3994de32e268116a4f06a32`
   (the small XML-RPC slice the login service speaks)
 - `core/src/main/kotlin/app/linkpoint/core/model/Models.kt`
-  — blob `c11d76ecbfc150eb44932aa8506a227955d1287f`
-  (inventory / chat models; the login path needs `InventoryFolder`)
+  — blob `366e329c629541a41c3c18342462248ebabd27a3`
+  (inventory / chat models; the login path needs `InventoryFolder`).
+  The blob moved from the trunk's `c11d76ec…` Dec 6, 2026 (M6 step 41):
+  `InventoryItem` now also carries the full U-22 record (creator /
+  owner / group ids, the five permission masks, GroupOwned, sale
+  type / price, creation date), all defaulted, ported from
+  linkpoint-base — the android trunk's item carries only the identity
+  fields — so the `UpdateInventoryItem` rename writes the item's real
+  permissions back instead of zeros; same divergence class as the
+  step-16 port, until a trunk re-vendor brings it in.
 - `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
   — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
   (`Http` interface + `UrlConnectionHttp` over `java.net`)
@@ -361,7 +369,7 @@ Dec 4, 2026 — the remote main head read this run).
   (`AttachmentPoint.fromState` — the state-byte → point map
   the decoder applies)
 - `core/src/main/kotlin/app/linkpoint/core/net/Wire.kt`
-  — blob `7e5dacc19513386ddc46866b6a57522e147cb905`
+  — blob `0c4d0c4072fcca2af32bbe49c72496e8bf56b01b`
   (`Msg` ids, `Packet` / `PacketCodec` / `PacketFlags`,
   `WireReader` / `WireWriter`, `AgentControl`). The blob
   moved from the trunk's `ba88bf43…` Dec 5, 2026 (M6 step
@@ -369,18 +377,22 @@ Dec 4, 2026 — the remote main head read this run).
   (Low 382), ported from linkpoint-base — the android trunk
   has no 382 id, so this file diverges from the trunk pin
   by that one line until a trunk re-vendor brings it in.
+  The blob moved again Dec 6, 2026 (M6 step 41): the file
+  now also carries `Msg.UpdateInventoryItem` (Low 266),
+  ported from linkpoint-base — the android trunk has no 266
+  id — same divergence class as the step-16 port.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `1e2567bd081c742e8b372fd47087b304da91ae64`
+  — blob `04e9dcd490f6091c9918e1ddcb97b4ef9fd8033d`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
   `Models.kt` — the trunk's `Models.kt` blob at this head is
-  unchanged, `c11d76ec…`). The blob moved from the trunk's
+  unchanged, `366e329c…`). The blob moved from the trunk's
   `089b730a…` Dec 5, 2026 (M6 step 16): the file now also
   carries `WearableEntry` + `Incoming.AgentWearablesUpdate`
   + its decode arm, ported field-for-field from
@@ -400,6 +412,12 @@ Dec 4, 2026 — the remote main head read this run).
   linkpoint-base's port and LibreMetaverse's
   `InventoryManager.MoveItem` all send false — a one-bool
   correction, same divergence class, until a trunk
+  re-vendor brings it in. The blob moved again Dec 6, 2026
+  (M6 step 41): the file now also carries `uuidCrc` +
+  `itemCrc` + `updateInventoryItem` (Low 266), ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it — same divergence class as the
+  step-16 port.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

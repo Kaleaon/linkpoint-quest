@@ -13,6 +13,7 @@ import app.linkpoint.core.model.EstateCovenantInfo
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.core.model.GroupProfile
+import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.ObjectInspectInfo
 import app.linkpoint.core.model.ParcelAccessEntry
 import app.linkpoint.core.model.PaymentValidator
@@ -1222,6 +1223,68 @@ object Messages {
         agentData(agentId, sessionId).u8(1).uuid(folderId).toByteArray(),
         true,
     )
+
+    /**
+     * The LLUUID CRC of LibreMetaverse (`UUID.CRC()`): the sum,
+     * mod 2^32, of the UUID's four big-endian U32 words. Returned
+     * as a Long holding the unsigned value. Ported field-for-field
+     * from linkpoint-base (M6 step 41, docs/M6-INVENTORY.md) —
+     * the android trunk carries no CRC helper.
+     */
+    fun uuidCrc(u: UUID): Long {
+        fun w(v: Long) = v and 0xFFFFFFFFL
+        return (w(u.mostSignificantBits ushr 32) + w(u.mostSignificantBits) +
+            w(u.leastSignificantBits ushr 32) + w(u.leastSignificantBits)) and 0xFFFFFFFFL
+    }
+
+    /**
+     * The CRC an UpdateInventoryItem block carries, computed
+     * exactly as LibreMetaverse's `InventoryManager.ItemCRC`:
+     * the UUID CRCs of asset / parent / item / creator / owner /
+     * group, the owner / next-owner / everyone / group masks, then
+     * flags, inventory type, asset type, creation date, sale price
+     * and the sale type times 0x07073096 — all mod 2^32. The name
+     * is NOT in the CRC: a rename writes the same CRC the item
+     * already carried. Ported field-for-field from linkpoint-base
+     * (M6 step 41) — the android trunk carries no builder for it.
+     */
+    fun itemCrc(item: InventoryItem): Long {
+        fun u(v: Int) = v.toLong() and 0xFFFFFFFFL
+        val crc = uuidCrc(item.assetId ?: NULL_UUID) + uuidCrc(item.parentId) + uuidCrc(item.id) +
+            uuidCrc(item.creatorId) + uuidCrc(item.ownerId) + uuidCrc(item.groupId) +
+            u(item.ownerMask) + u(item.nextOwnerMask) + u(item.everyoneMask) + u(item.groupMask) +
+            u(item.flags) + u(item.invType) + u(item.assetType) + u(item.creationDate) + u(item.salePrice) +
+            ((item.saleType.toLong() and 0xFF) * 0x07073096L)
+        return crc and 0xFFFFFFFFL
+    }
+
+    /**
+     * UpdateInventoryItem (Low 266, zerocoded in the template):
+     * write each item's full record. The message-level TransactionID
+     * is the caller's (asset-upload flows own it; inventory edits
+     * pass the null UUID, as Lumiya does), and each block's own
+     * TransactionID is null for the same reason — the viewer's
+     * transaction ids are set by upload flows, never by edits.
+     * CallbackID is 0: the shell does not correlate async responses.
+     * Ported field-for-field from linkpoint-base (M6 step 41) — the
+     * android trunk carries no builder for it.
+     */
+    fun updateInventoryItem(agentId: UUID, sessionId: UUID, items: List<InventoryItem>, transactionId: UUID = NULL_UUID): Outgoing {
+        val w = agentData(agentId, sessionId).uuid(transactionId).u8(items.size)
+        for (item in items) {
+            w.uuid(item.id).uuid(item.parentId).u32(0)
+                .uuid(item.creatorId).uuid(item.ownerId).uuid(item.groupId)
+                .u32(item.baseMask.toLong() and 0xFFFFFFFFL).u32(item.ownerMask.toLong() and 0xFFFFFFFFL)
+                .u32(item.groupMask.toLong() and 0xFFFFFFFFL).u32(item.everyoneMask.toLong() and 0xFFFFFFFFL)
+                .u32(item.nextOwnerMask.toLong() and 0xFFFFFFFFL).bool(item.groupOwned)
+                .uuid(NULL_UUID)
+                .u8(item.assetType).u8(item.invType).u32(item.flags.toLong() and 0xFFFFFFFFL)
+                .u8(item.saleType).s32(item.salePrice)
+                .str1(item.name).str1(item.description)
+                .s32(item.creationDate).u32(itemCrc(item))
+        }
+        return Outgoing(Msg.UpdateInventoryItem, w.toByteArray(), true)
+    }
 
     /**
      * MoveInventoryItem (Low 268): reparent one item, each

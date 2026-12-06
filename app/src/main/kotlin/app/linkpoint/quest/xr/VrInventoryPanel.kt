@@ -195,9 +195,20 @@ data class InventoryPanelState(
      */
     val moveArmed: Boolean = false,
     val pendingMoveId: UUID? = null,
+    /**
+     * The rename arm (M6, step 41 —
+     * docs/M6-INVENTORY.md): [renameArmed] says RENAME is
+     * latched, and [pendingRenameId] is the item id waiting
+     * for its new name, if any. The pending row reads
+     * " (RENAME?)" after its name, so the rename the wearer
+     * is about to apply is visible on the row itself, not
+     * only on the status line.
+     */
+    val renameArmed: Boolean = false,
+    val pendingRenameId: UUID? = null,
 )
 
-/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, or BACK. */
+/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the RENAME button, or BACK. */
 sealed interface InventoryPanelHit {
     /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
@@ -226,6 +237,16 @@ sealed interface InventoryPanelHit {
      * check the arm.
      */
     object Move : InventoryPanelHit
+    /**
+     * The RENAME button (M6 step 41, docs/M6-INVENTORY.md)
+     * — latches the rename arm, or applies the standing
+     * draft when one is pending; a tap on an item row then
+     * opens the VR keyboard prefilled with that item's
+     * name. The button draws even when nothing is armed —
+     * the wearer arms it to rename, not only to check the
+     * arm.
+     */
+    object Rename : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
 }
@@ -272,9 +293,19 @@ object InventoryPanelLayout {
     val moveButton = PanelRect(0.3828f, 0.6600f, 0.2344f, 0.0859f)
 
     /**
+     * RENAME — the band between the rows and the bottom row
+     * (M6 step 41, docs/M6-INVENTORY.md): latches the rename
+     * arm, or applies the standing draft when one is pending.
+     * It sits left of MOVE in the band — the mirror of MUTED's
+     * slot on the bottom row — the same size as BACK, without
+     * moving anything the wearer's hand already knows.
+     */
+    val renameButton = PanelRect(0.0469f, 0.6600f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). MUTED,
-     * DELETE and MOVE win over a row — the rects do not
+     * DELETE, MOVE and RENAME win over a row — the rects do not
      * overlap, so the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): InventoryPanelHit? {
@@ -282,6 +313,7 @@ object InventoryPanelLayout {
         if (mutedButton.contains(u, v)) return InventoryPanelHit.Muted
         if (deleteButton.contains(u, v)) return InventoryPanelHit.Delete
         if (moveButton.contains(u, v)) return InventoryPanelHit.Move
+        if (renameButton.contains(u, v)) return InventoryPanelHit.Rename
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> InventoryPanelHit.Back
@@ -317,7 +349,10 @@ object InventoryPanelLayout {
  * from the bottom row, left of BACK; MOVE latches the move
  * arm from the band between the rows and the bottom row,
  * and a picked item's row reads " (MOVE?)" while the folder
- * picker waits for its destination (M6 step 40). Or the empty hint when
+ * picker waits for its destination (M6 step 40); RENAME
+ * latches the rename arm from the same band, left of MOVE,
+ * and a pending rename's row reads " (RENAME?)" while the
+ * new name waits to be applied (M6 step 41). Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -397,6 +432,10 @@ fun renderInventoryPanelPixels(
             // name while the arm waits for its destination
             // folder (M6 step 40) — the pick the wearer is
             // about to complete is visible on the row itself.
+            // A pending rename's row reads " (RENAME?)" after
+            // its name while the arm waits for the new name to
+            // be applied (M6 step 41) — the rename the wearer
+            // is about to apply is visible on the row itself.
             val text = entry.describe() +
                 if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.assetId != null &&
@@ -404,7 +443,8 @@ fun renderInventoryPanelPixels(
                 ) " (PLAYING)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else "" +
-                if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else ""
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else ""
             drawText(
                 pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,
@@ -491,6 +531,28 @@ fun renderInventoryPanelPixels(
     }
     val moveY = vy + (vh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "MOVE", valueScale, vx + vw / 2, moveY, BUTTON_TEXT)
+
+    // RENAME: teal, the band between the rows and the bottom
+    // row, left of MOVE — latches the rename arm, or applies
+    // the standing draft when one is pending (M6 step 41,
+    // docs/M6-INVENTORY.md); lit while armed, so the wearer
+    // sees the arm is live before tapping a row. It draws
+    // even when disarmed, so the wearer arms it to rename,
+    // not only to check the arm.
+    val (rx, ry, rw, rh) = intArrayOf(
+        (InventoryPanelLayout.renameButton.x * width).toInt(),
+        (InventoryPanelLayout.renameButton.y * height).toInt(),
+        (InventoryPanelLayout.renameButton.w * width).toInt(),
+        (InventoryPanelLayout.renameButton.h * height).toInt(),
+    )
+    val renameHovered = state.hover?.let { InventoryPanelLayout.renameButton.contains(it.u, it.v) } ?: false
+    val renameFill = if (state.renameArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, rx, ry, rw, rh, if (renameHovered) BUTTON_FILL_HOVER else renameFill)
+    if (renameHovered) {
+        drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val renameY = ry + (rh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "RENAME", valueScale, rx + rw / 2, renameY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -8,13 +8,161 @@ ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed Dec 6, 2026 (remote
 d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
 ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
 4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Step 40 landed Dec 6, 2026 (remote
-b8e0d7facd4835a07566b5494de2385fd407082a). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
-+ 38 + 40 host-verified by ProbeHarness sections 66 (11 checks) + 67
+b8e0d7facd4835a07566b5494de2385fd407082a). Step 41 landed Dec 6, 2026 (remote
+—). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
++ 38 + 40 + 41 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
-(12 checks, harness 1478 total) + 94 (19 checks, harness 1509 total).
+(12 checks, harness 1478 total) + 94 (19 checks, harness 1509 total) + 95
+(17 checks, harness 1528 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 41 — renaming inventory items from the view
+
+The inventory view could wear, detach, play, activate,
+delete and move — but never re-label anything: renaming a
+mislabeled item meant leaving VR for the flat viewer.
+This step is the rename. Renaming is not destructive —
+the grid rewrites the item's name on `UpdateInventoryItem`
+(Low 266) — but the update writes the item's WHOLE
+record, permissions and sale info included, so the view
+still never renames on a single tap: RENAME latches an
+arm, a tap on an item row opens the VR keyboard prefilled
+with the item's current name, DONE returns with the draft
+standing, and a tap on RENAME applies it.
+
+- **The wire (vendored trunk — ported from linkpoint-base)**
+  — `Messages.updateInventoryItem` (Low 266) was NOT in the
+  vendored trunk, so this step ports it field-for-field
+  from linkpoint-base (`Messages.kt`, U-22): agent + session
+  + message TransactionID (null — the viewer's transaction
+  ids are set by upload flows, never by edits) + count +
+  one block per item (item id + folder id + CallbackID 0 +
+  creator / owner / group + the five permission masks +
+  GroupOwned + the block's own TransactionID (null, the
+  same reason) + asset type + inventory type + flags +
+  sale type + sale price + name + description + creation
+  date + CRC). The CRC is `itemCrc`, ported with it:
+  LibreMetaverse's `InventoryManager.ItemCRC` — the UUID
+  CRCs of asset / parent / item / creator / owner /
+  group, the owner / next-owner / everyone / group masks,
+  then flags, inventory type, asset type, creation date,
+  sale price and the sale type times 0x07073096, all mod
+  2^32 — pinned to linkpoint-base's golden value
+  1469473303 (its `InventoryMessagesTest` fixture, ported
+  with the same UUIDs). The name is NOT in the CRC: a
+  rename writes the same CRC the item already carried.
+  `Msg.UpdateInventoryItem` (Low 266) joins the trunk's
+  `Msg` enum the same way `AgentWearablesUpdate` did in
+  step 16 — the android trunk carries no 266 id, so the
+  file diverges from the trunk pin by that one line until
+  a trunk re-vendor brings it in (docs/SEAM.md). The
+  rename is the flat viewer's own route: the base's
+  `UdpInventoryDataSource.updateItem` sends exactly this
+  message, and the flat viewer's `InventoryRepository`
+  falls back to it whenever the AIS capability is absent
+  — so the rename stands on the flat viewer too and
+  across logins. The shell has no AIS3 client, so this
+  is UDP-only; the base would try the AIS3 PATCH first.
+- **The full record (vendored trunk — extended, fetch
+  filled)** — the trunk's `InventoryItem` carried only
+  the identity fields (id / parent / name / types /
+  description / asset id / flags), so a rename would
+  have written zeros back over the item's real
+  permissions — linkpoint-base's own warning, that a
+  fetch which dropped them would corrupt an item on
+  rename. The model now carries the whole U-22 record
+  (creator / owner / group ids, the five masks,
+  GroupOwned, sale type / price, creation date), all
+  defaulted, so every existing constructor call still
+  compiles — a divergence from the trunk pin recorded
+  in docs/SEAM.md — and `InventoryFetch.parseReply`
+  fills them the base's `parseFetchedItem` way
+  (`permissions` / `sale_info` / `flags` / `created_at`,
+  with flags also read as a 4-byte big-endian binary and
+  sale_type as its FOR_SALE_NAMES string in AIS3-shaped
+  replies; a shape that is absent reads the same
+  defaults the base uses). Only a fetched item can be
+  renamed over UDP — the update writes the whole record,
+  so an item that was never fetched has no honest packet,
+  and the base throws instead of inventing one; the
+  activity only offers rename on rows it shows, which
+  are fetched.
+- **The model** — `app/linkpoint/quest/xr/VrInventoryRename.kt`:
+  `InventoryRename` is the arm (latched or not, and the
+  pending item id, if any) with its transitions: RENAME
+  toggles the arm and clears the pending mark, a tap
+  while disarmed is not a rename tap, a tap on an item
+  opens the keyboard for it, a tap on a different item
+  re-targets instead of renaming the first one, BACK or
+  opening a folder clears the pending mark (and the
+  draft with it), and closing the view or a fresh login
+  disarms outright. The pending item is by id, never by
+  name: two items sharing a name are distinct renames.
+  `validateRename` refuses a blank draft ("NAME CANNOT BE
+  BLANK") and a draft equal to the item's current name
+  ("NAME UNCHANGED" — a no-op write the grid would
+  ignore), and allows anything else. The draft never
+  exceeds the viewer's 63-character name cap
+  (`RENAME_NAME_MAX_LENGTH` — the move builder takes 63,
+  and the rename takes the same): the activity trims it
+  as it is typed, so the name the wearer sees is the name
+  the grid gets. `VrInventory.withRenamed` renames one
+  item's local record, sorted by name like the fetch
+  sorts them — a rename can move the row — and an unknown
+  id changes nothing.
+- **The connect** — `RegionConnect.renameInventoryItem`
+  (reliable `UpdateInventoryItem`, false + nothing sent
+  when not CONNECTED or with no circuit). The caller owns
+  the local record — and like a delete, the local rename
+  waits for this send: a failed send keeps the old name
+  (and the draft standing, so the wearer retries from the
+  same row), because the grid would still hold it and a
+  row that silently returns reads as broken. A re-fetch
+  of the folder would rename the item anyway (the trunk's
+  wholesale rule), so the local rename is only the
+  immediate echo of the send.
+- **The activity** — the `inventoryRename` loop-thread var
+  (a fresh login disarms it — it names an item from the
+  old account's inventory — and the draft goes with it) +
+  the `renameDraft` / `renameCursor` draft state (the chat
+  draft's pattern, pure loop-thread state) + the pixels
+  provider's rename arm in the inventory state + the
+  keyboard provider's RENAME value / cursor + the
+  keyboard's DONE branch (with the draft standing, the
+  status names the rename to apply — "APPLY RENAME TO
+  <name>" — or the refusal when the draft cannot be
+  sent) + the keyboard's RENAME edit branch (the edit
+  applies on the loop thread, trimmed to 63 characters
+  as it is typed) + the RENAME branch in the click
+  dispatch (with a pending item and a draft, the tap is
+  the confirm and the rename goes out; without one it
+  toggles the arm — arming RENAME disarms DELETE and
+  MOVE, and arming either disarms RENAME, so the three
+  arms are a radio and a row tap is never both a rename
+  and a delete or a move) + the armed row branch (a
+  folder opens and clears the draft; an item row opens
+  the VR keyboard on the RENAME field, prefilled with
+  that item's name — "TYPE THE NEW NAME" on the status
+  line) + `renameInventoryItem` (send-first; a blank or
+  unchanged draft is refused with the reason, "NOT
+  CONNECTED" in red on a failed send, "RENAMED <name>"
+  on the inventory status line on success, the arm
+  dropping with it). `LoginFormField.RENAME` joins the
+  keyboard fields with a zero rect, the CHAT discipline
+  — the keyboard opens on it from the inventory view,
+  never from a form tap.
+- **The view** — the RENAME button, the band between the
+  rows and the bottom row, left of MOVE (the bottom row
+  is full — MUTED / BACK / DELETE — and the band held
+  only MOVE: RENAME takes the mirror of MUTED's slot),
+  the same size as BACK, teal, lit while armed; the
+  pending row reads " (RENAME?)" after its name, so the
+  rename the wearer is about to apply is visible on the
+  row itself, not only on the status line. The button
+  draws even when disarmed, so the wearer arms it to
+  rename, not only to check the arm.
 
 ## Step 40 — moving inventory items from the view
 
@@ -914,4 +1062,31 @@ two skeleton folders — Calling Cards (type 2) and Trash
   and every worn / active / playing set) + the DELETE
   button bottom-right of BACK, lit while armed, with the
   pending row reading " (DELETE?)".
+- Moving inventory items from the view — LANDED as step
+  40 above (Dec 6, 2026): the pure-Kotlin move arm
+  (MOVE latches, a tap on an item row picks it up, a tap
+  on a folder in the picker sends the move) + the region
+  connect's `moveInventoryItem` (reliable
+  `MoveInventoryItem`, Low 268 — the flat viewer's own
+  move route, with Stamp false per the template, the base
+  port and LibreMetaverse) + the activity's send-first
+  move (the local record moves only when the send returns
+  true) + the MOVE button in the band between the rows
+  and the bottom row, lit while armed, with the picked row
+  reading " (MOVE?)" and the folder picker ("MOVE TO",
+  nine rows a page).
+- Renaming inventory items from the view — LANDED as step
+  41 above (Dec 6, 2026): the pure-Kotlin rename arm
+  (RENAME latches, a tap on an item row opens the VR
+  keyboard prefilled with its name, DONE returns with the
+  draft standing, a tap on RENAME applies it) + the
+  region connect's `renameInventoryItem` (reliable
+  `UpdateInventoryItem`, Low 266 — the flat viewer's own
+  rename route, ported field-for-field from linkpoint-base
+  with the golden CRC) + the fetch now carrying the full
+  item record (permissions / sale info / flags / creation
+  date) so the whole-record write returns the item
+  unchanged apart from its name + the RENAME button in
+  the band left of MOVE, lit while armed, with the
+  pending row reading " (RENAME?)".
 - First run on a Quest.

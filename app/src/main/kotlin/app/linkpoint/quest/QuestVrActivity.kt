@@ -161,6 +161,10 @@ import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
+import app.linkpoint.quest.xr.InventoryRename
+import app.linkpoint.quest.xr.InventoryRenameTap
+import app.linkpoint.quest.xr.RENAME_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.validateRename
 import app.linkpoint.quest.xr.MoveFolderHit
 import app.linkpoint.quest.xr.MoveFolderPanelLayout
 import app.linkpoint.quest.xr.MoveFolderPanelState
@@ -1398,6 +1402,27 @@ class QuestVrActivity : Activity() {
     private var inventoryMove: InventoryMove = InventoryMove.EMPTY
 
     /**
+     * The inventory rename arm (M6 step 41 —
+     * docs/M6-INVENTORY.md): whether RENAME is latched and
+     * which item id waits for its new name. Loop-thread
+     * only, like the view flags above — the pixels provider
+     * reads it, panel clicks step it, a fresh login disarms
+     * it.
+     */
+    private var inventoryRename: InventoryRename = InventoryRename.EMPTY
+
+    /**
+     * The rename draft (M6 step 41): the new name the VR
+     * keyboard is typing for the pending item, with its
+     * caret — the chat draft's pattern, pure loop-thread
+     * state (no EditText behind it). The draft never
+     * exceeds the 63-character name cap: the keyboard
+     * branch trims it as it is typed.
+     */
+    private var renameDraft: String = ""
+    private var renameCursor: Int = 0
+
+    /**
      * Whether the panel shows the move-folder picker
      * instead of the inventory view (M6 step 40) — the
      * destination folders for the picked item. A sub-view
@@ -1999,6 +2024,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM -> imDraft
                     LoginFormField.GROUP -> groupDraft
                     LoginFormField.DIALOG -> dialogDraft
+                    LoginFormField.RENAME -> renameDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
                     LoginFormField.TELEPORT_X -> teleportForm.x
                     LoginFormField.TELEPORT_Y -> teleportForm.y
@@ -2010,6 +2036,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM -> imCursor
                     LoginFormField.GROUP -> groupCursor
                     LoginFormField.DIALOG -> dialogCursor
+                    LoginFormField.RENAME -> renameCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
                     LoginFormField.TELEPORT_X -> teleportForm.xCursor
                     LoginFormField.TELEPORT_Y -> teleportForm.yCursor
@@ -2407,6 +2434,8 @@ class QuestVrActivity : Activity() {
                 pendingDeleteId = inventoryDelete.pendingId,
                 moveArmed = inventoryMove.armed,
                 pendingMoveId = inventoryMove.pendingId,
+                renameArmed = inventoryRename.armed,
+                pendingRenameId = inventoryRename.pendingId,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2955,11 +2984,15 @@ class QuestVrActivity : Activity() {
                     // mark, so a re-arm never carries a stale
                     // confirm; disarming clears the status, so
                     // a stale "TAP AGAIN" never stands. Arming
-                    // DELETE disarms MOVE (M6 step 40) — the two
-                    // arms are a radio, so a row tap is never
-                    // both a delete and a move.
+                    // DELETE disarms MOVE (M6 step 40) and RENAME
+                    // (M6 step 41) — the three arms are a radio,
+                    // so a row tap is never both a delete and a
+                    // move or a rename.
                     inventoryDelete = inventoryDelete.toggleArmed()
                     inventoryMove = inventoryMove.disarm()
+                    inventoryRename = inventoryRename.disarm()
+                    renameDraft = ""
+                    renameCursor = 0
                     moveFolderOpen = false
                     inventoryStatus =
                         if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
@@ -2971,14 +3004,54 @@ class QuestVrActivity : Activity() {
                     // mark, so a re-arm never carries a stale
                     // pick; disarming clears the status, so a
                     // stale "PICK THE DESTINATION" never stands.
-                    // Arming MOVE disarms DELETE — the two arms
-                    // are a radio, so a row tap is never both
-                    // a move and a delete.
+                    // Arming MOVE disarms DELETE and RENAME (M6
+                    // step 41) — the three arms are a radio, so
+                    // a row tap is never both a move and a delete
+                    // or a rename.
                     inventoryMove = inventoryMove.toggleArmed()
                     inventoryDelete = inventoryDelete.disarm()
+                    inventoryRename = inventoryRename.disarm()
+                    renameDraft = ""
+                    renameCursor = 0
                     inventoryStatus =
                         if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
+                }
+                InventoryPanelHit.Rename -> {
+                    // RENAME: apply the standing draft — or
+                    // latch / drop the arm (M6 step 41). With
+                    // a pending item and a draft, this tap is
+                    // the confirm: the rename goes out, and
+                    // the arm drops with it. Without a pending
+                    // draft it toggles the arm, clearing any
+                    // stale draft; arming RENAME disarms DELETE
+                    // and MOVE — the three arms are a radio, so
+                    // a row tap is never both a rename and a
+                    // delete or a move.
+                    val pendingId = inventoryRename.pendingId
+                    if (inventoryRename.armed && pendingId != null) {
+                        val item = inventory.state.items.values.flatten()
+                            .firstOrNull { it.id == pendingId }
+                        if (item == null) {
+                            inventoryRename = inventoryRename.clearPending()
+                            renameDraft = ""
+                            renameCursor = 0
+                            inventoryStatus = "ITEM NO LONGER HERE"
+                            inventoryStatusError = true
+                        } else {
+                            renameInventoryItem(item, renameDraft)
+                        }
+                    } else {
+                        inventoryRename = inventoryRename.toggleArmed()
+                        inventoryDelete = inventoryDelete.disarm()
+                        inventoryMove = inventoryMove.disarm()
+                        moveFolderOpen = false
+                        renameDraft = ""
+                        renameCursor = 0
+                        inventoryStatus =
+                            if (inventoryRename.armed) "RENAME ARMED — TAP AN ITEM" else ""
+                        inventoryStatusError = false
+                    }
                 }
                 InventoryPanelHit.Back -> {
                     // BACK: up one level — to the parent folder
@@ -2992,6 +3065,9 @@ class QuestVrActivity : Activity() {
                     // disarms outright.
                     inventoryDelete = inventoryDelete.clearPending()
                     inventoryMove = inventoryMove.clearPending()
+                    inventoryRename = inventoryRename.clearPending()
+                    renameDraft = ""
+                    renameCursor = 0
                     val parent = folderId?.let { inventory.folders[it]?.parentId }
                     if (parent == null) {
                         inventoryOpen = false
@@ -2999,6 +3075,9 @@ class QuestVrActivity : Activity() {
                         closePointPicker()
                         inventoryDelete = inventoryDelete.disarm()
                         inventoryMove = inventoryMove.disarm()
+                        inventoryRename = inventoryRename.disarm()
+                        renameDraft = ""
+                        renameCursor = 0
                         moveFolderOpen = false
                         inventoryStatus = ""
                     } else {
@@ -3018,35 +3097,58 @@ class QuestVrActivity : Activity() {
                     // is latched (M6 step 40): then a folder
                     // opens and clears the picked mark, and an
                     // item row picks it up and opens the folder
-                    // picker for its destination.
+                    // picker for its destination — or the rename
+                    // arm is latched (M6 step 41): then a folder
+                    // opens and clears the draft, and an item
+                    // row opens the VR keyboard prefilled with
+                    // that item's name.
                     when (entry) {
                         is InventoryEntry.Folder -> {
                             inventoryDelete = inventoryDelete.clearPending()
                             inventoryMove = inventoryMove.clearPending()
+                            inventoryRename = inventoryRename.clearPending()
+                            renameDraft = ""
+                            renameCursor = 0
                             openInventoryFolder(entry.folder.id)
                         }
                         is InventoryEntry.Item -> {
-                            val (nextMove, moveTap) = inventoryMove.tap(entry.item.id)
-                            inventoryMove = nextMove
-                            when (moveTap) {
-                                InventoryMoveTap.NotArmed -> {
-                                    val (next, tap) = inventoryDelete.tap(entry.item.id)
-                                    inventoryDelete = next
-                                    when (tap) {
-                                        InventoryDeleteTap.NotArmed -> wearItem(entry.item)
-                                        is InventoryDeleteTap.FirstTap -> {
-                                            inventoryStatus =
-                                                "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
-                                            inventoryStatusError = false
+                            val (nextRename, renameTap) = inventoryRename.tap(entry.item.id)
+                            inventoryRename = nextRename
+                            if (renameTap is InventoryRenameTap.OpenKeyboard) {
+                                // The keyboard opens on the RENAME
+                                // field, prefilled with the item's
+                                // current name — the draft replaces
+                                // any standing one, so a re-target
+                                // never renames the first item.
+                                renameDraft = entry.item.name
+                                renameCursor = entry.item.name.length
+                                this.keyboardField = LoginFormField.RENAME
+                                keyboard.reset()
+                                inventoryStatus = "TYPE THE NEW NAME"
+                                inventoryStatusError = false
+                            } else {
+                                val (nextMove, moveTap) = inventoryMove.tap(entry.item.id)
+                                inventoryMove = nextMove
+                                when (moveTap) {
+                                    InventoryMoveTap.NotArmed -> {
+                                        val (next, tap) = inventoryDelete.tap(entry.item.id)
+                                        inventoryDelete = next
+                                        when (tap) {
+                                            InventoryDeleteTap.NotArmed -> wearItem(entry.item)
+                                            is InventoryDeleteTap.FirstTap -> {
+                                                inventoryStatus =
+                                                    "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
+                                                inventoryStatusError = false
+                                            }
+                                            is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
                                         }
-                                        is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
                                     }
-                                }
-                                is InventoryMoveTap.Picked -> {
-                                    moveFolderOpen = true
-                                    moveFolderPage = 0
-                                    moveFolderStatus = "PICK THE DESTINATION FOLDER"
-                                    moveFolderStatusError = false
+                                    is InventoryMoveTap.Picked -> {
+                                        moveFolderOpen = true
+                                        moveFolderPage = 0
+                                        moveFolderStatus = "PICK THE DESTINATION FOLDER"
+                                        moveFolderStatusError = false
+                                    }
                                 }
                             }
                         }
@@ -3553,6 +3655,24 @@ class QuestVrActivity : Activity() {
             when (val edit = keyboard.press(key)) {
                 null -> return
                 VrKeyboardEdit.Done -> {
+                    if (keyboardField == LoginFormField.RENAME) {
+                        // DONE on the rename keyboard returns to
+                        // the inventory view with the draft
+                        // standing: the status names the rename
+                        // to apply, so the wearer sees the new
+                        // name before tapping RENAME — or the
+                        // refusal, when the draft cannot be sent.
+                        val item = inventoryRename.pendingId?.let { id ->
+                            inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                        }
+                        val refusal = item?.let { validateRename(it, renameDraft) }
+                        inventoryStatus = when {
+                            item == null -> "ITEM NO LONGER HERE"
+                            refusal != null -> refusal
+                            else -> "APPLY RENAME TO $renameDraft"
+                        }
+                        inventoryStatusError = item == null || refusal != null
+                    }
                     this.keyboardField = null
                     keyboard.reset()
                 }
@@ -3603,7 +3723,23 @@ class QuestVrActivity : Activity() {
                         dialogCursor = result.cursor
                         return
                     }
-                    if (keyboardField == LoginFormField.TELEPORT_REGION ||
+                    if (keyboardField == LoginFormField.RENAME) {
+                        // The rename draft is the same, on the
+                        // RENAME field (M6 step 41): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the inventory view, not the
+                        // form. The draft is trimmed to the
+                        // 63-character name cap as it is typed,
+                        // so the name the wearer sees is the name
+                        // the grid gets.
+                        val result = applyKeyboardEdit(renameDraft, renameCursor, edit) ?: return
+                        renameDraft = result.text.take(RENAME_NAME_MAX_LENGTH)
+                        renameCursor = result.cursor.coerceAtMost(renameDraft.length)
+                        return
+                    }
+                    if (
+                        keyboardField == LoginFormField.TELEPORT_REGION ||
                         keyboardField == LoginFormField.TELEPORT_X ||
                         keyboardField == LoginFormField.TELEPORT_Y ||
                         keyboardField == LoginFormField.TELEPORT_Z
@@ -3682,6 +3818,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the script
                 // dialog view, never from a form tap.
                 LoginFormField.DIALOG -> {}
+                // RENAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 41):
+                // the keyboard opens on it from the inventory
+                // view, never from a form tap.
+                LoginFormField.RENAME -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -4711,6 +4852,47 @@ class QuestVrActivity : Activity() {
         moveFolderStatus = ""
         moveFolderStatusError = false
         inventoryStatus = "MOVED $name TO $folderLabel"
+        inventoryStatusError = false
+    }
+
+    /**
+     * Renames one inventory item from the inventory view (M6
+     * step 41 — docs/M6-INVENTORY.md), loop thread. The rename
+     * goes out through the region connect's `renameInventoryItem`
+     * (reliable UpdateInventoryItem, Low 266, carrying the
+     * item's full record with the new name). A blank draft or
+     * one equal to the current name is refused with the reason
+     * on the status line — no packet goes out — and a send with
+     * nowhere to go says "NOT CONNECTED", red, and sends
+     * nothing, leaving the draft standing so the wearer
+     * retries from the same row. The local record takes the
+     * new name only when the send returns true (the step-38
+     * delete rule), the arm drops with it, and the status
+     * names the rename ("RENAMED <name>") the moment the send
+     * succeeds — the same request-side wording the wear path
+     * uses. The name is trimmed to the 63-character cap here
+     * as well as while typing, so the grid never sees a longer
+     * one.
+     */
+    private fun renameInventoryItem(item: InventoryItem, newName: String) {
+        val applied = newName.take(RENAME_NAME_MAX_LENGTH)
+        val refusal = validateRename(item, applied)
+        if (refusal != null) {
+            inventoryStatus = refusal
+            inventoryStatusError = true
+            return
+        }
+        val sent = regionConnect?.renameInventoryItem(item, applied) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        inventory = inventory.withRenamed(item.id, applied)
+        inventoryRename = inventoryRename.disarm()
+        renameDraft = ""
+        renameCursor = 0
+        inventoryStatus = "RENAMED $applied"
         inventoryStatusError = false
     }
 
@@ -6192,6 +6374,15 @@ class QuestVrActivity : Activity() {
                         moveFolderOpen = false
                         moveFolderStatus = ""
                         moveFolderStatusError = false
+                        // The rename arm goes with it too (M6,
+                        // step 41): it names an item from the
+                        // old account's inventory, so a fresh
+                        // login disarms it instead of offering
+                        // the old item's rename — and the draft
+                        // goes with it.
+                        inventoryRename = InventoryRename.EMPTY
+                        renameDraft = ""
+                        renameCursor = 0
                         // The playing animations go with it (M6,
                         // step 33): the set belongs to the old
                         // session — the grid re-sends it when the

@@ -45,6 +45,13 @@ import java.util.UUID
  */
 object InventoryFetch {
     /**
+     * The sale-type names an AIS3-shaped reply sends for
+     * `sale_info.sale_type` (linkpoint-base's `SALE_TYPE_NAMES`,
+     * the FOR_SALE_NAMES spellings: not / orig / copy / cntn).
+     */
+    private val SALE_TYPE_NAMES = listOf("not", "orig", "copy", "cntn")
+
+    /**
      * The request body for one folder: an LLSD map with a
      * single `folders` entry — the folder id, the wearer's
      * agent id as `owner_id`, `fetch_folders` + `fetch_items`
@@ -74,6 +81,17 @@ object InventoryFetch {
      * `inv_type` reads as -1; a missing or zero `asset_id`
      * reads as null — the trunk's rule), items sorted by
      * name, case-insensitively, the trunk's order.
+     *
+     * The full item record (M6 step 41 — docs/M6-INVENTORY.md):
+     * the reply carries `permissions` / `sale_info` / `flags` /
+     * `created_at` alongside the identity fields, and the model
+     * holds them all — the UDP UpdateInventoryItem rename writes
+     * the whole record back, so a fetch that dropped them would
+     * corrupt an item on rename (linkpoint-base's U-22 rule, its
+     * `parseFetchedItem` read field-for-field). Shapes are read
+     * defensively: flags also arrives as a 4-byte big-endian
+     * binary in AIS3-shaped replies, and sale_type as its
+     * FOR_SALE_NAMES string there.
      */
     fun parseReply(parsed: Any?): List<FolderContents> {
         val root = parsed.asLlsdMap() ?: return emptyList()
@@ -94,19 +112,55 @@ object InventoryFetch {
             }
             val items = fm["items"].asLlsdList().orEmpty().mapNotNull { i ->
                 val im = i.asLlsdMap() ?: return@mapNotNull null
-                InventoryItem(
-                    im["item_id"] as? UUID ?: return@mapNotNull null,
-                    (im["parent_id"] as? UUID) ?: fid,
-                    im["name"]?.toString() ?: "",
-                    (im["type"] as? Number)?.toInt() ?: -1,
-                    (im["inv_type"] as? Number)?.toInt() ?: -1,
-                    im["desc"]?.toString() ?: "",
-                    (im["asset_id"] as? UUID)?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L },
-                )
+                parseFetchedItem(im, fid)
             }.sortedBy { it.name.lowercase() }
             out += FolderContents(fid, categories, items)
         }
         return out
+    }
+
+    /**
+     * One fetched item map (the descendents shape), with
+     * [fallbackParent] when the map carries no parent — the
+     * base's `parseFetchedItem`, field-for-field (see the
+     * [parseReply] doc): the permissions map, the sale-info
+     * map, the flags (a number, or a 4-byte big-endian binary
+     * in AIS3-shaped replies) and the creation date, with the
+     * same defaults the base uses when a shape is absent.
+     */
+    fun parseFetchedItem(im: Map<String, Any?>, fallbackParent: UUID): InventoryItem? {
+        val perms = im["permissions"].asLlsdMap()
+        val sale = im["sale_info"].asLlsdMap()
+        return InventoryItem(
+            (im["item_id"] as? UUID) ?: return null,
+            (im["parent_id"] as? UUID) ?: fallbackParent,
+            im["name"]?.toString() ?: "",
+            (im["type"] as? Number)?.toInt() ?: -1,
+            (im["inv_type"] as? Number)?.toInt() ?: -1,
+            im["desc"]?.toString() ?: "",
+            (im["asset_id"] as? UUID)?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L },
+            creatorId = (perms?.get("creator_id") as? UUID) ?: UUID(0, 0),
+            ownerId = (perms?.get("owner_id") as? UUID) ?: UUID(0, 0),
+            groupId = (perms?.get("group_id") as? UUID) ?: UUID(0, 0),
+            baseMask = (perms?.get("base_mask") as? Number)?.toInt() ?: 0,
+            ownerMask = (perms?.get("owner_mask") as? Number)?.toInt() ?: 0,
+            groupMask = (perms?.get("group_mask") as? Number)?.toInt() ?: 0,
+            everyoneMask = (perms?.get("everyone_mask") as? Number)?.toInt() ?: 0,
+            nextOwnerMask = (perms?.get("next_owner_mask") as? Number)?.toInt() ?: 0,
+            groupOwned = (perms?.get("is_owner_group") as? Boolean) ?: false,
+            flags = when (val f = im["flags"]) {
+                is Number -> f.toInt()
+                is ByteArray -> f.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xFF) }
+                else -> 0
+            },
+            saleType = when (val s = sale?.get("sale_type")) {
+                is Number -> s.toInt()
+                is String -> SALE_TYPE_NAMES.indexOf(s).takeIf { it >= 0 } ?: 0
+                else -> 0
+            },
+            salePrice = (sale?.get("sale_price") as? Number)?.toInt() ?: 0,
+            creationDate = (im["created_at"] as? Number)?.toInt() ?: 0,
+        )
     }
 
     /**

@@ -1206,6 +1206,29 @@ section, docs/M2-RIG-PLACEMENT.md.
   (docs/SEAM.md). Host-verified by ProbeHarness section
   94 (19 checks, harness 1509 total). Still owed: first
   run on a Quest.
+- [x] Rename inventory items from VR, step 41 (landed Dec 6,
+  2026 — docs/M6-INVENTORY.md): the pure-Kotlin
+  `InventoryRename` arm (RENAME latches it, a tap on an
+  item row opens the VR keyboard prefilled with that
+  item's name, DONE returns with the draft standing, a tap
+  on RENAME applies it — a blank draft or one equal to the
+  current name is refused, and the draft never exceeds the
+  63-character name cap) + the region connect's
+  `renameInventoryItem` (reliable `UpdateInventoryItem`,
+  Low 266 — the flat viewer's own rename route, ported
+  field-for-field from linkpoint-base with the golden CRC
+  1469473303) + the fetch now carrying the full item
+  record (permissions / sale info / flags / creation date,
+  the base's U-22 shape) so the whole-record write returns
+  the item unchanged apart from its name + `VrInventory
+  .withRenamed` (the local record renames, re-sorted by
+  name) + the RENAME button in the band left of MOVE, lit
+  while armed, with the pending row reading " (RENAME?)".
+  The trunk's `InventoryItem` carried only the identity
+  fields and the trunk had no 266 builder, so both are
+  ported / extended here (docs/SEAM.md). Host-verified by
+  ProbeHarness section 95 (17 checks, harness 1528 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

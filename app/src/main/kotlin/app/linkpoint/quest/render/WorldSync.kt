@@ -142,6 +142,10 @@ val AVATAR_APPEARANCE =
 val LASER_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)
 
+/** The touch highlight's appearance (teal, opaque — the laser's colour, docs/M6-OBJECT-HIGHLIGHT.md): the outline reads as the beam's object. */
+val HIGHLIGHT_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)
+
 /** The capture indicator's eye dot (teal — the laser's colour, docs/M5-CAPTURE-INDICATOR.md). */
 val INDICATOR_EYE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)

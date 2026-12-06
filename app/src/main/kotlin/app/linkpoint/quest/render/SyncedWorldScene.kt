@@ -18,6 +18,7 @@ import app.linkpoint.quest.xr.CaptureIndicatorKind
 import app.linkpoint.quest.xr.CaptureIndicatorPlan
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.quest.xr.Nameplate
+import app.linkpoint.quest.xr.ObjectHighlightPlan
 import app.linkpoint.quest.xr.PanelLaser
 import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.placeLaserInRegion
@@ -167,6 +168,17 @@ class SyncedWorldScene(
      */
     private val captureIndicatorProvider: (() -> CaptureIndicatorPlan?)? = null,
     /**
+     * The touch highlight's plan (M6 step 25,
+     * docs/M6-OBJECT-HIGHLIGHT.md): the frame loop's mirrored
+     * plan (`FrameLoop.lastObjectHighlight`), read once per
+     * frame. Null (or no edges) draws nothing. The plan is
+     * already region space — the snapshot's objects live there
+     * — so it draws as-is, unlike the laser, which is LOCAL
+     * and placed. The activity gates this on the loop, so the
+     * outline vanishes with the drag when a panel opens.
+     */
+    private val highlightProvider: (() -> ObjectHighlightPlan?)? = null,
+    /**
      * Our own agent id (M5 social, docs/M5-SOCIAL.md): the
      * activity's session id, so the presence never plates the
      * wearer. Null (or no session yet) plates every avatar in
@@ -293,6 +305,20 @@ class SyncedWorldScene(
 
     /** The capture indicator's face-dot entity — null while the face dot is not drawn. */
     private var indicatorFaceEntity: Int? = null
+
+    /** The touch highlight's edge entities — one per plan edge, empty while nothing is outlined. */
+    private val highlightEntities = ArrayList<Int>()
+
+    /** The local id of the object the highlight outlines, null while nothing is outlined. */
+    var highlightLocalId: Long? = null
+        private set
+
+    /** Whether the highlight outlines a held object (a grab) rather than a hover. */
+    var highlightHeld: Boolean = false
+        private set
+
+    /** Highlight edges currently drawn (0 when nothing is outlined). */
+    val highlightDrawn: Int get() = highlightEntities.size
 
     /** Capture-indicator dots currently drawn (0, 1, or 2). */
     val captureIndicatorDrawn: Int
@@ -481,6 +507,13 @@ class SyncedWorldScene(
         // driven pose yet, and they must never flicker on a frame
         // the avatar update skips.
         updateCaptureIndicator()
+        // The touch highlight (M6 step 25): the struck object's
+        // outline, drawn before anything that can early-return
+        // below, like the laser — it matters while the wearer
+        // points at the world, when there may be no driven pose
+        // yet, and it must never flicker on a frame the avatar
+        // update skips.
+        updateHighlight()
         val pose = avatarPoseProvider?.invoke()
         val rigHead = Vec3(headPosition[0].toFloat(), headPosition[1].toFloat(), headPosition[2].toFloat())
         // The snap-turn yaw offset (M4 step 2): the frame
@@ -794,6 +827,73 @@ class SyncedWorldScene(
     }
 
     /**
+     * Draws the touch highlight (docs/M6-OBJECT-HIGHLIGHT.md):
+     * one thin box per edge of the struck object's expanded
+     * bounding box, sharing the proxy's unit cube in the
+     * highlight appearance. The entities are built once and
+     * their transforms updated per frame — the plan is
+     * recomputed from the snapshot each frame, so a dragged
+     * object carries its outline with it; no plan this frame
+     * removes the outline. This path does no I/O; if it
+     * throws, the renderer's eye render fails that eye
+     * (counted) and the loop continues — the highlight never
+     * wedges a frame.
+     */
+    private fun updateHighlight() {
+        val plan = highlightProvider?.invoke()
+        if (plan == null || plan.edges.isEmpty()) {
+            clearHighlight()
+            return
+        }
+        if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
+        val cube = avatarCube!!
+        if (highlightEntities.size != plan.edges.size) rebuildHighlightEntities(plan.edges.size, cube)
+        for ((i, edge) in plan.edges.withIndex()) {
+            val entity = highlightEntities[i]
+            tm.setTransform(
+                tm.getInstance(entity),
+                Geometry.transform(
+                    edge.center.x, edge.center.y, edge.center.z,
+                    edge.rotation.x, edge.rotation.y, edge.rotation.z, edge.rotation.w,
+                    edge.scale.x, edge.scale.y, edge.scale.z,
+                ),
+            )
+        }
+        highlightLocalId = plan.localId
+        highlightHeld = plan.held
+    }
+
+    /** (Re)builds one entity per highlight edge, sharing the cube + material. */
+    private fun rebuildHighlightEntities(count: Int, cube: GpuFace) {
+        clearHighlight()
+        val mat = materials.face(HIGHLIGHT_APPEARANCE, null, false, lighting)
+        repeat(count) {
+            val entity = EntityManager.get().create()
+            tm.create(entity)
+            RenderableManager.Builder(1)
+                .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
+                .material(0, mat)
+                .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
+                .culling(true).castShadows(false).receiveShadows(false)
+                .build(engine, entity)
+            scene.addEntity(entity)
+            highlightEntities += entity
+        }
+    }
+
+    /** Removes every highlight entity. */
+    private fun clearHighlight() {
+        for (entity in highlightEntities) {
+            scene.remove(entity)
+            engine.destroyEntity(entity)
+            EntityManager.get().destroy(entity)
+        }
+        highlightEntities.clear()
+        highlightLocalId = null
+        highlightHeld = false
+    }
+
+    /**
      * Draws the residents' nameplates (docs/M5-SOCIAL.md):
      * presence from this frame's snapshot, one textured quad
      * per planned plate. A plate whose text is unchanged only
@@ -929,6 +1029,7 @@ class SyncedWorldScene(
         clearAvatar()
         clearLaser()
         clearCaptureIndicator()
+        clearHighlight()
         clearNameplates()
         avatarMesh.destroy()
         wornMeshDraw.destroy()

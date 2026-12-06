@@ -1,0 +1,130 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.SimObject
+import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.aimRotation
+
+/**
+ * M6 touch highlight on the struck object — the step-24
+ * follow-up (docs/M6-OBJECT-DRAG.md, step 25). Until this step
+ * the laser ended at the hit but the object itself did not
+ * answer; now the struck object wears an outline, so the wearer
+ * sees which object the pointer is on — and, while a grab is
+ * held, which object is being dragged.
+ *
+ * The outline is the object's oriented bounding box — the same
+ * box the pick uses (the prim's scale as its full size, its
+ * position + rotation as the box's frame; docs/M6-OBJECT-TOUCH.md)
+ * — drawn as its twelve edges: thin boxes sharing the unit
+ * cube, like the laser beam. Filament's Java API offers no
+ * wireframe mode, so the edges are real geometry, not a render
+ * mode; a sculpt or mesh prim is still outlined by its box
+ * here, the same honesty limit as the pick. The box is expanded
+ * by [OBJECT_HIGHLIGHT_MARGIN_M] on every side so the edges
+ * sit just outside the object's faces instead of z-fighting
+ * them.
+ *
+ * Space: everything here is region space (SL world, z-up) — the
+ * plan is computed from the snapshot's objects, whose world
+ * transforms are already resolved, so the scene draws it as-is:
+ * unlike the laser (LOCAL, placed into region space by the rig
+ * placement), the highlight needs no placement. While a grab is
+ * held the plan is recomputed from the snapshot each frame, so
+ * the outline follows the object as the sim moves it under the
+ * hand; a held object that leaves the snapshot (deleted
+ * mid-drag) loses its outline — the drag itself still holds
+ * and releases as before.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The outline sits this far outside the object's faces, per side — past the faces, never z-fighting them. */
+const val OBJECT_HIGHLIGHT_MARGIN_M: Float = 0.015f
+
+/** One outline edge's thickness in metres (10 mm — visible, not a rope; a starting value to tune on-device). */
+const val OBJECT_HIGHLIGHT_THICKNESS_M: Float = 0.01f
+
+/** One outline edge: a thin box, the same centre + rotation + scale shape the laser plan uses. */
+data class HighlightEdge(
+    val center: Vec3,
+    val rotation: Quat,
+    val scale: Vec3,
+)
+
+/**
+ * The highlight for one frame: which object it outlines
+ * ([localId], the grab's id), whether a grab is held on it,
+ * and its twelve edges in a stable order — for each of the
+ * three box axes, the four edges parallel to it (the two signs
+ * on each of the other two axes).
+ */
+data class ObjectHighlightPlan(
+    val localId: Long,
+    val held: Boolean,
+    val edges: List<HighlightEdge>,
+)
+
+/**
+ * The twelve edges of one object's expanded bounding box, in
+ * region space — or null when the object has no volume to
+ * outline (a zero scale component, or a non-finite transform:
+ * no box is ever guessed). The edge's long axis is its scale's
+ * X: [aimRotation] puts +X along the edge's direction, and the
+ * cross-section is square ([OBJECT_HIGHLIGHT_THICKNESS_M] on
+ * both sides), so the twist around the edge never shows.
+ */
+fun highlightEdgesFor(obj: SimObject): List<HighlightEdge>? {
+    val pos = obj.position
+    val scale = obj.scale
+    val rot = obj.rotation
+    if (!pos.isFiniteVec() || !scale.isFiniteVec() || !rot.isFiniteQuat()) return null
+    if (scale.x <= 0f || scale.y <= 0f || scale.z <= 0f) return null
+    val half = floatArrayOf(
+        scale.x * 0.5f + OBJECT_HIGHLIGHT_MARGIN_M,
+        scale.y * 0.5f + OBJECT_HIGHLIGHT_MARGIN_M,
+        scale.z * 0.5f + OBJECT_HIGHLIGHT_MARGIN_M,
+    )
+    val axes = arrayOf(Vec3(1f, 0f, 0f), Vec3(0f, 1f, 0f), Vec3(0f, 0f, 1f))
+    val up = Vec3(0f, 0f, 1f)
+    val edges = ArrayList<HighlightEdge>(12)
+    for (axis in 0..2) {
+        val b = (axis + 1) % 3
+        val c = (axis + 2) % 3
+        val direction = rot.rotate(axes[axis])
+        val rotation = aimRotation(direction, up)
+        val length = half[axis] * 2f
+        for (sb in floatArrayOf(-1f, 1f)) {
+            for (sc in floatArrayOf(-1f, 1f)) {
+                val local = FloatArray(3)
+                local[axis] = 0f
+                local[b] = sb * half[b]
+                local[c] = sc * half[c]
+                val center = pos + rot.rotate(Vec3(local[0], local[1], local[2]))
+                edges += HighlightEdge(center, rotation, Vec3(length, OBJECT_HIGHLIGHT_THICKNESS_M, OBJECT_HIGHLIGHT_THICKNESS_M))
+            }
+        }
+    }
+    return edges
+}
+
+private fun Vec3.isFiniteVec(): Boolean = x.isFinite() && y.isFinite() && z.isFinite()
+
+private fun Quat.isFiniteQuat(): Boolean = x.isFinite() && y.isFinite() && z.isFinite() && w.isFinite()
+
+/**
+ * The highlight plan for one drag state + snapshot, or null
+ * when nothing is struck — no hover and no hold, or the struck
+ * object left the snapshot, or it has no volume to outline.
+ * While a grab is held the plan follows the held hit (the
+ * drag state's [ObjectDragState.hit] is the held hit while
+ * held, so the same field serves both); [held] reports the
+ * state's hold, so the scene — and the wearer — can tell a
+ * hover outline from a held one.
+ */
+fun planObjectHighlight(state: ObjectDragState, objects: List<SimObject>): ObjectHighlightPlan? {
+    val hit = state.hit ?: return null
+    val obj = objects.firstOrNull { it.localId == hit.localId } ?: return null
+    val edges = highlightEdgesFor(obj) ?: return null
+    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges)
+}

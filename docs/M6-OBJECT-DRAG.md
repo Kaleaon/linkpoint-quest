@@ -139,7 +139,8 @@ degrab, as the step-23 tap did).
 - First run on a Quest (the grab, the drag plane, and the
   updates against a real movable prim; a no-modify prim for
   the mismatch above).
-- A touch highlight on the struck object (the laser ends at
-  the hit; the object itself does not answer yet).
+- A touch highlight on the struck object — LANDED as step 25
+  (Dec 6, 2026, docs/M6-OBJECT-HIGHLIGHT.md): the struck
+  object's twelve-edge OBB outline in the laser's teal.
 - Dragging with a modifier (ground-plane drag) — the
   official viewer's other drag mode, not in this step.

@@ -412,6 +412,11 @@ import app.linkpoint.quest.xr.placeLaserInRegion
 import app.linkpoint.quest.xr.placePointInRegion
 import app.linkpoint.quest.xr.placeRotationInRegion
 import app.linkpoint.quest.xr.OBJECT_TOUCH_MAX_DISTANCE_M
+import app.linkpoint.quest.xr.OBJECT_HIGHLIGHT_MARGIN_M
+import app.linkpoint.quest.xr.OBJECT_HIGHLIGHT_THICKNESS_M
+import app.linkpoint.quest.xr.ObjectHighlightPlan
+import app.linkpoint.quest.xr.highlightEdgesFor
+import app.linkpoint.quest.xr.planObjectHighlight
 import app.linkpoint.quest.xr.ObjectDrag
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectDragState
@@ -16372,6 +16377,160 @@ fun main(args: Array<String>) {
             delivered[1] is ObjectDragEvent.Released &&
             loop.lastObjectDrag == null && loop.lastObjectTouchLaser == null &&
             loop.objectDragEventsDelivered == 2
+    }
+
+    // --- 79. M6 touch highlight on the struck object
+    // (docs/M6-OBJECT-HIGHLIGHT.md, step 25): the struck
+    // object's oriented bounding box — the same box the pick
+    // uses — drawn as its twelve edges, thin boxes sharing the
+    // unit cube in the laser's teal, expanded by a margin so
+    // the edges sit just outside the faces. The plan is
+    // recomputed from the snapshot each frame, so it follows a
+    // dragged object as the sim moves it; a held object that
+    // leaves the snapshot loses its outline.
+    check("object highlight outlines a hovered box with twelve edges") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val state = drag.step(ray, ray, 0f, 0f, listOf(touchBox1), 1_000_000L)
+        val plan = planObjectHighlight(state, listOf(touchBox1))
+        // The unit box expanded by the margin: half 0.515, so
+        // each edge is 1.03 long and 10 mm thick; the four
+        // X-edges sit at the four (y, z) corners, and so on.
+        val xEdges = plan?.edges?.filter {
+            val d = it.rotation.rotate(Vec3(1f, 0f, 0f))
+            kotlin.math.abs(d.x) > 0.999f
+        } ?: emptyList()
+        val yEdges = plan?.edges?.filter {
+            val d = it.rotation.rotate(Vec3(1f, 0f, 0f))
+            kotlin.math.abs(d.y) > 0.999f
+        } ?: emptyList()
+        val zEdges = plan?.edges?.filter {
+            val d = it.rotation.rotate(Vec3(1f, 0f, 0f))
+            kotlin.math.abs(d.z) > 0.999f
+        } ?: emptyList()
+        val xCorner = xEdges.any {
+            touchHitVec(it.center, 130f, 127.7f + 0.515f, 31.2f + 0.515f)
+        }
+        plan != null && plan.localId == 4242L && !plan.held &&
+            plan.edges.size == 12 && xEdges.size == 4 &&
+            yEdges.size == 4 && zEdges.size == 4 &&
+            xEdges.all {
+                kotlin.math.abs(it.scale.x - 1.03f) < 1e-4f &&
+                    kotlin.math.abs(it.scale.y - OBJECT_HIGHLIGHT_THICKNESS_M) < 1e-6f &&
+                    kotlin.math.abs(it.scale.z - OBJECT_HIGHLIGHT_THICKNESS_M) < 1e-6f
+            } && xCorner
+    }
+    check("object highlight edges carry the box's own lengths on each axis") {
+        val box = touchBox(
+            5151L, 130f, 127.7f, 31.2f,
+            scale = Vec3(2f, 1f, 0.5f),
+        )
+        val edges = highlightEdgesFor(box)
+        val xLen = edges?.filter {
+            kotlin.math.abs(it.rotation.rotate(Vec3(1f, 0f, 0f)).x) > 0.999f
+        }?.map { it.scale.x } ?: emptyList()
+        val yLen = edges?.filter {
+            kotlin.math.abs(it.rotation.rotate(Vec3(1f, 0f, 0f)).y) > 0.999f
+        }?.map { it.scale.x } ?: emptyList()
+        val zLen = edges?.filter {
+            kotlin.math.abs(it.rotation.rotate(Vec3(1f, 0f, 0f)).z) > 0.999f
+        }?.map { it.scale.x } ?: emptyList()
+        edges?.size == 12 && xLen.size == 4 && yLen.size == 4 && zLen.size == 4 &&
+            xLen.all { kotlin.math.abs(it - 2.03f) < 1e-4f } &&
+            yLen.all { kotlin.math.abs(it - 1.03f) < 1e-4f } &&
+            zLen.all { kotlin.math.abs(it - 0.53f) < 1e-4f }
+    }
+    check("object highlight edges rotate with a turned box") {
+        val turned = touchBox(
+            4242L, 130f, 127.7f, 31.2f,
+            rotation = Quat.aroundZ((Math.PI / 2).toFloat()),
+        )
+        val edges = highlightEdgesFor(turned)
+        // The box's X axis points along region +Y now: all four
+        // X-edges run along +Y, and the (+half, +half) corner
+        // sits at local (0, +half, +half) carried through the
+        // same rotation — (-half, 0, +half) in region space.
+        val xEdges = edges?.filter {
+            val d = it.rotation.rotate(Vec3(1f, 0f, 0f))
+            kotlin.math.abs(d.y - 1f) < 1e-4f
+        } ?: emptyList()
+        edges?.size == 12 && xEdges.size == 4 &&
+            xEdges.any {
+                touchHitVec(it.center, 130f - 0.515f, 127.7f, 31.2f + 0.515f)
+            }
+    }
+    check("object highlight follows a held object and reports held") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val state = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        // The sim moved the box a metre along +X under the hand:
+        // the plan is recomputed from the snapshot, so the
+        // outline moved with it.
+        val moved = touchBox(4242L, 131f, 127.7f, 31.2f, fullId = dragBoxId)
+        val plan = planObjectHighlight(state, listOf(moved))
+        val xEdges = plan?.edges?.filter {
+            kotlin.math.abs(it.rotation.rotate(Vec3(1f, 0f, 0f)).x) > 0.999f
+        } ?: emptyList()
+        state.held && plan != null && plan.held && plan.localId == 4242L &&
+            plan.edges.size == 12 &&
+            xEdges.all { kotlin.math.abs(it.center.x - 131f) < 1e-4f }
+    }
+    check("object highlight is null with no hover, a missing object, or a held object gone") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val idleState = drag.step(ray, ray, 0f, 0f, emptyList(), 1_000_000L)
+        val hoverState = drag.step(ray, ray, 0f, 0f, listOf(touchBox1), 1_001_000L)
+        val heldDrag = ObjectDrag()
+        val heldState = heldDrag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        planObjectHighlight(idleState, listOf(touchBox1)) == null &&
+            planObjectHighlight(hoverState, emptyList()) == null &&
+            planObjectHighlight(heldState, emptyList()) == null &&
+            heldState.held
+    }
+    check("object highlight refuses a zero-scale or non-finite object") {
+        val flat = touchBox(3L, 129.4f, 127.7f, 31.2f, scale = Vec3(0f, 1f, 1f))
+        val nanBox = touchBox(4L, Float.NaN, 127.7f, 31.2f)
+        highlightEdgesFor(flat) == null && highlightEdgesFor(nanBox) == null &&
+            highlightEdgesFor(touchBox1)?.size == 12
+    }
+    check("frame loop mirrors the touch highlight while hovering and holding") {
+        val snapshot = WorldSnapshot(listOf(touchBox1), null, 1L)
+        val sampler = feedSampler(touchLoopFacts())
+        val (loop, _, _) = rigLoop(
+            capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { snapshot },
+        )
+        val result = loop.runOnce()
+        val plan = loop.lastObjectHighlight
+        result == FrameLoopResult.RENDERED && plan != null &&
+            plan.localId == 4242L && plan.held && plan.edges.size == 12
+    }
+    check("frame loop clears the touch highlight with no hit and while a panel is up") {
+        val emptySampler = feedSampler(touchLoopFacts())
+        val (emptyLoop, _, _) = rigLoop(
+            capture = emptySampler, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { WorldSnapshot(emptyList(), null, 1L) },
+        )
+        val emptyResult = emptyLoop.runOnce()
+        val native = NativeXrSample(FakeSampleBridge(sampleFacts = touchLoopFacts()))
+        native.create()
+        val sampler = CaptureSampler(
+            native, panelGeometry = VrPanelGeometry.DEFAULT, panelActive = { true },
+        )
+        val source = FakeQuadSource(next = 3)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val (panelLoop, _, _) = rigLoop(
+            panel = panel, capture = sampler,
+            placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { WorldSnapshot(listOf(touchBox1), null, 1L) },
+        )
+        val panelResult = panelLoop.runOnce()
+        emptyResult == FrameLoopResult.RENDERED &&
+            emptyLoop.lastObjectHighlight == null &&
+            panelResult == FrameLoopResult.RENDERED &&
+            panelLoop.lastObjectHighlight == null &&
+            panelLoop.lastObjectDrag == null
     }
 
     println()

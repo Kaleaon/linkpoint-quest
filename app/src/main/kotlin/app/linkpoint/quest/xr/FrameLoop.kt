@@ -334,6 +334,18 @@ class FrameLoop(
     var lastObjectTouchLaser: PanelLaser? = null
         private set
 
+    /**
+     * The latest object-touch highlight in region space, null
+     * when nothing is struck (or while a panel is up). Volatile:
+     * the world scene reads it while the loop thread writes it
+     * (M6 step 25 — the touch highlight). Planned from the
+     * snapshot each frame, so it follows a dragged object as
+     * the sim moves it under the hand.
+     */
+    @Volatile
+    var lastObjectHighlight: ObjectHighlightPlan? = null
+        private set
+
     /** The object-drag model (hover + grab-and-hold on world objects) — one per loop (M6 step 24). */
     val objectDrag: ObjectDrag = ObjectDrag()
 
@@ -629,6 +641,13 @@ class FrameLoop(
                             snapshot.objects, wait.predictedDisplayTimeNs,
                         )
                         lastObjectDrag = state
+                        // 6b3a. Touch highlight (M6 step 25,
+                        // docs/M6-OBJECT-HIGHLIGHT.md): the struck
+                        // object's outline, planned from this
+                        // frame's snapshot — it follows a dragged
+                        // object as the sim moves it, and clears
+                        // when the object leaves the snapshot.
+                        lastObjectHighlight = planObjectHighlight(state, snapshot.objects)
                         val pointing = if (state.hand == PanelPointerHand.LEFT) {
                             controllers.first
                         } else {
@@ -661,6 +680,7 @@ class FrameLoop(
                         )
                         lastObjectDrag = null
                         lastObjectTouchLaser = null
+                        lastObjectHighlight = null
                     }
                 } else {
                     deliverDragRelease(
@@ -671,6 +691,7 @@ class FrameLoop(
                     )
                     lastObjectDrag = null
                     lastObjectTouchLaser = null
+                    lastObjectHighlight = null
                 }
             }
         }

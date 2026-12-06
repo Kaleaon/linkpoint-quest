@@ -907,6 +907,20 @@ section, docs/M2-RIG-PLACEMENT.md.
   CONNECTED" on the status line). Host-verified by
   ProbeHarness section 78 (18 checks, harness 1315 total).
   Still owed: first run on a Quest.
+- [x] Touch highlight on the struck object, step 25 (landed
+  Dec 6, 2026 — docs/M6-OBJECT-HIGHLIGHT.md): the
+  pure-Kotlin `VrObjectHighlight` model (the struck object's
+  oriented bounding box as its twelve edges — thin boxes
+  sharing the unit cube in the laser's teal, the box expanded
+  by a 15 mm margin so the edges sit outside the faces —
+  planned from the drag state + snapshot each frame, so it
+  follows a dragged object as the sim moves it) + the frame
+  loop's `lastObjectHighlight` (mirrored in step 6b3, cleared
+  when a panel opens) + the world scene drawing the twelve
+  edges in `updateAvatar` (built once, transforms updated per
+  frame, removed when the plan clears). Host-verified by
+  ProbeHarness section 79 (8 checks, harness 1323 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

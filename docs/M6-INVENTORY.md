@@ -1,7 +1,7 @@
 # M6 parity — the inventory skeleton, step 12, folder contents, step 13, and the inventory view, step 14
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
-bf0cd7a2 for step 13; remote TBD for step 14). Steps 12 + 13 +
+bf0cd7a2 for step 13; remote 0b117959 for step 14). Steps 12 + 13 +
 14 host-verified by ProbeHarness
 sections 66 (11 checks) + 67 (17 checks) + 68 (13 checks,
 harness 1146 total).

@@ -1,6 +1,6 @@
 # M6 radar panel — step 27 (Dec 6, 2026)
 
-Step 27 landed Dec 6, 2026 (remote TBD; docs follow-up TBD).
+Step 27 landed Dec 6, 2026 (remote f8ace0ef87614fb54c6bbf700c94cdb84cbe10cd).
 
 The flat viewer's radar, rebuilt for the VR panel. The flat
 radar (`RadarScreen` in Linkpoint-Android) plots the nearby
@@ -88,7 +88,7 @@ residents in `ResidentPresence`, inside 32 m of the head.
   incoming line still appends into it, and the first own
   send still logs through `appendOwn`.
 - Host-verified by ProbeHarness section 81 (14 checks,
-  harness TBD total). Section 46 keeps the presence checks
+  harness 1343 total). Section 46 keeps the presence checks
   this plot reads from.
 
 ## Honesty notes

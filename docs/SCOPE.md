@@ -943,7 +943,7 @@ section, docs/M2-RIG-PLACEMENT.md.
   that resident's thread, created empty when they have never
   messaged) + the X button (left primary, the free face
   button) toggling it open and closed. Host-verified by
-  ProbeHarness section 81 (14 checks, harness TBD total).
+  ProbeHarness section 81 (14 checks, harness 1343 total).
   Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 

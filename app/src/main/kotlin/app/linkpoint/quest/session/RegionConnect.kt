@@ -534,6 +534,19 @@ class RegionConnect(
      */
     private val onTeleportArrived: ((RegionInfo) -> Unit)? = null,
     /**
+     * Called with each coarse nearby update (M6 radar, step 28
+     * — docs/M6-COARSE-NEARBY.md): the decoded `Incoming
+     * .CoarseLocations` (CoarseLocationUpdate), as the circuit
+     * delivers it. The simulator sends it periodically — the
+     * whole region's residents, coarse positions — so the
+     * listener's model replaces its list wholesale. Null
+     * means nobody listens: the update is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onCoarseLocations: ((Incoming.CoarseLocations) -> Unit)? = null,
+    /**
      * How long a region-name lookup waits for the simulator's
      * MapBlockReply (the base's 15 s). Injected for the harness
      * — a live lookup never waits less.
@@ -1219,6 +1232,16 @@ class RegionConnect(
                 // missing listener drops the update without
                 // affecting the connection.
                 onAgentGroupData?.invoke(m)
+            }
+            is Incoming.CoarseLocations -> {
+                // The coarse nearby list (M6 radar, step 28 —
+                // docs/M6-COARSE-NEARBY.md): the whole region's
+                // residents, coarse positions, go to the listener
+                // (the activity's coarse model); the connect
+                // itself never answers one on its own, and a
+                // missing listener drops the update without
+                // affecting the connection.
+                onCoarseLocations?.invoke(m)
             }
             is Incoming.AgentWearablesUpdate -> {
                 // The wearer's worn clothing / body parts (M6

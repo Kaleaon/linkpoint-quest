@@ -116,7 +116,10 @@ residents in `ResidentPresence`, inside 32 m of the head.
 - First run on a Quest (the plot against real residents,
   the rings against real distances, the row tap opening a
   thread for a resident who has never messaged).
-- A whole-region radar waits on a nearby list beyond the
-  snapshot's 32 m — the flat viewer gets it from the
-  session's coarse nearby feed, which this shell does not
-  carry yet.
+- A whole-region radar waited on a nearby list beyond the
+  snapshot's 32 m — LANDED Dec 6, 2026 as M6 step 28
+  (docs/M6-COARSE-NEARBY.md): the coarse nearby feed
+  (`CoarseLocationUpdate`) now drives a REGION mode on this
+  same panel, the flat radar's 256 m square at absolute
+  coords, with the RANGE button flipping between NEARBY
+  and REGION.

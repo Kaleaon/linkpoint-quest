@@ -463,13 +463,19 @@ import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderChatPanelPixels
+import app.linkpoint.quest.xr.CoarseNearby
+import app.linkpoint.quest.xr.CoarseYou
 import app.linkpoint.quest.xr.RADAR_LIST_ROWS
+import app.linkpoint.quest.xr.RADAR_MAX_DOTS
 import app.linkpoint.quest.xr.RADAR_RANGE_M
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
 import app.linkpoint.quest.xr.RadarPanelState
 import app.linkpoint.quest.xr.RadarPanelToggle
 import app.linkpoint.quest.xr.RadarPlot
+import app.linkpoint.quest.xr.RadarRangeMode
+import app.linkpoint.quest.xr.coarseRadarPlotFor
+import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRowsFor
 import app.linkpoint.quest.xr.renderRadarPanelPixels
@@ -16936,6 +16942,187 @@ fun main(args: Array<String>) {
             loop.radarTogglesDelivered == 1
         loop.runOnce()
         deliveredOnce && toggles == 1 && loop.radarTogglesDelivered == 1
+    }
+
+    // --- 82. M6 whole-region radar, step 28
+    // (docs/M6-COARSE-NEARBY.md): the simulator's
+    // CoarseLocationUpdate as the radar's second list — the
+    // whole 256 m region, absolute coords like the flat
+    // radar's, with the RANGE button flipping the plot
+    // between NEARBY (the snapshot's 32 m, wearer-centred,
+    // ringed) and REGION (the coarse feed's square, no
+    // rings). Distances stay horizontal: a resident on a sky
+    // platform reads by ground distance.
+    fun coarseId(n: Int) =
+        UUID.fromString("33333333-3333-3333-3333-3333333333%02d".format(n))
+    check("coarse nearby skips our slot and our own id, and z reads in 4 m steps") {
+        val own = coarseId(1)
+        val a = coarseId(2)
+        val b = coarseId(3)
+        val coarse = Incoming.CoarseLocations(
+            listOf(
+                intArrayOf(100, 100, 5),
+                intArrayOf(110, 100, 6),
+                intArrayOf(90, 100, 2),
+                intArrayOf(120, 100, 5),
+            ),
+            0, listOf(own, a, b, own),
+        )
+        val nearby = coarseNearbyFor(coarse, own)
+        // Our slot is (100, 100, 20 m); the fourth location
+        // carries our own id at a non-you slot and is skipped
+        // too — the feed never lists us twice.
+        nearby.you == CoarseYou(100, 100, 20) && nearby.entries.size == 2 &&
+            nearby.entries[0].agentId == a && nearby.entries[0].xM == 110 &&
+            nearby.entries[0].yM == 100 && nearby.entries[0].zM == 24 &&
+            kotlin.math.abs(nearby.entries[0].distanceM - 10f) < 0.001f &&
+            nearby.entries[1].agentId == b && nearby.entries[1].zM == 8 &&
+            kotlin.math.abs(nearby.entries[1].distanceM - 10f) < 0.001f
+    }
+    check("coarse nearby sorts nearest first and drops locations without an id") {
+        val near = coarseId(2)
+        val far = coarseId(3)
+        val coarse = Incoming.CoarseLocations(
+            listOf(
+                intArrayOf(128, 128, 5),
+                intArrayOf(200, 128, 5),
+                intArrayOf(130, 128, 5),
+                intArrayOf(150, 128, 5),
+            ),
+            0, listOf(coarseId(1), far, near),
+        )
+        val nearby = coarseNearbyFor(coarse, coarseId(1))
+        // The fourth location has no parallel id; the 200 m
+        // resident sorts after the 2 m one despite arriving
+        // first.
+        nearby.entries.size == 2 &&
+            nearby.entries[0].agentId == near &&
+            kotlin.math.abs(nearby.entries[0].distanceM - 2f) < 0.001f &&
+            nearby.entries[1].agentId == far &&
+            kotlin.math.abs(nearby.entries[1].distanceM - 72f) < 0.001f
+    }
+    check("coarse nearby is empty with no usable you slot") {
+        val id = coarseId(2)
+        coarseNearbyFor(
+            Incoming.CoarseLocations(listOf(intArrayOf(1, 2, 3)), 5, listOf(id)), id,
+        ) == CoarseNearby.EMPTY &&
+            coarseNearbyFor(
+                Incoming.CoarseLocations(emptyList(), 0, emptyList()), id,
+            ) == CoarseNearby.EMPTY
+    }
+    check("coarse radar plot keeps absolute region coords and the region mode") {
+        val resident = coarseId(2)
+        val coarse = Incoming.CoarseLocations(
+            listOf(intArrayOf(128, 128, 5), intArrayOf(192, 128, 5)),
+            0, listOf(coarseId(1), resident),
+        )
+        val plot = coarseRadarPlotFor(coarseNearbyFor(coarse, coarseId(1))) { null }
+        plot.mode == RadarRangeMode.REGION && plot.youXM == 128 && plot.youYM == 128 &&
+            plot.totalInRange == 1 && plot.dots.size == 1 &&
+            plot.dots[0].agentId == resident && plot.dots[0].dxM == 64f &&
+            plot.dots[0].dyM == 0f &&
+            kotlin.math.abs(plot.dots[0].distanceM - 64f) < 0.001f &&
+            !plot.dots[0].nameResolved
+    }
+    check("coarse radar plot caps dots at sixteen and rows at nine, nearest first") {
+        val ids = (2..21).map { coarseId(it) }
+        val coarse = Incoming.CoarseLocations(
+            listOf(intArrayOf(128, 128, 5)) +
+                ids.mapIndexed { i, _ -> intArrayOf(128 + (i + 1) * 2, 128, 5) },
+            0, listOf(coarseId(1)) + ids,
+        )
+        val plot = coarseRadarPlotFor(coarseNearbyFor(coarse, coarseId(1))) { null }
+        val rows = radarRowsFor(plot)
+        plot.totalInRange == 20 && plot.dots.size == RADAR_MAX_DOTS &&
+            rows.size == RADAR_LIST_ROWS &&
+            rows.map { it.distanceM } == rows.map { it.distanceM }.sorted() &&
+            kotlin.math.abs(rows[0].distanceM - 2f) < 0.001f
+    }
+    check("coarse radar plot names resolve through the lookup, unresolved stays Resident") {
+        val dim = coarseId(2)
+        val lit = coarseId(3)
+        val coarse = Incoming.CoarseLocations(
+            listOf(
+                intArrayOf(128, 128, 5),
+                intArrayOf(130, 128, 5),
+                intArrayOf(134, 128, 5),
+            ),
+            0, listOf(coarseId(1), dim, lit),
+        )
+        val plot = coarseRadarPlotFor(coarseNearbyFor(coarse, coarseId(1))) { id ->
+            if (id == lit) "Pyn" else null
+        }
+        val rows = radarRowsFor(plot)
+        rows.size == 2 && rows[0].agentId == dim &&
+            rows[0].name == NAMEPLATE_FALLBACK_TEXT && !rows[0].nameResolved &&
+            rows[1].agentId == lit && rows[1].name == "Pyn" && rows[1].nameResolved
+    }
+    check("radar defaults stay in nearby mode") {
+        RadarPanelState().mode == RadarRangeMode.NEARBY &&
+            RadarPlot.EMPTY.mode == RadarRangeMode.NEARBY
+    }
+    check("radar layout: RANGE hits, the plot still misses, BACK still backs") {
+        val range = RadarPanelLayout.itemAt(0.7149f, 0.7072f, 3)
+        val plot = RadarPanelLayout.itemAt(0.25f, 0.5f, 3)
+        val back = RadarPanelLayout.itemAt(0.7266f, 0.8086f, 3)
+        range == RadarPanelHit.Range && plot == null && back == RadarPanelHit.Back
+    }
+    check("radar render in region mode draws the wearer at their absolute spot and no rings") {
+        val coarse = Incoming.CoarseLocations(
+            listOf(intArrayOf(64, 192, 5)), 0, listOf(coarseId(1)),
+        )
+        val plot = coarseRadarPlotFor(coarseNearbyFor(coarse, coarseId(1))) { null }
+        val state = RadarPanelState(
+            plot = plot, rows = emptyList(), headKnown = true, mode = RadarRangeMode.REGION,
+        )
+        val pixels = renderRadarPanelPixels(state, 1024, 512)
+        val plotPx = radarPlotPx()
+        val cx = plotPx[4]
+        val cy = plotPx[5]
+        val half = plotPx[6]
+        // Our slot (64, 192) sits a quarter across and a
+        // quarter down from the top of the square — not the
+        // centre. The ring pixel (centre, half-range up)
+        // holds no ring colour, and the centre holds no
+        // wearer dot.
+        val wx = 48 + (64f / 256f * 400f).toInt()
+        val wy = 60 + ((1f - 192f / 256f) * 400f).toInt()
+        formIs(formPx(pixels, 1024, wx, wy), 235, 240, 245) &&
+            !formIs(formPx(pixels, 1024, cx, cy - half / 2), 71, 85, 105) &&
+            !formIs(formPx(pixels, 1024, cx, cy), 235, 240, 245)
+    }
+    check("radar render in region mode draws an east dot teal at its absolute spot") {
+        val resident = coarseId(2)
+        val coarse = Incoming.CoarseLocations(
+            listOf(intArrayOf(128, 128, 5), intArrayOf(192, 128, 5)),
+            0, listOf(coarseId(1), resident),
+        )
+        val plot = coarseRadarPlotFor(coarseNearbyFor(coarse, coarseId(1))) { "Pyn" }
+        val state = RadarPanelState(
+            plot = plot, rows = radarRowsFor(plot), headKnown = true,
+            mode = RadarRangeMode.REGION,
+        )
+        val pixels = renderRadarPanelPixels(state, 1024, 512)
+        // The resident at region (192, 128) sits three
+        // quarters across, halfway down the square; the
+        // wearer at (128, 128) sits at the square's centre.
+        val dotX = 48 + (192f / 256f * 400f).toInt()
+        val dotY = 60 + ((1f - 128f / 256f) * 400f).toInt()
+        formIs(formPx(pixels, 1024, dotX, dotY), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, 248, 260), 235, 240, 245) &&
+            formCount(pixels, 1024, 488, 340, 488, 43, 45, 212, 191) > 1000
+    }
+    check("radar render in nearby mode still draws rings and the wearer at the centre") {
+        val state = RadarPanelState(
+            plot = RadarPlot.EMPTY, rows = emptyList(), headKnown = true,
+        )
+        val pixels = renderRadarPanelPixels(state, 1024, 512)
+        val plotPx = radarPlotPx()
+        val cx = plotPx[4]
+        val cy = plotPx[5]
+        val half = plotPx[6]
+        formIs(formPx(pixels, 1024, cx, cy - half / 2), 71, 85, 105) &&
+            formIs(formPx(pixels, 1024, cx, cy), 235, 240, 245)
     }
 
     println()

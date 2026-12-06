@@ -42,11 +42,15 @@ import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
+import app.linkpoint.quest.xr.CoarseNearby
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
 import app.linkpoint.quest.xr.RadarPanelState
 import app.linkpoint.quest.xr.RadarPlot
+import app.linkpoint.quest.xr.RadarRangeMode
 import app.linkpoint.quest.xr.ResidentPresence
+import app.linkpoint.quest.xr.coarseRadarPlotFor
+import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRowsFor
 import app.linkpoint.quest.xr.renderRadarPanelPixels
@@ -801,6 +805,27 @@ class QuestVrActivity : Activity() {
     /** The radar view's status line (M6 step 27) — loop-thread only, like the view flag above. */
     private var radarStatus: String = ""
     private var radarStatusError: Boolean = false
+
+    /**
+     * The latest coarse nearby list (M6 step 28 —
+     * docs/M6-COARSE-NEARBY.md): the whole region's
+     * residents from the simulator's CoarseLocationUpdate,
+     * replaced wholesale per update by the coarse listener
+     * (region scope) and read fresh each frame by the pixels
+     * provider (loop thread) — the presence's counterpart for
+     * REGION mode. Cleared with the session, never carried
+     * into the next region.
+     */
+    private var lastCoarseNearby: CoarseNearby = CoarseNearby.EMPTY
+
+    /**
+     * The radar view's range (M6 step 28): NEARBY plots the
+     * snapshot's 32 m around the head, REGION the coarse
+     * feed's whole 256 m region — flipped by the panel's
+     * RANGE button, loop-thread only like the view flag.
+     * Resets to NEARBY with the session.
+     */
+    private var radarRange: RadarRangeMode = RadarRangeMode.NEARBY
 
     /**
      * The last radar pixels rendered for the panel + the state
@@ -1839,31 +1864,44 @@ class QuestVrActivity : Activity() {
             return pixels
         }
         if (radarOpen) {
-            // The radar view (M6 step 27): the north-up plot of
-            // the nearby residents + the tap-to-IM list — the
-            // plot is read fresh from the scene's presence each
+            // The radar view (M6 step 27, RANGE in step 28):
+            // the north-up plot of the nearby residents + the
+            // tap-to-IM list — the plot is read fresh each
             // frame, so a resident walking in or out moves
-            // their dot the frame the snapshot says so, and a
-            // name resolving lights their dot up at once. The
-            // centre is the avatar's region position (the rig
-            // placement's feet — the head is directly above
-            // them, so the plot's x / y are the head's); with no
-            // placement yet the plot draws empty and the status
-            // reads NOT CONNECTED.
+            // their dot the frame the feed says so, and a name
+            // resolving lights their dot up at once. NEARBY
+            // plots the scene's presence (the centre is the
+            // avatar's region position — the rig placement's
+            // feet, the head directly above them, so the plot's
+            // x / y are the head's); REGION plots the coarse
+            // nearby list (the centre is our coarse slot, which
+            // the feed carries itself — no placement needed).
+            // With neither yet the plot draws empty and the
+            // status reads NOT CONNECTED.
             val head = currentRigPlacement()?.avatarPosition
             val presence = lastPresence
-            val plot = if (head != null && presence != null) {
-                radarPlotFor(presence, head)
-            } else {
-                RadarPlot.EMPTY
+            val plot = when (radarRange) {
+                RadarRangeMode.NEARBY -> if (head != null && presence != null) {
+                    radarPlotFor(presence, head)
+                } else {
+                    RadarPlot.EMPTY
+                }
+                RadarRangeMode.REGION -> coarseRadarPlotFor(lastCoarseNearby) { id ->
+                    regionConnect?.displayNames?.names?.get(id)
+                }
+            }
+            val known = when (radarRange) {
+                RadarRangeMode.NEARBY -> head != null
+                RadarRangeMode.REGION -> lastCoarseNearby.you != null
             }
             val state = RadarPanelState(
                 plot = plot,
                 rows = radarRowsFor(plot),
-                headKnown = head != null,
+                headKnown = known,
+                mode = radarRange,
                 hover = hover,
-                status = if (head == null) "NOT CONNECTED" else radarStatus,
-                statusError = head == null || radarStatusError,
+                status = if (!known) "NOT CONNECTED" else radarStatus,
+                statusError = !known || radarStatusError,
             )
             val cached = lastRadarPixels
             if (cached != null && lastRadarState == state) return cached
@@ -2352,25 +2390,41 @@ class QuestVrActivity : Activity() {
             }
             return
         }
-        // The radar view (M6 step 27): BACK, or one list row
-        // opening that resident's IM thread — but only when the
-        // keyboard is not up from it (the radar opens no
-        // keyboard, so this is the whole branch). A row whose
-        // resident has never messaged gains an empty thread
-        // first, so the composer works at once; the plot itself
-        // is read, not pressed.
+        // The radar view (M6 step 27, RANGE in step 28): BACK,
+        // RANGE, or one list row opening that resident's IM
+        // thread — but only when the keyboard is not up from
+        // it (the radar opens no keyboard, so this is the
+        // whole branch). A row whose resident has never
+        // messaged gains an empty thread first, so the
+        // composer works at once; the plot itself is read,
+        // not pressed. The plot is computed the pixels
+        // provider's way, so the rows the hit-test reads are
+        // the rows the panel drew.
         if (radarOpen && keyboardField == null) {
             val head = currentRigPlacement()?.avatarPosition
             val presence = lastPresence
-            val plot = if (head != null && presence != null) {
-                radarPlotFor(presence, head)
-            } else {
-                RadarPlot.EMPTY
+            val plot = when (radarRange) {
+                RadarRangeMode.NEARBY -> if (head != null && presence != null) {
+                    radarPlotFor(presence, head)
+                } else {
+                    RadarPlot.EMPTY
+                }
+                RadarRangeMode.REGION -> coarseRadarPlotFor(lastCoarseNearby) { id ->
+                    regionConnect?.displayNames?.names?.get(id)
+                }
             }
             val rows = radarRowsFor(plot)
             when (val hit = RadarPanelLayout.itemAt(click.u, click.v, rows.size)) {
                 null -> return
                 RadarPanelHit.Back -> closeRadarPanel()
+                RadarPanelHit.Range -> {
+                    radarRange = if (radarRange == RadarRangeMode.NEARBY) {
+                        RadarRangeMode.REGION
+                    } else {
+                        RadarRangeMode.NEARBY
+                    }
+                    radarStatus = ""
+                }
                 is RadarPanelHit.Row -> {
                     val row = rows.getOrNull(hit.index) ?: return
                     imLog = imLog.ensureThread(row.agentId, row.name)
@@ -3976,6 +4030,8 @@ class QuestVrActivity : Activity() {
                     chatOpen = false
                     radarOpen = false
                     radarStatus = ""
+                    lastCoarseNearby = CoarseNearby.EMPTY
+                    radarRange = RadarRangeMode.NEARBY
                     chatDraft = ""
                     chatCursor = 0
                     chatStatus = ""
@@ -4469,6 +4525,8 @@ class QuestVrActivity : Activity() {
                         chatOpen = false
                         radarOpen = false
                         radarStatus = ""
+                        lastCoarseNearby = CoarseNearby.EMPTY
+                        radarRange = RadarRangeMode.NEARBY
                         chatDraft = ""
                         chatCursor = 0
                         chatStatus = ""
@@ -4689,6 +4747,28 @@ class QuestVrActivity : Activity() {
                                         groupLog = groupLog.applyGroupData(data.groups)
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // The coarse nearby list (M6 radar,
+                                // step 28 — docs/M6-COARSE-NEARBY.md):
+                                // each CoarseLocationUpdate replaces
+                                // the whole-region list wholesale,
+                                // and the unresolved ids go to the
+                                // display-name lookup the presence
+                                // listener drives the same way — a
+                                // resident past the snapshot's 32 m
+                                // still gets a name on the radar.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onCoarseLocations = { coarse ->
+                                    lastCoarseNearby = coarseNearbyFor(coarse, viewerSession?.agentUuid)
+                                    val unresolved = lastCoarseNearby.entries
+                                        .filter { regionConnect?.displayNames?.names?.get(it.agentId) == null }
+                                        .map { it.agentId }.toSet()
+                                    if (unresolved.isNotEmpty()) {
+                                        regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                                    }
+                                    runOnUiThread { renderStatus() }
                                 },
                                 // Inventory offers (M6 chat, step
                                 // 8): dialog-4/9 offers go to the

@@ -16,10 +16,14 @@ import kotlin.math.sqrt
  * The flat radar plots the whole 256 m region from the
  * session's coarse nearby list; the Quest radar plots what
  * the snapshot knows — the residents in [ResidentPresence],
- * inside [RADAR_RANGE_M] of the head — because the snapshot
- * is the only nearby list this shell has. The plot is
- * north-up (region +Y up, +X east right), the wearer at the
- * centre, the range rings at half and full range.
+ * inside [RADAR_RANGE_M] of the head — in NEARBY mode, and
+ * the coarse feed's whole region in REGION mode (M6 step 28,
+ * docs/M6-COARSE-NEARBY.md — the RANGE button flips between
+ * them), because the snapshot is only the nearby list and the
+ * coarse feed is the region list. The plot is north-up
+ * (region +Y up, +X east right), the wearer at the centre in
+ * NEARBY mode and at their absolute spot in REGION mode, the
+ * range rings at half and full range in NEARBY mode only.
  *
  * The view: the X button (left primary — X / Y / menu are
  * unbound by locomotion, Y is the chat toggle, M6 step 2)
@@ -71,6 +75,23 @@ data class RadarPlot(
     val dots: List<RadarDot>,
     /** Everyone in range, whether or not they drew (the header's count). */
     val totalInRange: Int,
+    /**
+     * The range the dots were plotted in (M6 step 28 —
+     * docs/M6-COARSE-NEARBY.md): NEARBY dots are offsets
+     * from the head and the renderer scales them by
+     * [RADAR_RANGE_M] around the centre; REGION dots are
+     * offsets from our coarse slot and the renderer places
+     * them at absolute region coords on the 256 m square.
+     */
+    val mode: RadarRangeMode = RadarRangeMode.NEARBY,
+    /**
+     * Our slot's region X / Y in metres — only meaningful
+     * in REGION mode, where the renderer adds it back to
+     * each dot's offset to reach absolute coords, and
+     * places the wearer's dot at it.
+     */
+    val youXM: Int = 0,
+    val youYM: Int = 0,
 ) {
     companion object {
         val EMPTY = RadarPlot(emptyList(), 0)
@@ -153,10 +174,17 @@ class RadarPanelToggle {
     }
 }
 
-/** One hit on the radar view — BACK, or one list row (tap-to-IM). The plot itself is read, not pressed. */
+/** One hit on the radar view — BACK, RANGE, or one list row (tap-to-IM). The plot itself is read, not pressed. */
 sealed interface RadarPanelHit {
     /** BACK — closes the radar view (the panel hides with it, like the chat view's DONE). */
     data object Back : RadarPanelHit
+
+    /**
+     * RANGE — flips the plot between NEARBY (the snapshot's
+     * 32 m) and REGION (the coarse feed's whole 256 m),
+     * M6 step 28.
+     */
+    data object Range : RadarPanelHit
 
     /** One list row — opens that resident's IM thread. */
     data class Row(val index: Int) : RadarPanelHit
@@ -184,12 +212,21 @@ object RadarPanelLayout {
     /** BACK — under the list, clear of the plot (the chat view's DONE slot would cover the plot's corner). */
     val backButton = PanelRect(0.6094f, 0.7656f, 0.2344f, 0.0859f)
 
+    /**
+     * RANGE — under the list, between the rows and BACK (M6
+     * step 28): the mode switch, full list width. It sits
+     * below the ninth row's end (0.6642) and above BACK
+     * (0.7656), clear of both.
+     */
+    val rangeButton = PanelRect(0.4766f, 0.6642f, 0.4766f, 0.0859f)
+
     /** One list row's rect: the list's width, the header's row below the header, then down. */
     fun rowRect(index: Int): PanelRect =
         PanelRect(listArea.x, listArea.y + (index + 1) * rowPitch, listArea.w, rowPitch)
 
     fun rect(hit: RadarPanelHit): PanelRect = when (hit) {
         RadarPanelHit.Back -> backButton
+        RadarPanelHit.Range -> rangeButton
         is RadarPanelHit.Row -> rowRect(hit.index)
     }
 
@@ -203,6 +240,7 @@ object RadarPanelLayout {
     fun itemAt(u: Float, v: Float, rowCount: Int): RadarPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return RadarPanelHit.Back
+        if (rangeButton.contains(u, v)) return RadarPanelHit.Range
         for (i in 0 until min(rowCount, RADAR_LIST_ROWS)) {
             if (rowRect(i).contains(u, v)) return RadarPanelHit.Row(i)
         }
@@ -224,6 +262,13 @@ data class RadarPanelState(
     val plot: RadarPlot = RadarPlot.EMPTY,
     val rows: List<RadarRow> = emptyList(),
     val headKnown: Boolean = false,
+    /**
+     * The range the plot is drawn in (M6 step 28): NEARBY
+     * is the snapshot's 32 m around the head, REGION the
+     * coarse feed's whole 256 m region. Part of the state
+     * so the pixels cache re-renders on a mode flip.
+     */
+    val mode: RadarRangeMode = RadarRangeMode.NEARBY,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -285,35 +330,72 @@ fun renderRadarPanelPixels(
     val cy = py + ph / 2
     val halfSide = side / 2
     drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(1, height), BOX_BORDER)
-    drawCircleOutline(pixels, width, height, cx, cy, halfSide / 2, BOX_BORDER)
-    drawCircleOutline(pixels, width, height, cx, cy, halfSide - 1, BOX_BORDER)
+    // The range rings are a NEARBY-mode thing: the plot is
+    // centred on the head and the rings are half / full range.
+    // In REGION mode the plot IS the region square — the flat
+    // radar's plot has no rings, and a ring would claim a
+    // range the square does not have.
+    if (state.mode == RadarRangeMode.NEARBY) {
+        drawCircleOutline(pixels, width, height, cx, cy, halfSide / 2, BOX_BORDER)
+        drawCircleOutline(pixels, width, height, cx, cy, halfSide - 1, BOX_BORDER)
+    }
     drawTextCentred(
         pixels, width, height, "N", lineScale,
         cx, py + pxScale(6, height), LABEL_TEXT,
     )
     val dotRadius = pxScale(3, height)
     for (dot in state.plot.dots) {
-        // North-up: east right, north up. A dot at the range
-        // lands on the full ring, never outside the plot — the
-        // model drops anything past the range, and the clamp
-        // keeps the dot's edge inside the border.
-        val dotX = (cx + (dot.dxM / RADAR_RANGE_M * halfSide).toInt())
-            .coerceIn(cx - halfSide + dotRadius + 1, cx + halfSide - dotRadius - 1)
-        val dotY = (cy - (dot.dyM / RADAR_RANGE_M * halfSide).toInt())
-            .coerceIn(cy - halfSide + dotRadius + 1, cy + halfSide - dotRadius - 1)
+        // North-up: east right, north up. In NEARBY mode a dot
+        // at the range lands on the full ring, never outside
+        // the plot — the model drops anything past the range,
+        // and the clamp keeps the dot's edge inside the
+        // border. In REGION mode the dot's offset is from our
+        // coarse slot, so the renderer adds the slot back and
+        // places it at absolute region coords on the square —
+        // the flat radar's mapping, x / 256 across, y / 256
+        // down from the top — and the clamp keeps the edge
+        // inside the border the same way.
+        val dotX = when (state.mode) {
+            RadarRangeMode.NEARBY -> (cx + (dot.dxM / RADAR_RANGE_M * halfSide).toInt())
+                .coerceIn(cx - halfSide + dotRadius + 1, cx + halfSide - dotRadius - 1)
+            RadarRangeMode.REGION -> (px + ((state.plot.youXM + dot.dxM) / REGION_SIZE_M * pw).toInt())
+                .coerceIn(px + dotRadius + 1, px + pw - dotRadius - 1)
+        }
+        val dotY = when (state.mode) {
+            RadarRangeMode.NEARBY -> (cy - (dot.dyM / RADAR_RANGE_M * halfSide).toInt())
+                .coerceIn(cy - halfSide + dotRadius + 1, cy + halfSide - dotRadius - 1)
+            RadarRangeMode.REGION -> (py + ((1f - (state.plot.youYM + dot.dyM) / REGION_SIZE_M) * ph).toInt())
+                .coerceIn(py + dotRadius + 1, py + ph - dotRadius - 1)
+        }
         fillCircle(
             pixels, width, height, dotX, dotY, dotRadius,
             if (dot.nameResolved) BUTTON_FILL else RADAR_DOT_UNRESOLVED,
         )
     }
-    // The wearer: a white dot at the centre, drawn last so it
-    // stays white even when a resident stands on top of us.
-    fillCircle(pixels, width, height, cx, cy, pxScale(4, height), VALUE_TEXT)
+    // The wearer: a white dot, drawn last so it stays white
+    // even when a resident stands on top of us. NEARBY puts
+    // it at the centre (the plot is centred on the head);
+    // REGION puts it at our coarse slot's absolute spot —
+    // and only when the slot is known, never at a guessed
+    // corner when the coarse feed has not arrived yet.
+    if (state.mode == RadarRangeMode.REGION) {
+        if (state.headKnown) {
+            val wx = (px + (state.plot.youXM / REGION_SIZE_M * pw).toInt())
+                .coerceIn(px + pxScale(4, height) + 1, px + pw - pxScale(4, height) - 1)
+            val wy = (py + ((1f - state.plot.youYM / REGION_SIZE_M) * ph).toInt())
+                .coerceIn(py + pxScale(4, height) + 1, py + ph - pxScale(4, height) - 1)
+            fillCircle(pixels, width, height, wx, wy, pxScale(4, height), VALUE_TEXT)
+        }
+    } else {
+        fillCircle(pixels, width, height, cx, cy, pxScale(4, height), VALUE_TEXT)
+    }
     if (state.headKnown && state.plot.dots.isEmpty()) {
         // Below the centre, clear of the wearer dot — the hint
         // never paints over the wearer.
         drawTextCentred(
-            pixels, width, height, "NO RESIDENTS NEARBY", lineScale,
+            pixels, width, height,
+            if (state.mode == RadarRangeMode.REGION) "NO RESIDENTS IN REGION" else "NO RESIDENTS NEARBY",
+            lineScale,
             cx, cy + halfSide / 4, LABEL_TEXT,
         )
     }
@@ -327,7 +409,11 @@ fun renderRadarPanelPixels(
         (RadarPanelLayout.listArea.w * width).toInt(),
         (RadarPanelLayout.listArea.h * height).toInt(),
     )
-    val header = "${state.plot.totalInRange} NEARBY"
+    val header = if (state.mode == RadarRangeMode.REGION) {
+        "${state.plot.totalInRange} IN REGION"
+    } else {
+        "${state.plot.totalInRange} NEARBY"
+    }
     drawText(pixels, width, height, header, lineScale, lx, ly, LABEL_TEXT)
     val rowPitchPx = pxScale(14, height) * 2
     val maxChars = max(1, lw / (6 * lineScale))
@@ -364,6 +450,24 @@ fun renderRadarPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // RANGE: the mode switch (M6 step 28), teal, under the
+    // list between the rows and BACK — it reads the range
+    // the plot is in now, so a tap flips to the other one.
+    val (gx, gy, gw, gh) = intArrayOf(
+        (RadarPanelLayout.rangeButton.x * width).toInt(),
+        (RadarPanelLayout.rangeButton.y * height).toInt(),
+        (RadarPanelLayout.rangeButton.w * width).toInt(),
+        (RadarPanelLayout.rangeButton.h * height).toInt(),
+    )
+    val rangeHovered = state.hover?.let { RadarPanelLayout.rangeButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, gx, gy, gw, gh, if (rangeHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (rangeHovered) {
+        drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val rangeLabel = if (state.mode == RadarRangeMode.REGION) "RANGE: REGION" else "RANGE: NEARBY"
+    val rangeY = gy + (gh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, rangeLabel, valueScale, gx + gw / 2, rangeY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

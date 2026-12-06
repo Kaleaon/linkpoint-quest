@@ -945,6 +945,25 @@ section, docs/M2-RIG-PLACEMENT.md.
   button) toggling it open and closed. Host-verified by
   ProbeHarness section 81 (14 checks, harness 1343 total).
   Still owed: first run on a Quest.
+- [x] The whole-region radar, step 28 — the coarse nearby
+  feed (landed Dec 6, 2026 —
+  docs/M6-COARSE-NEARBY.md): the simulator's
+  `CoarseLocationUpdate` (already decoded by the vendored
+  trunk — no wire change) as the radar's second list — the
+  pure-Kotlin `VrCoarseNearby` model (`CoarseNearbyEntry` /
+  `CoarseYou` / `coarseNearbyFor` / `coarseRadarPlotFor`, our
+  own slot by `youIndex`, Z in 4 m steps, distances
+  horizontal like the nearby plot) + the region connect's
+  `onCoarseLocations` listener (driving the same
+  GetDisplayNames lookup the presence listener drives, so
+  a resident past the snapshot's 32 m still gets a name)
+  + the RANGE button on the radar panel flipping the plot
+  between NEARBY (the snapshot's 32 m, wearer-centred,
+  ringed) and REGION (the flat radar's 256 m square at
+  absolute coords, no rings, the wearer at their coarse
+  slot's spot). Host-verified by ProbeHarness section 82
+  (11 checks, harness 1354 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

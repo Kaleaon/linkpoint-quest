@@ -321,6 +321,19 @@ class RegionConnect(
      * scope — the activity posts to the UI thread itself.
      */
     private val onChat: ((Incoming.ChatFromSimulator) -> Unit)? = null,
+    /**
+     * Called with each 1:1 instant message (M6 chat, step 3 —
+     * docs/M6-CHAT.md): the decoded `Incoming
+     * .InstantMessage`, as the circuit delivers it. Only
+     * dialog-0 messages reach here as chat — the connect
+     * delivers every ImprovedInstantMessage it decodes and the
+     * listener's log decides what counts (group sessions,
+     * offers and typing notices are not 1:1 chat). Null means
+     * nobody listens: the message is dropped, the connect
+     * itself is unaffected. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onInstantMessage: ((Incoming.InstantMessage) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -783,6 +796,15 @@ class RegionConnect(
                 // the line without affecting the connection.
                 onChat?.invoke(m)
             }
+            is Incoming.InstantMessage -> {
+                // Instant messages (M6 chat, step 3 —
+                // docs/M6-CHAT.md): the message goes to the
+                // listener (the activity's IM log); the connect
+                // itself never answers an IM on its own, and a
+                // missing listener drops the message without
+                // affecting the connection.
+                onInstantMessage?.invoke(m)
+            }
             else -> { /* not the connect step's concern */ }
         }
     }
@@ -858,6 +880,26 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.chatFromViewer(agentId(), sessionId(), text, chatType, channel))
+        return true
+    }
+
+    /**
+     * Send one 1:1 instant message (M6 chat, step 3 —
+     * docs/M6-CHAT.md): a reliable ImprovedInstantMessage,
+     * dialog 0, on the deterministic session id for the two
+     * agents (`Messages.imSessionId`), carrying our avatar name
+     * as the fromName so the peer's viewer can show it.
+     * Returns false — and sends nothing — when not CONNECTED
+     * or with no circuit: an IM before the movement completes,
+     * or after a disconnect, has nowhere to go. The caller owns
+     * the text (the [ImSend] parse) and the log echo (the
+     * activity appends its own line; a duplicate arriving back
+     * is deduped by the log).
+     */
+    fun sendInstantMessage(toId: UUID, text: String, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.instantMessage(agentId(), sessionId(), fromName, toId, text))
         return true
     }
 

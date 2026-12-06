@@ -526,7 +526,23 @@ for VR one at a time.
   VR, opening the panel marking the log read and the flat
   status line now showing the unread count. Host-verified by
   ProbeHarness section 56 (15 checks, harness 957 total).
-  Still owed: instant messages, first run on a Quest.
+- [x] Instant messages, step 3 — receive + log + send (landed
+  Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin
+  `VrInstantMessage` log (`VrImLog` + `ImThread` + `ImLine` +
+  `ImSend`, one thread per correspondent, capped at 50 lines per
+  thread, only dialog 0 logged — group sessions, offers and
+  typing notices are not 1:1 chat, blank sender as "Resident"
+  with upgrade when named, own-send logged at once with relay
+  -echo dedup, a message sent from another viewer landing in
+  the recipient's thread as own) fed by the region connect's
+  `onInstantMessage` listener from the vendored trunk's
+  `Incoming.InstantMessage` decode, the `sendInstantMessage`
+  path on the circuit (reliable `ImprovedInstantMessage`,
+  dialog 0, the deterministic XOR session id, false when not
+  CONNECTED), and the latest IM on the flat status line with the
+  total unread count. Host-verified by ProbeHarness section 57
+  (19 checks, harness 976 total). Still owed: the IM thread view
+  + reply composer (step 4), first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

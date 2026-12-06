@@ -87,6 +87,7 @@ import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.VrChatLog
+import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
@@ -506,6 +507,20 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var chatLog: VrChatLog = VrChatLog.EMPTY
+
+    /**
+     * The instant-message log (M6 chat, step 3 —
+     * docs/M6-CHAT.md): one thread per correspondent, fed by
+     * the region connect's onInstantMessage listener. Volatile,
+     * like chatLog: the region scope writes it while the UI
+     * thread reads it (the status line), and the log is an
+     * immutable value, so one volatile write swaps the whole
+     * log — no torn reads. A fresh login starts a fresh log (a
+     * new region is a new conversation); a disconnect clears it
+     * with the session.
+     */
+    @Volatile
+    private var imLog: VrImLog = VrImLog.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -1371,6 +1386,7 @@ class QuestVrActivity : Activity() {
             indicatorLine(loop) +
             presenceLine() +
             chatLine() +
+            imLine() +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -1470,6 +1486,20 @@ class QuestVrActivity : Activity() {
         val latest = chatLog.lastLine ?: return ""
         return " — chat: ${latest.describe()}" +
             if (chatLog.unread > 0) " (${chatLog.unread} unread)" else ""
+    }
+
+    /**
+     * " — IM: Pyn: hello" while any IM thread holds a line, or
+     * "" before the first IM arrives — plus " (2 unread)" while
+     * lines arrived since the log was last read (the IM thread
+     * view is the reader, step 4 — until it lands, the count
+     * means "unread since login", and opening the chat panel
+     * does not clear it: an IM is not public chat).
+     */
+    private fun imLine(): String {
+        val latest = imLog.latestLine ?: return ""
+        return " — IM: ${latest.describe()}" +
+            if (imLog.totalUnread > 0) " (${imLog.totalUnread} unread)" else ""
     }
 
     /**
@@ -2004,6 +2034,10 @@ class QuestVrActivity : Activity() {
                         // chat, step 1 — docs/M6-CHAT.md): a new
                         // region is a new conversation.
                         chatLog = VrChatLog.EMPTY
+                        // The IM log goes with it (M6 chat, step
+                        // 3): same fresh-conversation rule, one
+                        // thread per correspondent.
+                        imLog = VrImLog.EMPTY
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
@@ -2075,6 +2109,18 @@ class QuestVrActivity : Activity() {
                                         // looking at them, so they
                                         // never count as unread.
                                         .let { if (chatOpen) it.markRead() else it }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Instant messages (M6 chat, step
+                                // 3 — docs/M6-CHAT.md): each 1:1
+                                // message appends to its thread
+                                // (other dialogs are ignored by
+                                // the log) and the status line
+                                // re-renders. The callback fires
+                                // on the region scope, so the
+                                // rewrite posts to the UI thread.
+                                onInstantMessage = { im ->
+                                    imLog = imLog.appendIncoming(im, viewerSession?.agentUuid)
                                     runOnUiThread { renderStatus() }
                                 },
                             )

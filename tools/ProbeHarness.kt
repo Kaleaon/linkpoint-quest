@@ -72,6 +72,7 @@ import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.AgentControl
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
+import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
@@ -312,6 +313,9 @@ import app.linkpoint.quest.xr.CHAT_MAX_LINES
 import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
+import app.linkpoint.quest.xr.IM_MAX_LINES_PER_THREAD
+import app.linkpoint.quest.xr.ImSend
+import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
@@ -11167,6 +11171,304 @@ fun main(args: Array<String>) {
         deliveredOnce && toggles == 1 && loop.chatTogglesDelivered == 1
     }
 
+    // --- 57. M6 chat, step 3 — instant messages: receive + log
+    // + send (docs/M6-CHAT.md, step 3): the per-correspondent
+    // IM threads around the vendored trunk's
+    // ImprovedInstantMessage decode + instantMessage build, the
+    // region connect delivering IMs to a listener, and the send
+    // path on the circuit.
+    val imSen = UUID.fromString("44444444-4444-4444-4444-444444444444")
+    val imRegion = UUID.fromString("55555555-5555-5555-5555-555555555555")
+    fun imIncoming(
+        fromName: String,
+        fromAgentId: UUID,
+        toAgentId: UUID,
+        dialog: Int,
+        message: String,
+    ) = Incoming.InstantMessage(
+        false, fromAgentId, toAgentId, imRegion,
+        floatArrayOf(128f, 128f, 30f), 0, dialog,
+        Messages.imSessionId(fromAgentId, toAgentId), 0L,
+        fromName, message, ByteArray(0),
+    )
+    check("im dialog 0 appends to the peer thread") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = log.thread(chatOther)
+        log.threads.size == 1 && log.latestPeerId == chatOther &&
+            thread?.peerName == "Pyn" && thread.lines.size == 1 &&
+            thread.unread == 1 && log.totalUnread == 1 &&
+            log.latestLine?.describe() == "Pyn: hello" &&
+            log.latestLine?.own == false
+    }
+    check("im group session dialog is not 1:1 chat") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.SESSION_SEND, "hello group"), chatOwn,
+        )
+        log == VrImLog.EMPTY
+    }
+    check("im inventory and friendship offer dialogs are not chat") {
+        val offered = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift"), chatOwn,
+        )
+        val friended = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend"), chatOwn,
+        )
+        offered == VrImLog.EMPTY && friended == VrImLog.EMPTY
+    }
+    check("im typing notices are not chat") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, ""), chatOwn,
+        )
+        log == VrImLog.EMPTY
+    }
+    check("im blank message appends no line") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "   "), chatOwn,
+        )
+        log == VrImLog.EMPTY
+    }
+    check("im blank sender reads Resident and upgrades when named") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "it is me"), chatOwn,
+            )
+        val thread = log.thread(chatOther)
+        thread?.peerName == "Pyn" && thread.lines.size == 2 &&
+            thread.lines[0].senderName == "Resident" &&
+            thread.lines[0].describe() == "Resident: hello" &&
+            thread.lines[1].senderName == "Pyn"
+    }
+    check("im own send logs at once and a relay echo is deduped") {
+        val send = ImSend.parse(chatOther, "Pyn", "hello")!!
+        val log = VrImLog.EMPTY
+            .appendOwn(send.toId, send.toName, send.text, "Test Resident")
+            .appendIncoming(
+                imIncoming("Test Resident", chatOwn, chatOther, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+                chatOwn,
+            )
+        val withOther = log.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        log.thread(chatOther)?.lines?.size == 1 &&
+            log.thread(chatOther)?.lines?.get(0)?.own == true &&
+            withOther.thread(chatOther)?.lines?.size == 2 &&
+            withOther.thread(chatOther)?.lines?.get(1)?.own == false
+    }
+    check("im sent from another viewer lands in the recipient thread as own") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Test Resident", chatOwn, chatOther, ImDialog.MESSAGE_FROM_AGENT, "from my desk"),
+            chatOwn,
+        )
+        val thread = log.thread(chatOther)
+        log.threads.size == 1 && log.thread(chatOwn) == null &&
+            thread?.peerName == "Resident" &&
+            thread?.lines?.size == 1 && thread.lines[0].own &&
+            thread.lines[0].describe() == "Test Resident: from my desk"
+    }
+    check("im thread caps at 50 lines, oldest dropped") {
+        var log = VrImLog.EMPTY
+        repeat(IM_MAX_LINES_PER_THREAD + 1) { i ->
+            log = log.appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "line $i"), chatOwn,
+            )
+        }
+        val thread = log.thread(chatOther)
+        thread?.lines?.size == IM_MAX_LINES_PER_THREAD &&
+            thread?.lines?.first()?.text == "line 1" &&
+            thread?.lines?.last()?.text == "line $IM_MAX_LINES_PER_THREAD" &&
+            thread?.unread == IM_MAX_LINES_PER_THREAD + 1
+    }
+    check("im threads stay separate and totalUnread sums") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "one"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "two"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hey"), chatOwn,
+            )
+        log.threads.size == 2 && log.totalUnread == 3 &&
+            log.latestPeerId == imSen &&
+            log.latestLine?.describe() == "Sen: hey" &&
+            log.thread(chatOther)?.lines?.size == 2
+    }
+    check("im markRead clears one thread only") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "one"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hey"), chatOwn,
+            )
+            .markRead(chatOther)
+        log.thread(chatOther)?.unread == 0 &&
+            log.thread(imSen)?.unread == 1 && log.totalUnread == 1
+    }
+    check("im markAllRead clears every thread and keeps the lines") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "one"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hey"), chatOwn,
+            )
+            .markAllRead()
+        log.totalUnread == 0 &&
+            log.thread(chatOther)?.lines?.size == 1 &&
+            log.thread(imSen)?.lines?.size == 1 &&
+            log.latestLine?.describe() == "Sen: hey"
+    }
+    check("im parse blank sends nothing, slash text goes out verbatim") {
+        val blank = ImSend.parse(chatOther, "Pyn", "   ")
+        val shout = ImSend.parse(chatOther, "Pyn", "/shout hello")
+        val plain = ImSend.parse(chatOther, "Pyn", "  hello  ")
+        blank == null &&
+            shout?.text == "/shout hello" && shout?.toId == chatOther &&
+            plain?.text == "hello"
+    }
+    check("im send builds a reliable ImprovedInstantMessage on the XOR session") {
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val send = ImSend(chatOther, "Pyn", "hello")
+        val out = send.toOutgoing(chatOwn, session, "Test Resident")
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val fromGroup = r.bool()
+        val to = r.uuid()
+        val regionU32 = r.u32()
+        val region = r.uuid()
+        val pos = r.vec3()
+        val offline = r.u8()
+        val dialog = r.u8()
+        val imSession = r.uuid()
+        val timestamp = r.u32()
+        val name = r.str1()
+        val text = r.str2()
+        val bucket = r.bin2()
+        val estate = r.u32()
+        out.id == Msg.ImprovedInstantMessage && out.reliable &&
+            agent == chatOwn && sess == session &&
+            !fromGroup && to == chatOther && regionU32 == 0L &&
+            region == UUID(0, 0) && pos.all { it == 0f } &&
+            offline == 0 && dialog == ImDialog.MESSAGE_FROM_AGENT &&
+            imSession == Messages.imSessionId(chatOwn, chatOther) &&
+            timestamp == 0L && name == "Test Resident" &&
+            text == "hello" && bucket.isEmpty() && estate == 0L
+    }
+    check("connect delivers a 1:1 IM to onInstantMessage") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].fromName == "Pyn" &&
+            heard[0].message == "hello" &&
+            heard[0].dialog == ImDialog.MESSAGE_FROM_AGENT &&
+            heard[0].fromAgentId == chatOther
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect delivers other IM dialogs too and the log is the filter") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.SESSION_SEND, "hello group"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].dialog == ImDialog.SESSION_SEND &&
+            VrImLog.EMPTY.appendIncoming(heard[0], chatOwn) == VrImLog.EMPTY
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onInstantMessage drops IMs silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendInstantMessage sends a reliable ImprovedInstantMessage") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendInstantMessage(chatOther, "hello", "Test Resident")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msg == null) {
+            false
+        } else {
+            val r = WireReader(msg.body)
+            val agent = r.uuid()
+            val sess = r.uuid()
+            val fromGroup = r.bool()
+            val to = r.uuid()
+            val regionU32 = r.u32()
+            val region = r.uuid()
+            val pos = r.vec3()
+            val offline = r.u8()
+            val dialog = r.u8()
+            val imSession = r.uuid()
+            val timestamp = r.u32()
+            val name = r.str1()
+            val text = r.str2()
+            result is RegionConnectResult.Connected && sent && msg.reliable &&
+                agent == chatOwn &&
+                sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                !fromGroup && to == chatOther && regionU32 == 0L &&
+                region == UUID(0, 0) && pos.all { it == 0f } &&
+                offline == 0 && dialog == ImDialog.MESSAGE_FROM_AGENT &&
+                imSession == Messages.imSessionId(chatOwn, chatOther) &&
+                timestamp == 0L && name == "Test Resident" && text == "hello"
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendInstantMessage before connect and after disconnect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.sendInstantMessage(chatOther, "hello", "Test Resident")
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = rc.sendInstantMessage(chatOther, "hello", "Test Resident")
+        val ok = !before && result is RegionConnectResult.Connected && !after &&
+            created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
+        scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -11968,6 +12270,22 @@ private fun chatFromSimulatorBody(
 ): ByteArray =
     WireWriter().str1(fromName).uuid(sourceId).uuid(sourceId).u8(0).u8(chatType).u8(0)
         .vec3(128f, 128f, 30f).str2(message).toByteArray()
+
+/** A minimal ImprovedInstantMessage body (same layout `Messages.instantMessage` builds). */
+private fun imBody(
+    fromName: String,
+    fromAgentId: UUID,
+    dialog: Int,
+    message: String,
+): ByteArray {
+    val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+    val toAgentId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    return WireWriter().uuid(fromAgentId).uuid(session)
+        .bool(false).uuid(toAgentId).u32(0).uuid(UUID(0, 0))
+        .vec3(0f, 0f, 0f).u8(0).u8(dialog)
+        .uuid(Messages.imSessionId(fromAgentId, toAgentId)).u32(0)
+        .str1(fromName).str2(message).bin2(ByteArray(0)).u32(0).toByteArray()
+}
 
 /** A minimal CrossedRegion body (same layout the "records a region crossing" check builds inline). */
 private fun crossedRegionBody(

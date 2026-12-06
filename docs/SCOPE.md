@@ -988,6 +988,26 @@ section, docs/M2-RIG-PLACEMENT.md.
   vendored trunk files staying byte-identical. Host-verified
   by ProbeHarness section 83 (16 checks, harness 1370
   total). Still owed: first run on a Quest.
+- [x] Script permission requests, step 30 (landed
+  Dec 6, 2026 — docs/M6-SCRIPT-QUESTION.md): an object's
+  llRequestPermissions prompt as a first-in-first-out queue
+  — the pure-Kotlin `VrScriptQuestions` model
+  (`ScriptQuestionEntry` / `ScriptQuestionAnswer`, the
+  corrected fifteen-bit LSL label table — the trunk's
+  `permissionLabels` mislabels 0x100 / 0x4000 / 0x8000 and
+  omits five bits, so the shell carries its own — GRANT
+  carrying the full requested set, DENY carrying zero, both
+  riding ScriptAnswerYes so a denial is a reply, not
+  silence) + the `ScriptQuestionPanel` view (the object, the
+  requested permissions as a wrapped paragraph before the
+  buttons, GRANT / DENY on the offer detail's answer row —
+  no IGNORE, a denial IS the answer) + the region connect's
+  `onScriptQuestion` listener and `answerScriptQuestion`
+  (reliable ScriptAnswerYes) + the activity wiring (the
+  queue, the view layering behind the dialog view, the
+  flat status line's question line). Host-verified by
+  ProbeHarness section 84 (10 checks, harness 1380 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -467,12 +467,19 @@ import app.linkpoint.quest.xr.SCRIPT_DIALOG_BUTTON_MESSAGE_LINES
 import app.linkpoint.quest.xr.SCRIPT_DIALOG_MAX_BUTTONS
 import app.linkpoint.quest.xr.SCRIPT_DIALOG_MAX_QUEUED
 import app.linkpoint.quest.xr.SCRIPT_DIALOG_TEXT_MESSAGE_LINES
+import app.linkpoint.quest.xr.SCRIPT_QUESTION_MAX_QUEUED
+import app.linkpoint.quest.xr.SCRIPT_QUESTION_PERMISSION_LINES
 import app.linkpoint.quest.xr.ScriptDialogPanelHit
 import app.linkpoint.quest.xr.ScriptDialogPanelLayout
 import app.linkpoint.quest.xr.ScriptDialogPanelState
+import app.linkpoint.quest.xr.ScriptQuestionPanelHit
+import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
+import app.linkpoint.quest.xr.ScriptQuestionPanelState
 import app.linkpoint.quest.xr.VrScriptDialogs
+import app.linkpoint.quest.xr.VrScriptQuestions
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
+import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
 import app.linkpoint.quest.xr.wrapDialogMessage
 import app.linkpoint.quest.xr.CoarseNearby
 import app.linkpoint.quest.xr.CoarseYou
@@ -17257,6 +17264,110 @@ fun main(args: Array<String>) {
     }
     check("dialog render with no entry draws its empty hint without throwing") {
         val pixels = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = null), 1024, 512)
+        pixels.size == 1024 * 512 * 4
+    }
+
+    // --- 84. M6 script permission requests, step 30
+    // (docs/M6-SCRIPT-QUESTION.md): an object's
+    // llRequestPermissions prompt as a first-in-first-out
+    // queue — GRANT answers with the full requested
+    // permission set, DENY answers with none, and both ride
+    // ScriptAnswerYes (Low 189), so a denial is a reply,
+    // not silence. The labels are LSL's PERMISSION_* bits,
+    // corrected where the trunk's table is wrong (0x100 is
+    // Change Joints, not Change Links; 0x4000 is Silent
+    // Estate Management; 0x8000 is Override Animations).
+    // The panel lists every requested permission before the
+    // two buttons, on the offer detail's answer row.
+    fun questionId(n: Int) =
+        UUID.fromString("66666666-6666-6666-6666-6666666666%02d".format(n))
+    fun questionIncoming(
+        n: Int, questions: Int, owner: String = "Pyn Resident",
+    ) = Incoming.ScriptQuestion(
+        questionId(n), UUID.fromString("77777777-7777-7777-7777-777777777777"),
+        "Vendor $n", owner, questions,
+    )
+    fun questionEntry(questions: Int) =
+        VrScriptQuestions.EMPTY.add(questionIncoming(1, questions), 1).current!!
+    check("question labels name every LSL permission bit") {
+        questionEntry(0x0002).permissionLabels == listOf("Debit L$") &&
+            questionEntry(0x0004).permissionLabels == listOf("Take Controls") &&
+            questionEntry(0x0008).permissionLabels == listOf("Remap Controls") &&
+            questionEntry(0x0010).permissionLabels == listOf("Animate Avatar") &&
+            questionEntry(0x0020).permissionLabels == listOf("Attach to Avatar") &&
+            questionEntry(0x0040).permissionLabels == listOf("Release Ownership") &&
+            questionEntry(0x0080).permissionLabels == listOf("Change Links") &&
+            questionEntry(0x0100).permissionLabels == listOf("Change Joints") &&
+            questionEntry(0x0200).permissionLabels == listOf("Change Permissions") &&
+            questionEntry(0x0400).permissionLabels == listOf("Track Camera") &&
+            questionEntry(0x0800).permissionLabels == listOf("Control Camera") &&
+            questionEntry(0x1000).permissionLabels == listOf("Teleport") &&
+            questionEntry(0x4000).permissionLabels == listOf("Silent Estate Management") &&
+            questionEntry(0x8000).permissionLabels == listOf("Override Animations") &&
+            questionEntry(0x10000).permissionLabels == listOf("Return Objects")
+    }
+    check("question labels combine in bit order and fall back on unknown bits") {
+        questionEntry(0x0006).permissionLabels == listOf("Debit L$", "Take Controls") &&
+            questionEntry(0x0000).permissionLabels == listOf("Script Permission (0x0)") &&
+            questionEntry(0x200000).permissionLabels == listOf("Script Permission (0x200000)")
+    }
+    check("question asksDebit flags the money permission only") {
+        questionEntry(0x0002).asksDebit &&
+            questionEntry(0x0006).asksDebit &&
+            !questionEntry(0x0004).asksDebit &&
+            !questionEntry(0x0000).asksDebit
+    }
+    check("question queue keeps arrival order and the owner name") {
+        val queue = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1)
+            .add(questionIncoming(2, 0x0010), 2)
+        val current = queue.current
+        current != null && current.objectName == "Vendor 1" &&
+            current.objectOwner == "Pyn Resident" &&
+            current.questions == 0x0004 && queue.totalWaiting == 2
+    }
+    check("question dismiss removes by sequence, not by object") {
+        val queue = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1)
+            .add(questionIncoming(1, 0x0010), 2)
+        val first = queue.current!!
+        val after = queue.dismiss(first)
+        after.totalWaiting == 1 && after.current?.seq == 2L &&
+            after.current?.questions == 0x0010
+    }
+    check("question queue caps at eight, dropping the oldest") {
+        var queue = VrScriptQuestions.EMPTY
+        for (i in 1..9) queue = queue.add(questionIncoming(i, 0x0004), i.toLong())
+        queue.totalWaiting == SCRIPT_QUESTION_MAX_QUEUED &&
+            queue.current?.seq == 2L
+    }
+    check("question grant carries the full requested set, deny carries zero") {
+        val queue = VrScriptQuestions.EMPTY.add(questionIncoming(1, 0x0406), 1)
+        val entry = queue.current!!
+        val grant = queue.grantFor(entry)
+        val deny = queue.denyFor(entry)
+        grant.taskId == questionId(1) && grant.questions == 0x0406 &&
+            deny.taskId == questionId(1) && deny.questions == 0
+    }
+    check("question layout: GRANT and DENY hit, the gap and a bad UV miss") {
+        val entry = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1).current!!
+        ScriptQuestionPanelLayout.hitAt(0.2f, 0.675f, entry) == ScriptQuestionPanelHit.Grant &&
+            ScriptQuestionPanelLayout.hitAt(0.8f, 0.675f, entry) == ScriptQuestionPanelHit.Deny &&
+            ScriptQuestionPanelLayout.hitAt(0.5f, 0.675f, entry) == null &&
+            ScriptQuestionPanelLayout.hitAt(0.2f, 0.5f, entry) == null &&
+            ScriptQuestionPanelLayout.hitAt(Float.NaN, 0.675f, entry) == null
+    }
+    check("question render draws GRANT and DENY teal") {
+        val entry = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0406), 1).current!!
+        val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = entry), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 60, 346), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, 960, 346), 45, 212, 191)
+    }
+    check("question render with no entry draws its empty hint without throwing") {
+        val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = null), 1024, 512)
         pixels.size == 1024 * 512 * 4
     }
 

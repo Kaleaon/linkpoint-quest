@@ -114,9 +114,15 @@ import app.linkpoint.quest.xr.ScriptDialogEntry
 import app.linkpoint.quest.xr.ScriptDialogPanelHit
 import app.linkpoint.quest.xr.ScriptDialogPanelLayout
 import app.linkpoint.quest.xr.ScriptDialogPanelState
+import app.linkpoint.quest.xr.ScriptQuestionEntry
+import app.linkpoint.quest.xr.ScriptQuestionPanelHit
+import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
+import app.linkpoint.quest.xr.ScriptQuestionPanelState
 import app.linkpoint.quest.xr.VrScriptDialogs
+import app.linkpoint.quest.xr.VrScriptQuestions
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
+import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
 import app.linkpoint.core.scene.AttachmentPoint
 import app.linkpoint.core.scene.Vec3
@@ -1074,6 +1080,69 @@ class QuestVrActivity : Activity() {
     private var lastDialogState: ScriptDialogPanelState? = null
 
     /**
+     * The script permission requests waiting for an answer
+     * (M6 step 30 — docs/M6-SCRIPT-QUESTION.md): every
+     * llRequestPermissions prompt the region connect
+     * delivers, oldest first. The queue is the region
+     * scope's volatile swap (the onScriptQuestion listener
+     * writes it while the loop thread reads it in the pixels
+     * provider), and the queue is an immutable value, so one
+     * volatile write swaps the whole queue — no torn reads.
+     * A fresh login starts an empty queue (a new region is a
+     * new conversation); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var scriptQuestions: VrScriptQuestions = VrScriptQuestions.EMPTY
+
+    /**
+     * Whether the panel shows the script permission view
+     * instead of whatever was open (M6 step 30): the queue's
+     * current request, granted or denied from here.
+     * Volatile: the frame loop thread reads it (the pixels
+     * provider) while the loop thread writes it (a panel
+     * click) and the region scope writes it (a request
+     * arriving opens the view); the loop thread also writes
+     * it so the next frame's pixels switch at once. The
+     * view's own state (the queue) is the region scope's
+     * volatile swap above.
+     */
+    @Volatile
+    var questionOpen: Boolean = false
+        private set
+
+    /**
+     * Whether the question view opened the panel itself (M6
+     * step 30): true when a request arrived while no other
+     * view had the panel open — the panel was hidden, and
+     * the object asked for permissions, so the view summons
+     * it. Answering the last queued request hides the panel
+     * again only when this is true; when false the panel
+     * falls back to the view that had it open. Volatile: the
+     * region scope writes it (a request arriving) while the
+     * loop thread reads it (closing the view when the queue
+     * empties).
+     */
+    @Volatile
+    private var questionOpenedPanel: Boolean = false
+
+    /** The arrival counter the question queue's entries carry (M6 step 30) — region-scope only. */
+    private var questionSeq: Long = 0
+
+    /** The question view's status line (M6 step 30) — loop-thread only, like the view flag above. */
+    private var questionStatus: String = ""
+    private var questionStatusError: Boolean = false
+
+    /**
+     * The last question pixels rendered for the panel + the
+     * state they were rendered from (M6 step 30) —
+     * loop-thread only, the question half of the chat's
+     * cache above.
+     */
+    private var lastQuestionPixels: ByteArray? = null
+    private var lastQuestionState: ScriptQuestionPanelState? = null
+
+    /**
      * Whether the panel shows the inventory view instead of
      * the chat view (M6 step 14 — docs/M6-INVENTORY.md) — one
      * folder's entries, or the root when [inventoryFolderId]
@@ -1685,6 +1754,37 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (questionOpen) {
+            // The script permission view (M6 step 30): the
+            // queue's current request — the object asking and
+            // the permissions it asks for — read from the live
+            // queue each frame, so an answer landing while the
+            // view is open shows the next request at once. A
+            // queue that cleared under the view falls back to
+            // whatever was open before it, never a dead view.
+            // The dialog branch above runs first: while a
+            // dialog is up the question waits behind it, and
+            // shows when the dialog closes.
+            val entry = scriptQuestions.current
+            if (entry == null) {
+                questionOpen = false
+            } else {
+                val state = ScriptQuestionPanelState(
+                    entry = entry,
+                    hover = hover,
+                    status = questionStatus,
+                    statusError = questionStatusError,
+                )
+                val cached = lastQuestionPixels
+                if (cached != null && lastQuestionState == state) return cached
+                val pixels = renderScriptQuestionPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastQuestionPixels = pixels
+                lastQuestionState = state
+                return pixels
+            }
+        }
         if (offerOpen) {
             // The offer view (M6 step 9): the offer list, or
             // one offer when an offer is open — the offer is
@@ -2147,6 +2247,31 @@ class QuestVrActivity : Activity() {
                         keyboard.reset()
                     }
                     ScriptDialogPanelHit.Send -> sendDialogText(entry)
+                }
+            }
+            return
+        }
+        // The script permission view (M6 step 30): the queue's
+        // current request — GRANT answers it with the full
+        // requested permission set, DENY answers it with none
+        // (a reply, not silence — the script hears the
+        // refusal). The question is a layer over the other
+        // views, so its branch runs after the dialog's: while
+        // a dialog is up, no click reaches the question
+        // underneath it. An answer tap sends the answer and
+        // removes the request from the queue only after the
+        // send succeeds, so a failed send never reads as
+        // answered.
+        if (questionOpen && keyboardField == null) {
+            val entry = scriptQuestions.current
+            if (entry == null) {
+                questionOpen = false
+                questionOpenedPanel = false
+            } else {
+                when (val hit = ScriptQuestionPanelLayout.hitAt(click.u, click.v, entry)) {
+                    null -> return
+                    ScriptQuestionPanelHit.Grant -> answerQuestion(entry, grant = true)
+                    ScriptQuestionPanelHit.Deny -> answerQuestion(entry, grant = false)
                 }
             }
             return
@@ -3024,6 +3149,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Answers a script permission request (M6 step 30 —
+     * loop thread). A grant rides the region connect's
+     * `answerScriptQuestion` with the full requested
+     * permission set (reliable ScriptAnswerYes); a denial
+     * rides the same wire with zero permissions — a reply,
+     * not silence, so the script hears the refusal. The
+     * request leaves the queue only after the send succeeds,
+     * so a failed send never reads as answered. Answering
+     * the last queued request closes the view (and hides the
+     * panel again when the question opened it itself);
+     * otherwise the next queued request shows, with the
+     * answer on the view's status line.
+     */
+    private fun answerQuestion(entry: ScriptQuestionEntry, grant: Boolean) {
+        val answer = if (grant) scriptQuestions.grantFor(entry) else scriptQuestions.denyFor(entry)
+        val sent = regionConnect?.answerScriptQuestion(answer) ?: false
+        if (!sent) {
+            questionStatus = "NOT CONNECTED"
+            questionStatusError = true
+            return
+        }
+        scriptQuestions = scriptQuestions.dismiss(entry)
+        questionStatus = if (grant) "GRANTED" else "DENIED"
+        questionStatusError = false
+        closeQuestionViewIfEmpty()
+    }
+
+    /**
+     * Closes the question view when the queue is empty (M6
+     * step 30 — loop thread): the view falls back to
+     * whatever was open before the request arrived, and the
+     * panel hides again when the question opened it itself.
+     * A non-empty queue keeps the view open on the next
+     * request.
+     */
+    private fun closeQuestionViewIfEmpty() {
+        if (scriptQuestions.current != null) return
+        questionOpen = false
+        if (questionOpenedPanel) {
+            questionOpenedPanel = false
+            panelController?.hide()
+        }
+    }
+
+    /**
      * Send the teleport form (M6 step 19 — docs/M6-TELEPORT.md):
      * the region-name lookup, then the teleport request. The
      * lookup runs on the region scope (it waits up to 15 s for
@@ -3613,6 +3783,8 @@ class QuestVrActivity : Activity() {
         friendSessionId = null
         dialogOpen = false
         dialogOpenedPanel = false
+        questionOpen = false
+        questionOpenedPanel = false
         inventoryOpen = false
         teleportOpen = false
         landmarkOpen = false
@@ -3894,6 +4066,7 @@ class QuestVrActivity : Activity() {
             offerLine() +
             friendLine() +
             dialogLine() +
+            questionLine() +
             teleportLine()
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
@@ -4104,6 +4277,21 @@ class QuestVrActivity : Activity() {
         val current = scriptDialogs.current ?: return ""
         return " — Dialog: ${current.describe()}" +
             if (scriptDialogs.totalWaiting > 1) " (${scriptDialogs.totalWaiting} waiting)" else ""
+    }
+
+    /**
+     * " — Permission: <object>" while a script permission
+     * request waits (M6 step 30), or "" when none does — the
+     * flat status line's permission half. A request is not
+     * public chat, not a 1:1 IM, and not a group line; the
+     * status line names it and the count waiting, and the
+     * question view — step 30's panel — answers them one at
+     * a time, oldest first.
+     */
+    private fun questionLine(): String {
+        val current = scriptQuestions.current ?: return ""
+        return " — Permission: ${current.describe()}" +
+            if (scriptQuestions.totalWaiting > 1) " (${scriptQuestions.totalWaiting} waiting)" else ""
     }
 
     /**
@@ -4746,6 +4934,15 @@ class QuestVrActivity : Activity() {
                         dialogDraft = ""
                         dialogCursor = 0
                         dialogStatus = ""
+                        // The script-question queue goes with it
+                        // (M6 step 30): same fresh-conversation
+                        // rule — a request from the old region is
+                        // not waiting in the new one. The view
+                        // closes with it.
+                        scriptQuestions = VrScriptQuestions.EMPTY
+                        questionOpen = false
+                        questionOpenedPanel = false
+                        questionStatus = ""
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.
@@ -5097,6 +5294,29 @@ class QuestVrActivity : Activity() {
                                     if (!dialogOpen) {
                                         dialogOpenedPanel = panelController?.visible != true
                                         dialogOpen = true
+                                        panelController?.show()
+                                    }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // The script permission requests
+                                // (M6 step 30 —
+                                // docs/M6-SCRIPT-QUESTION.md): a
+                                // request arrives on the region
+                                // scope and joins the question
+                                // queue; the view opens on it — a
+                                // request arriving while a dialog
+                                // is up waits behind the dialog
+                                // (the pixels provider's branch
+                                // order), and the status line names
+                                // the waiting request meanwhile.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onScriptQuestion = { question ->
+                                    scriptQuestions = scriptQuestions.add(question, questionSeq++)
+                                    if (!questionOpen) {
+                                        questionOpenedPanel = panelController?.visible != true
+                                        questionOpen = true
                                         panelController?.show()
                                     }
                                     runOnUiThread { renderStatus() }

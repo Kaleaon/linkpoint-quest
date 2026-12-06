@@ -27,6 +27,7 @@ import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.ScriptDialogAnswer
+import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TeleportFinishFacts
@@ -454,6 +455,17 @@ class RegionConnect(
      * posts to the UI thread itself.
      */
     private val onScriptDialog: ((Incoming.ScriptDialog) -> Unit)? = null,
+    /**
+     * Called with each script permission request (M6 step 30
+     * — docs/M6-SCRIPT-QUESTION.md): the decoded `Incoming
+     * .ScriptQuestion` (an object's llRequestPermissions
+     * prompt), as the circuit delivers it. Null means nobody
+     * listens: the request is dropped, the connect itself is
+     * unaffected, and the connect never answers a question on
+     * its own. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onScriptQuestion: ((Incoming.ScriptQuestion) -> Unit)? = null,
     /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
@@ -1245,6 +1257,16 @@ class RegionConnect(
                 // dialog without affecting the connection.
                 onScriptDialog?.invoke(m)
             }
+            is Incoming.ScriptQuestion -> {
+                // Script permission requests (M6 step 30 —
+                // docs/M6-SCRIPT-QUESTION.md): the prompt goes
+                // to the listener (the activity's question
+                // queue); the connect itself never answers a
+                // question on its own, and a missing listener
+                // drops the request without affecting the
+                // connection.
+                onScriptQuestion?.invoke(m)
+            }
             is Incoming.AgentGroupData -> {
                 // The wearer's group list (M6 chat, step 6 —
                 // docs/M6-CHAT.md): the names go to the listener
@@ -1610,6 +1632,36 @@ class RegionConnect(
             Messages.scriptDialogReply(
                 agentId(), sessionId(), answer.objectId, answer.channel,
                 answer.buttonIndex, answer.label,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Answer one script permission request (M6 step 30 —
+     * docs/M6-SCRIPT-QUESTION.md): a reliable ScriptAnswerYes
+     * (Low 189) carrying the granted permission bits on the
+     * request's task + item ids — the full requested set for
+     * a grant, zero for a denial. A denial is a reply, not
+     * silence: the script's run_time_permissions event fires
+     * with no permissions, and the script knows it was
+     * refused instead of waiting forever (the base's rule:
+     * base-seed ViewerSession.declineOffer sends
+     * ScriptAnswerYes with ScriptPermission.NONE). Returns
+     * false — and sends nothing — when not CONNECTED or with
+     * no circuit: an answer before the movement completes,
+     * or after a disconnect, has nowhere to go. The caller
+     * owns the answer state (the activity removes the
+     * request from its queue only after this returns true,
+     * so a failed send never reads as answered).
+     */
+    fun answerScriptQuestion(answer: ScriptQuestionAnswer): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.scriptAnswerYes(
+                agentId(), sessionId(), answer.taskId, answer.itemId,
+                answer.questions,
             ),
         )
         return true

@@ -1,0 +1,243 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 30 — the script permission request view
+ * (docs/M6-SCRIPT-QUESTION.md).
+ *
+ * Pure Kotlin, no Android imports: the question queue step
+ * 30's model built ([VrScriptQuestions]) becomes something
+ * the wearer can read and answer while in-world. The panel
+ * is the same quad swapchain, the same panel geometry, the
+ * same laser + trigger-click pointer as the form, the
+ * keyboard, the capture view, the chat view and the rest —
+ * no native change rides this step.
+ *
+ * The view: the object asking, the permissions it asks for
+ * as a wrapped paragraph, and the answer — GRANT and DENY
+ * side by side on the offer detail's answer row
+ * ([OfferDetailLayout.acceptButton] /
+ * [OfferDetailLayout.declineButton]) — one two-answer shape,
+ * so the two can never drift. There is no IGNORE: a denial
+ * IS the answer (ScriptAnswerYes carrying no permissions),
+ * and the base has no local-only dismiss for a permission
+ * request — dismissing one without answering would leave
+ * the script waiting forever. Closing the chat panel
+ * closes this view too, and the request stays queued; the
+ * next arrival re-opens it, and the flat status line names
+ * the waiting request meanwhile. The layout is the single
+ * source of truth for both the pixels and the hit test,
+ * the same discipline as the form, the keyboard and the
+ * capture view: [ScriptQuestionPanelLayout] owns the rects
+ * in panel fractions, the rasterizer draws them, and
+ * [ScriptQuestionPanelLayout.hitAt] maps a click's UV to
+ * the hit — so the drawn view and the clickable view can
+ * never drift.
+ *
+ * A grant is all-or-nothing — the full requested set, the
+ * base's rule — so the view lists every requested
+ * permission before the buttons, and nothing about the
+ * request is hidden behind a tap. Debit L$ is money, and
+ * its label says so in the list; the wearer grants it with
+ * eyes open or not at all.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many permission lines the view shows — the answer row below needs the room. */
+const val SCRIPT_QUESTION_PERMISSION_LINES: Int = 7
+
+/**
+ * One snapshot of the script permission view, as the panel
+ * draws it. [entry] is the queued request the panel shows
+ * (the queue's current, or null when the queue cleared
+ * under it — the activity falls back, never a dead view).
+ * [hover] is the loop thread's live hover. [status] is the
+ * one-line confirmation / refusal shown at the bottom.
+ */
+data class ScriptQuestionPanelState(
+    val entry: ScriptQuestionEntry? = null,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the script permission view — GRANT or DENY. */
+sealed interface ScriptQuestionPanelHit {
+    /** GRANT — answers the request with the full requested permission set. */
+    object Grant : ScriptQuestionPanelHit
+    /** DENY — answers the request with no permissions (a reply, not silence). */
+    object Deny : ScriptQuestionPanelHit
+}
+
+/**
+ * The script permission view's layout in panel fractions —
+ * the one definition the rasterizer draws and [hitAt]
+ * hit-tests. The panel is 1024×512 by default
+ * (VrPanelGeometry.DEFAULT); the fractions are the
+ * 1024×512 pixel layout (title at y 20, the FROM line at y
+ * 48, the REQUESTS label at y 76, the permission paragraph
+ * at y 104..300, GRANT / DENY on the offer detail's answer
+ * row at y 320..372, the status line at y 478), so the
+ * layout survives any panel size. GRANT / DENY are the
+ * offer detail's rects ([OfferDetailLayout.acceptButton] /
+ * [OfferDetailLayout.declineButton]) — one two-answer
+ * shape, so the two can never drift.
+ */
+object ScriptQuestionPanelLayout {
+    /** The FROM line — one line at 14 px type, the object + owner. */
+    val fromArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.0547f)
+    /** The REQUESTS label — one line at 14 px type, above the paragraph. */
+    val requestsLabelArea = PanelRect(0.0469f, 0.1484f, 0.9062f, 0.0547f)
+    /** The permission paragraph's area — seven lines at 28 px pitch, 14 px type. */
+    val permissionsArea = PanelRect(0.0469f, 0.2031f, 0.9062f, 0.3828f)
+    /** GRANT — left half of the answer row (the offer detail's ACCEPT rect). */
+    val grantButton = OfferDetailLayout.acceptButton
+    /** DENY — right half of the answer row (the offer detail's DECLINE rect). */
+    val denyButton = OfferDetailLayout.declineButton
+
+    /**
+     * The question hit at a click's UV, or null when the
+     * click lands on no hit (title, FROM, the permission
+     * list, gaps, status line). GRANT wins over DENY — the
+     * rects do not overlap, so the order is only a guard.
+     * A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float, entry: ScriptQuestionEntry): ScriptQuestionPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (grantButton.contains(u, v)) return ScriptQuestionPanelHit.Grant
+        if (denyButton.contains(u, v)) return ScriptQuestionPanelHit.Deny
+        return null
+    }
+}
+
+/**
+ * Renders the script permission view into RGBA8 pixels, top
+ * row first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view and the dialog view, so the upload
+ * swizzles R↔B for a BGRA runtime exactly like the copy
+ * does. [width] / [height] must be positive (a programming
+ * error throws); any size works — the layout is fractional,
+ * the font scales with the height.
+ *
+ * The title names the view ("SCRIPT PERMISSION"); the FROM
+ * line names the object (plus its owner when the grid sent
+ * one); the REQUESTS paragraph lists every requested
+ * permission, comma-joined and wrapped to the panel's
+ * width — seven lines at most, and fifteen labels fit in
+ * four — so a grant is never a blind tap. GRANT and DENY
+ * sit side by side on the answer row, teal with a hover
+ * outline, like the offer view's ACCEPT / DECLINE. A
+ * status longer than the panel clips to its centred prefix.
+ * With no request queued the view draws its empty hint, so
+ * an empty queue reads as empty, never as a broken panel.
+ */
+fun renderScriptQuestionPanelPixels(
+    state: ScriptQuestionPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "SCRIPT PERMISSION", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    val entry = state.entry
+    if (entry == null) {
+        drawTextCentred(
+            pixels, width, height, "NO PERMISSION REQUESTS", lineScale,
+            width / 2, (0.30f * height).toInt(), LABEL_TEXT,
+        )
+    } else {
+        // FROM: the object, plus its owner when the grid sent
+        // one — the grid's own words, never an invented name.
+        val (fx, fy, fw) = intArrayOf(
+            (ScriptQuestionPanelLayout.fromArea.x * width).toInt(),
+            (ScriptQuestionPanelLayout.fromArea.y * height).toInt(),
+            (ScriptQuestionPanelLayout.fromArea.w * width).toInt(),
+        )
+        val fromMaxChars = max(1, fw / (6 * lineScale))
+        val from = buildString {
+            append("FROM: ${entry.objectName.ifBlank { "Object" }}")
+            if (entry.objectOwner.isNotBlank()) append(" — ${entry.objectOwner}")
+        }
+        drawText(
+            pixels, width, height, from.take(fromMaxChars),
+            lineScale, fx, fy, VALUE_TEXT,
+        )
+
+        // REQUESTS: the label, then the requested permissions
+        // as one wrapped paragraph — every permission the
+        // grant would give, before the buttons, so a grant is
+        // never a blind tap.
+        val (rx, ry) = intArrayOf(
+            (ScriptQuestionPanelLayout.requestsLabelArea.x * width).toInt(),
+            (ScriptQuestionPanelLayout.requestsLabelArea.y * height).toInt(),
+        )
+        drawText(pixels, width, height, "REQUESTS:", lineScale, rx, ry, LABEL_TEXT)
+        val (px, py, pw) = intArrayOf(
+            (ScriptQuestionPanelLayout.permissionsArea.x * width).toInt(),
+            (ScriptQuestionPanelLayout.permissionsArea.y * height).toInt(),
+            (ScriptQuestionPanelLayout.permissionsArea.w * width).toInt(),
+        )
+        val paragraphMaxChars = max(1, pw / (6 * lineScale))
+        val paragraph = entry.permissionLabels.joinToString(", ")
+        val wrapped = wrapDialogMessage(paragraph, paragraphMaxChars)
+            .take(SCRIPT_QUESTION_PERMISSION_LINES)
+        val linePitch = pxScale(14, height) * 2
+        wrapped.forEachIndexed { i, line ->
+            val y = py + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(pixels, width, height, line, lineScale, px, y, VALUE_TEXT)
+        }
+
+        // GRANT / DENY: teal with a hover outline, on the
+        // offer detail's answer row — the same two-answer
+        // shape as ACCEPT / DECLINE.
+        for ((rect, label) in listOf(
+            ScriptQuestionPanelLayout.grantButton to "GRANT",
+            ScriptQuestionPanelLayout.denyButton to "DENY",
+        )) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            fillRect(pixels, width, height, bx, by, bw, bh, if (hovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(
+                pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT,
+            )
+        }
+    }
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

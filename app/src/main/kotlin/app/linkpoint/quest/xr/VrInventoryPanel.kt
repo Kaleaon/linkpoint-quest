@@ -198,8 +198,9 @@ data class InventoryPanelState(
     /**
      * The rename arm (M6, step 41 —
      * docs/M6-INVENTORY.md): [renameArmed] says RENAME is
-     * latched, and [pendingRenameId] is the item id waiting
-     * for its new name, if any. The pending row reads
+     * latched, and [pendingRenameId] is the item or folder
+     * id waiting for its new name, if any (M6, step 43 —
+     * the arm covers folder rows too). The pending row reads
      * " (RENAME?)" after its name, so the rename the wearer
      * is about to apply is visible on the row itself, not
      * only on the status line.
@@ -468,7 +469,10 @@ fun renderInventoryPanelPixels(
             // A pending rename's row reads " (RENAME?)" after
             // its name while the arm waits for the new name to
             // be applied (M6 step 41) — the rename the wearer
-            // is about to apply is visible on the row itself.
+            // is about to apply is visible on the row itself —
+            // and a folder row pending a rename reads the same
+            // mark (M6 step 43), so the wearer sees which
+            // folder the draft belongs to.
             val text = entry.describe() +
                 if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.assetId != null &&
@@ -477,7 +481,8 @@ fun renderInventoryPanelPixels(
                 if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else "" +
-                if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else ""
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else "" +
+                if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingRenameId) " (RENAME?)" else ""
             drawText(
                 pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,

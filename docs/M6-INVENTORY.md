@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -9,14 +9,126 @@ d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
 ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
 4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Step 40 landed Dec 6, 2026 (remote
 b8e0d7facd4835a07566b5494de2385fd407082a). Step 41 landed Dec 6, 2026 (remote
-8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote f87cb17be7bbc6b6bdcaad261e8c7bb8d71c36f4). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
-+ 38 + 40 + 41 + 42 host-verified by ProbeHarness sections 66 (11 checks) + 67
+8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote f87cb17be7bbc6b6bdcaad261e8c7bb8d71c36f4). Step 43 landed Dec 6, 2026 (remote —). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
++ 38 + 40 + 41 + 42 + 43 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 (12 checks, harness 1478 total) + 94 (19 checks, harness 1509 total) + 95
-(17 checks, harness 1528 total) + 96 (14 checks, harness 1542 total).
+(17 checks, harness 1528 total) + 96 (14 checks, harness 1542 total) + 97
+(12 checks, harness 1554 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 43 — renaming inventory folders from the view
+
+The inventory view could rename items and create folders —
+but never rename a folder: a misnamed folder meant leaving
+VR for the flat viewer. This step is the folder rename.
+Renaming a folder is not destructive — the grid rewrites
+the folder's name on `UpdateInventoryFolder` (Low 274) —
+but the update writes the folder's whole record, parent and
+type included, so the view still never renames on a single
+tap: the step-41 RENAME arm, the same button, the same
+keyboard, extended to folder rows. A tap on a folder row
+while RENAME is latched opens the keyboard prefilled with
+the folder's name instead of opening the folder; DONE
+returns with the draft standing, and a tap on RENAME
+applies it. A folder the grid protects — a system folder
+(`typeDefault != -1`) or the inventory root — is refused
+with the reason on the status line, never offered the
+keyboard: the grid would reject the write, and a keyboard
+that opens for a name that cannot change reads as broken.
+
+- **The wire (vendored trunk — nothing re-derived)**
+  — `Messages.updateInventoryFolder` (Low 274) was already
+  in the vendored trunk (the step-41 pin — the harness pins
+  the builder's bytes, so it is the trunk's own, not a
+  port): agent + session + one FolderData block + folder id
+  + parent id + type (one byte, -1 as 0xFF — the folder's
+  own type, written back unchanged) + name
+  (variable-length, truncated to 63). `Msg
+  .UpdateInventoryFolder` (Low 274) is in the trunk's `Msg`
+  enum the same way. The rename is the flat viewer's own
+  route: the base's `UdpInventoryDataSource` sends exactly
+  this message — one folder per call, its id, parent, type
+  and new name — and the flat viewer's
+  `InventoryRepository` falls back to it whenever the AIS
+  capability is absent — so the folder stands renamed on
+  the flat viewer too and across logins. The shell has no
+  AIS3 client, so this is UDP-only. The template agrees
+  field-for-field (FolderID, ParentID, Type S8, Name
+  Variable 1), and the base's builder writes the same
+  bytes — verified against both, so no SEAM entry is owed.
+- **The model** — `app/linkpoint/quest/xr/VrInventoryRename.kt`,
+  extended: `InventoryRename` gains the pending kind
+  (`RenamePendingKind`: ITEM or FOLDER), so one arm names
+  one target and a re-target from an item to a folder (or
+  back) never renames the first one — the pending id plus
+  its kind is one immutable value, and `clearPending` drops
+  the kind back to ITEM with the id. `tapFolder` is the
+  folder tap: disarmed is not a rename tap (the folder
+  opens instead); a protected folder or the root is
+  `InventoryRenameTap.Refused` with the reason
+  (\"PROTECTED FOLDER\" / \"CANNOT RENAME ROOT\") and the
+  arm stands with nothing pending; any other folder opens
+  the keyboard for its id. `validateFolderRename` refuses
+  a protected folder, the root, a blank draft (\"NAME
+  CANNOT BE BLANK\") and a draft equal to the folder's
+  current name (\"NAME UNCHANGED\") — both say why on the
+  status line instead of sending a packet that does
+  nothing. The draft never exceeds the viewer's
+  63-character name cap (`RENAME_NAME_MAX_LENGTH` — the
+  item rename takes the same): the activity trims it as it
+  is typed, so the name the wearer sees is the name the
+  grid gets — and the trunk builder truncates to 63 as
+  well. `VrInventory.withRenamedFolder` renames one
+  folder's local record, keeping its parent, type and
+  version under the new name — it lists under its parent
+  in name order like the fetch sorts them, so a rename can
+  move the row — and an unknown id changes nothing.
+- **The connect** — `RegionConnect.renameInventoryFolder`
+  (reliable `UpdateInventoryFolder`, false + nothing sent
+  when not CONNECTED or with no circuit — carrying the
+  folder's id, its parent id, its type and the new name; a
+  folder with no parent on record sends the zero UUID,
+  which the grid reads as no parent). The caller owns the
+  local record — and like an item rename, the local rename
+  waits for this send: a failed send keeps the old name,
+  because the grid would still hold it and a row that
+  silently returns reads as broken. A re-fetch of the
+  parent would rename it anyway (the trunk's wholesale
+  rule), so the local rename is only the immediate echo of
+  the send.
+- **The activity** — the rename arm's `pendingKind` rides
+  the existing `inventoryRename` loop-thread var, so every
+  disarm site (DELETE / MOVE / NEW FOLDER arming, BACK,
+  closing the view, a fresh login) already clears the
+  folder pending with the item pending — no new state to
+  forget. The folder-row branch in the click dispatch
+  tries the rename tap first while the arm is latched: an
+  openable folder opens the keyboard prefilled with its
+  name (the RENAME field, the item path's prefill), a
+  refused one names the reason on the status line, and the
+  tap is consumed either way, so a rename attempt never
+  opens the folder behind the wearer's back; disarmed, the
+  folder opens as before. The RENAME branch applies by
+  kind — a folder resolves from the inventory's folder map
+  (\"FOLDER NO LONGER HERE\" when it is gone) and goes out
+  through `renameInventoryFolder`; an item takes the
+  step-41 path. The keyboard's DONE branch for the RENAME
+  field resolves and validates by kind the same way, so
+  the status names the rename to apply — or the refusal —
+  before the wearer taps RENAME. `renameInventoryFolder`
+  is the folder twin of `renameInventoryItem` (send-first;
+  a refusal or \"NOT CONNECTED\" leaves the draft standing
+  so the wearer retries from the same row; \"RENAMED
+  <name>\" on success, the arm dropping with it). The arm
+  status now reads \"RENAME ARMED — TAP AN ITEM OR
+  FOLDER\".
+- **The view** — no new button: RENAME is the folder
+  rename too. A folder row pending a rename reads
+  \" (RENAME?)\" after its name, the item mark's mirror, so
+  the wearer sees which folder the draft belongs to.
 
 ## Step 42 — creating a new inventory folder from the view
 
@@ -1218,4 +1330,17 @@ two skeleton folders — Calling Cards (type 2) and Trash
   returns true, under the open folder, type -1, version 0) +
   the NEW FOLDER button in the band right of MOVE, lit while
   armed — and the DELETE/MOVE/RENAME/NEW FOLDER four-way radio.
+- Renaming inventory folders from the view — LANDED as step
+  43 above (Dec 6, 2026): the step-41 rename arm extended to
+  folder rows (a tap on a folder row while RENAME is latched
+  opens the VR keyboard prefilled with the folder's name,
+  DONE returns with the draft standing, a tap on RENAME
+  applies it) + the region connect's `renameInventoryFolder`
+  (reliable `UpdateInventoryFolder`, Low 274 — the flat
+  viewer's own folder-rename route, already in the vendored
+  trunk, field-for-field with linkpoint-base's) + the
+  activity's send-first rename (the local record takes the
+  new name only when the send returns true) + a system
+  folder or the inventory root refused, never offered the
+  keyboard, with the pending folder row reading " (RENAME?)".
 - First run on a Quest.

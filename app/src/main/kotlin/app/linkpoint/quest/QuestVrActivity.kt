@@ -164,6 +164,8 @@ import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
 import app.linkpoint.quest.xr.InventoryRenameTap
 import app.linkpoint.quest.xr.RENAME_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.RenamePendingKind
+import app.linkpoint.quest.xr.validateFolderRename
 import app.linkpoint.quest.xr.validateRename
 import app.linkpoint.quest.xr.InventoryFolderCreate
 import app.linkpoint.quest.xr.NEW_FOLDER_NAME_MAX_LENGTH
@@ -3066,16 +3068,29 @@ class QuestVrActivity : Activity() {
                     // create.
                     val pendingId = inventoryRename.pendingId
                     if (inventoryRename.armed && pendingId != null) {
-                        val item = inventory.state.items.values.flatten()
-                            .firstOrNull { it.id == pendingId }
-                        if (item == null) {
-                            inventoryRename = inventoryRename.clearPending()
-                            renameDraft = ""
-                            renameCursor = 0
-                            inventoryStatus = "ITEM NO LONGER HERE"
-                            inventoryStatusError = true
+                        if (inventoryRename.pendingKind == RenamePendingKind.FOLDER) {
+                            val folder = inventory.folders[pendingId]
+                            if (folder == null) {
+                                inventoryRename = inventoryRename.clearPending()
+                                renameDraft = ""
+                                renameCursor = 0
+                                inventoryStatus = "FOLDER NO LONGER HERE"
+                                inventoryStatusError = true
+                            } else {
+                                renameInventoryFolder(folder, renameDraft)
+                            }
                         } else {
-                            renameInventoryItem(item, renameDraft)
+                            val item = inventory.state.items.values.flatten()
+                                .firstOrNull { it.id == pendingId }
+                            if (item == null) {
+                                inventoryRename = inventoryRename.clearPending()
+                                renameDraft = ""
+                                renameCursor = 0
+                                inventoryStatus = "ITEM NO LONGER HERE"
+                                inventoryStatusError = true
+                            } else {
+                                renameInventoryItem(item, renameDraft)
+                            }
                         }
                     } else {
                         inventoryRename = inventoryRename.toggleArmed()
@@ -3088,7 +3103,7 @@ class QuestVrActivity : Activity() {
                         newFolderDraft = ""
                         newFolderCursor = 0
                         inventoryStatus =
-                            if (inventoryRename.armed) "RENAME ARMED — TAP AN ITEM" else ""
+                            if (inventoryRename.armed) "RENAME ARMED — TAP AN ITEM OR FOLDER" else ""
                         inventoryStatusError = false
                     }
                 }
@@ -3179,23 +3194,56 @@ class QuestVrActivity : Activity() {
                     // opens and clears the picked mark, and an
                     // item row picks it up and opens the folder
                     // picker for its destination — or the rename
-                    // arm is latched (M6 step 41): then a folder
-                    // opens and clears the draft, and an item
+                    // arm is latched (M6 step 41): then an item
                     // row opens the VR keyboard prefilled with
-                    // that item's name — or the new-folder arm
+                    // that item's name — and a folder row opens
+                    // the keyboard prefilled with the folder's
+                    // name instead of opening it (M6 step 43),
+                    // or refuses when the folder is protected
+                    // or the root — or the new-folder arm
                     // is latched (M6 step 42): then a folder
                     // opens and clears the draft, and an item
                     // row abandons the create and wears.
                     when (entry) {
                         is InventoryEntry.Folder -> {
-                            inventoryDelete = inventoryDelete.clearPending()
-                            inventoryMove = inventoryMove.clearPending()
-                            inventoryRename = inventoryRename.clearPending()
-                            renameDraft = ""
-                            renameCursor = 0
-                            newFolderDraft = ""
-                            newFolderCursor = 0
-                            openInventoryFolder(entry.folder.id)
+                            // A folder opens — unless the rename
+                            // arm is latched (M6 step 43): then a
+                            // tap renames instead of opening — the
+                            // keyboard opens prefilled with the
+                            // folder's name, or the refusal names
+                            // why a protected folder or the root
+                            // cannot be renamed — and the tap is
+                            // consumed either way, so a rename
+                            // attempt never opens the folder
+                            // behind the wearer's back.
+                            val (nextRename, folderTap) = inventoryRename.tapFolder(
+                                entry.folder, entry.folder.id == inventory.rootId,
+                            )
+                            inventoryRename = nextRename
+                            when (folderTap) {
+                                is InventoryRenameTap.OpenKeyboard -> {
+                                    renameDraft = entry.folder.name
+                                    renameCursor = entry.folder.name.length
+                                    this.keyboardField = LoginFormField.RENAME
+                                    keyboard.reset()
+                                    inventoryStatus = "TYPE THE NEW NAME"
+                                    inventoryStatusError = false
+                                }
+                                is InventoryRenameTap.Refused -> {
+                                    inventoryStatus = folderTap.reason
+                                    inventoryStatusError = true
+                                }
+                                InventoryRenameTap.NotArmed -> {
+                                    inventoryDelete = inventoryDelete.clearPending()
+                                    inventoryMove = inventoryMove.clearPending()
+                                    inventoryRename = inventoryRename.clearPending()
+                                    renameDraft = ""
+                                    renameCursor = 0
+                                    newFolderDraft = ""
+                                    newFolderCursor = 0
+                                    openInventoryFolder(entry.folder.id)
+                                }
+                            }
                         }
                         is InventoryEntry.Item -> {
                             // A tap on an item row while NEW
@@ -3760,16 +3808,34 @@ class QuestVrActivity : Activity() {
                         // to apply, so the wearer sees the new
                         // name before tapping RENAME — or the
                         // refusal, when the draft cannot be sent.
-                        val item = inventoryRename.pendingId?.let { id ->
-                            inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                        // A pending folder (M6 step 43) resolves
+                        // and validates the same way, against its
+                        // own refusal table.
+                        if (inventoryRename.pendingKind == RenamePendingKind.FOLDER) {
+                            val folder = inventoryRename.pendingId?.let { id ->
+                                inventory.folders[id]
+                            }
+                            val refusal = folder?.let {
+                                validateFolderRename(it, renameDraft, it.id == inventory.rootId)
+                            }
+                            inventoryStatus = when {
+                                folder == null -> "FOLDER NO LONGER HERE"
+                                refusal != null -> refusal
+                                else -> "APPLY RENAME TO $renameDraft"
+                            }
+                            inventoryStatusError = folder == null || refusal != null
+                        } else {
+                            val item = inventoryRename.pendingId?.let { id ->
+                                inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                            }
+                            val refusal = item?.let { validateRename(it, renameDraft) }
+                            inventoryStatus = when {
+                                item == null -> "ITEM NO LONGER HERE"
+                                refusal != null -> refusal
+                                else -> "APPLY RENAME TO $renameDraft"
+                            }
+                            inventoryStatusError = item == null || refusal != null
                         }
-                        val refusal = item?.let { validateRename(it, renameDraft) }
-                        inventoryStatus = when {
-                            item == null -> "ITEM NO LONGER HERE"
-                            refusal != null -> refusal
-                            else -> "APPLY RENAME TO $renameDraft"
-                        }
-                        inventoryStatusError = item == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.NEW_FOLDER) {
                         // DONE on the new-folder keyboard returns
@@ -5021,6 +5087,46 @@ class QuestVrActivity : Activity() {
             return
         }
         inventory = inventory.withRenamed(item.id, applied)
+        inventoryRename = inventoryRename.disarm()
+        renameDraft = ""
+        renameCursor = 0
+        inventoryStatus = "RENAMED $applied"
+        inventoryStatusError = false
+    }
+
+    /**
+     * Renames one inventory folder from the inventory view (M6
+     * step 43 — docs/M6-INVENTORY.md), loop thread. The rename
+     * goes out through the region connect's `renameInventoryFolder`
+     * (reliable UpdateInventoryFolder, Low 274, carrying the
+     * folder's id, parent, type and the new name). A protected
+     * folder, the root, a blank draft or one equal to the
+     * current name is refused with the reason on the status
+     * line — no packet goes out — and a send with nowhere to
+     * go says "NOT CONNECTED", red, and sends nothing, leaving
+     * the draft standing so the wearer retries from the same
+     * row. The local record takes the new name only when the
+     * send returns true (the step-38 delete rule), the arm
+     * drops with it, and the status names the rename
+     * ("RENAMED <name>") the moment the send succeeds. The
+     * name is trimmed to the 63-character cap here as well as
+     * while typing, so the grid never sees a longer one.
+     */
+    private fun renameInventoryFolder(folder: InventoryFolder, newName: String) {
+        val applied = newName.take(RENAME_NAME_MAX_LENGTH)
+        val refusal = validateFolderRename(folder, applied, folder.id == inventory.rootId)
+        if (refusal != null) {
+            inventoryStatus = refusal
+            inventoryStatusError = true
+            return
+        }
+        val sent = regionConnect?.renameInventoryFolder(folder, applied) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        inventory = inventory.withRenamedFolder(folder.id, applied)
         inventoryRename = inventoryRename.disarm()
         renameDraft = ""
         renameCursor = 0

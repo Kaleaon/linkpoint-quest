@@ -15,6 +15,7 @@ import app.linkpoint.core.net.Received
 import app.linkpoint.core.net.SimEvent
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.model.InMemoryMuteCacheStore
+import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.scene.MeshFetcher
@@ -2032,6 +2033,38 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.updateInventoryItem(agentId(), sessionId(), listOf(item.copy(name = newName))))
+        return true
+    }
+
+    /**
+     * Rename one inventory folder on the grid (M6 step 43 —
+     * docs/M6-INVENTORY.md): a reliable UpdateInventoryFolder
+     * (Low 274) carrying the folder's id, its parent id, its
+     * type and the new name — the flat viewer's own
+     * folder-rename route (the base's
+     * `UdpInventoryDataSource` sends exactly this message,
+     * and the flat viewer's `InventoryRepository` falls back
+     * to it whenever the AIS capability is absent), so the
+     * folder stands renamed on the flat viewer too and across
+     * logins. The write carries the folder's own type and
+     * parent back unchanged — only the name moves — and a
+     * folder with no parent on record sends the zero UUID,
+     * which the grid reads as no parent. Returns false — and
+     * sends nothing — when not CONNECTED or with no circuit.
+     * The caller owns the local record — and like an item
+     * rename, the local rename waits for this send: a failed
+     * send keeps the old name, because the grid would still
+     * hold it and a row that silently returns reads as broken.
+     */
+    fun renameInventoryFolder(folder: InventoryFolder, newName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.updateInventoryFolder(
+                agentId(), sessionId(), folder.id,
+                folder.parentId ?: UUID(0, 0), newName, folder.typeDefault,
+            ),
+        )
         return true
     }
 

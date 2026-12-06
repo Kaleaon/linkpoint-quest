@@ -1245,6 +1245,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   DELETE/MOVE/RENAME/NEW FOLDER four-way radio. Host-verified
   by ProbeHarness section 96 (14 checks, harness 1542 total).
   Still owed: first run on a Quest.
+- [x] Rename inventory folders from VR, step 43 (landed Dec 6,
+  2026 — docs/M6-INVENTORY.md): the step-41 rename arm
+  extended to folder rows (a tap on a folder row while RENAME
+  is latched opens the VR keyboard prefilled with the folder's
+  name, DONE returns with the draft standing, a tap on RENAME
+  applies it — a system folder or the inventory root is
+  refused with the reason, never offered the keyboard) + the
+  region connect's `renameInventoryFolder` (reliable
+  `UpdateInventoryFolder`, Low 274 — the flat viewer's own
+  folder-rename route, already in the vendored trunk,
+  field-for-field with linkpoint-base's, so no SEAM entry is
+  owed) + `VrInventory.withRenamedFolder` (the local record
+  renames, re-sorted by name) + the pending folder row reading
+  " (RENAME?)". Host-verified by ProbeHarness section 97 (12
+  checks, harness 1554 total). Still owed: first run on a
+  Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

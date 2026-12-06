@@ -200,6 +200,24 @@ data class VrInventory(
     }
 
     /**
+     * Rename one folder's local record (M6, step 43 —
+     * docs/M6-INVENTORY.md): the folder keeps its parent,
+     * type and version under its new name, and it lists
+     * under its parent in name order like the fetch sorts
+     * them — a rename can move the row. An unknown id
+     * changes nothing. This is only the immediate echo of
+     * a rename send that already returned true.
+     */
+    fun withRenamedFolder(folderId: UUID, newName: String): VrInventory {
+        val folder = state.folders[folderId] ?: return this
+        return VrInventory(
+            state.copy(
+                folders = state.folders + (folderId to folder.copy(name = newName)),
+            ),
+        )
+    }
+
+    /**
      * Add one folder to the local record (M6, step 42 —
      * docs/M6-INVENTORY.md): the folder joins the skeleton
      * keyed by id, so it lists under its parent in name

@@ -356,6 +356,9 @@ import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
 import app.linkpoint.quest.xr.InventoryRenameTap
+import app.linkpoint.quest.xr.RENAME_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.RenamePendingKind
+import app.linkpoint.quest.xr.validateFolderRename
 import app.linkpoint.quest.xr.validateRename
 import app.linkpoint.quest.xr.InventoryFolderCreate
 import app.linkpoint.quest.xr.NEW_FOLDER_NAME_MAX_LENGTH
@@ -19313,6 +19316,174 @@ fun main(args: Array<String>) {
         val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
         val parentId = UUID.fromString("44444444-4444-4444-4444-444444444444")
         val ok = !rc.createInventoryFolder(folderId, parentId, "Props") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+
+    // --- 97. M6, step 43 — rename inventory folders from VR
+    // (docs/M6-INVENTORY.md): the step-41 rename arm, the same
+    // RENAME button and VR keyboard, extended to folder rows.
+    // A tap on a folder row while RENAME is latched opens the
+    // keyboard prefilled with the folder's name; DONE returns
+    // with the draft standing, and a tap on RENAME applies it
+    // through a reliable UpdateInventoryFolder (Low 274 — the
+    // flat viewer's own folder-rename route, the trunk builder
+    // already in the vendored trunk, field-for-field with
+    // linkpoint-base's). A system folder (typeDefault != -1)
+    // or the inventory root is refused, never offered the
+    // keyboard, and the local record takes the new name only
+    // when the send returns true.
+    check("a folder tap while disarmed is not a rename tap") {
+        val folder = InventoryFolder(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"), invRoot, "Banana", -1, 0,
+        )
+        val (next, tap) = InventoryRename.EMPTY.tapFolder(folder, false)
+        tap is InventoryRenameTap.NotArmed && next == InventoryRename.EMPTY
+    }
+    check("a folder tap while armed opens the keyboard and re-targets between item and folder") {
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val folder = InventoryFolder(folderId, invRoot, "Banana", -1, 0)
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (itemPicked, itemTap) = armed.tap(invItemZebra)
+        val (folderPicked, folderTap) = itemPicked.tapFolder(folder, false)
+        val (backToItem, backTap) = folderPicked.tap(invItemApple)
+        itemTap is InventoryRenameTap.OpenKeyboard &&
+            itemPicked.pendingKind == RenamePendingKind.ITEM &&
+            folderTap is InventoryRenameTap.OpenKeyboard &&
+            (folderTap as InventoryRenameTap.OpenKeyboard).itemId == folderId &&
+            folderPicked.pendingId == folderId &&
+            folderPicked.pendingKind == RenamePendingKind.FOLDER &&
+            backTap is InventoryRenameTap.OpenKeyboard &&
+            backToItem.pendingKind == RenamePendingKind.ITEM &&
+            backToItem.pendingId == invItemApple
+    }
+    check("a protected folder tap is refused and the arm stands with nothing pending") {
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (next, tap) = armed.tapFolder(invFolder(invCards, "Calling Cards", 2), false)
+        tap is InventoryRenameTap.Refused &&
+            (tap as InventoryRenameTap.Refused).reason == "PROTECTED FOLDER" &&
+            next == armed
+    }
+    check("the root folder tap is refused") {
+        val root = InventoryFolder(invRoot, null, "INVENTORY", -1, 1)
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (next, tap) = armed.tapFolder(root, true)
+        tap is InventoryRenameTap.Refused &&
+            (tap as InventoryRenameTap.Refused).reason == "CANNOT RENAME ROOT" &&
+            next == armed
+    }
+    check("clearPending clears the folder kind back to ITEM") {
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val folder = InventoryFolder(folderId, invRoot, "Banana", -1, 0)
+        val armed = InventoryRename.EMPTY.toggleArmed()
+        val (picked, _) = armed.tapFolder(folder, false)
+        val cleared = picked.clearPending()
+        cleared.armed && cleared.pendingId == null &&
+            cleared.pendingKind == RenamePendingKind.ITEM
+    }
+    check("validateFolderRename refuses protected, root, blank and unchanged, and allows a new name") {
+        val folder = InventoryFolder(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"), invRoot, "Banana", -1, 0,
+        )
+        val root = InventoryFolder(invRoot, null, "INVENTORY", -1, 1)
+        validateFolderRename(invFolder(invCards, "Calling Cards", 2), "Renamed", false) ==
+            "PROTECTED FOLDER" &&
+            validateFolderRename(root, "Renamed", true) == "CANNOT RENAME ROOT" &&
+            validateFolderRename(folder, "", false) == "NAME CANNOT BE BLANK" &&
+            validateFolderRename(folder, "   ", false) == "NAME CANNOT BE BLANK" &&
+            validateFolderRename(folder, "Banana", false) == "NAME UNCHANGED" &&
+            validateFolderRename(folder, "Plantain", false) == null
+    }
+    check("withRenamedFolder renames and re-sorts the folder, and an unknown id changes nothing") {
+        val merged = invMerged()
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val added = merged.withFolder(InventoryFolder(folderId, invRoot, "Banana", -1, 0))
+        val renamed = added.withRenamedFolder(folderId, "Zulu")
+        renamed.listedEntries(invRoot).take(6).map { (it as InventoryEntry.Folder).folder.name } ==
+            listOf("Calling Cards", "Notecards", "Objects", "Textures", "Trash", "Zulu") &&
+            merged.withRenamedFolder(dialogId(9), "Nope") == merged
+    }
+    check("updateInventoryFolder writes AgentData + count + ids + type + the name") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val parentId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val out = Messages.updateInventoryFolder(agent, session, folderId, parentId, "Props", -1)
+        val r = WireReader(out.body)
+        val typed = Messages.updateInventoryFolder(agent, session, folderId, parentId, "Props", 0)
+        val rt = WireReader(typed.body)
+        out.id == Msg.UpdateInventoryFolder && out.reliable &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.u8() == 1 && // one FolderData block
+            r.uuid() == folderId && r.uuid() == parentId &&
+            r.u8() == 0xFF && r.str1() == "Props" && r.remaining == 0 &&
+            rt.uuid() == agent && rt.uuid() == session && rt.u8() == 1 &&
+            rt.uuid() == folderId && rt.uuid() == parentId &&
+            rt.u8() == 0 && rt.str1() == "Props" && rt.remaining == 0
+    }
+    check("updateInventoryFolder truncates a long name to 63") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val parentId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val out = Messages.updateInventoryFolder(agent, session, folderId, parentId, "A".repeat(70), -1)
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.u8(); r.uuid(); r.uuid(); r.u8()
+        r.str1().length == RENAME_NAME_MAX_LENGTH && r.remaining == 0
+    }
+    check("inventory render marks a pending folder rename on its row") {
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val folder = InventoryFolder(folderId, invRoot, "Banana", -1, 0)
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(
+                hasInventory = true,
+                entries = listOf(InventoryEntry.Folder(folder)),
+            ),
+            1024, 512,
+        )
+        val marked = renderInventoryPanelPixels(
+            InventoryPanelState(
+                hasInventory = true,
+                entries = listOf(InventoryEntry.Folder(folder)),
+                pendingRenameId = folderId,
+            ),
+            1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && marked.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(marked)
+    }
+    check("renameInventoryFolder sends a reliable UpdateInventoryFolder with the ids and name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val folder = InventoryFolder(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            UUID.fromString("44444444-4444-4444-4444-444444444444"), "Props", -1, 1,
+        )
+        val sent = rc.renameInventoryFolder(folder, "Renamed Props")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.UpdateInventoryFolder }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 1 &&
+            r?.uuid() == UUID.fromString("33333333-3333-3333-3333-333333333333") &&
+            r?.uuid() == UUID.fromString("44444444-4444-4444-4444-444444444444") &&
+            r?.u8() == 0xFF && r?.str1() == "Renamed Props" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("renameInventoryFolder before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val folder = InventoryFolder(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            UUID.fromString("44444444-4444-4444-4444-444444444444"), "Props", -1, 1,
+        )
+        val ok = !rc.renameInventoryFolder(folder, "Renamed Props") && created.isEmpty()
         scope.cancel()
         ok
     }

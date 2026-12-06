@@ -3522,7 +3522,9 @@ class QuestVrActivity : Activity() {
      * in-world (docs/M6-OBJECT-DRAG.md, step 24). The hover is
      * the live one (the held object while a grab is held); the
      * send result stands until the next event or a fresh login
-     * clears it.
+     * clears it. A held drag on the ground plane reads
+     * "ground plane" after the hover (docs/M6-GROUND-DRAG.md,
+     * step 26).
      */
     private fun touchLine(loop: FrameLoop): String {
         val touch = loop.lastObjectDrag
@@ -3530,6 +3532,9 @@ class QuestVrActivity : Activity() {
         val parts = ArrayList<String>()
         if (touch?.hovering == true && touch.hit != null) {
             parts += "hover ${touch.hit.localId} face ${touch.hit.faceIndex}"
+        }
+        if (touch?.held == true && touch.groundPlane) {
+            parts += "ground plane"
         }
         if (touchStatus.isNotEmpty()) {
             parts += touchStatus

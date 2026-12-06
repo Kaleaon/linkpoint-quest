@@ -142,5 +142,10 @@ degrab, as the step-23 tap did).
 - A touch highlight on the struck object — LANDED as step 25
   (Dec 6, 2026, docs/M6-OBJECT-HIGHLIGHT.md): the struck
   object's twelve-edge OBB outline in the laser's teal.
-- Dragging with a modifier (ground-plane drag) — the
-  official viewer's other drag mode, not in this step.
+- Dragging with a modifier (ground-plane drag) — LANDED as
+  step 26 (Dec 6, 2026, docs/M6-GROUND-DRAG.md): the held
+  hand's grip (squeeze) swaps the drag plane to the ground
+  plane — the horizontal plane through the grab point — live
+  mid-hold, re-anchoring silently so the object never
+  teleports; releasing the grip returns to the
+  viewer-facing plane.

@@ -16215,7 +16215,7 @@ fun main(args: Array<String>) {
         )
         val movedEvent = ObjectDragEvent.Moved(
             hit, PanelPointerHand.RIGHT, dragBoxId, Vec3(-0.5f, 0f, 0f),
-            Vec3(129.5f, 127.8f, 31.2f), 32L, 1_032_000L,
+            Vec3(129.5f, 127.8f, 31.2f), 32L, false, 1_032_000L,
         )
         val created = mutableListOf<FakeRegionCircuit>()
         val scope = connectScope()
@@ -16531,6 +16531,166 @@ fun main(args: Array<String>) {
             panelResult == FrameLoopResult.RENDERED &&
             panelLoop.lastObjectHighlight == null &&
             panelLoop.lastObjectDrag == null
+    }
+
+    // --- 80. M6 ground-plane modifier drag (docs/M6-GROUND-DRAG.md,
+    // step 26): squeezing the held hand's grip swaps the drag
+    // plane from the viewer-facing plane to the ground plane —
+    // the horizontal plane through the grab point, normal region
+    // +Z — so the object slides at its grab height. The switch
+    // is live mid-hold and re-anchors silently, so the object
+    // never teleports when the wearer squeezes; releasing the
+    // grip returns to the viewer plane the same way. The grip
+    // has the trigger's hysteresis (engage 0.75, release 0.25).
+    // A downward ray is used for the ground-plane frames: a
+    // level ray runs parallel to the ground plane and meets
+    // nothing, which is itself a check.
+    val downDir = Vec3(0.70710678f, 0f, -0.70710678f)
+    fun downRay(y: Float) = ObjectTouchRay(Vec3(128.3f, y, 32.2f), downDir, true)
+    check("object drag starts on the ground plane when the grip is squeezed at grab time, per hand") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val squeezed = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L, 0f, 1.0f)
+        val otherHand = ObjectDrag()
+        val other = otherHand.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L, 1.0f, 0f)
+        squeezed.held && squeezed.groundPlane && squeezed.grabs == 1 &&
+            other.held && !other.groundPlane
+    }
+    check("object drag switches to the ground plane on a squeeze and back on release, re-anchoring without an update") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000_000L)
+        // Squeeze: the downward ray meets the ground plane at
+        // (129.3, 127.7, 31.2) — the switch re-anchors, so no
+        // update is emitted on this frame.
+        val switched = drag.step(
+            downRay(127.7f), downRay(127.7f), 0f, 1.0f,
+            listOf(dragBox), 1_016_000_000L, 0f, 1.0f,
+        )
+        // Slide +Y 0.1 on the ground plane: the grab point
+        // keeps z = 31.2, the grab height.
+        val moved = drag.step(
+            downRay(127.8f), downRay(127.8f), 0f, 1.0f,
+            listOf(dragBox), 1_048_000_000L, 0f, 1.0f,
+        )
+        val update = moved.lastEvent as? ObjectDragEvent.Moved
+        // Release the grip: back on the viewer-facing plane,
+        // re-anchored at (129.5, 127.8, 31.0) — no update.
+        val released = drag.step(
+            downRay(127.8f), downRay(127.8f), 0f, 1.0f,
+            listOf(dragBox), 1_064_000_000L, 0f, 0f,
+        )
+        // Slide +Y 0.1 on the viewer plane: the same hand move
+        // now carries the object down to z = 31.0.
+        val movedBack = drag.step(
+            downRay(127.9f), downRay(127.9f), 0f, 1.0f,
+            listOf(dragBox), 1_096_000_000L, 0f, 0f,
+        )
+        val back = movedBack.lastEvent as? ObjectDragEvent.Moved
+        switched.held && switched.groundPlane && switched.events == 1 &&
+            switched.updates == 0 &&
+            kotlin.math.abs((switched.dragDistanceM ?: 0f) - 1.4142135f) < 1e-4f &&
+            moved.updates == 1 && moved.events == 2 && update != null &&
+            update.groundPlane && update.timeSinceLastMs == 32L &&
+            touchHitVec(update.grabPosition, 129.3f, 127.8f, 31.2f) &&
+            released.events == 2 && released.updates == 1 && !released.groundPlane &&
+            movedBack.updates == 2 && movedBack.events == 3 && back != null &&
+            !back.groundPlane && back.timeSinceLastMs == 32L &&
+            touchHitVec(back.grabPosition, 129.5f, 127.9f, 31.0f)
+    }
+    check("object drag grip hysteresis: a half squeeze neither engages nor releases") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val grabbed = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000L)
+        val half = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_001_000L, 0f, 0.5f)
+        val squeezed = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_002_000L, 0f, 1.0f)
+        val halfHeld = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_003_000L, 0f, 0.5f)
+        val released = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_004_000L, 0f, 0.25f)
+        val open = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_005_000L, 0f, 0f)
+        !grabbed.groundPlane && !half.groundPlane && half.events == 1 &&
+            squeezed.groundPlane && squeezed.updates == 0 &&
+            halfHeld.groundPlane && halfHeld.updates == 0 &&
+            !released.groundPlane && released.updates == 0 && !open.groundPlane
+    }
+    check("object drag holds with no update when the ray runs parallel to the ground plane") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000_000L, 0f, 1.0f)
+        // The level ray is parallel to the ground plane: no
+        // intersection, no update, the hold stands on the last
+        // drag point (the hit, 1.2 m out).
+        val parallel = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_016_000_000L, 0f, 1.0f)
+        // A downward ray meets the ground plane 0.2 m from the
+        // grab point: the first ground update.
+        val moved = drag.step(
+            downRay(127.7f), downRay(127.7f), 0f, 1.0f,
+            listOf(dragBox), 1_032_000_000L, 0f, 1.0f,
+        )
+        val update = moved.lastEvent as? ObjectDragEvent.Moved
+        parallel.held && parallel.events == 1 && parallel.updates == 0 &&
+            parallel.groundPlane &&
+            kotlin.math.abs((parallel.dragDistanceM ?: 0f) - 1.2f) < 1e-4f &&
+            moved.updates == 1 && moved.events == 2 && update != null &&
+            update.groundPlane && update.timeSinceLastMs == 32L &&
+            touchHitVec(update.grabPosition, 129.3f, 127.7f, 31.2f)
+    }
+    check("object drag re-anchors when the new plane becomes reachable after a parallel switch") {
+        val drag = ObjectDrag()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_000_000_000L)
+        // Squeeze with the level ray: the switch fires but the
+        // ray meets no ground plane, so the re-anchor waits.
+        val switched = drag.step(ray, ray, 0f, 1.0f, listOf(dragBox), 1_016_000_000L, 0f, 1.0f)
+        // The downward ray reaches the ground plane now: the
+        // re-anchor lands silently, no update.
+        val anchored = drag.step(
+            downRay(127.7f), downRay(127.7f), 0f, 1.0f,
+            listOf(dragBox), 1_032_000_000L, 0f, 1.0f,
+        )
+        // Slide +Y 0.1: the first real ground update.
+        val moved = drag.step(
+            downRay(127.8f), downRay(127.8f), 0f, 1.0f,
+            listOf(dragBox), 1_048_000_000L, 0f, 1.0f,
+        )
+        val update = moved.lastEvent as? ObjectDragEvent.Moved
+        switched.groundPlane && switched.events == 1 && switched.updates == 0 &&
+            anchored.events == 1 && anchored.updates == 0 &&
+            moved.updates == 1 && moved.events == 2 && update != null &&
+            update.groundPlane && update.timeSinceLastMs == 16L &&
+            touchHitVec(update.grabPosition, 129.3f, 127.8f, 31.2f)
+    }
+    check("frame loop mirrors the ground-plane drag when the grip is squeezed") {
+        val snapshot = WorldSnapshot(listOf(touchBox1), null, 1L)
+        val squeezed = feedSampler(
+            goodSampleFacts(
+                rightTrigger = 1.0f, rightGrip = 1.0f,
+                rightAimPosition = doubleArrayOf(0.3, 1.2, -0.3),
+                rightAimOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            ),
+        )
+        val (squeezedLoop, _, _) = rigLoop(
+            capture = squeezed, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { snapshot },
+        )
+        val squeezedResult = squeezedLoop.runOnce()
+        val open = feedSampler(
+            goodSampleFacts(
+                rightTrigger = 1.0f, rightGrip = 0f,
+                rightAimPosition = doubleArrayOf(0.3, 1.2, -0.3),
+                rightAimOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+            ),
+        )
+        val (openLoop, _, _) = rigLoop(
+            capture = open, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { snapshot },
+        )
+        val openResult = openLoop.runOnce()
+        squeezedResult == FrameLoopResult.RENDERED &&
+            squeezedLoop.lastObjectDrag?.held == true &&
+            squeezedLoop.lastObjectDrag?.groundPlane == true &&
+            openResult == FrameLoopResult.RENDERED &&
+            openLoop.lastObjectDrag?.held == true &&
+            openLoop.lastObjectDrag?.groundPlane == false
     }
 
     println()
@@ -17234,6 +17394,8 @@ private fun goodSampleFacts(
     rightAimOrientation: DoubleArray? = null,
     leftTrigger: Float = 0.5f,
     rightTrigger: Float = 0.5f,
+    leftGrip: Float = 0.25f,
+    rightGrip: Float = 0.25f,
 ): XrSampleFacts {
     fun controller(
         gripX: Double,
@@ -17243,6 +17405,7 @@ private fun goodSampleFacts(
         aimPosition: DoubleArray? = null,
         aimOrientation: DoubleArray? = null,
         trigger: Float = 0.5f,
+        grip: Float = 0.25f,
     ): XrControllerSample {
         val pose = XrSamplePose(
             doubleArrayOf(gripX, 1.2, -0.3), doubleArrayOf(0.0, 0.0, 0.0, 1.0),
@@ -17253,7 +17416,7 @@ private fun goodSampleFacts(
             aimOrientation ?: doubleArrayOf(0.0, 0.0, 0.0, 1.0),
             controllersValid,
         )
-        return XrControllerSample(pose, aim, trigger, 0.25f, thumbstickX, thumbstickY, buttons)
+        return XrControllerSample(pose, aim, trigger, grip, thumbstickX, thumbstickY, buttons)
     }
     fun hand(wristX: Double): XrHandSample {
         // Joint 1 is the wrist, exactly at the wrist position;
@@ -17289,8 +17452,8 @@ private fun goodSampleFacts(
     return XrSampleFacts(
         XrSampleKind.OK, "", null, 123456789L,
         gaze = XrSamplePose(doubleArrayOf(0.0, 1.66, 0.0), gazeOrientation, gazeValid),
-        leftController = controller(-0.3, leftThumbstickX, leftThumbstickY, leftButtons, leftAimPosition, leftAimOrientation, leftTrigger),
-        rightController = controller(0.3, rightThumbstickX, rightThumbstickY, rightButtons, rightAimPosition, rightAimOrientation, rightTrigger),
+        leftController = controller(-0.3, leftThumbstickX, leftThumbstickY, leftButtons, leftAimPosition, leftAimOrientation, leftTrigger, leftGrip),
+        rightController = controller(0.3, rightThumbstickX, rightThumbstickY, rightButtons, rightAimPosition, rightAimOrientation, rightTrigger, rightGrip),
         leftHand = hand(-0.3),
         rightHand = hand(0.3),
         body = XrBodySample(bodyValid, bodyJoints),

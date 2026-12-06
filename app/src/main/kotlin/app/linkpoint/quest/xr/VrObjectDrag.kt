@@ -37,7 +37,11 @@ import kotlin.math.min
  * intersected with that plane; the intersection is the new grab
  * position. The plane never follows the object (the sim moves
  * the object under the hand); the grab offset initial never
- * changes for the hold.
+ * changes for the hold. Squeezing the held hand's grip swaps
+ * the plane to the ground plane instead — the horizontal plane
+ * through the same grab point (step 26, docs/M6-GROUND-DRAG.md)
+ * — and the switch re-anchors silently, so the object never
+ * teleports when the wearer squeezes.
  *
  * What the wire needs: ObjectGrabUpdate (Low 118) takes the
  * object's FULL id, per the template — unlike the grab, which
@@ -54,6 +58,21 @@ const val OBJECT_DRAG_MIN_MOVE_M: Float = 0.01f
 
 /** `timeSinceLastMs` on an update is capped here — the sim caps it at 100 (see the base's `Messages.objectGrabUpdate`). */
 const val OBJECT_DRAG_MAX_DT_MS: Long = 100L
+
+/**
+ * The grip (squeeze) value past which the held hand drags on
+ * the ground plane instead of the viewer-facing plane — the
+ * VR modifier for the official viewer's ground-plane drag
+ * (docs/M6-GROUND-DRAG.md, step 26). Hysteresis mirrors the
+ * trigger's: engage past [PANEL_TRIGGER_PRESS], release under
+ * [PANEL_TRIGGER_RELEASE], so a squeeze hovering at the
+ * threshold cannot flap the plane every frame.
+ */
+const val OBJECT_DRAG_GROUND_GRIP_PRESS: Float = 0.75f
+const val OBJECT_DRAG_GROUND_GRIP_RELEASE: Float = 0.25f
+
+/** The ground plane's normal in region space — SL world is z-up. */
+val OBJECT_DRAG_GROUND_NORMAL: Vec3 = Vec3(0f, 0f, 1f)
 
 /**
  * One drag event, delivered once to the activity (loop thread),
@@ -90,6 +109,8 @@ sealed interface ObjectDragEvent {
         val grabPosition: Vec3,
         /** Milliseconds since the last update (or the grab, for the first), capped at [OBJECT_DRAG_MAX_DT_MS]. */
         val timeSinceLastMs: Long,
+        /** True when this update rode the ground plane (the held hand's grip was squeezed). */
+        val groundPlane: Boolean,
         override val sampledAtNs: Long,
     ) : ObjectDragEvent
 
@@ -119,6 +140,8 @@ data class ObjectDragState(
     val held: Boolean,
     val heldHit: ObjectTouchHit?,
     val heldHand: PanelPointerHand?,
+    /** True while a grab is held and the held hand's grip has the drag on the ground plane. */
+    val groundPlane: Boolean,
     val dragDistanceM: Float?,
     val grabs: Int,
     val updates: Int,
@@ -169,10 +192,24 @@ private fun Vec3.isFiniteVec(): Boolean = x.isFinite() && y.isFinite() && z.isFi
  * [PANEL_TRIGGER_RELEASE] before the next press counts.
  *
  * Update rule: while held, each frame intersects the held
- * hand's current ray with the grab plane; an intersection at
+ * hand's current ray with the drag plane; an intersection at
  * least [OBJECT_DRAG_MIN_MOVE_M] from the last sent position
  * emits one update. A parallel ray, a ray pointing away, or
  * a null full id emits nothing — the hold stands.
+ *
+ * Ground-plane rule (step 26): squeezing the held hand's grip
+ * past [OBJECT_DRAG_GROUND_GRIP_PRESS] swaps the drag plane
+ * to the ground plane — the horizontal plane through the grab
+ * point, normal region +Z — so the object slides at its grab
+ * height; releasing the grip under
+ * [OBJECT_DRAG_GROUND_GRIP_RELEASE] returns to the
+ * viewer-facing plane. The switch is live mid-hold: the frame
+ * it flips re-anchors silently (the last sent position becomes
+ * the new plane's intersection, no update emitted), so the
+ * object never teleports when the wearer squeezes — and a
+ * switch whose ray misses the new plane re-anchors on the
+ * first frame it is reachable. A squeeze already held at grab
+ * time starts the hold on the ground plane.
  *
  * Release rule: the held hand's trigger falling under
  * [PANEL_TRIGGER_RELEASE] releases; [idle] releases too, so a
@@ -219,6 +256,14 @@ class ObjectDrag {
     private var lastDragPoint: Vec3? = null
     private var lastUpdateNs: Long = 0L
     private var updatesSentForHold: Int = 0
+    /** True while the held drag rides the ground plane (the held hand's grip is squeezed). */
+    private var groundEngaged: Boolean = false
+    /**
+     * True after a plane switch whose ray missed the new plane:
+     * the next frame with a valid intersection re-anchors
+     * silently instead of emitting the jump as an update.
+     */
+    private var needsReanchor: Boolean = false
 
     /** Forget all state (holds, counts, trigger edges) — the harness / re-enter path. */
     fun reset() {
@@ -244,6 +289,8 @@ class ObjectDrag {
         lastDragPoint = null
         lastUpdateNs = 0L
         updatesSentForHold = 0
+        groundEngaged = false
+        needsReanchor = false
     }
 
     private fun emit(event: ObjectDragEvent) {
@@ -285,6 +332,13 @@ class ObjectDrag {
      * state. The rays are region-space ([regionTouchRay]);
      * [objects] is the snapshot's list (world transforms
      * resolved). [sampledAtNs] is the frame's monotonic time.
+     * [leftGrip] / [rightGrip] are the hands' squeeze values
+     * (0..1, default released): past
+     * [OBJECT_DRAG_GROUND_GRIP_PRESS] the held hand drags on
+     * the ground plane (step 26), under
+     * [OBJECT_DRAG_GROUND_GRIP_RELEASE] it is back on the
+     * viewer-facing plane, in between it stays where it was.
+     * They sit last so the step-24 call sites read unchanged.
      */
     fun step(
         leftRay: ObjectTouchRay,
@@ -293,6 +347,8 @@ class ObjectDrag {
         rightTrigger: Float,
         objects: List<SimObject>,
         sampledAtNs: Long,
+        leftGrip: Float = 0f,
+        rightGrip: Float = 0f,
     ): ObjectDragState {
         val leftHit = if (leftRay.valid) {
             pickObjectTouch(leftRay.origin, leftRay.direction, objects)
@@ -336,24 +392,62 @@ class ObjectDrag {
                 emit(release)
             } else {
                 val ray = if (heldHandNow == PanelPointerHand.LEFT) leftRay else rightRay
+                // The ground-plane modifier (step 26): the held
+                // hand's squeeze picks the plane this frame —
+                // the ground plane through the grab point,
+                // normal region +Z, or the viewer-facing plane
+                // fixed at grab time. The switch is live
+                // mid-hold, with hysteresis on the grip so a
+                // squeeze hovering at the threshold cannot flap
+                // the plane every frame.
+                val grip = gripOf(heldHandNow, leftGrip, rightGrip)
+                val wantGround = when {
+                    grip >= OBJECT_DRAG_GROUND_GRIP_PRESS -> true
+                    grip <= OBJECT_DRAG_GROUND_GRIP_RELEASE -> false
+                    else -> groundEngaged
+                }
+                val planeNormal = if (wantGround) OBJECT_DRAG_GROUND_NORMAL else grabPlaneNormal
+                val switched = wantGround != groundEngaged
+                groundEngaged = wantGround
                 if (ray.valid) {
-                    val point = rayPlaneHit(ray.origin, ray.direction, grabPlanePoint, grabPlaneNormal)
+                    val point = rayPlaneHit(ray.origin, ray.direction, grabPlanePoint, planeNormal)
                     if (point != null) {
                         lastDragPoint = point
                         dragDistanceM = (point - ray.origin).length()
-                        val moved = (point - lastSentPosition).length()
-                        if (moved >= OBJECT_DRAG_MIN_MOVE_M && heldObjectId != null) {
-                            val dtMs = min((sampledAtNs - lastUpdateNs) / 1_000_000L, OBJECT_DRAG_MAX_DT_MS)
-                            val update = ObjectDragEvent.Moved(
-                                held, heldHandNow, heldObjectId, grabOffsetInitial,
-                                point, dtMs, sampledAtNs,
-                            )
+                        if (switched || needsReanchor) {
+                            // The plane changed under the hand:
+                            // re-anchor silently, so the object
+                            // does not teleport to the new
+                            // plane's intersection — the drag
+                            // continues from where the hand
+                            // points now.
                             lastSentPosition = point
                             lastUpdateNs = sampledAtNs
-                            updatesSentForHold++
-                            emit(update)
+                            needsReanchor = false
+                        } else {
+                            val moved = (point - lastSentPosition).length()
+                            if (moved >= OBJECT_DRAG_MIN_MOVE_M && heldObjectId != null) {
+                                val dtMs = min((sampledAtNs - lastUpdateNs) / 1_000_000L, OBJECT_DRAG_MAX_DT_MS)
+                                val update = ObjectDragEvent.Moved(
+                                    held, heldHandNow, heldObjectId, grabOffsetInitial,
+                                    point, dtMs, groundEngaged, sampledAtNs,
+                                )
+                                lastSentPosition = point
+                                lastUpdateNs = sampledAtNs
+                                updatesSentForHold++
+                                emit(update)
+                            }
                         }
+                    } else if (switched) {
+                        // The new plane is out of reach this
+                        // frame (the ray runs parallel to it, or
+                        // away): remember to re-anchor on the
+                        // first frame it is reachable, so the
+                        // switch never emits a jump.
+                        needsReanchor = true
                     }
+                } else if (switched) {
+                    needsReanchor = true
                 }
             }
         } else if (hand != null && hit != null) {
@@ -373,6 +467,12 @@ class ObjectDrag {
                     lastDragPoint = hit.point
                     lastUpdateNs = sampledAtNs
                     updatesSentForHold = 0
+                    // A squeeze already held at grab time starts
+                    // the hold on the ground plane — the hit
+                    // point is on both planes, so there is no
+                    // jump to re-anchor.
+                    groundEngaged = gripOf(hand, leftGrip, rightGrip) >= OBJECT_DRAG_GROUND_GRIP_PRESS
+                    needsReanchor = false
                     emit(ObjectDragEvent.Grabbed(hit, hand, obj.fullId, grabOffsetInitial, sampledAtNs))
                     // The drag point is the hit point at grab time.
                     dragDistanceM = hit.distanceM
@@ -394,6 +494,7 @@ class ObjectDrag {
             held = nowHeld != null,
             heldHit = nowHeld,
             heldHand = nowHeldHand,
+            groundPlane = nowHeld != null && groundEngaged,
             dragDistanceM = dragDistanceM,
             grabs = grabs,
             updates = updates,
@@ -408,6 +509,12 @@ class ObjectDrag {
 
     private fun triggerOf(trigger: Float): Float =
         if (trigger.isFinite()) trigger else 0f
+
+    /** The held hand's squeeze value (0..1), non-finite reading as released. */
+    private fun gripOf(hand: PanelPointerHand, leftGrip: Float, rightGrip: Float): Float {
+        val grip = if (hand == PanelPointerHand.LEFT) leftGrip else rightGrip
+        return if (grip.isFinite()) grip else 0f
+    }
 
     private fun pressedOf(hand: PanelPointerHand): Boolean =
         if (hand == PanelPointerHand.LEFT) leftPressed else rightPressed

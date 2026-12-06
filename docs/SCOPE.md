@@ -921,6 +921,18 @@ section, docs/M2-RIG-PLACEMENT.md.
   frame, removed when the plan clears). Host-verified by
   ProbeHarness section 79 (8 checks, harness 1323 total).
   Still owed: first run on a Quest.
+- [x] Ground-plane modifier drag, step 26 (landed
+  Dec 6, 2026 — docs/M6-GROUND-DRAG.md): the held hand's
+  grip (squeeze) swaps the drag plane to the ground plane —
+  the horizontal plane through the grab point, normal region
+  +Z — live mid-hold, with the trigger's hysteresis (engage
+  0.75, release 0.25) and a silent re-anchor on the switch
+  so the object never teleports; releasing the grip returns
+  to the viewer-facing plane + the frame loop passing the
+  controllers' grip values through step 6b3 + the touch
+  status line reading "ground plane" while held on it.
+  Host-verified by ProbeHarness section 80 (6 checks,
+  harness 1329 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -616,7 +616,9 @@ class FrameLoop(
         // against the snapshot's objects — but only while no
         // panel is up (the panel pointer owns the trigger while
         // a panel is shown; the press edge is the in-world grab).
-        // A fresh capture sample is required — the aim poses come
+        // The controllers' grip values ride along: a squeezed
+        // grip swaps the drag to the ground plane (M6 step 26,
+        // docs/M6-GROUND-DRAG.md). A fresh capture sample is
         // from it — and a null placement or snapshot idles the
         // model, releasing a held grab, so a press held through
         // a login / panel show grabs nothing when the world
@@ -639,6 +641,7 @@ class FrameLoop(
                             leftRay, rightRay,
                             controllers.first.trigger, controllers.second.trigger,
                             snapshot.objects, wait.predictedDisplayTimeNs,
+                            controllers.first.gripValue, controllers.second.gripValue,
                         )
                         lastObjectDrag = state
                         // 6b3a. Touch highlight (M6 step 25,

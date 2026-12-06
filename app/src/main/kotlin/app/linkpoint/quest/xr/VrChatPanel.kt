@@ -1,0 +1,295 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 2 — the in-world chat panel view + composer
+ * (docs/M6-CHAT.md, step 2).
+ *
+ * Pure Kotlin, no Android imports: the chat log step 1 built
+ * ([VrChatLog]) becomes something the wearer can see and type
+ * into while in-world. The login panel hides on login success,
+ * so the chat panel is a view the wearer re-summons — the Y
+ * button (left secondary) toggles it open and closed
+ * ([ChatPanelToggle]), and DONE closes it too. The panel is the
+ * same quad swapchain, the same panel geometry, the same laser +
+ * trigger-click pointer (PanelPointer) as the form, the keyboard
+ * and the capture view — no native change rides this step.
+ *
+ * The view: the last lines of the log, a composer box, a SEND
+ * button, DONE. Tapping the composer opens the VR keyboard
+ * ([VrKeyboard]) with the chat draft as its field
+ * ([LoginFormField.CHAT]) — the keyboard's edits land on the
+ * draft, DONE on the keyboard returns to the chat view — and
+ * SEND parses the draft ([ChatSend.parse]) and hands it to the
+ * region connect. The layout is the single source of truth for
+ * both the pixels and the hit test, the same discipline as the
+ * form, the keyboard and the capture view: [ChatPanelLayout]
+ * owns the rects in panel fractions, the rasterizer draws them,
+ * and [ChatPanelLayout.itemAt] maps a click's UV to the item —
+ * so the drawn view and the clickable view can never drift.
+ * The view shares the panel palette + the 5×7 font with the
+ * form (PanelPixels.kt).
+ *
+ * The re-summon binding is Y, not the menu button: on Quest the
+ * menu button opens Horizon OS's universal menu, so it is left
+ * to the OS; X stays unbound. Y is a press edge — holding it
+ * never re-toggles, and it only toggles the panel once logged
+ * in (before login the panel is the form, and Y does nothing).
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many log lines the panel shows — the newest ones, oldest first. */
+const val CHAT_PANEL_VISIBLE_LINES: Int = 9
+
+/** One clickable item of the chat view — the log, the composer box, SEND, or DONE. */
+enum class ChatPanelItem {
+    /** The log lines — tapping them does nothing (they are read, not pressed). */
+    LOG,
+    /** The composer box — tapping it opens the VR keyboard on the draft. */
+    COMPOSER,
+    /** Sends the draft (nothing when it is blank). */
+    SEND,
+    /** Closes the chat view and hides the panel. */
+    DONE,
+}
+
+/**
+ * The chat view's layout in panel fractions — the one definition
+ * the rasterizer draws and [itemAt] hit-tests. The panel is
+ * 1024×512 by default (VrPanelGeometry.DEFAULT); the fractions
+ * are the 1024×512 pixel layout (title at y 20, the log at y
+ * 48..300, the composer box + SEND at y 320..372, DONE at y
+ * 392..436, the status line at y 478), so the layout survives
+ * any panel size.
+ */
+object ChatPanelLayout {
+    /** The log lines' area — nine lines at 28 px pitch, 14 px type. */
+    val logArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /** The composer box — the draft, with a caret at its cursor. */
+    val composerBox = PanelRect(0.0469f, 0.625f, 0.6953f, 0.1016f)
+    /** SEND — right of the composer, same row. */
+    val sendButton = PanelRect(0.7578f, 0.625f, 0.1953f, 0.1016f)
+    /** DONE — centred under the composer row, the form's button rect. */
+    val doneButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+
+    fun rect(item: ChatPanelItem): PanelRect = when (item) {
+        ChatPanelItem.LOG -> logArea
+        ChatPanelItem.COMPOSER -> composerBox
+        ChatPanelItem.SEND -> sendButton
+        ChatPanelItem.DONE -> doneButton
+    }
+
+    /**
+     * The item at a click's UV, or null when the click lands on
+     * no item (title, gaps, status line). The rects do not
+     * overlap, so the first hit is the hit. A non-finite UV is
+     * no item, never a crash.
+     */
+    fun itemAt(u: Float, v: Float): ChatPanelItem? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        return ChatPanelItem.entries.firstOrNull { rect(it).contains(u, v) }
+    }
+}
+
+/**
+ * One snapshot of the chat view, as the panel draws it.
+ * [lines] is the visible slice of the log (newest last —
+ * [VrChatLog.panelLines]); [draft] is the unsent composer text
+ * and [cursor] its caret (0 is before the first character,
+ * [draft].length is after the last; out of range clamps in the
+ * rasterizer). [hover] is the loop thread's live hover. [status]
+ * is the one-line confirmation / refusal shown at the bottom.
+ */
+data class ChatPanelState(
+    val lines: List<ChatLine> = emptyList(),
+    val draft: String = "",
+    val cursor: Int = 0,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
+fun VrChatLog.panelLines(): List<ChatLine> = lines.takeLast(CHAT_PANEL_VISIBLE_LINES)
+
+/**
+ * The chat-panel toggle: the Y button (left secondary,
+ * [TOUCH_BUTTON_SECONDARY]) press edge. One instance per VR
+ * session (owned by the capture sampler); [step] is called once
+ * per sampled frame with the frame's touch state and returns
+ * true on the frame Y goes down — a held Y never re-fires, and
+ * X / A / B / menu never fire it (menu is the OS's universal
+ * menu on Quest; X stays unbound). Never throws for a bad touch
+ * state — the button mask is just bits.
+ */
+class ChatPanelToggle {
+    /** Y presses seen so far — the frame loop mirrors this count and fires once per new press. */
+    var presses: Int = 0
+        private set
+
+    private var previousLeftButtons: Int = 0
+
+    /** Forget the button state — the harness / re-enter path. */
+    fun reset() {
+        presses = 0
+        previousLeftButtons = 0
+    }
+
+    /** One frame's touch state: true on the frame Y goes down, false otherwise (held or up). */
+    fun step(touch: TouchState): Boolean {
+        val pressed = (touch.left.buttons and TOUCH_BUTTON_SECONDARY) != 0 &&
+            (previousLeftButtons and TOUCH_BUTTON_SECONDARY) == 0
+        previousLeftButtons = touch.left.buttons
+        if (pressed) presses++
+        return pressed
+    }
+}
+
+/**
+ * Renders the chat view into RGBA8 pixels, top row first —
+ * the same convention as the form, the keyboard and the capture
+ * view, so the upload swizzles R↔B for a BGRA runtime exactly
+ * like the copy does. [width] / [height] must be positive (a
+ * programming error throws); any size works — the layout is
+ * fractional, the font scales with the height. A log line longer
+ * than the log area clips to its prefix; a draft longer than the
+ * composer box windows to the cursor (the window follows the
+ * caret so it stays visible); a status longer than the panel
+ * clips to its centred prefix.
+ */
+fun renderChatPanelPixels(
+    state: ChatPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "CHAT", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The log: the newest lines, oldest first, newest at the
+    // bottom — or the empty hint when nothing has arrived yet,
+    // so an empty log reads as empty, never as a broken panel.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ChatPanelLayout.logArea.x * width).toInt(),
+        (ChatPanelLayout.logArea.y * height).toInt(),
+        (ChatPanelLayout.logArea.w * width).toInt(),
+        (ChatPanelLayout.logArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    if (state.lines.isEmpty()) {
+        drawTextCentred(
+            pixels, width, height, "NO CHAT YET", lineScale,
+            lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        val maxChars = max(1, lw / (6 * lineScale))
+        val shown = state.lines.takeLast(CHAT_PANEL_VISIBLE_LINES)
+        shown.forEachIndexed { i, line ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, line.describe().take(maxChars),
+                lineScale, lx, y, VALUE_TEXT,
+            )
+        }
+    }
+
+    // The composer box: the draft, windowed to the cursor, with
+    // the caret — or the hint when the draft is empty, so the
+    // wearer can see the box is for typing.
+    val (cx, cy, cw, ch) = intArrayOf(
+        (ChatPanelLayout.composerBox.x * width).toInt(),
+        (ChatPanelLayout.composerBox.y * height).toInt(),
+        (ChatPanelLayout.composerBox.w * width).toInt(),
+        (ChatPanelLayout.composerBox.h * height).toInt(),
+    )
+    val composerHovered = state.hover?.let { ChatPanelLayout.composerBox.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, cx, cy, cw, ch, if (composerHovered) BOX_FILL_HOVER else BOX_FILL)
+    drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(1, height), BOX_BORDER)
+    if (composerHovered) {
+        drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val padding = max(2, (8 * width + 512) / 1024)
+    val valueY = cy + (ch - 7 * valueScale) / 2
+    val maxChars = max(0, (cw - 2 * padding) / (6 * valueScale))
+    val cursor = state.cursor.coerceIn(0, state.draft.length)
+    val windowStart = if (maxChars > 0) max(0, cursor - maxChars + 1) else 0
+    val shownDraft = state.draft.substring(
+        windowStart, minOf(state.draft.length, windowStart + maxChars),
+    )
+    if (shownDraft.isNotEmpty()) {
+        drawText(pixels, width, height, shownDraft.uppercase(), valueScale, cx + padding, valueY, VALUE_TEXT)
+    } else {
+        drawText(pixels, width, height, "TAP TO TYPE", valueScale, cx + padding, valueY, LABEL_TEXT)
+    }
+    // The caret: a vertical bar at the cursor's slot — after
+    // the (cursor - windowStart)-th shown character, so it sits
+    // between characters (or at the start / end). It draws even
+    // for an empty draft, so the wearer always sees where typing
+    // lands.
+    val caretX = cx + padding + (cursor - windowStart) * 6 * valueScale
+    fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
+
+    // SEND: teal while the draft has something to send, dimmed
+    // while it is blank — a blank draft parses to nothing, so
+    // the button says so before the wearer taps it.
+    val (sx, sy, sw, sh) = intArrayOf(
+        (ChatPanelLayout.sendButton.x * width).toInt(),
+        (ChatPanelLayout.sendButton.y * height).toInt(),
+        (ChatPanelLayout.sendButton.w * width).toInt(),
+        (ChatPanelLayout.sendButton.h * height).toInt(),
+    )
+    val sendHovered = state.hover?.let { ChatPanelLayout.sendButton.contains(it.u, it.v) } ?: false
+    val sendFill = when {
+        state.draft.isBlank() -> BUTTON_FILL_BUSY
+        sendHovered -> BUTTON_FILL_HOVER
+        else -> BUTTON_FILL
+    }
+    fillRect(pixels, width, height, sx, sy, sw, sh, sendFill)
+    if (sendHovered) {
+        drawRectOutline(pixels, width, height, sx, sy, sw, sh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val sendY = sy + (sh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "SEND", valueScale, sx + sw / 2, sendY, BUTTON_TEXT)
+
+    // DONE: teal, centred under the composer row.
+    val (dx, dy, dw, dh) = intArrayOf(
+        (ChatPanelLayout.doneButton.x * width).toInt(),
+        (ChatPanelLayout.doneButton.y * height).toInt(),
+        (ChatPanelLayout.doneButton.w * width).toInt(),
+        (ChatPanelLayout.doneButton.h * height).toInt(),
+    )
+    val doneHovered = state.hover?.let { ChatPanelLayout.doneButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, dx, dy, dw, dh, if (doneHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (doneHovered) {
+        drawRectOutline(pixels, width, height, dx, dy, dw, dh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val doneY = dy + (dh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "DONE", valueScale, dx + dw / 2, doneY, BUTTON_TEXT)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

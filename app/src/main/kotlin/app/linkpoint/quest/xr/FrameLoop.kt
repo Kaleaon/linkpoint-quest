@@ -133,6 +133,16 @@ class FrameLoop(
     private val panel: VrPanelController? = null,
     private val onPanelClick: ((PanelClick) -> Unit)? = null,
     /**
+     * The M6 step 2 chat-panel toggle delivery: when the
+     * sampler's Y edge fires a new press, the loop hands it here
+     * (loop thread) — the activity toggles the chat panel. Null
+     * when unwired — presses are then only mirrored in
+     * [chatTogglesDelivered]'s count, as the clicks are. A
+     * handler failure never fails the frame: it is counted
+     * ([chatToggleFailures]) and the loop continues.
+     */
+    private val onChatToggle: (() -> Unit)? = null,
+    /**
      * The wearer's effective capture toggles (docs/M5-CAPTURE-TOGGLE.md):
      * read once per iteration, so a flip takes effect the same
      * frame it happens. Null means no policy — every output on
@@ -266,6 +276,21 @@ class FrameLoop(
 
     /** Clicks seen so far — the dispatch fires once per new click, never twice for a mirrored state. */
     private var lastSeenPanelClicks: Int = 0
+
+    /** Chat-panel toggles delivered to [onChatToggle] so far (M6 step 2). */
+    var chatTogglesDelivered: Int = 0
+        private set
+
+    /** Chat-toggle handler failures — the frame rendered on, the toggle was lost, never a crash. */
+    var chatToggleFailures: Int = 0
+        private set
+
+    /** The latest chat-toggle handler failure's reason, null when none has failed. */
+    var lastChatToggleFailure: String? = null
+        private set
+
+    /** Y presses seen so far — the dispatch fires once per new press, never twice for a mirrored state. */
+    private var lastSeenChatTogglePresses: Int = 0
 
     /** The latest per-frame failure's reason, null when none has failed. */
     var lastFailure: String? = null
@@ -434,6 +459,28 @@ class FrameLoop(
                             panelClickFailures++
                             lastPanelClickFailure =
                                 "panel click handler failed: " +
+                                    (t.message ?: t::class.simpleName)
+                        }
+                    }
+                }
+                // M6 step 2: a new Y press toggles the chat panel
+                // — once per press, never twice for a state the
+                // loop merely mirrors again (a held Y fires
+                // nothing). A handler failure never fails the
+                // frame: it is counted and the toggle is lost.
+                // The toggle is not panel-gated: it is how a
+                // hidden panel comes back, so it fires whether
+                // the panel is up or not.
+                if (capture.lastChatTogglePresses > lastSeenChatTogglePresses) {
+                    lastSeenChatTogglePresses = capture.lastChatTogglePresses
+                    if (onChatToggle != null) {
+                        try {
+                            onChatToggle()
+                            chatTogglesDelivered++
+                        } catch (t: Throwable) {
+                            chatToggleFailures++
+                            lastChatToggleFailure =
+                                "chat toggle handler failed: " +
                                     (t.message ?: t::class.simpleName)
                         }
                     }

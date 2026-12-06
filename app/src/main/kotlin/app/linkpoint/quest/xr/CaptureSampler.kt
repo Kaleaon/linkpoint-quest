@@ -157,11 +157,18 @@ class CaptureSampler(
     var lastPointer: PanelPointerState? = null
         private set
 
+    /** Y presses seen so far — the frame loop mirrors this count and fires once per new press (M6 step 2). */
+    var lastChatTogglePresses: Int = 0
+        private set
+
     /** The Touch → locomotion state machine (fly, snap-turn yaw, jump latch) — one per VR session. */
     val locomotion: Locomotion = Locomotion()
 
     /** The panel pointer (laser + hover + click) — one per VR session (M4 step 3). */
     val pointer: PanelPointer = PanelPointer()
+
+    /** The chat-panel toggle (Y press edge) — one per VR session (M6 step 2). */
+    val chatPanelToggle: ChatPanelToggle = ChatPanelToggle()
 
     /** Samples solved into a pose. */
     var samplesOk: Int = 0
@@ -188,12 +195,14 @@ class CaptureSampler(
         gazePitchFilter.reset()
         locomotion.reset()
         pointer.reset()
+        chatPanelToggle.reset()
         previousTimestampNs = null
         previousHeadYaw = null
         lastSolved = null
         lastTouch = null
         lastLocomotion = null
         lastPointer = null
+        lastChatTogglePresses = 0
     }
 
     /**
@@ -255,6 +264,14 @@ class CaptureSampler(
             val touch = touchStateFrom(facts.leftController, facts.rightController, displayTimeNs)
             lastTouch = touch
             lastLocomotion = locomotion.step(touch, displayTimeNs)
+
+            // M6 chat panel (docs/M6-CHAT.md, step 2): the Y
+            // press edge toggles the chat panel — stepped on
+            // every good sample, whether a panel is up or not
+            // (the toggle is how a hidden panel comes back), so
+            // a press held through a hide / show fires nothing
+            // when the panel returns.
+            if (chatPanelToggle.step(touch)) lastChatTogglePresses++
 
             // M4 panel interaction: the controllers' aim poses +
             // triggers become the panel pointer (laser + hover +

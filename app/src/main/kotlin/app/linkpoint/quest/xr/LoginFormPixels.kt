@@ -52,6 +52,14 @@ enum class LoginFormField {
     LOGIN,
     /** Opens the capture-settings view (M5 step 4) — the in-viewer eye/face toggles. */
     CAPTURE,
+    /**
+     * The chat draft (M6 step 2) — the VR keyboard's field when
+     * it types the chat composer's draft. It has no rect on the
+     * form: the keyboard opens on it from the chat view, never
+     * from a form tap, so [LoginFormLayout.rect] gives it a
+     * zero rect and [LoginFormLayout.fieldAt] never returns it.
+     */
+    CHAT,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -131,7 +139,18 @@ object LoginFormLayout {
         LoginFormField.CRITICAL -> "I HAVE READ THE CRITICAL MESSAGE"
         LoginFormField.LOGIN -> ""
         LoginFormField.CAPTURE -> "CAPTURE"
+        LoginFormField.CHAT -> "CHAT"
     }
+
+    /**
+     * The fields drawn on the form — every entry except CHAT,
+     * which has no form rect (the keyboard opens on it from the
+     * chat view, never from a form tap). [fieldAt] only ever
+     * returns one of these, and the layout checks only ever test
+     * these.
+     */
+    val formFields: List<LoginFormField> =
+        LoginFormField.entries.filter { it != LoginFormField.CHAT }
 
     fun rect(field: LoginFormField): PanelRect = when (field) {
         LoginFormField.USERNAME -> usernameBox
@@ -143,17 +162,23 @@ object LoginFormLayout {
         LoginFormField.CRITICAL -> criticalBox
         LoginFormField.LOGIN -> loginButton
         LoginFormField.CAPTURE -> captureButton
+        // CHAT has no form rect — a zero rect, so fieldAt never
+        // returns it (the keyboard opens on it from the chat
+        // view, never from a form tap).
+        LoginFormField.CHAT -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**
      * The field at a click's UV, or null when the click lands on
      * no field (title, gaps, status line). The rects are checked
      * in field order; they do not overlap, so the first hit is
-     * the hit. A non-finite UV is no field, never a crash.
+     * the hit. A non-finite UV is no field, never a crash. Only
+     * the form's fields are ever returned — CHAT is not among
+     * them (it has no form rect).
      */
     fun fieldAt(u: Float, v: Float): LoginFormField? {
         if (!u.isFinite() || !v.isFinite()) return null
-        return LoginFormField.entries.firstOrNull { rect(it).contains(u, v) }
+        return formFields.firstOrNull { rect(it).contains(u, v) }
     }
 }
 

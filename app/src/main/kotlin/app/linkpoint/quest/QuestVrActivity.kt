@@ -62,6 +62,10 @@ import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
+import app.linkpoint.quest.xr.ChatPanelItem
+import app.linkpoint.quest.xr.ChatPanelLayout
+import app.linkpoint.quest.xr.ChatPanelState
+import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FaceSampler
@@ -90,7 +94,9 @@ import app.linkpoint.quest.xr.VrKeyboardState
 import app.linkpoint.quest.xr.applyKeyboardEdit
 import app.linkpoint.quest.xr.captureUnavailableReason
 import app.linkpoint.quest.xr.cursorOf
+import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderCaptureSettingsPixels
+import app.linkpoint.quest.xr.renderChatPanelPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.toggleEyeBones
@@ -502,6 +508,37 @@ class QuestVrActivity : Activity() {
     private var chatLog: VrChatLog = VrChatLog.EMPTY
 
     /**
+     * Whether the panel shows the chat view instead of the form
+     * (M6 step 2 — docs/M6-CHAT.md). Volatile: the frame loop
+     * thread reads it (the pixels provider) while the loop
+     * thread writes it (a panel click, the Y toggle); the loop
+     * thread also writes it (a click's item) so the next frame's
+     * pixels switch at once. The chat view's own state (the
+     * draft) is stepped on the loop thread (panel clicks) and
+     * read on the loop thread (the pixels provider) — the same
+     * thread, so no cross-thread write races it.
+     */
+    @Volatile
+    var chatOpen: Boolean = false
+        private set
+
+    /** The chat composer's unsent draft (M6 step 2) — loop-thread only, like the view flag above. */
+    private var chatDraft: String = ""
+    private var chatCursor: Int = 0
+
+    /** The chat view's status line (M6 step 2) — loop-thread only, like the view flag above. */
+    private var chatStatus: String = ""
+    private var chatStatusError: Boolean = false
+
+    /**
+     * The last chat pixels rendered for the panel + the state
+     * they were rendered from (M6 step 2) — loop-thread only, the
+     * chat half of the form's cache above.
+     */
+    private var lastChatPixels: ByteArray? = null
+    private var lastChatState: ChatPanelState? = null
+
+    /**
      * The last capture pixels rendered for the panel + the state
      * they were rendered from (M5 step 4) — loop-thread only, the
      * capture half of the form's cache above.
@@ -798,7 +835,11 @@ class QuestVrActivity : Activity() {
      * keyboard's own cache. While the capture view is up (M5 step
      * 4) it shows the capture settings' pixels instead, with
      * their own cache. The capture view wins over the keyboard:
-     * opening it closes the keyboard, and vice versa.
+     * opening it closes the keyboard, and vice versa. While the
+     * chat view is up (M6 step 2) it shows the chat log + the
+     * composer's pixels instead, with their own cache — the
+     * keyboard, opened from the composer's box, types the chat
+     * draft instead of a form field while it is up.
      */
     private fun formPixelsForFrame(): ByteArray? {
         val panel = panelController ?: return null
@@ -832,10 +873,14 @@ class QuestVrActivity : Activity() {
         val keyboardField = keyboardField
         if (keyboardField != null) {
             val snapshot = formSnapshot
+            // The chat draft (M6 step 2) is pure loop-thread
+            // state, not a form field: the keyboard types it when
+            // its field is CHAT, and the form snapshot's value is
+            // never read for it.
             val state = VrKeyboardState(
                 field = keyboardField,
-                value = snapshot.valueOf(keyboardField),
-                cursor = snapshot.cursorOf(keyboardField),
+                value = if (keyboardField == LoginFormField.CHAT) chatDraft else snapshot.valueOf(keyboardField),
+                cursor = if (keyboardField == LoginFormField.CHAT) chatCursor else snapshot.cursorOf(keyboardField),
                 shift = keyboard.shift,
                 symbols = keyboard.symbols,
                 hover = hover,
@@ -849,6 +894,24 @@ class QuestVrActivity : Activity() {
             )
             lastKeyboardPixels = pixels
             lastKeyboardState = state
+            return pixels
+        }
+        if (chatOpen) {
+            val state = ChatPanelState(
+                lines = chatLog.panelLines(),
+                draft = chatDraft,
+                cursor = chatCursor,
+                hover = hover,
+                status = chatStatus,
+                statusError = chatStatusError,
+            )
+            val cached = lastChatPixels
+            if (cached != null && lastChatState == state) return cached
+            val pixels = renderChatPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastChatPixels = pixels
+            lastChatState = state
             return pixels
         }
         val state = formSnapshot.copy(hover = hover)
@@ -886,8 +949,33 @@ class QuestVrActivity : Activity() {
      * CALIBRATE row takes the pose calibration from the live head
      * pose (or reports NO HEAD TRACKING YET when VR is not
      * running yet), DONE closes the view and returns to the form.
+     * While the chat view is up (M6 step 2), the click goes to
+     * its items instead — but only when the keyboard is not up
+     * from it: the composer opens the VR keyboard on the draft
+     * (DONE on the keyboard returns to the chat view), SEND sends
+     * the draft, DONE closes the view and hides the panel, and a
+     * tap on the log itself does nothing.
      */
     private fun onPanelClick(click: PanelClick) {
+        // The chat view (M6 step 2): the log, the composer, SEND,
+        // DONE — but only when the keyboard is not up from it (the
+        // keyboard's keys are panel clicks too, and they belong to
+        // the keyboard block below, which types the draft).
+        if (chatOpen && keyboardField == null) {
+            val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
+            when (item) {
+                ChatPanelItem.LOG -> return // the log is read, not pressed
+                ChatPanelItem.COMPOSER -> {
+                    // The composer opens the VR keyboard on the
+                    // draft — DONE on the keyboard returns here.
+                    this.keyboardField = LoginFormField.CHAT
+                    keyboard.reset()
+                }
+                ChatPanelItem.SEND -> sendChatDraft()
+                ChatPanelItem.DONE -> closeChatPanel()
+            }
+            return
+        }
         if (captureOpen) {
             val item = CaptureSettingsLayout.itemAt(click.u, click.v) ?: return
             if (item == CaptureSettingsItem.DONE) {
@@ -969,6 +1057,17 @@ class QuestVrActivity : Activity() {
                 }
                 is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace,
                 VrKeyboardEdit.CursorLeft, VrKeyboardEdit.CursorRight -> {
+                    if (keyboardField == LoginFormField.CHAT) {
+                        // The chat draft is pure loop-thread state
+                        // (no EditText behind it): the edit applies
+                        // here, on the loop thread, and the next
+                        // frame's pixels show it. DONE returns to
+                        // the chat view, not the form.
+                        val result = applyKeyboardEdit(chatDraft, chatCursor, edit) ?: return
+                        chatDraft = result.text
+                        chatCursor = result.cursor
+                        return
+                    }
                     val field = fieldForTyping(keyboardField) ?: return
                     runOnUiThread {
                         val current = field.text.toString()
@@ -1008,6 +1107,10 @@ class QuestVrActivity : Activity() {
                 // CAPTURE does its work below, on the loop thread
                 // — the view switch shows on the next frame.
                 LoginFormField.CAPTURE -> {}
+                // CHAT is unreachable here — fieldAt never returns
+                // it (zero rect, not a form hit) — but the enum
+                // exhaustive `when` needs the branch.
+                LoginFormField.CHAT -> {}
             }
             refreshFormSnapshot()
         }
@@ -1025,6 +1128,76 @@ class QuestVrActivity : Activity() {
             this.keyboardField = null
             keyboard.reset()
             captureStatus = ""
+        }
+    }
+
+    /**
+     * Sends the chat draft (M6 step 2) — loop thread. The draft
+     * parses to a send ([ChatSend.parse]); a blank draft or a
+     * bare command sends nothing and says so on the view's
+     * status line; a send with nowhere to go (not connected)
+     * says so too. A sent line is logged at once (the
+     * simulator's echo is deduped by the log) and the draft
+     * clears — the wearer sees the line in the log, which is the
+     * confirmation. The send itself rides the circuit's
+     * thread-safe `send` (atomic sequence + channel), so the
+     * loop thread may call it; the log write is one volatile
+     * swap, like the region scope's own appends.
+     */
+    private fun sendChatDraft() {
+        val send = ChatSend.parse(chatDraft)
+        if (send == null) {
+            chatStatus = "NOTHING TO SEND"
+            chatStatusError = false
+            return
+        }
+        val sent = regionConnect?.sendChat(send.sentText, send.chatType, send.channel) ?: false
+        if (!sent) {
+            chatStatus = "NOT CONNECTED"
+            chatStatusError = true
+            return
+        }
+        chatLog = chatLog.appendOwn(send, viewerSession?.avatarName ?: "")
+        chatDraft = ""
+        chatCursor = 0
+        chatStatus = ""
+        chatStatusError = false
+    }
+
+    /**
+     * Closes the chat view and hides the panel (M6 step 2) —
+     * loop thread. The draft stands: closing the panel is not
+     * discarding unsent text (it clears on the next login
+     * instead, with the log).
+     */
+    private fun closeChatPanel() {
+        chatOpen = false
+        keyboardField = null
+        keyboard.reset()
+        panelController?.hide()
+    }
+
+    /**
+     * The chat-panel toggle (M6 step 2) — the frame loop
+     * delivers a Y press edge here, on the loop thread. Before
+     * login the panel is the form and Y does nothing; after
+     * login it opens the chat view (and marks the log read —
+     * the wearer is looking at it) or closes it again. A panel
+     * that never existed (no quad swapchain) still toggles the
+     * flag — the pixels provider returns null without a panel,
+     * so nothing renders, and Y stays the way back.
+     */
+    private fun onChatToggle() {
+        if (viewerSession == null) return
+        if (chatOpen) {
+            closeChatPanel()
+        } else {
+            chatOpen = true
+            keyboardField = null
+            keyboard.reset()
+            chatLog = chatLog.markRead()
+            panelController?.show()
+            runOnUiThread { renderStatus() }
         }
     }
 
@@ -1288,15 +1461,15 @@ class QuestVrActivity : Activity() {
 
     /**
      * " — chat: Pyn: hello" while the log holds a line, or ""
-     * before the first line arrives — the in-world chat panel
-     * is the next step (docs/M6-CHAT.md), so meanwhile the flat
-     * status line names the latest line. The unread count is
-     * not shown: nothing has read the log yet, and a count with
-     * no panel to open would only nag.
+     * before the first line arrives — plus " (2 unread)" while
+     * lines arrived since the log was last read (the chat panel
+     * is the reader now, docs/M6-CHAT.md step 2 — opening it
+     * marks the log read, so the count means something).
      */
     private fun chatLine(): String {
         val latest = chatLog.lastLine ?: return ""
-        return " — chat: ${latest.describe()}"
+        return " — chat: ${latest.describe()}" +
+            if (chatLog.unread > 0) " (${chatLog.unread} unread)" else ""
     }
 
     /**
@@ -1459,6 +1632,14 @@ class QuestVrActivity : Activity() {
                     // 4) — the toggles stand, the view just closes.
                     captureOpen = false
                     captureStatus = ""
+                    // The chat view goes with the panel too (M6
+                    // step 2) — the draft is unsent text from the
+                    // old VR session, so it clears; the log stands
+                    // (it clears on the next login).
+                    chatOpen = false
+                    chatDraft = ""
+                    chatCursor = 0
+                    chatStatus = ""
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -1687,6 +1868,9 @@ class QuestVrActivity : Activity() {
                                         // A panel click reaches the
                                         // form's fields (M4 step 4).
                                         onPanelClick = { click -> onPanelClick(click) },
+                                        // A Y press toggles the chat
+                                        // panel (M6 step 2).
+                                        onChatToggle = { onChatToggle() },
                                         // The capture toggles (M5
                                         // step 4): the loop reads
                                         // the effective toggles
@@ -1820,6 +2004,14 @@ class QuestVrActivity : Activity() {
                         // chat, step 1 — docs/M6-CHAT.md): a new
                         // region is a new conversation.
                         chatLog = VrChatLog.EMPTY
+                        // The chat view goes with the panel (M6
+                        // step 2) — the draft is unsent text from
+                        // the old session, so it clears with the
+                        // log.
+                        chatOpen = false
+                        chatDraft = ""
+                        chatCursor = 0
+                        chatStatus = ""
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +
@@ -1876,6 +2068,13 @@ class QuestVrActivity : Activity() {
                                 // the UI thread.
                                 onChat = { chat ->
                                     chatLog = chatLog.appendIncoming(chat, viewerSession?.agentUuid)
+                                        // Lines that arrive while
+                                        // the chat panel is open
+                                        // are read at once (M6
+                                        // step 2) — the wearer is
+                                        // looking at them, so they
+                                        // never count as unread.
+                                        .let { if (chatOpen) it.markRead() else it }
                                     runOnUiThread { renderStatus() }
                                 },
                             )

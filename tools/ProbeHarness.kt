@@ -309,9 +309,17 @@ import app.linkpoint.quest.xr.toggleEyeBones
 import app.linkpoint.quest.xr.toggleEyeLookAt
 import app.linkpoint.quest.xr.toggleFace
 import app.linkpoint.quest.xr.CHAT_MAX_LINES
+import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.ChatKind
+import app.linkpoint.quest.xr.ChatLine
+import app.linkpoint.quest.xr.ChatPanelItem
+import app.linkpoint.quest.xr.ChatPanelLayout
+import app.linkpoint.quest.xr.ChatPanelState
+import app.linkpoint.quest.xr.ChatPanelToggle
 import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.VrChatLog
+import app.linkpoint.quest.xr.panelLines
+import app.linkpoint.quest.xr.renderChatPanelPixels
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
 import app.linkpoint.quest.xr.panelRayHit
 import app.linkpoint.quest.xr.placePanelInFrontOfHead
@@ -7756,7 +7764,7 @@ fun main(args: Array<String>) {
     fun formHeadPose() = doubleArrayOf(0.0, 0.0, 0.0) to
         doubleArrayOf(0.0, 0.0, 0.0, 1.0)
     check("form layout rects are inside the panel and do not overlap") {
-        val rects = LoginFormField.entries.map { LoginFormLayout.rect(it) }
+        val rects = LoginFormLayout.formFields.map { LoginFormLayout.rect(it) }
         val inside = rects.all { r ->
             r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
                 r.x + r.w <= 1f && r.y + r.h <= 1f
@@ -7774,7 +7782,7 @@ fun main(args: Array<String>) {
         inside && !overlap
     }
     check("form fieldAt hits each field centre") {
-        LoginFormField.entries.all { field ->
+        LoginFormLayout.formFields.all { field ->
             val r = LoginFormLayout.rect(field)
             LoginFormLayout.fieldAt(r.x + r.w / 2f, r.y + r.h / 2f) == field
         }
@@ -10986,6 +10994,177 @@ fun main(args: Array<String>) {
             created[0].sent.none { it.id == Msg.ChatFromViewer }
         scope.cancel()
         ok
+    }
+
+    // --- 56. M6 chat, step 2 — the in-world chat panel view +
+    // composer (docs/M6-CHAT.md, step 2): the log + composer +
+    // SEND + DONE on the same quad panel, the VR keyboard typing
+    // the draft, and the Y button re-summoning the panel after
+    // login.
+    check("chat panel layout rects are inside the panel and do not overlap") {
+        val rects = listOf(
+            ChatPanelLayout.logArea, ChatPanelLayout.composerBox,
+            ChatPanelLayout.sendButton, ChatPanelLayout.doneButton,
+        )
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap
+    }
+    check("chat panel itemAt hits each item centre") {
+        ChatPanelItem.entries.all { item ->
+            val rect = ChatPanelLayout.rect(item)
+            val u = rect.x + rect.w / 2f
+            val v = rect.y + rect.h / 2f
+            ChatPanelLayout.itemAt(u, v) == item
+        }
+    }
+    check("chat panel itemAt misses the gaps, the title, the status line, and the edges") {
+        ChatPanelLayout.itemAt(0.5f, 0.05f) == null &&
+            ChatPanelLayout.itemAt(0.5f, 0.60f) == null &&
+            ChatPanelLayout.itemAt(0.5f, 0.95f) == null &&
+            ChatPanelLayout.itemAt(0.5f, 0.74f) == null &&
+            ChatPanelLayout.itemAt(0.01f, 0.01f) == null &&
+            ChatPanelLayout.itemAt(-0.1f, 0.5f) == null &&
+            ChatPanelLayout.itemAt(1.2f, 0.5f) == null &&
+            ChatPanelLayout.itemAt(Float.NaN, 0.5f) == null
+    }
+    check("chat panel composer and SEND share the row, DONE sits below") {
+        ChatPanelLayout.composerBox.y == ChatPanelLayout.sendButton.y &&
+            ChatPanelLayout.sendButton.x > ChatPanelLayout.composerBox.x &&
+            ChatPanelLayout.doneButton.y > ChatPanelLayout.composerBox.y
+    }
+    fun yTouch(buttons: Int) = TouchState(
+        TouchHand(0f, 0f, buttons), TouchHand(0f, 0f, 0), 1_000_000L,
+    )
+    check("chat panel toggle fires on the Y press edge only") {
+        val toggle = ChatPanelToggle()
+        val first = toggle.step(yTouch(TOUCH_BUTTON_SECONDARY))
+        val held = toggle.step(yTouch(TOUCH_BUTTON_SECONDARY))
+        first && !held && toggle.presses == 1
+    }
+    check("chat panel toggle ignores X, A, B, and menu") {
+        val toggle = ChatPanelToggle()
+        val x = toggle.step(yTouch(TOUCH_BUTTON_PRIMARY))
+        val menu = toggle.step(yTouch(TOUCH_BUTTON_MENU))
+        val right = TouchState(
+            TouchHand(0f, 0f, 0),
+            TouchHand(0f, 0f, TOUCH_BUTTON_PRIMARY or TOUCH_BUTTON_SECONDARY),
+            1_000_000L,
+        )
+        val ab = toggle.step(right)
+        !x && !menu && !ab && toggle.presses == 0
+    }
+    check("chat panel toggle re-fires after release and press, and reset clears") {
+        val toggle = ChatPanelToggle()
+        toggle.step(yTouch(TOUCH_BUTTON_SECONDARY))
+        toggle.step(yTouch(0))
+        val second = toggle.step(yTouch(TOUCH_BUTTON_SECONDARY))
+        val count = toggle.presses
+        toggle.reset()
+        val afterReset = toggle.step(yTouch(TOUCH_BUTTON_SECONDARY))
+        second && count == 2 && toggle.presses == 1 && afterReset
+    }
+    check("chat panel shows the newest lines, oldest first, capped at 9") {
+        var log = VrChatLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(chatIncoming("Pyn", chatOther, 1, "line $i"), chatOwn)
+        }
+        val shown = log.panelLines()
+        shown.size == CHAT_PANEL_VISIBLE_LINES &&
+            shown.first().text == "line 3" &&
+            shown.last().text == "line 11" &&
+            VrChatLog.EMPTY.panelLines().isEmpty()
+    }
+    check("chat draft edits insert at the cursor and delete before it") {
+        val typed = applyKeyboardEdit("hel", 3, VrKeyboardEdit.Char('l'))
+        val deleted = applyKeyboardEdit("hello", 2, VrKeyboardEdit.Backspace)
+        val moved = applyKeyboardEdit("hi", 0, VrKeyboardEdit.CursorRight)
+        typed?.text == "hell" && typed?.cursor == 4 &&
+            deleted?.text == "hllo" && deleted?.cursor == 1 &&
+            moved?.text == "hi" && moved?.cursor == 1
+    }
+    check("chat keyboard field CHAT labels CHAT and is never a form hit") {
+        LoginFormLayout.label(LoginFormField.CHAT) == "CHAT" &&
+            LoginFormLayout.rect(LoginFormField.CHAT).let { it.w == 0f && it.h == 0f } &&
+            LoginFormLayout.fieldAt(0.5f, 0.5f) != LoginFormField.CHAT &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.CHAT
+    }
+    check("chat panel render draws the border, the title, and the log lines") {
+        val log = VrChatLog.EMPTY
+            .appendIncoming(chatIncoming("Pyn", chatOther, 1, "hello"), chatOwn)
+            .appendIncoming(chatIncoming("Pyn", chatOther, 2, "hey"), chatOwn)
+        val pixels = renderChatPanelPixels(ChatPanelState(lines = log.panelLines()), 1024, 512)
+        val (lx, ly, lw, lh) = formRectPx(ChatPanelLayout.logArea, 1024, 512)
+        formIs(formPx(pixels, 1024, 0, 0), 45, 212, 191) &&
+            formCount(pixels, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0
+    }
+    check("chat panel render shows NO CHAT YET for an empty log and not for a full one") {
+        val empty = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val log = VrChatLog.EMPTY
+            .appendIncoming(chatIncoming("Pyn", chatOther, 1, "hello"), chatOwn)
+        val full = renderChatPanelPixels(
+            ChatPanelState(lines = log.panelLines()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ChatPanelLayout.logArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("chat panel render dims SEND while the draft is blank") {
+        val blank = renderChatPanelPixels(ChatPanelState(draft = ""), 1024, 512)
+        val typed = renderChatPanelPixels(ChatPanelState(draft = "hi"), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.sendButton, 1024, 512)
+        formIs(formPx(blank, 1024, x + 3, y + 2), 24, 90, 84) &&
+            formIs(formPx(typed, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(typed, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("chat panel render draws the draft and the caret in the composer") {
+        val empty = renderChatPanelPixels(ChatPanelState(draft = ""), 1024, 512)
+        val typed = renderChatPanelPixels(ChatPanelState(draft = "HELLO", cursor = 5), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.composerBox, 1024, 512)
+        formCount(typed, 1024, x, y, w, h, 235, 240, 245) >
+            formCount(empty, 1024, x, y, w, h, 235, 240, 245) &&
+            formCount(empty, 1024, x, y, w, h, 203, 213, 225) > 0
+    }
+    check("chat frame loop delivers a Y press to onChatToggle once") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedPointerSampler(
+            goodSampleFacts(leftButtons = TOUCH_BUTTON_SECONDARY),
+            active = true,
+        )
+        var toggles = 0
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+            onChatToggle = { toggles++ },
+        )
+        val first = loop.runOnce()
+        val deliveredOnce = first == FrameLoopResult.RENDERED && toggles == 1 &&
+            loop.chatTogglesDelivered == 1
+        loop.runOnce()
+        deliveredOnce && toggles == 1 && loop.chatTogglesDelivered == 1
     }
 
     println()

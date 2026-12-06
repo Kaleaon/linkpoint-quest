@@ -411,6 +411,20 @@ import app.linkpoint.quest.xr.placeHeadPose
 import app.linkpoint.quest.xr.placeLaserInRegion
 import app.linkpoint.quest.xr.placePointInRegion
 import app.linkpoint.quest.xr.placeRotationInRegion
+import app.linkpoint.quest.xr.OBJECT_TOUCH_MAX_DISTANCE_M
+import app.linkpoint.quest.xr.ObjectTouch
+import app.linkpoint.quest.xr.ObjectTouchEvent
+import app.linkpoint.quest.xr.ObjectTouchHit
+import app.linkpoint.quest.xr.ObjectTouchRay
+import app.linkpoint.quest.xr.ObjectTouchState
+import app.linkpoint.quest.xr.applyTextureTransform
+import app.linkpoint.quest.xr.boxFaceIndexForAxis
+import app.linkpoint.quest.xr.boxFaceUv
+import app.linkpoint.quest.xr.isObjectTouchCandidate
+import app.linkpoint.quest.xr.objectTouchLaser
+import app.linkpoint.quest.xr.pickObjectTouch
+import app.linkpoint.quest.xr.rayObjectHit
+import app.linkpoint.quest.xr.regionTouchRay
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
@@ -15751,6 +15765,8 @@ fun main(args: Array<String>) {
         panel: VrPanelController? = null,
         capture: CaptureSampler? = null,
         placement: (() -> RigPlacement?)? = null,
+        snapshot: (() -> WorldSnapshot?)? = null,
+        onObjectTouch: ((ObjectTouchEvent) -> Unit)? = null,
     ): Triple<FrameLoop, FakeFrameBridge, MutableMap<XrCameraRig.XrEye, DoubleArray>> {
         val bridge = FakeFrameBridge(locateFacts = locateFacts)
         val native = NativeXrFrame(bridge)
@@ -15768,6 +15784,8 @@ fun main(args: Array<String>) {
             StereoEyeRenderer { _, eye -> eyes[eye.eye] = eye.view.eye.copyOf() },
             images, null, capture, panel = panel,
             rigPlacementProvider = placement,
+            snapshotProvider = snapshot,
+            onObjectTouch = onObjectTouch,
         )
         return Triple(loop, bridge, eyes)
     }
@@ -15835,6 +15853,287 @@ fun main(args: Array<String>) {
         result == FrameLoopResult.RENDERED && dot != null &&
             dot.kind == CaptureIndicatorKind.EYE &&
             rigPlacementVec(dot.center, 128.9f, 127.7f, 31.38f)
+    }
+
+    // --- 77. M6 object touch in-world (docs/M6-OBJECT-TOUCH.md,
+    // step 23): the controllers' aim rays, placed into region
+    // space, against the snapshot's objects (ray–OBB), a hover,
+    // and a tap on the trigger's press edge — the grab+degrab
+    // pair the region connect sends. Face numbers are the SL box
+    // order (wiki.secondlife.com/wiki/Face): +Z → 0, -Y → 1,
+    // +X → 2, +Y → 3, -X → 4, -Z → 5.
+    fun touchBox(
+        localId: Long,
+        x: Float, y: Float, z: Float,
+        scale: Vec3 = Vec3(1f, 1f, 1f),
+        rotation: Quat = Quat.IDENTITY,
+        pcode: Int = PCode.PRIM,
+        attachmentPoint: Int = 0,
+        textures: TextureEntry? = null,
+    ) = SimObject(
+        localId = localId, position = Vec3(x, y, z), rotation = rotation,
+        scale = scale, pcode = pcode, attachmentPoint = attachmentPoint,
+        textures = textures,
+    )
+    fun touchHitVec(a: Vec3, x: Float, y: Float, z: Float, eps: Float = 1e-4f): Boolean =
+        kotlin.math.abs(a.x - x) <= eps &&
+            kotlin.math.abs(a.y - y) <= eps &&
+            kotlin.math.abs(a.z - z) <= eps
+    val touchOrigin = Vec3(128.3f, 127.7f, 31.2f)
+    val touchDir = Vec3(1f, 0f, 0f)
+    val touchBox1 = touchBox(4242L, 130f, 127.7f, 31.2f)
+    check("object touch hits the -X face of a box straight ahead") {
+        val hit = rayObjectHit(touchOrigin, touchDir, touchBox1)
+        hit != null && hit.localId == 4242L && hit.faceIndex == 4 &&
+            kotlin.math.abs(hit.distanceM - 1.2f) < 1e-4f &&
+            touchHitVec(hit.point, 129.5f, 127.7f, 31.2f) &&
+            touchHitVec(hit.objectLocalPoint, -0.5f, 0f, 0f) &&
+            touchHitVec(hit.uv, 0.5f, 0.5f, 0f) &&
+            hit.st == hit.uv // no TextureEntry: identity TE
+    }
+    check("object touch hits the top face and names face 0") {
+        val hit = rayObjectHit(
+            Vec3(130f, 127.7f, 33f), Vec3(0f, 0f, -1f), touchBox1,
+        )
+        hit != null && hit.localId == 4242L && hit.faceIndex == 0 &&
+            kotlin.math.abs(hit.distanceM - 1.3f) < 1e-4f &&
+            touchHitVec(hit.point, 130f, 127.7f, 31.7f) &&
+            touchHitVec(hit.uv, 0.5f, 0.5f, 0f)
+    }
+    check("object touch face numbers follow the wiki box order") {
+        boxFaceIndexForAxis(2, 1) == 0 && // top (+z)
+            boxFaceIndexForAxis(1, -1) == 1 && // -y
+            boxFaceIndexForAxis(0, 1) == 2 && // +x
+            boxFaceIndexForAxis(1, 1) == 3 && // +y
+            boxFaceIndexForAxis(0, -1) == 4 && // -x
+            boxFaceIndexForAxis(2, -1) == 5 // bottom (-z)
+    }
+    check("object touch misses past the box and past 32 m") {
+        val beside = rayObjectHit(
+            Vec3(128.3f, 130f, 31.2f), touchDir, touchBox1,
+        )
+        val far = rayObjectHit(
+            touchOrigin, touchDir, touchBox(99L, 170f, 127.7f, 31.2f),
+        )
+        beside == null && far == null
+    }
+    check("object touch picks the nearer of two boxes") {
+        val near = touchBox(11L, 129.5f, 127.7f, 31.2f, scale = Vec3(0.5f, 1f, 1f))
+        val hit = pickObjectTouch(touchOrigin, touchDir, listOf(touchBox1, near))
+        hit != null && hit.localId == 11L &&
+            kotlin.math.abs(hit.distanceM - 0.95f) < 1e-4f
+    }
+    check("object touch skips avatars, attachments, and zero-scale prims") {
+        val avatar = touchBox(1L, 129f, 127.7f, 31.2f, pcode = PCode.AVATAR)
+        val hud = touchBox(2L, 129.2f, 127.7f, 31.2f, attachmentPoint = 31)
+        val flat = touchBox(3L, 129.4f, 127.7f, 31.2f, scale = Vec3(0f, 1f, 1f))
+        val hit = pickObjectTouch(
+            touchOrigin, touchDir, listOf(avatar, hud, flat, touchBox1),
+        )
+        !isObjectTouchCandidate(avatar) && !isObjectTouchCandidate(hud) &&
+            isObjectTouchCandidate(touchBox1) &&
+            hit != null && hit.localId == 4242L
+    }
+    check("object touch applies the face's TE transform to st") {
+        val plain = FaceAppearance(
+            java.util.UUID(0, 0), floatArrayOf(1f, 1f, 1f, 1f),
+            repeatU = 2f, repeatV = 0.5f, glow = 0f,
+            offsetU = 0.1f, offsetV = 0.2f, rotation = 0f,
+        )
+        val turned = plain.copy(rotation = (Math.PI / 2).toFloat())
+        val uv = Vec3(0.5f, 0.5f, 0f)
+        val stPlain = applyTextureTransform(uv, plain)
+        val stTurned = applyTextureTransform(uv, turned)
+        touchHitVec(stPlain, 1.1f, 0.45f, 0f) &&
+            touchHitVec(stTurned, -0.15f, 1.2f, 0f) &&
+            applyTextureTransform(uv, null) == uv
+    }
+    check("object touch inside a box hits the exit face") {
+        val hit = rayObjectHit(
+            Vec3(130f, 127.7f, 31.2f), Vec3(1f, 0f, 0f), touchBox1,
+        )
+        hit != null && hit.faceIndex == 2 &&
+            kotlin.math.abs(hit.distanceM - 0.5f) < 1e-4f &&
+            touchHitVec(hit.point, 130.5f, 127.7f, 31.2f)
+    }
+    check("object touch refuses a malformed ray instead of guessing") {
+        rayObjectHit(Vec3(Float.NaN, 127.7f, 31.2f), touchDir, touchBox1) == null &&
+            rayObjectHit(touchOrigin, Vec3(0f, 0f, 0f), touchBox1) == null &&
+            rayObjectHit(touchOrigin, Vec3(Float.NaN, 0f, 0f), touchBox1) == null
+    }
+    check("object touch laser ends at the hit, else at max length") {
+        val hit = objectTouchLaser(
+            Vec3(0.3f, 1.2f, -0.3f), Vec3(0f, 0f, -1f), 1.2f,
+        )
+        val free = objectTouchLaser(
+            Vec3(0.3f, 1.2f, -0.3f), Vec3(0f, 0f, -1f), null,
+        )
+        hit != null && touchHitVec(hit.end, 0.3f, 1.2f, -1.5f) &&
+            touchHitVec(hit.start, 0.3f, 1.2f, -0.3f) &&
+            free != null && touchHitVec(free.end, 0.3f, 1.2f, -3.3f) &&
+            objectTouchLaser(Vec3(0.3f, 1.2f, -0.3f), Vec3(0f, 0f, 0f), 1.2f) == null
+    }
+    check("region touch ray places a LOCAL aim into region space") {
+        val ray = regionTouchRay(
+            XrSamplePose(
+                doubleArrayOf(0.3, 1.2, -0.3),
+                doubleArrayOf(0.0, 0.0, 0.0, 1.0), true,
+            ),
+            RigPlacement(rigAvatar, 0f),
+        )
+        ray.valid && touchHitVec(ray.origin, 128.3f, 127.7f, 31.2f) &&
+            touchHitVec(ray.direction, 1f, 0f, 0f) &&
+            !regionTouchRay(XrSamplePose.INVALID, RigPlacement(rigAvatar, 0f)).valid
+    }
+    check("object touch hovers the nearer hand's object, tie goes right") {
+        val touch = ObjectTouch()
+        val near = ObjectTouchRay(touchOrigin, touchDir, true)
+        val far = ObjectTouchRay(
+            Vec3(127.7f, 127.7f, 31.2f), touchDir, true,
+        )
+        // Left hits at 1.2, right at 1.8: the left hand points.
+        val leftNear = touch.step(
+            near, far, 0f, 0f, listOf(touchBox1), 1_000_000L,
+        )
+        leftNear.hovering && leftNear.hand == PanelPointerHand.LEFT &&
+            leftNear.hit?.localId == 4242L &&
+            // Both at 1.2: the tie goes to the right hand.
+            touch.step(
+                near, near, 0f, 0f, listOf(touchBox1), 1_000_001L,
+            ).hand == PanelPointerHand.RIGHT
+    }
+    check("object touch fires one tap on the trigger edge while hovering") {
+        val touch = ObjectTouch()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val first = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_000L)
+        val held = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_001L)
+        val released = touch.step(ray, ray, 0f, 0.0f, listOf(touchBox1), 1_000_002L)
+        val second = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_003L)
+        first.touches == 1 && first.lastTouch?.hit?.localId == 4242L &&
+            first.lastTouch?.hand == PanelPointerHand.RIGHT &&
+            held.touches == 1 && released.touches == 1 && second.touches == 2
+    }
+    check("object touch fires nothing for a press that starts off-object") {
+        val touch = ObjectTouch()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        val pressedOff = touch.step(ray, ray, 0f, 1.0f, emptyList(), 1_000_000L)
+        val heldOn = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_001L)
+        val released = touch.step(ray, ray, 0f, 0.0f, listOf(touchBox1), 1_000_002L)
+        val fresh = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_003L)
+        pressedOff.touches == 0 && heldOn.touches == 0 &&
+            released.touches == 0 && fresh.touches == 1
+    }
+    check("object touch idle tracks the edge across the gap") {
+        val touch = ObjectTouch()
+        val ray = ObjectTouchRay(touchOrigin, touchDir, true)
+        touch.idle(0f, 1.0f) // the press starts while a panel is up
+        val held = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_000L)
+        touch.idle(0f, 0.0f) // released while a panel is up
+        val fresh = touch.step(ray, ray, 0f, 1.0f, listOf(touchBox1), 1_000_001L)
+        held.touches == 0 && fresh.touches == 1
+    }
+    check("region connect sends ObjectGrab + ObjectDeGrab on a touch, nothing when not connected") {
+        val hit = ObjectTouchHit(
+            localId = 4242L, faceIndex = 4, distanceM = 1.2f,
+            point = Vec3(129.5f, 127.7f, 31.2f),
+            objectLocalPoint = Vec3(-0.5f, 0f, 0f),
+            uv = Vec3(0.5f, 0.5f, 0f), st = Vec3(0.5f, 0.5f, 0f),
+        )
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.touchObject(hit)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.touchObject(hit)
+        val grab = created[0].sent.firstOrNull { it.id == Msg.ObjectGrab }
+        val degrab = created[0].sent.firstOrNull { it.id == Msg.ObjectDeGrab }
+        val gr = grab?.let { WireReader(it.body) }
+        val dr = degrab?.let { WireReader(it.body) }
+        // The grab body: agentData (agent, session), u32 local
+        // id, vec3 grab offset, u8 count, s32 face, vec3
+        // position, vec3 uv, vec3 st, vec3 normal, vec3 binormal.
+        val grabOk = gr?.uuid() == java.util.UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            gr?.uuid() == java.util.UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            gr?.u32() == 4242L &&
+            gr?.vec3()?.contentEquals(floatArrayOf(0f, 0f, 0f)) == true &&
+            gr?.u8() == 1 && gr?.s32() == 4 &&
+            gr?.vec3()?.contentEquals(floatArrayOf(-0.5f, 0f, 0f)) == true &&
+            gr?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true &&
+            gr?.vec3()?.contentEquals(floatArrayOf(0.5f, 0.5f, 0f)) == true
+        val degrabOk = dr?.uuid() != null && dr?.uuid() != null &&
+            dr?.u32() == 4242L && dr?.u8() == 1 && dr?.s32() == 4
+        val ok = !before && result is RegionConnectResult.Connected && sent &&
+            grab?.reliable == true && degrab?.reliable == true &&
+            grabOk && degrabOk
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    fun touchLoopFacts() = goodSampleFacts(
+        rightTrigger = 1.0f,
+        rightAimPosition = doubleArrayOf(0.3, 1.2, -0.3),
+        rightAimOrientation = doubleArrayOf(0.0, 0.0, 0.0, 1.0),
+    )
+    check("frame loop steps object touch when no panel is up and delivers the tap once") {
+        val delivered = mutableListOf<ObjectTouchEvent>()
+        val snapshot = WorldSnapshot(listOf(touchBox1), null, 1L)
+        val sampler = feedSampler(touchLoopFacts())
+        val (loop, _, _) = rigLoop(
+            capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { snapshot },
+            onObjectTouch = { delivered += it },
+        )
+        val first = loop.runOnce()
+        val state = loop.lastObjectTouch
+        val laser = loop.lastObjectTouchLaser
+        val second = loop.runOnce()
+        first == FrameLoopResult.RENDERED && second == FrameLoopResult.RENDERED &&
+            state != null && state.hovering &&
+            state.hand == PanelPointerHand.RIGHT &&
+            state.hit?.localId == 4242L &&
+            kotlin.math.abs((state.hit?.distanceM ?: 0f) - 1.2f) < 1e-4f &&
+            state.touches == 1 && loop.objectTouchesDelivered == 1 &&
+            delivered.size == 1 && delivered[0].hit.localId == 4242L &&
+            laser != null &&
+            touchHitVec(laser.start, 0.3f, 1.2f, -0.3f) &&
+            touchHitVec(laser.end, 0.3f, 1.2f, -1.5f)
+    }
+    check("frame loop draws the touch laser to max length with no hit") {
+        // The same aim, but the trigger released and no world.
+        val facts = touchLoopFacts()
+        val sampler = feedSampler(
+            facts.copy(rightController = facts.rightController.copy(trigger = 0.5f)),
+        )
+        val (loop, _, _) = rigLoop(
+            capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { WorldSnapshot(emptyList(), null, 1L) },
+        )
+        val result = loop.runOnce()
+        val state = loop.lastObjectTouch
+        val laser = loop.lastObjectTouchLaser
+        result == FrameLoopResult.RENDERED && state != null && !state.hovering &&
+            state.touches == 0 && laser != null &&
+            touchHitVec(laser.end, 0.3f, 1.2f, -3.3f)
+    }
+    check("frame loop idles object touch while a panel is up") {
+        val native = NativeXrSample(FakeSampleBridge(sampleFacts = touchLoopFacts()))
+        native.create()
+        val sampler = CaptureSampler(
+            native, panelGeometry = VrPanelGeometry.DEFAULT, panelActive = { true },
+        )
+        val source = FakeQuadSource(next = 3)
+        val panel = VrPanelController(VrPanelGeometry.DEFAULT, source)
+        panel.show()
+        val delivered = mutableListOf<ObjectTouchEvent>()
+        val (loop, _, _) = rigLoop(
+            panel = panel, capture = sampler,
+            placement = { RigPlacement(rigAvatar, 0f) },
+            snapshot = { WorldSnapshot(listOf(touchBox1), null, 1L) },
+            onObjectTouch = { delivered += it },
+        )
+        val result = loop.runOnce()
+        result == FrameLoopResult.RENDERED &&
+            loop.lastObjectTouch == null && loop.lastObjectTouchLaser == null &&
+            loop.objectTouchesDelivered == 0 && delivered.isEmpty()
     }
 
     println()

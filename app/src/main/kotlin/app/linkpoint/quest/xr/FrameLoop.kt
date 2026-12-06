@@ -1,7 +1,10 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.scene.Quat
+import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.xr.XrCameraRig
+import app.linkpoint.quest.render.WorldSnapshot
 
 /**
  * The M2 frame loop — pure Kotlin, no Android imports, no native
@@ -165,6 +168,25 @@ class FrameLoop(
      * the indicator plan itself is placed before mirroring.
      */
     private val rigPlacementProvider: (() -> RigPlacement?)? = null,
+    /**
+     * The latest world snapshot for the object-touch ray (M6
+     * step 23, docs/M6-OBJECT-TOUCH.md): read once per
+     * iteration, after the capture sample, so the touch ray is
+     * this frame's. Null means no world — the touch never steps
+     * (before login, when there is no region connect yet, and
+     * the scene is sky-only anyway).
+     */
+    private val snapshotProvider: (() -> WorldSnapshot?)? = null,
+    /**
+     * The M6 step 23 object-touch delivery: when the trigger
+     * edge fires a new tap on a world object (no panel up), the
+     * loop hands it here (loop thread) — the activity sends the
+     * grab+degrab pair. Null when unwired — taps are then only
+     * mirrored in [lastObjectTouch]. A handler failure never
+     * fails the frame: it is counted ([objectTouchFailures])
+     * and the loop continues.
+     */
+    private val onObjectTouch: ((ObjectTouchEvent) -> Unit)? = null,
 ) {
     /** Frames fully rendered and submitted with a layer. */
     var framesRendered: Int = 0
@@ -285,6 +307,46 @@ class FrameLoop(
     @Volatile
     var lastRigPlacement: RigPlacement? = null
         private set
+
+    /**
+     * The latest object-touch state, null before the first
+     * stepped frame or while a panel is up. Volatile: the
+     * activity reads it for the status line (and the world scene
+     * for the laser, via [lastObjectTouchLaser]) while the loop
+     * thread writes it (M6 step 23 — object touch in-world).
+     */
+    @Volatile
+    var lastObjectTouch: ObjectTouchState? = null
+        private set
+
+    /**
+     * The latest object-touch laser in LOCAL space, null when no
+     * touch ray stands. Volatile: the world scene reads it while
+     * the loop thread writes it (M6 step 23). Built from the
+     * LOCAL aim pose + the hit distance — the placement is
+     * rigid, so the distance is the same in both spaces.
+     */
+    @Volatile
+    var lastObjectTouchLaser: PanelLaser? = null
+        private set
+
+    /** The object-touch model (laser + hover + tap on world objects) — one per loop (M6 step 23). */
+    val objectTouch: ObjectTouch = ObjectTouch()
+
+    /** Object taps delivered to [onObjectTouch] so far (M6 step 23). */
+    var objectTouchesDelivered: Int = 0
+        private set
+
+    /** Object-tap handler failures — the frame rendered on, the tap was lost, never a crash. */
+    var objectTouchFailures: Int = 0
+        private set
+
+    /** The latest object-tap handler failure's reason, null when none has failed. */
+    var lastObjectTouchFailure: String? = null
+        private set
+
+    /** Taps seen so far — the dispatch fires once per new tap, never twice for a mirrored state. */
+    private var lastSeenObjectTouches: Int = 0
 
     /** Panel clicks delivered to [onPanelClick] so far (M4 step 4). */
     var panelClicksDelivered: Int = 0
@@ -533,6 +595,77 @@ class FrameLoop(
             pose
         }
 
+        // 6b3. Object touch (M6 step 23): the controllers' aim
+        // rays, placed into region space, against the snapshot's
+        // objects — but only while no panel is up (the panel
+        // pointer owns the trigger while a panel is shown; a tap
+        // is the in-world click). A fresh capture sample is
+        // required — the aim poses come from it — and a null
+        // placement or snapshot idles the model, so a press held
+        // through a login / panel show fires nothing when the
+        // world returns. The laser is built from the LOCAL aim
+        // pose + the hit distance (the placement is rigid, so
+        // the distance is the same in both spaces); the scene
+        // places it like the panel laser. A handler failure
+        // never fails the frame: it is counted and the tap is
+        // lost.
+        if (solvedThisFrame != null && capture != null) {
+            val controllers = capture.lastControllers
+            if (controllers != null) {
+                if (capture.lastPointer == null && rigPlacement != null) {
+                    val snapshot = snapshotProvider?.invoke()
+                    if (snapshot != null) {
+                        val leftRay = regionTouchRay(controllers.first.aim, rigPlacement)
+                        val rightRay = regionTouchRay(controllers.second.aim, rigPlacement)
+                        val state = objectTouch.step(
+                            leftRay, rightRay,
+                            controllers.first.trigger, controllers.second.trigger,
+                            snapshot.objects, wait.predictedDisplayTimeNs,
+                        )
+                        lastObjectTouch = state
+                        val pointing = if (state.hand == PanelPointerHand.LEFT) {
+                            controllers.first
+                        } else {
+                            controllers.second
+                        }
+                        lastObjectTouchLaser = if (state.hovering && state.hit != null) {
+                            aimLaser(pointing.aim, state.hit.distanceM)
+                        } else {
+                            val fallback = when {
+                                controllers.second.aim.valid -> controllers.second
+                                controllers.first.aim.valid -> controllers.first
+                                else -> null
+                            }
+                            fallback?.let { aimLaser(it.aim, null) }
+                        }
+                        if (state.touches > lastSeenObjectTouches) {
+                            lastSeenObjectTouches = state.touches
+                            val tap = state.lastTouch
+                            if (tap != null && onObjectTouch != null) {
+                                try {
+                                    onObjectTouch(tap)
+                                    objectTouchesDelivered++
+                                } catch (t: Throwable) {
+                                    objectTouchFailures++
+                                    lastObjectTouchFailure =
+                                        "object touch handler failed: " +
+                                            (t.message ?: t::class.simpleName)
+                                }
+                            }
+                        }
+                    } else {
+                        objectTouch.idle(controllers.first.trigger, controllers.second.trigger)
+                        lastObjectTouch = null
+                        lastObjectTouchLaser = null
+                    }
+                } else {
+                    objectTouch.idle(controllers.first.trigger, controllers.second.trigger)
+                    lastObjectTouch = null
+                    lastObjectTouchLaser = null
+                }
+            }
+        }
+
         // 6c. Face sampling (M5): the face tracker + the smoother
         // become the face frame for this frame. It runs after the
         // capture sample and before the driver builds the frame —
@@ -674,6 +807,28 @@ class FrameLoop(
         }
         framesRendered++
         return FrameLoopResult.RENDERED
+    }
+
+    /**
+     * The object-touch laser in LOCAL space for one aim pose
+     * (M6 step 23): from the aim position along the aim
+     * direction (-Z, the OpenXR aim convention) to the hit
+     * distance, or to max length when nothing is hit. Null for
+     * a malformed aim — the scene draws nothing rather than a
+     * beam from a guessed pose.
+     */
+    private fun aimLaser(aim: XrSamplePose, hitDistanceM: Float?): PanelLaser? {
+        if (!aim.valid) return null
+        if (aim.position.size != 3 || aim.orientation.size != 4) return null
+        if (!aim.position.all { it.isFinite() } || !aim.orientation.all { it.isFinite() }) return null
+        val start = Vec3(
+            aim.position[0].toFloat(), aim.position[1].toFloat(), aim.position[2].toFloat(),
+        )
+        val direction = Quat(
+            aim.orientation[0].toFloat(), aim.orientation[1].toFloat(),
+            aim.orientation[2].toFloat(), aim.orientation[3].toFloat(),
+        ).rotate(Vec3(0f, 0f, -1f)).normalized()
+        return objectTouchLaser(start, direction, hitDistanceM)
     }
 
     /**

@@ -157,6 +157,15 @@ class CaptureSampler(
     var lastPointer: PanelPointerState? = null
         private set
 
+    /**
+     * The latest controllers, null before the first good sample
+     * (M6 step 23 — the frame loop steps object touch from
+     * their aim poses + triggers, which the Touch state does
+     * not carry). The pair is (left, right).
+     */
+    var lastControllers: Pair<XrControllerSample, XrControllerSample>? = null
+        private set
+
     /** Y presses seen so far — the frame loop mirrors this count and fires once per new press (M6 step 2). */
     var lastChatTogglePresses: Int = 0
         private set
@@ -202,6 +211,7 @@ class CaptureSampler(
         lastTouch = null
         lastLocomotion = null
         lastPointer = null
+        lastControllers = null
         lastChatTogglePresses = 0
     }
 
@@ -263,6 +273,10 @@ class CaptureSampler(
             // connect (docs/M4-TOUCH-LOCOMOTION.md).
             val touch = touchStateFrom(facts.leftController, facts.rightController, displayTimeNs)
             lastTouch = touch
+            // M6 object touch: the frame loop steps the touch
+            // from these aim poses + triggers (docs/M6-OBJECT-
+            // TOUCH.md) — the Touch state carries neither.
+            lastControllers = facts.leftController to facts.rightController
             lastLocomotion = locomotion.step(touch, displayTimeNs)
 
             // M6 chat panel (docs/M6-CHAT.md, step 2): the Y

@@ -862,6 +862,26 @@ section, docs/M2-RIG-PLACEMENT.md.
   a landmark teleport's arrival lands on the picker while it is
   open). Host-verified by ProbeHarness section 75 (18 checks,
   harness 1271 total). Still owed: first run on a Quest.
+- [x] Object touch, step 23 (landed Dec 6, 2026 —
+  docs/M6-OBJECT-TOUCH.md): the pure-Kotlin `VrObjectTouch`
+  model (the aim ray against snapshot prims as oriented boxes,
+  slab test in object-local space, the entry face or the exit
+  face from inside, face numbers in the SL wiki box order, the
+  face's texture transform applied to the st coordinates, the
+  nearer hand wins with a tie to the right, a trigger edge
+  while hovering fires one tap and re-arms on release, the
+  laser ends at the hit or at 3 m when nothing is hit) + the
+  frame loop's step 6b3 (steps the touch only while no panel
+  is up, idles it while one is) + the region connect's
+  `touchObject` (reliable ObjectGrab then ObjectDeGrab with
+  the hit's local id, face, object-local point and st — the
+  grab+degrab wire the vendored trunk already carried, false
+  when not CONNECTED) + the activity's touch status line
+  ("TOUCHED <localId> face <n>" or "NOT CONNECTED", cleared
+  on a fresh login) and the touch laser in place of the panel
+  laser while no panel is up. Host-verified by ProbeHarness
+  section 77 (19 checks, harness 1305 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

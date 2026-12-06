@@ -140,6 +140,7 @@ import app.linkpoint.quest.xr.LoginFormField
 import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
+import app.linkpoint.quest.xr.ObjectTouchEvent
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.VrFriendLog
@@ -889,6 +890,14 @@ class QuestVrActivity : Activity() {
     /** The offer view's status line (M6 step 9) — loop-thread only, like the view flags above. */
     private var offerStatus: String = ""
     private var offerStatusError: Boolean = false
+
+    /**
+     * The last object touch's send result (M6 step 23) —
+     * "TOUCHED <localId> face <n>" or "NOT CONNECTED" — shown
+     * on the status line's touch line; cleared on a fresh login.
+     * Loop-thread only.
+     */
+    private var touchStatus: String = ""
 
     /**
      * The last offer pixels rendered for the panel + the state
@@ -3229,6 +3238,25 @@ class QuestVrActivity : Activity() {
         }
     }
 
+    /**
+     * Sends one object touch (M6 step 23) — loop thread. The
+     * grab+degrab pair rides the region connect's `touchObject`
+     * (the tap is the in-world click); the status line reports
+     * the result — "TOUCHED <localId> face <n>" on a send,
+     * "NOT CONNECTED" when the circuit is gone — and the send
+     * result stands until the next tap or a fresh login clears
+     * it. A failed send never reads as a touch.
+     */
+    private fun onObjectTouch(event: ObjectTouchEvent) {
+        val sent = regionConnect?.touchObject(event.hit) ?: false
+        touchStatus = if (sent) {
+            "TOUCHED ${event.hit.localId} face ${event.hit.faceIndex}"
+        } else {
+            "NOT CONNECTED"
+        }
+        runOnUiThread { renderStatus() }
+    }
+
     /** The five text fields — the ones the VR keyboard types into. */
     private val TEXT_FIELDS = setOf(
         LoginFormField.USERNAME,
@@ -3396,6 +3424,7 @@ class QuestVrActivity : Activity() {
             driveLine(loop) +
             locomotionLine(loop) +
             pointerLine(loop) +
+            touchLine(loop) +
             indicatorLine(loop) +
             presenceLine() +
             chatLine() +
@@ -3462,6 +3491,31 @@ class QuestVrActivity : Activity() {
         }
         if (parts.isEmpty()) return ""
         return " — panel " + parts.joinToString(", ")
+    }
+
+    /**
+     * " — object hover 1234 face 2" while a controller hovers a
+     * world object, plus the last touch's send result ("TOUCHED
+     * 1234 face 2" / "NOT CONNECTED") once a tap has fired — or
+     * "" before the first stepped frame and whenever no panel is
+     * down in-world (docs/M6-OBJECT-TOUCH.md, step 23). The
+     * hover is the live one; the send result stands until the
+     * next tap or a fresh login clears it.
+     */
+    private fun touchLine(loop: FrameLoop): String {
+        val touch = loop.lastObjectTouch
+        if (touch == null && touchStatus.isEmpty()) return ""
+        val parts = ArrayList<String>()
+        if (touch?.hovering == true && touch.hit != null) {
+            parts += "hover ${touch.hit.localId} face ${touch.hit.faceIndex}"
+        }
+        if (touchStatus.isNotEmpty()) {
+            parts += touchStatus
+        } else if (touch != null && touch.touches > 0) {
+            parts += "touched ×${touch.touches}"
+        }
+        if (parts.isEmpty()) return ""
+        return " — object " + parts.joinToString(", ")
     }
 
     /**
@@ -3865,7 +3919,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { currentRigPlacement()?.frameOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else null }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { currentRigPlacement()?.frameOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -4015,6 +4069,16 @@ class QuestVrActivity : Activity() {
                                         // A Y press toggles the chat
                                         // panel (M6 step 2).
                                         onChatToggle = { onChatToggle() },
+                                        // The world snapshot's
+                                        // objects, for the object-
+                                        // touch ray (M6 step 23) —
+                                        // null before login, so the
+                                        // touch never steps on sky.
+                                        snapshotProvider = { viewerSession?.snapshotProvider?.snapshot() },
+                                        // A tap on a world object
+                                        // sends the grab+degrab
+                                        // pair (M6 step 23).
+                                        onObjectTouch = { event -> onObjectTouch(event) },
                                         // The capture toggles (M5
                                         // step 4): the loop reads
                                         // the effective toggles
@@ -4177,6 +4241,10 @@ class QuestVrActivity : Activity() {
                         // a friendship offer from the old region
                         // is not waiting in the new one.
                         friendLog = VrFriendLog.EMPTY
+                        // The touch result goes with it (M6, step
+                        // 23): a touch from the old login is not
+                        // waiting in the new one.
+                        touchStatus = ""
                         // The inventory skeleton goes with it (M6,
                         // step 12 — docs/M6-INVENTORY.md): the
                         // login reply's inventory root + system

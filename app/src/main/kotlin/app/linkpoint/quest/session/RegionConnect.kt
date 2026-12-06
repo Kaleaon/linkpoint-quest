@@ -23,6 +23,7 @@ import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
+import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
@@ -1352,6 +1353,40 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.chatFromViewer(agentId(), sessionId(), text, chatType, channel))
+        return true
+    }
+
+    /**
+     * Touch a world object (M6 object touch, step 23 —
+     * docs/M6-OBJECT-TOUCH.md): the grab + degrab pair Lumiya's
+     * TouchObjectFace sends, on the hit the frame loop's ray
+     * found (the object's local id + the face the ray entered +
+     * the hit's object-local position + raw / TE-transformed
+     * face coordinates). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: a touch before the
+     * movement completes, or after a disconnect, has nowhere to
+     * go. The caller owns the status report (the activity says
+     * TOUCHED or NOT CONNECTED); there is no log to echo into —
+     * the simulator answers a touch through the object's script,
+     * if it has one.
+     */
+    fun touchObject(hit: ObjectTouchHit): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val agent = agentId()
+        val session = sessionId()
+        c.send(
+            Messages.objectGrab(
+                agent, session, hit.localId, hit.faceIndex,
+                hit.objectLocalPoint, hit.uv, hit.st,
+            ),
+        )
+        c.send(
+            Messages.objectDeGrab(
+                agent, session, hit.localId, hit.faceIndex,
+                hit.objectLocalPoint, hit.uv, hit.st,
+            ),
+        )
         return true
     }
 

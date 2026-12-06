@@ -1058,6 +1058,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   answers "NOT WEARABLE"). Host-verified by ProbeHarness
   section 87 (11 checks, harness 1411 total). Still owed:
   first run on a Quest.
+- [x] Activate / deactivate our own inventory gestures, step 34
+  (landed Dec 6, 2026 — docs/M6-GESTURES.md): the
+  pure-Kotlin `VrGestures` model (the Gestures folder,
+  `typeDefault == 21`, and its asset-type-21 items, sorted
+  by name) + the region connect's `activateGesture` /
+  `deactivateGesture` (reliable `ActivateGestures`, Low 316,
+  carrying the item id and the asset id / `DeactivateGestures`,
+  Low 317, carrying the item id) + the activity's
+  `toggleGesture` (a tap activates, a tap on one this login
+  already activated deactivates; the status names the
+  request, the row's " (ACTIVE)" mark follows this login's
+  own record — the grid sends no gesture-active echo) + the
+  inventory view's gesture branch in `wearItem` (a gesture
+  never answers "NOT WEARABLE"). Host-verified by
+  ProbeHarness section 88 (11 checks, harness 1422 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

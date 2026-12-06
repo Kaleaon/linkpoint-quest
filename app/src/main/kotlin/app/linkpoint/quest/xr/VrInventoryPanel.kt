@@ -155,6 +155,16 @@ data class InventoryPanelState(
      * animation is playing.
      */
     val playingAnimationIds: Set<UUID> = emptySet(),
+    /**
+     * The gesture item ids this login activated (M6, step
+     * 34 — docs/M6-GESTURES.md): a gesture item's row reads
+     * " (ACTIVE)" while its item id stands here. The set is
+     * this login's own record, never the grid's word — the
+     * grid sends no gesture-active echo, so a row only marks
+     * once the activate send succeeded, and a refused send
+     * never marks it.
+     */
+    val activeGestureItemIds: Set<UUID> = emptySet(),
 )
 
 /** One hit of the inventory list — an entry row (by visible index) or BACK. */
@@ -204,9 +214,12 @@ object InventoryPanelLayout {
  * folder), an item row reads "NAME (TYPE)" and draws dim (an
  * item is not a folder — a tap opens the point picker, or
  * detaches it when this login already rezzed it, or plays /
- * stops it when it is an animation (M6 step 33), and the row
- * reads " (WORN)" after the name then, or " (PLAYING)" while
- * the simulator's echo reports its asset id active). Or the empty hint when
+ * stops it when it is an animation (M6 step 33), or
+ * activates / deactivates it when it is a gesture (M6 step
+ * 34), and the row reads " (WORN)" after the name then, or
+ * " (PLAYING)" while the simulator's echo reports its asset
+ * id active, or " (ACTIVE)" while this login's own record
+ * holds its item id as an activated gesture. Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -273,12 +286,17 @@ fun renderInventoryPanelPixels(
             // An animation item's row reads " (PLAYING)" after
             // its name while the simulator's echo reports its
             // asset id active (M6 step 33) — the grid's word,
-            // not the tap's.
+            // not the tap's. A gesture item's row reads
+            // " (ACTIVE)" after its name while this login's own
+            // record holds its item id as activated (M6 step
+            // 34) — the grid sends no gesture-active echo, so
+            // the mark follows the send, not an echo.
             val text = entry.describe() +
                 if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.assetId != null &&
                     entry.item.assetId in state.playingAnimationIds
-                ) " (PLAYING)" else ""
+                ) " (PLAYING)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else ""
             drawText(
                 pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,

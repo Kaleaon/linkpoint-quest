@@ -402,6 +402,11 @@ import app.linkpoint.quest.xr.ANIMATION_ASSET_TYPE
 import app.linkpoint.quest.xr.AnimationEntry
 import app.linkpoint.quest.xr.animationEntryOf
 import app.linkpoint.quest.xr.animations
+import app.linkpoint.quest.xr.GESTURES_FOLDER_TYPE
+import app.linkpoint.quest.xr.GESTURE_ASSET_TYPE
+import app.linkpoint.quest.xr.GestureEntry
+import app.linkpoint.quest.xr.gestureEntryOf
+import app.linkpoint.quest.xr.gestures
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -17776,6 +17781,171 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         plain.size == playing.size && areaDiffers && plain.contentEquals(unrelated)
+    }
+
+    // --- 88. M6, step 34 — activate / deactivate our own
+    // inventory gestures (docs/M6-GESTURES.md): the Gestures
+    // folder's gesture items, tapped in the inventory view
+    // to activate (or deactivate, when this login already
+    // activated it) through a reliable ActivateGestures
+    // (Low 316) carrying the item id and the asset id — or
+    // a reliable DeactivateGestures (Low 317) carrying the
+    // item id. The row's " (ACTIVE)" mark follows this
+    // login's own record, not a grid echo — the grid sends
+    // no gesture-active echo — so a refused send never
+    // marks the row.
+    check("gestures folder type is FT_GESTURE (21) and the gesture asset type is 21") {
+        GESTURES_FOLDER_TYPE == 21 && GESTURE_ASSET_TYPE == 21
+    }
+    val gestureFolder = UUID.fromString("91919191-9191-9191-9191-919191919191")
+    val gestureWaveAsset = UUID.fromString("92929292-9292-9292-9292-929292929292")
+    val gestureWaveItem = UUID.fromString("93939393-9393-9393-9393-939393939393")
+    val gestureBowAsset = UUID.fromString("94949494-9494-9494-9494-949494949494")
+    val gestureBowItem = UUID.fromString("95959595-9595-9595-9595-959595959595")
+    val gestureAnimItem = UUID.fromString("96969696-9696-9696-9696-969696969696")
+    val gestureTextureItem = UUID.fromString("97979797-9797-9797-9797-979797979797")
+    val gestureNoAssetItem = UUID.fromString("98989898-9898-9898-9898-989898989898")
+    fun gestureInventory() = VrInventory.fromLogin(
+        invRoot.toString(),
+        listOf(invFolder(gestureFolder, "Gestures", GESTURES_FOLDER_TYPE)),
+    ).withContents(
+        FolderContents(
+            gestureFolder,
+            items = listOf(
+                InventoryItem(gestureWaveItem, gestureFolder, "Wave", 21, 21, "", gestureWaveAsset),
+                InventoryItem(gestureBowItem, gestureFolder, "Bow", 21, 21, "", gestureBowAsset),
+                InventoryItem(gestureAnimItem, gestureFolder, "An animation", 20, 20, "", gestureWaveAsset),
+                InventoryItem(gestureTextureItem, gestureFolder, "A texture", 0, 0, "", null),
+                InventoryItem(gestureNoAssetItem, gestureFolder, "No asset", 21, 21, "", null),
+            ),
+        ),
+    )
+    check("gestures lists the Gestures folder's gesture items, sorted by name") {
+        val found = gestures(gestureInventory())
+        found.size == 2 &&
+            found[0].itemId == gestureBowItem && found[0].assetId == gestureBowAsset &&
+            found[0].name == "Bow" &&
+            found[1].itemId == gestureWaveItem && found[1].assetId == gestureWaveAsset &&
+            found[1].name == "Wave"
+    }
+    check("gestures is empty without a Gestures folder in the skeleton") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2)),
+        )
+        gestures(inv).isEmpty()
+    }
+    check("gestures is empty until the folder's contents are fetched") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(gestureFolder, "Gestures", GESTURES_FOLDER_TYPE)),
+        )
+        gestures(inv).isEmpty()
+    }
+    check("gestures excludes non-gesture asset types and null asset ids in the folder") {
+        val found = gestures(gestureInventory())
+        found.none { it.itemId == gestureAnimItem } &&
+            found.none { it.itemId == gestureTextureItem } &&
+            found.none { it.itemId == gestureNoAssetItem }
+    }
+    check("gesture entry labels a blank name UNNAMED GESTURE and keeps a real name") {
+        GestureEntry(gestureWaveItem, gestureWaveAsset, "").label == "UNNAMED GESTURE" &&
+            GestureEntry(gestureWaveItem, gestureWaveAsset, "Wave").label == "Wave"
+    }
+    check("gestureEntryOf returns null for a non-gesture item and for a null asset id") {
+        gestureEntryOf(InventoryItem(gestureAnimItem, gestureFolder, "An animation", 20, 20, "", gestureWaveAsset)) == null &&
+            gestureEntryOf(InventoryItem(gestureNoAssetItem, gestureFolder, "No asset", 21, 21, "", null)) == null &&
+            gestureEntryOf(InventoryItem(gestureWaveItem, gestureFolder, "Wave", 21, 21, "", gestureWaveAsset)) ==
+                GestureEntry(gestureWaveItem, gestureWaveAsset, "Wave")
+    }
+    check("activateGesture sends a reliable ActivateGestures with the item id and asset id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.activateGesture(gestureWaveItem, gestureWaveAsset)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ActivateGestures }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), a u32 0, one
+        // gesture, the item id, the asset id, a u32 0.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 0L && r?.u8() == 1 &&
+            r?.uuid() == gestureWaveItem && r?.uuid() == gestureWaveAsset && r?.u32() == 0L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("deactivateGesture sends a reliable DeactivateGestures with the item id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.deactivateGesture(gestureWaveItem)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DeactivateGestures }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), a u32 0, one
+        // gesture, the item id, a u32 0.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 0L && r?.u8() == 1 &&
+            r?.uuid() == gestureWaveItem && r?.u32() == 0L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("activateGesture before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.activateGesture(gestureWaveItem, gestureWaveAsset) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("inventory list render marks an active gesture row and leaves the others plain") {
+        val entries = gestureInventory().listedEntries(gestureFolder)
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "GESTURES",
+                entries = entries,
+                hasInventory = true,
+            ),
+            1024, 512,
+        )
+        val active = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "GESTURES",
+                entries = entries,
+                hasInventory = true,
+                activeGestureItemIds = setOf(gestureWaveItem),
+            ),
+            1024, 512,
+        )
+        // The " (ACTIVE)" suffix extends one row's text, so
+        // the two renders must differ inside the list area —
+        // and an active set holding an id no row carries must
+        // change nothing, so the mark follows the row's own
+        // item id, never any active gesture.
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        val areaDiffers = (ly until ly + lh).any { y ->
+            (lx until lx + lw).any { x ->
+                val i = (y * 1024 + x) * 4
+                plain[i] != active[i] || plain[i + 1] != active[i + 1] ||
+                    plain[i + 2] != active[i + 2]
+            }
+        }
+        val unrelated = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "GESTURES",
+                entries = entries,
+                hasInventory = true,
+                activeGestureItemIds = setOf(walkAnim),
+            ),
+            1024, 512,
+        )
+        plain.size == active.size && areaDiffers && plain.contentEquals(unrelated)
     }
 
     println()

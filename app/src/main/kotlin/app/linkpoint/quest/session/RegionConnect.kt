@@ -1955,6 +1955,39 @@ class RegionConnect(
         return true
     }
 
+    /**
+     * M6, step 34 — activate one inventory gesture
+     * (docs/M6-GESTURES.md): a reliable
+     * `ActivateGestures` (Low 316) carrying the gesture
+     * inventory item's id and its asset id — the trunk
+     * builder's shape, a one-pair list — so the gesture
+     * listens for its chat trigger. False when not
+     * connected, so the caller's status can say so
+     * instead of claiming the gesture activated. The grid
+     * sends no gesture-active echo, so the caller keeps
+     * its own active record — this send only asks.
+     */
+    fun activateGesture(itemId: UUID, assetId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.activateGestures(agentId(), sessionId(), listOf(itemId to assetId)))
+        return true
+    }
+
+    /**
+     * M6, step 34 — deactivate one inventory gesture
+     * (docs/M6-GESTURES.md): a reliable
+     * `DeactivateGestures` (Low 317) carrying the gesture
+     * inventory item's id, so the gesture stops listening
+     * for its chat trigger. False when not connected.
+     */
+    fun deactivateGesture(itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.deactivateGestures(agentId(), sessionId(), listOf(itemId)))
+        return true
+    }
+
     /** The trunk's agentUpdateLoop: an idle update every second while connected. */
     private suspend fun agentUpdateLoop() {
         while (scope.isActive) {

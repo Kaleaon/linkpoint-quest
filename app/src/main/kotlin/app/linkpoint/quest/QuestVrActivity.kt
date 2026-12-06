@@ -197,6 +197,7 @@ import app.linkpoint.quest.xr.SitPose
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.animationEntryOf
+import app.linkpoint.quest.xr.gestureEntryOf
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.wearableTypeCodeOf
@@ -793,6 +794,20 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var playingAnimationIds: Set<UUID> = emptySet()
+
+    /**
+     * The gesture item ids this login activated (M6 step
+     * 34 — docs/M6-GESTURES.md). Volatile: the frame loop
+     * thread reads it (the pixels provider) while the loop
+     * thread writes it (the tap dispatch), like the worn
+     * sets and the playing-animation set. The set is this
+     * login's own record — the grid sends no
+     * gesture-active echo — written only when the
+     * activate / deactivate send succeeds, and cleared
+     * on a fresh login.
+     */
+    @Volatile
+    private var activeGestureItemIds: Set<UUID> = emptySet()
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -2045,6 +2060,7 @@ class QuestVrActivity : Activity() {
                 statusError = inventoryStatusError,
                 wornItemIds = wear.worn.keys + wearables.worn.keys + outfit.wornAttachmentIds,
                 playingAnimationIds = playingAnimationIds,
+                activeGestureItemIds = activeGestureItemIds,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -3810,7 +3826,11 @@ class QuestVrActivity : Activity() {
      * the wear dispatch at all: the tap plays or stops it
      * through `toggleAnimation` instead, and the row's
      * " (PLAYING)" mark follows the simulator's echo, not
-     * the tap. The worn record is marked only after the
+     * the tap. A gesture item (M6 step 34) never reaches it
+     * either: the tap activates or deactivates it through
+     * `toggleGesture` instead, and the row's " (ACTIVE)"
+     * mark follows this login's own record — the grid sends
+     * no gesture-active echo. The worn record is marked only after the
      * send returns true, so a send with nowhere to go ("NOT
      * CONNECTED", red) never reads as worn or detached. The
      * send itself rides the circuit's thread-safe `send`, so
@@ -3832,6 +3852,18 @@ class QuestVrActivity : Activity() {
         // claims it.
         if (animationEntryOf(item) != null) {
             toggleAnimation(item)
+            return
+        }
+        // A gesture item activates or deactivates instead
+        // of wearing (M6 step 34 — docs/M6-GESTURES.md):
+        // the tap toggles it through the region connect,
+        // and the row's " (ACTIVE)" mark follows this
+        // login's own record — the grid sends no
+        // gesture-active echo. Without this branch a
+        // gesture would fall through to "NOT WEARABLE",
+        // because no wear kind claims it.
+        if (gestureEntryOf(item) != null) {
+            toggleGesture(item)
             return
         }
         when (wearKindOf(item)) {
@@ -3916,6 +3948,55 @@ class QuestVrActivity : Activity() {
             return
         }
         inventoryStatus = if (start) "PLAYING ${entry.label}" else "STOPPED ${entry.label}"
+        inventoryStatusError = false
+    }
+
+    /**
+     * Activates — or deactivates — one inventory gesture
+     * from the inventory view (M6 step 34 —
+     * docs/M6-GESTURES.md), loop thread. The tap toggles
+     * on this login's own record: a gesture whose item id
+     * the set already holds deactivates, any other
+     * activates, through the region connect's
+     * `activateGesture` / `deactivateGesture` (reliable
+     * ActivateGestures, Low 316, carrying the item id and
+     * the asset id / DeactivateGestures, Low 317, carrying
+     * the item id). The status names the request
+     * ("GESTURE <name>" / "GESTURE OFF <name>") the moment
+     * the send succeeds — the same request-side wording
+     * the wear and animation paths use — and a send with
+     * nowhere to go says "NOT CONNECTED", red, and sends
+     * nothing. The row's " (ACTIVE)" mark is set here, on
+     * the send's success: unlike the animation rows, there
+     * is no simulator echo to follow — the grid sends no
+     * gesture-active echo — so the mark is this login's
+     * own record, and a refused send never marks the row.
+     * Activating a gesture does not play it at once: the
+     * gesture answers its chat trigger, and the animation
+     * it triggers reaches the wearer through the grid's
+     * own AvatarAnimation broadcast. The view stays open —
+     * the wearer sees the row gain (or lose) its mark on
+     * the next frame.
+     */
+    private fun toggleGesture(item: InventoryItem) {
+        val entry = gestureEntryOf(item) ?: return
+        val active = entry.itemId in activeGestureItemIds
+        val sent = if (active) {
+            regionConnect?.deactivateGesture(entry.itemId) ?: false
+        } else {
+            regionConnect?.activateGesture(entry.itemId, entry.assetId) ?: false
+        }
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        activeGestureItemIds = if (active) {
+            activeGestureItemIds - entry.itemId
+        } else {
+            activeGestureItemIds + entry.itemId
+        }
+        inventoryStatus = if (active) "GESTURE OFF ${entry.label}" else "GESTURE ${entry.label}"
         inventoryStatusError = false
     }
 
@@ -5250,6 +5331,13 @@ class QuestVrActivity : Activity() {
                         // starts with no row marked playing
                         // instead of standing a stale one.
                         playingAnimationIds = emptySet()
+                        // The active gestures go with it too (M6,
+                        // step 34): the set is this login's own
+                        // record — the grid sends no gesture
+                        // list — so a fresh login starts with no
+                        // row marked active instead of standing
+                        // a stale one.
+                        activeGestureItemIds = emptySet()
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the

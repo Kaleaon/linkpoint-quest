@@ -87,6 +87,13 @@ enum class LoginFormField {
     TELEPORT_Y,
     /** The teleport Z (M6 step 19) — same discipline as CHAT. */
     TELEPORT_Z,
+    /**
+     * The script-dialog draft (M6 step 29) — the VR keyboard's
+     * field when it types a textbox dialog's reply composer.
+     * Same discipline as CHAT: no form rect, opened from the
+     * dialog view, never from a form tap.
+     */
+    DIALOG,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -173,19 +180,21 @@ object LoginFormLayout {
         LoginFormField.TELEPORT_X -> "X"
         LoginFormField.TELEPORT_Y -> "Y"
         LoginFormField.TELEPORT_Z -> "Z"
+        LoginFormField.DIALOG -> "DIALOG"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, and the four teleport fields, which have no
-     * form rect (the keyboard opens on them from the chat / IM /
-     * group / teleport views, never from a form tap). [fieldAt]
-     * only ever returns one of these, and the layout checks only
-     * ever test these.
+     * IM, GROUP, DIALOG, and the four teleport fields, which
+     * have no form rect (the keyboard opens on them from the
+     * chat / IM / group / dialog / teleport views, never from a
+     * form tap). [fieldAt] only ever returns one of these, and
+     * the layout checks only ever test these.
      */
     val formFields: List<LoginFormField> =
         LoginFormField.entries.filter {
             it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP &&
+                it != LoginFormField.DIALOG &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
                 it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
         }
@@ -218,6 +227,10 @@ object LoginFormLayout {
         LoginFormField.TELEPORT_X -> PanelRect(0f, 0f, 0f, 0f)
         LoginFormField.TELEPORT_Y -> PanelRect(0f, 0f, 0f, 0f)
         LoginFormField.TELEPORT_Z -> PanelRect(0f, 0f, 0f, 0f)
+        // DIALOG has no form rect either — same discipline as
+        // CHAT (the keyboard opens on it from the script
+        // dialog view, M6 step 29).
+        LoginFormField.DIALOG -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

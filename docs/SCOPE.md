@@ -964,6 +964,30 @@ section, docs/M2-RIG-PLACEMENT.md.
   slot's spot). Host-verified by ProbeHarness section 82
   (11 checks, harness 1354 total). Still owed: first run
   on a Quest.
+- [x] Script dialogs, step 29 (landed
+  Dec 6, 2026 — docs/M6-SCRIPT-DIALOG.md): the scripted
+  objects' llDialog / llTextBox surface — the pure-Kotlin
+  `VrScriptDialogs` queue (oldest first, capped at eight,
+  dismiss by arrival sequence, buttons capped at twelve,
+  zero buttons read as a textbox) + the
+  `ScriptDialogPanel` view (the message wrapped, the button
+  grid three columns × four rows, the textbox composer +
+  SEND on the chat view's rects, IGNORE top-right) + the
+  region connect's `onScriptDialog` listener and
+  `answerScriptDialog` (a reliable ScriptDialogReply with
+  the button's index + label on the dialog's channel; a
+  textbox answer chats the text on the channel, blank
+  sending "true") + the activity wiring (a dialog arriving
+  opens the view and summons a hidden panel; answering or
+  dismissing the last queued dialog closes the view and
+  hides the panel again when the dialog opened it). The
+  trunk's `Incoming.ScriptDialog` docstring wrongly claims
+  a text-box marker label — the base treats zero buttons
+  as the textbox shape, and the model follows the base;
+  the correction lives in docs/M6-SCRIPT-DIALOG.md, the
+  vendored trunk files staying byte-identical. Host-verified
+  by ProbeHarness section 83 (16 checks, harness 1370
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

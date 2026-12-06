@@ -463,6 +463,17 @@ import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderChatPanelPixels
+import app.linkpoint.quest.xr.SCRIPT_DIALOG_BUTTON_MESSAGE_LINES
+import app.linkpoint.quest.xr.SCRIPT_DIALOG_MAX_BUTTONS
+import app.linkpoint.quest.xr.SCRIPT_DIALOG_MAX_QUEUED
+import app.linkpoint.quest.xr.SCRIPT_DIALOG_TEXT_MESSAGE_LINES
+import app.linkpoint.quest.xr.ScriptDialogPanelHit
+import app.linkpoint.quest.xr.ScriptDialogPanelLayout
+import app.linkpoint.quest.xr.ScriptDialogPanelState
+import app.linkpoint.quest.xr.VrScriptDialogs
+import app.linkpoint.quest.xr.dialogTextToSend
+import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
+import app.linkpoint.quest.xr.wrapDialogMessage
 import app.linkpoint.quest.xr.CoarseNearby
 import app.linkpoint.quest.xr.CoarseYou
 import app.linkpoint.quest.xr.RADAR_LIST_ROWS
@@ -17123,6 +17134,130 @@ fun main(args: Array<String>) {
         val half = plotPx[6]
         formIs(formPx(pixels, 1024, cx, cy - half / 2), 71, 85, 105) &&
             formIs(formPx(pixels, 1024, cx, cy), 235, 240, 245)
+    }
+
+    // --- 83. M6 script dialogs, step 29
+    // (docs/M6-SCRIPT-DIALOG.md): an object's llDialog /
+    // llTextBox prompt as a first-in-first-out queue — a button
+    // dialog answered with ScriptDialogReply (the button's
+    // index + label on the dialog's channel), a textbox dialog
+    // (zero buttons) answered by chatting its text on the
+    // channel, a blank submission sending "true" (the base's
+    // Firestorm rule), dismissing sending nothing. The panel
+    // shows the queue's current dialog: the message wrapped to
+    // the panel's width, the buttons in a three-column grid,
+    // the textbox composer + SEND on the chat view's rects,
+    // IGNORE top-right in both shapes.
+    fun dialogId(n: Int) =
+        UUID.fromString("44444444-4444-4444-4444-4444444444%02d".format(n))
+    fun dialogIncoming(
+        n: Int, buttons: List<String>, message: String = "Pick one.",
+        first: String = "Pyn", last: String = "Resident",
+    ) = Incoming.ScriptDialog(
+        dialogId(n), first, last, "Vendor $n", message, 42,
+        UUID.fromString("55555555-5555-5555-5555-555555555555"), buttons, null,
+    )
+    check("dialog message wraps on word boundaries") {
+        wrapDialogMessage("one two three four five", 9) ==
+            listOf("one two", "three", "four five")
+    }
+    check("dialog message hard-splits a word longer than the width") {
+        wrapDialogMessage("abcdefghij", 4) == listOf("abcd", "efgh", "ij")
+    }
+    check("dialog message keeps its line breaks and a blank message stays one line") {
+        wrapDialogMessage("first line\nsecond line", 20) ==
+            listOf("first line", "second line") &&
+            wrapDialogMessage("", 20) == listOf("")
+    }
+    check("dialog textbox text sends verbatim, blank sends true") {
+        dialogTextToSend("hello") == "hello" &&
+            dialogTextToSend("") == "true" &&
+            dialogTextToSend("   ") == "true"
+    }
+    check("dialog queue keeps arrival order and joins the owner name") {
+        val queue = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No")), 1)
+            .add(dialogIncoming(2, listOf("OK")), 2)
+        val current = queue.current
+        current != null && current.objectName == "Vendor 1" &&
+            current.ownerName == "Pyn Resident" && !current.isTextBox &&
+            queue.totalWaiting == 2
+    }
+    check("dialog queue reads zero buttons as a textbox") {
+        val queue = VrScriptDialogs.EMPTY.add(dialogIncoming(1, emptyList()), 1)
+        val current = queue.current
+        current != null && current.isTextBox && current.channel == 42
+    }
+    check("dialog dismiss removes by sequence, not by object") {
+        val queue = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes")), 1)
+            .add(dialogIncoming(1, listOf("No")), 2)
+        val first = queue.current!!
+        val after = queue.dismiss(first)
+        after.totalWaiting == 1 && after.current?.seq == 2L &&
+            after.current?.buttons == listOf("No")
+    }
+    check("dialog queue caps at eight, dropping the oldest") {
+        var queue = VrScriptDialogs.EMPTY
+        for (i in 1..9) queue = queue.add(dialogIncoming(i, listOf("OK")), i.toLong())
+        queue.totalWaiting == SCRIPT_DIALOG_MAX_QUEUED &&
+            queue.current?.seq == 2L
+    }
+    check("dialog buttons cap at twelve, the panel grid's cap") {
+        val queue = VrScriptDialogs.EMPTY.add(
+            dialogIncoming(1, (1..15).map { "B$it" }), 1,
+        )
+        queue.current?.buttons?.size == SCRIPT_DIALOG_MAX_BUTTONS
+    }
+    check("dialog answer resolves index to label, out of range is null") {
+        val queue = VrScriptDialogs.EMPTY.add(dialogIncoming(1, listOf("Yes", "No")), 1)
+        val entry = queue.current!!
+        val answer = queue.answerFor(entry, 1)
+        answer != null && answer.label == "No" && answer.buttonIndex == 1 &&
+            answer.channel == 42 && answer.objectId == dialogId(1) &&
+            queue.answerFor(entry, 2) == null &&
+            queue.answerFor(entry, -1) == null
+    }
+    check("dialog layout: IGNORE hits, a button cell hits, an empty cell misses") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No")), 1).current!!
+        ScriptDialogPanelLayout.hitAt(0.918f, 0.0547f, entry) == ScriptDialogPanelHit.Ignore &&
+            ScriptDialogPanelLayout.hitAt(0.194f, 0.5f, entry) == ScriptDialogPanelHit.Button(0) &&
+            ScriptDialogPanelLayout.hitAt(0.4995f, 0.5f, entry) == ScriptDialogPanelHit.Button(1) &&
+            ScriptDialogPanelLayout.hitAt(0.8052f, 0.5f, entry) == null &&
+            ScriptDialogPanelLayout.hitAt(0.3467f, 0.5f, entry) == null &&
+            ScriptDialogPanelLayout.hitAt(Float.NaN, 0.5f, entry) == null
+    }
+    check("dialog layout: a textbox hits its composer and SEND, never a button") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, emptyList()), 1).current!!
+        ScriptDialogPanelLayout.hitAt(0.3946f, 0.6758f, entry) == ScriptDialogPanelHit.Composer &&
+            ScriptDialogPanelLayout.hitAt(0.8555f, 0.6758f, entry) == ScriptDialogPanelHit.Send &&
+            ScriptDialogPanelLayout.hitAt(0.194f, 0.5f, entry) == null
+    }
+    check("dialog layout: the twelfth button hits its cell") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, (1..12).map { "B$it" }), 1).current!!
+        ScriptDialogPanelLayout.hitAt(0.8052f, 0.8282f, entry) == ScriptDialogPanelHit.Button(11)
+    }
+    check("dialog render draws the first button and IGNORE teal") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("YES", "NO")), 1).current!!
+        val pixels = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = entry), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 60, 256), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, 885, 28), 45, 212, 191)
+    }
+    check("dialog render draws a textbox composer and a teal SEND on a blank draft") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, emptyList(), message = "Type a word."), 1).current!!
+        val pixels = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = entry), 1024, 512)
+        formIs(formPx(pixels, 1024, 700, 346), 30, 41, 59) &&
+            formIs(formPx(pixels, 1024, 780, 346), 45, 212, 191)
+    }
+    check("dialog render with no entry draws its empty hint without throwing") {
+        val pixels = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = null), 1024, 512)
+        pixels.size == 1024 * 512 * 4
     }
 
     println()

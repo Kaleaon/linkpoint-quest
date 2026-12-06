@@ -110,6 +110,13 @@ import app.linkpoint.quest.xr.FriendPanelHit
 import app.linkpoint.quest.xr.FriendPanelLayout
 import app.linkpoint.quest.xr.FriendPanelMode
 import app.linkpoint.quest.xr.FriendPanelState
+import app.linkpoint.quest.xr.ScriptDialogEntry
+import app.linkpoint.quest.xr.ScriptDialogPanelHit
+import app.linkpoint.quest.xr.ScriptDialogPanelLayout
+import app.linkpoint.quest.xr.ScriptDialogPanelState
+import app.linkpoint.quest.xr.VrScriptDialogs
+import app.linkpoint.quest.xr.dialogTextToSend
+import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
 import app.linkpoint.core.scene.AttachmentPoint
 import app.linkpoint.core.scene.Vec3
@@ -1004,6 +1011,69 @@ class QuestVrActivity : Activity() {
     private var lastFriendState: FriendPanelState? = null
 
     /**
+     * The script dialogs waiting for an answer (M6 step 29 —
+     * docs/M6-SCRIPT-DIALOG.md): every llDialog / llTextBox
+     * prompt the region connect delivers, oldest first. The
+     * queue is the region scope's volatile swap (the
+     * onScriptDialog listener writes it while the loop thread
+     * reads it in the pixels provider), and the queue is an
+     * immutable value, so one volatile write swaps the whole
+     * queue — no torn reads. A fresh login starts an empty
+     * queue (a new region is a new conversation); a disconnect
+     * clears it with the session.
+     */
+    @Volatile
+    private var scriptDialogs: VrScriptDialogs = VrScriptDialogs.EMPTY
+
+    /**
+     * Whether the panel shows the script dialog view instead
+     * of whatever was open (M6 step 29): the queue's current
+     * dialog, answered or dismissed from here. Volatile: the
+     * frame loop thread reads it (the pixels provider) while
+     * the loop thread writes it (a panel click) and the region
+     * scope writes it (a dialog arriving opens the view); the
+     * loop thread also writes it so the next frame's pixels
+     * switch at once. The view's own state (the queue) is the
+     * region scope's volatile swap above.
+     */
+    @Volatile
+    var dialogOpen: Boolean = false
+        private set
+
+    /**
+     * Whether the dialog view opened the panel itself (M6 step
+     * 29): true when a dialog arrived while no other view had
+     * the panel open — the panel was hidden, and the dialog
+     * asked a question, so the view summons it. Dismissing or
+     * answering the last queued dialog hides the panel again
+     * only when this is true; when false the panel falls back
+     * to the view that had it open. Volatile: the region scope
+     * writes it (a dialog arriving) while the loop thread reads
+     * it (closing the view when the queue empties).
+     */
+    @Volatile
+    private var dialogOpenedPanel: Boolean = false
+
+    /** The arrival counter the dialog queue's entries carry (M6 step 29) — region-scope only. */
+    private var dialogSeq: Long = 0
+
+    /** The textbox dialog's unsent draft (M6 step 29) — loop-thread only, like the view flag above. */
+    private var dialogDraft: String = ""
+    private var dialogCursor: Int = 0
+
+    /** The dialog view's status line (M6 step 29) — loop-thread only, like the view flag above. */
+    private var dialogStatus: String = ""
+    private var dialogStatusError: Boolean = false
+
+    /**
+     * The last dialog pixels rendered for the panel + the state
+     * they were rendered from (M6 step 29) — loop-thread only,
+     * the dialog half of the chat's cache above.
+     */
+    private var lastDialogPixels: ByteArray? = null
+    private var lastDialogState: ScriptDialogPanelState? = null
+
+    /**
      * Whether the panel shows the inventory view instead of
      * the chat view (M6 step 14 — docs/M6-INVENTORY.md) — one
      * folder's entries, or the root when [inventoryFolderId]
@@ -1552,6 +1622,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.CHAT -> chatDraft
                     LoginFormField.IM -> imDraft
                     LoginFormField.GROUP -> groupDraft
+                    LoginFormField.DIALOG -> dialogDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
                     LoginFormField.TELEPORT_X -> teleportForm.x
                     LoginFormField.TELEPORT_Y -> teleportForm.y
@@ -1562,6 +1633,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.CHAT -> chatCursor
                     LoginFormField.IM -> imCursor
                     LoginFormField.GROUP -> groupCursor
+                    LoginFormField.DIALOG -> dialogCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
                     LoginFormField.TELEPORT_X -> teleportForm.xCursor
                     LoginFormField.TELEPORT_Y -> teleportForm.yCursor
@@ -1582,6 +1654,36 @@ class QuestVrActivity : Activity() {
             lastKeyboardPixels = pixels
             lastKeyboardState = state
             return pixels
+        }
+        if (dialogOpen) {
+            // The script dialog view (M6 step 29): the queue's
+            // current dialog — its message, its buttons or its
+            // textbox composer — read from the live queue each
+            // frame, so an answer landing while the view is open
+            // shows the next dialog at once. A queue that
+            // cleared under the view falls back to whatever was
+            // open before it, never a dead view.
+            val entry = scriptDialogs.current
+            if (entry == null) {
+                dialogOpen = false
+            } else {
+                val state = ScriptDialogPanelState(
+                    entry = entry,
+                    draft = dialogDraft,
+                    cursor = dialogCursor,
+                    hover = hover,
+                    status = dialogStatus,
+                    statusError = dialogStatusError,
+                )
+                val cached = lastDialogPixels
+                if (cached != null && lastDialogState == state) return cached
+                val pixels = renderScriptDialogPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastDialogPixels = pixels
+                lastDialogState = state
+                return pixels
+            }
         }
         if (offerOpen) {
             // The offer view (M6 step 9): the offer list, or
@@ -2016,6 +2118,39 @@ class QuestVrActivity : Activity() {
      * teleport-home request, and BACK returns to the chat view.
      */
     private fun onPanelClick(click: PanelClick) {
+        // The script dialog view (M6 step 29): the queue's
+        // current dialog — a button answers it, the textbox
+        // composer opens the VR keyboard on the dialog draft
+        // (DONE on the keyboard returns to the dialog view),
+        // SEND sends the draft on the dialog's channel, IGNORE
+        // dismisses it and shows the next queued dialog (or
+        // falls back to whatever was open before the dialog
+        // arrived). The dialog is a layer over the other views,
+        // so its branch runs first: while a dialog is up, no
+        // click reaches the view underneath it. An answer tap
+        // sends the answer and removes the dialog from the queue
+        // only after the send succeeds, so a failed send never
+        // reads as answered — and a tap on an empty grid cell
+        // sends nothing at all.
+        if (dialogOpen && keyboardField == null) {
+            val entry = scriptDialogs.current
+            if (entry == null) {
+                dialogOpen = false
+                dialogOpenedPanel = false
+            } else {
+                when (val hit = ScriptDialogPanelLayout.hitAt(click.u, click.v, entry)) {
+                    null -> return
+                    ScriptDialogPanelHit.Ignore -> dismissDialog(entry)
+                    is ScriptDialogPanelHit.Button -> answerDialogButton(entry, hit.index)
+                    ScriptDialogPanelHit.Composer -> {
+                        this.keyboardField = LoginFormField.DIALOG
+                        keyboard.reset()
+                    }
+                    ScriptDialogPanelHit.Send -> sendDialogText(entry)
+                }
+            }
+            return
+        }
         // The offer view (M6 step 9): the offer list, or one
         // offer's ACCEPT / DECLINE — the click goes to its
         // hits instead, and never to the keyboard (the offer
@@ -2638,6 +2773,18 @@ class QuestVrActivity : Activity() {
                         groupCursor = result.cursor
                         return
                     }
+                    if (keyboardField == LoginFormField.DIALOG) {
+                        // The dialog draft is the same, on the
+                        // DIALOG field (M6 step 29): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the dialog view, not the
+                        // form.
+                        val result = applyKeyboardEdit(dialogDraft, dialogCursor, edit) ?: return
+                        dialogDraft = result.text
+                        dialogCursor = result.cursor
+                        return
+                    }
                     if (keyboardField == LoginFormField.TELEPORT_REGION ||
                         keyboardField == LoginFormField.TELEPORT_X ||
                         keyboardField == LoginFormField.TELEPORT_Y ||
@@ -2712,6 +2859,11 @@ class QuestVrActivity : Activity() {
                 // GROUP is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 6).
                 LoginFormField.GROUP -> {}
+                // DIALOG is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 29):
+                // the keyboard opens on it from the script
+                // dialog view, never from a form tap.
+                LoginFormField.DIALOG -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -2771,6 +2923,104 @@ class QuestVrActivity : Activity() {
         chatCursor = 0
         chatStatus = ""
         chatStatusError = false
+    }
+
+    /**
+     * Answers a script dialog's button (M6 step 29 — loop
+     * thread). The answer rides the region connect's
+     * `answerScriptDialog` (reliable ScriptDialogReply, the
+     * button's index + label on the dialog's channel); the
+     * dialog leaves the queue only after the send succeeds, so
+     * a failed send never reads as answered — and a tap on an
+     * empty grid cell sends nothing at all. Answering the last
+     * queued dialog closes the view (and hides the panel again
+     * when the dialog opened it itself); otherwise the next
+     * queued dialog shows, with the answer on the view's status
+     * line. A textbox dialog never reaches here: it has no
+     * buttons, so the hit test never yields one.
+     */
+    private fun answerDialogButton(entry: ScriptDialogEntry, buttonIndex: Int) {
+        val answer = scriptDialogs.answerFor(entry, buttonIndex)
+        if (answer == null) {
+            dialogStatus = "NO SUCH BUTTON"
+            dialogStatusError = true
+            return
+        }
+        val sent = regionConnect?.answerScriptDialog(answer) ?: false
+        if (!sent) {
+            dialogStatus = "NOT CONNECTED"
+            dialogStatusError = true
+            return
+        }
+        scriptDialogs = scriptDialogs.dismiss(entry)
+        dialogDraft = ""
+        dialogCursor = 0
+        dialogStatus = "ANSWERED ${answer.label.uppercase()}"
+        dialogStatusError = false
+        closeDialogViewIfEmpty()
+    }
+
+    /**
+     * Dismisses a script dialog (M6 step 29 — loop thread):
+     * the dialog leaves the queue and nothing is sent — the
+     * viewer's ignore path (the base's rule). Dismissing the
+     * last queued dialog closes the view (and hides the panel
+     * again when the dialog opened it itself); otherwise the
+     * next queued dialog shows with a clear status. A draft
+     * for the dismissed dialog dies with it.
+     */
+    private fun dismissDialog(entry: ScriptDialogEntry) {
+        scriptDialogs = scriptDialogs.dismiss(entry)
+        dialogDraft = ""
+        dialogCursor = 0
+        dialogStatus = ""
+        dialogStatusError = false
+        closeDialogViewIfEmpty()
+    }
+
+    /**
+     * Sends a textbox dialog's draft (M6 step 29 — loop
+     * thread): the text rides the region connect's `sendChat`
+     * on the dialog's channel (chatType 1 — the base's rule:
+     * a textbox is answered by chatting on its channel, never
+     * a ScriptDialogReply). A blank draft sends "true" (the
+     * base's Firestorm rule), so SEND is never dimmed for it.
+     * The dialog leaves the queue only after the send succeeds
+     * — a failed send keeps the draft, so the wearer can try
+     * again. Sending the last queued dialog closes the view
+     * (and hides the panel again when the dialog opened it
+     * itself); otherwise the next queued dialog shows.
+     */
+    private fun sendDialogText(entry: ScriptDialogEntry) {
+        val text = dialogTextToSend(dialogDraft)
+        val sent = regionConnect?.sendChat(text, 1, entry.channel) ?: false
+        if (!sent) {
+            dialogStatus = "NOT CONNECTED"
+            dialogStatusError = true
+            return
+        }
+        scriptDialogs = scriptDialogs.dismiss(entry)
+        dialogDraft = ""
+        dialogCursor = 0
+        dialogStatus = "SENT"
+        dialogStatusError = false
+        closeDialogViewIfEmpty()
+    }
+
+    /**
+     * Closes the dialog view when the queue is empty (M6 step
+     * 29 — loop thread): the view falls back to whatever was
+     * open before the dialog arrived, and the panel hides
+     * again when the dialog opened it itself. A non-empty queue
+     * keeps the view open on the next dialog.
+     */
+    private fun closeDialogViewIfEmpty() {
+        if (scriptDialogs.current != null) return
+        dialogOpen = false
+        if (dialogOpenedPanel) {
+            dialogOpenedPanel = false
+            panelController?.hide()
+        }
     }
 
     /**
@@ -3361,6 +3611,8 @@ class QuestVrActivity : Activity() {
         offerSessionId = null
         friendOpen = false
         friendSessionId = null
+        dialogOpen = false
+        dialogOpenedPanel = false
         inventoryOpen = false
         teleportOpen = false
         landmarkOpen = false
@@ -3641,6 +3893,7 @@ class QuestVrActivity : Activity() {
             groupLine() +
             offerLine() +
             friendLine() +
+            dialogLine() +
             teleportLine()
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
@@ -3836,6 +4089,21 @@ class QuestVrActivity : Activity() {
         val latest = friendLog.latestEntry ?: return ""
         return " — Friend request: ${latest.describe()}" +
             if (friendLog.totalUnanswered > 0) " (${friendLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Dialog: Vendor" while any script dialog waits for
+     * an answer, or "" before the first dialog arrives — plus
+     * " (2 waiting)" while more than one waits (the dialog
+     * view — step 29's panel — answers them one at a time,
+     * oldest first; the status line is not a reader and never
+     * clears it: a dialog is not public chat, not a 1:1 IM,
+     * and not a group line).
+     */
+    private fun dialogLine(): String {
+        val current = scriptDialogs.current ?: return ""
+        return " — Dialog: ${current.describe()}" +
+            if (scriptDialogs.totalWaiting > 1) " (${scriptDialogs.totalWaiting} waiting)" else ""
     }
 
     /**
@@ -4466,6 +4734,18 @@ class QuestVrActivity : Activity() {
                         // a friendship offer from the old region
                         // is not waiting in the new one.
                         friendLog = VrFriendLog.EMPTY
+                        // The script-dialog queue goes with it
+                        // (M6 step 29): same fresh-conversation
+                        // rule — a dialog from the old region is
+                        // not waiting in the new one. The view
+                        // closes with it; a draft for a dismissed
+                        // dialog dies with the dialog.
+                        scriptDialogs = VrScriptDialogs.EMPTY
+                        dialogOpen = false
+                        dialogOpenedPanel = false
+                        dialogDraft = ""
+                        dialogCursor = 0
+                        dialogStatus = ""
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.
@@ -4794,6 +5074,31 @@ class QuestVrActivity : Activity() {
                                 // the UI thread.
                                 onFriendshipOffer = { im ->
                                     friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Script dialogs (M6 step 29 —
+                                // docs/M6-SCRIPT-DIALOG.md): an
+                                // object's llDialog / llTextBox
+                                // prompt joins the dialog queue,
+                                // oldest first, and the dialog view
+                                // opens for it — a dialog asks a
+                                // question, so the panel shows it
+                                // even when it was hidden (the view
+                                // remembers that it opened the
+                                // panel itself, so dismissing the
+                                // last queued dialog hides it
+                                // again). The status line names the
+                                // waiting dialog meanwhile. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onScriptDialog = { dialog ->
+                                    scriptDialogs = scriptDialogs.add(dialog, dialogSeq++)
+                                    if (!dialogOpen) {
+                                        dialogOpenedPanel = panelController?.visible != true
+                                        dialogOpen = true
+                                        panelController?.show()
+                                    }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The wearer's clothing / body parts

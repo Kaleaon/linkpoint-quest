@@ -26,6 +26,7 @@ import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
+import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TeleportFinishFacts
@@ -442,6 +443,17 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onFriendshipOffer: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each script dialog (M6 step 29 —
+     * docs/M6-SCRIPT-DIALOG.md): the decoded `Incoming
+     * .ScriptDialog` (an object's llDialog / llTextBox prompt),
+     * as the circuit delivers it. Null means nobody listens:
+     * the dialog is dropped, the connect itself is unaffected,
+     * and the connect never answers a dialog on its own.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onScriptDialog: ((Incoming.ScriptDialog) -> Unit)? = null,
     /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
@@ -1224,6 +1236,15 @@ class RegionConnect(
                     onFriendshipOffer?.invoke(m)
                 }
             }
+            is Incoming.ScriptDialog -> {
+                // Script dialogs (M6 step 29 —
+                // docs/M6-SCRIPT-DIALOG.md): the prompt goes to
+                // the listener (the activity's dialog queue);
+                // the connect itself never answers a dialog on
+                // its own, and a missing listener drops the
+                // dialog without affecting the connection.
+                onScriptDialog?.invoke(m)
+            }
             is Incoming.AgentGroupData -> {
                 // The wearer's group list (M6 chat, step 6 —
                 // docs/M6-CHAT.md): the names go to the listener
@@ -1562,6 +1583,35 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(FriendSend(offer, accept, callingCardFolder).toOutgoing(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * Answer one script dialog's button (M6 step 29 —
+     * docs/M6-SCRIPT-DIALOG.md): a reliable ScriptDialogReply
+     * (Low 191) carrying the button's index + label on the
+     * dialog's channel — the simulator delivers the label to
+     * the script as a listen event on that channel, from the
+     * answering resident. A textbox dialog (no buttons) is
+     * never answered here: its text rides `sendChat` on the
+     * dialog's channel instead (chatType 1 — the base's rule,
+     * docs/M6-SCRIPT-DIALOG.md). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: an
+     * answer before the movement completes, or after a
+     * disconnect, has nowhere to go. The caller owns the
+     * answer state (the activity removes the dialog from its
+     * queue only after this returns true, so a failed send
+     * never reads as answered).
+     */
+    fun answerScriptDialog(answer: ScriptDialogAnswer): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.scriptDialogReply(
+                agentId(), sessionId(), answer.objectId, answer.channel,
+                answer.buttonIndex, answer.label,
+            ),
+        )
         return true
     }
 

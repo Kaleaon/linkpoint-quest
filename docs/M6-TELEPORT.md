@@ -127,7 +127,8 @@ half waits on the event queue (the next step).
 
 ## Step 21 — landmark teleport (Dec 6, 2026)
 
-Step 21 landed Dec 6, 2026 (remote —).
+Step 21 landed Dec 6, 2026 (remote
+276b9bf526cee6ed51279fda9416d1659fc50dbc).
 
 Landmark teleport — the teleport view's LANDMARKS button opens
 a picker of the wearer's landmarks, and tapping one teleports

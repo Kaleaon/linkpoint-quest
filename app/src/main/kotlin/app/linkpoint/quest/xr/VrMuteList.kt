@@ -1,0 +1,76 @@
+package app.linkpoint.quest.xr
+
+import java.util.UUID
+
+/**
+ * M6 parity, step 37 — the mute-list view's rows
+ * (docs/M6-MUTE-LIST.md).
+ *
+ * Pure Kotlin, no Android imports: the muted objects
+ * this login ([VrMute]) as the list shows them — one
+ * row per muted object, in list order. The row's
+ * identity is the object id (the same rule as the
+ * mute itself: by id, never by name — two objects
+ * sharing a name are distinct rows, and a rename
+ * never moves one out of the list). The name is only
+ * a label, from the best source the shell has: the
+ * grid's seed entry (M6 step 36 — the mute file
+ * carries the name), or the dialog / permission
+ * request the wearer muted from (M6 step 35 — the
+ * entry's `objectName` as the grid sent it). A row
+ * whose name never arrived reads "Object <first 8
+ * hex>" — never a blank row, and never an invented
+ * name passed off as the grid's (the fallback is
+ * display-only: the unmute wire carries the stored
+ * name, blank when unknown — the id is the key).
+ *
+ * The row also carries whether the grid holds the
+ * mute: a mute made in VR whose grid send failed is
+ * local-only for this login (the step-35 rule — the
+ * status said "NOT SYNCED"), so the detail view can
+ * say so instead of claiming a mute the grid does
+ * not have. A seeded id is synced by definition; a
+ * successful unmute drops the row entirely.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One muted object as the list shows it: the grid's
+ * id, the best-known name (blank when the shell never
+ * learned one), and whether the grid holds the mute.
+ */
+data class MutedObjectRow(
+    val id: UUID,
+    val name: String = "",
+    val synced: Boolean = true,
+) {
+    /**
+     * The row's text: the grid's name, or "Object
+     * <first 8 hex>" when the grid sent none — never a
+     * blank row. Display-only: the unmute wire carries
+     * [name], never this fallback.
+     */
+    val displayName: String
+        get() = if (name.isNotBlank()) name else "Object ${id.toString().take(8)}"
+}
+
+/**
+ * The muted objects in list order: by display name,
+ * case-insensitive, then by id — so two objects
+ * sharing a name list deterministically, and a rename
+ * never reorders the list out from under the wearer
+ * (the id is the identity, the name is only the
+ * label). Names with no muted id list nothing: the
+ * set is the record, the map is only labels. An
+ * unsynced id rides its row's [MutedObjectRow.synced]
+ * as false; every other row is synced.
+ */
+fun listedMuteRows(
+    mutedIds: Set<UUID>,
+    names: Map<UUID, String>,
+    unsyncedIds: Set<UUID>,
+): List<MutedObjectRow> =
+    mutedIds.map { id ->
+        MutedObjectRow(id, names[id] ?: "", id !in unsyncedIds)
+    }.sortedWith(compareBy({ it.displayName.lowercase() }, { it.id }))

@@ -1114,6 +1114,28 @@ section, docs/M2-RIG-PLACEMENT.md.
   parsed and cached but never seed. Host-verified
   by ProbeHarness section 90 (20 checks, harness
   1454 total). Still owed: first run on a Quest.
+- [x] The mute-list view + unmute from VR, step 37
+  (landed Dec 6, 2026 — docs/M6-MUTE-LIST.md): the
+  pure-Kotlin `MutedObjectRow` / `listedMuteRows`
+  (one row per muted object, by name, the grid's
+  name or an "Object <hex>" fallback, the unsynced
+  flag riding the row) + the list + detail views on
+  the same quad panel (the list reusing the IM thread
+  list's layout, the detail carrying NAME / ID /
+  STATUS with UNMUTE on the composer row), reached
+  from the inventory view's MUTED button (bottom-left
+  of BACK, badged with the muted count — the chat
+  view is full, and the inventory view is the
+  wearer's per-account-lists hub) + the region
+  connect's `unmuteObject` (reliable
+  `RemoveMuteListEntry`, Low 264, the object id +
+  the best-known name) + the activity's name map and
+  unsynced set, the send-first unmute (a failed send
+  keeps the mute — the grid would re-seed it on the
+  next login anyway), and the fresh-login clear.
+  Host-verified by ProbeHarness section 91 (11
+  checks, harness 1466 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

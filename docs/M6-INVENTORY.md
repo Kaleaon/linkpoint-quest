@@ -13,6 +13,23 @@ checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
+## Step 37 note — the MUTED button (Dec 6, 2026)
+
+The inventory view gained a MUTED button (M6 step 37,
+docs/M6-MUTE-LIST.md): bottom-left of BACK, the chat
+view's INVENTORY button's rect, badged with the muted
+count while any object is muted ("MUTED (3)", capped
+at 99+). It opens the mute-list view — the muted
+objects, with unmute — a sub-view of the inventory
+view; BACK from the list returns here. It draws even
+at zero, so the wearer opens the list to check it is
+empty. The chat view is full, so the mute list lives
+here: the inventory view is already the wearer's
+per-account-lists hub in VR. The button is the only
+change this step makes to the inventory view itself —
+the list, the detail and the unmute wire live in the
+step-37 doc.
+
 ## Step 18 — detaching attachments worn before this login
 
 Step 15 wore and detached only what this login rezzed:

@@ -413,6 +413,16 @@ import app.linkpoint.quest.xr.gestures
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.VrMute
+import app.linkpoint.quest.xr.MUTE_LIST_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.MuteListDetailHit
+import app.linkpoint.quest.xr.MuteListDetailLayout
+import app.linkpoint.quest.xr.MuteListPanelHit
+import app.linkpoint.quest.xr.MuteListPanelLayout
+import app.linkpoint.quest.xr.MuteListPanelMode
+import app.linkpoint.quest.xr.MuteListPanelState
+import app.linkpoint.quest.xr.MutedObjectRow
+import app.linkpoint.quest.xr.listedMuteRows
+import app.linkpoint.quest.xr.renderMuteListPanelPixels
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -18362,6 +18372,109 @@ fun main(args: Array<String>) {
         val ok = result is RegionConnectResult.Connected &&
             seeded.singleOrNull()?.objectIds?.isEmpty() == true
         rc.disconnect(); scope.cancel()
+        ok
+    }
+
+    // --- 91. M6, step 37 — the mute-list view + unmute
+    // (docs/M6-MUTE-LIST.md): the inventory view gains a
+    // MUTED button (bottom-left of BACK, badged with the
+    // muted count) that opens the muted-object list — one
+    // row per muted object, by name, with the grid's name
+    // or an "Object <hex>" fallback — and a row opens the
+    // detail (name, full id, synced or local-only) with
+    // UNMUTE riding a reliable RemoveMuteListEntry (Low
+    // 264). The unmute removes locally only when the grid
+    // send succeeds: a failed send keeps the mute, because
+    // the grid would re-seed it on the next login anyway.
+    check("mute rows sort by name case-insensitively, then by id") {
+        val ids = setOf(dialogId(2), dialogId(1), dialogId(3))
+        val names = mapOf(
+            dialogId(1) to "banana",
+            dialogId(2) to "Apple",
+            dialogId(3) to "apple",
+        )
+        val rows = listedMuteRows(ids, names, emptySet())
+        rows.map { it.id } == listOf(dialogId(2), dialogId(3), dialogId(1)) &&
+            rows.all { it.synced }
+    }
+    check("a muted object with no name reads Object plus its first 8 hex") {
+        val rows = listedMuteRows(setOf(dialogId(1)), emptyMap(), emptySet())
+        rows.singleOrNull()?.displayName == "Object 44444444" &&
+            rows.singleOrNull()?.name == ""
+    }
+    check("names with no muted id list nothing and unsynced rides the row") {
+        val rows = listedMuteRows(
+            setOf(dialogId(1)),
+            mapOf(dialogId(1) to "Vendor 1", dialogId(9) to "Stranger"),
+            setOf(dialogId(1)),
+        )
+        rows.size == 1 && rows[0].id == dialogId(1) && !rows[0].synced &&
+            listedMuteRows(setOf(dialogId(2)), mapOf(dialogId(2) to "Vendor 2"), emptySet())
+                .singleOrNull()?.synced == true
+    }
+    check("an empty set lists nothing") {
+        listedMuteRows(emptySet(), mapOf(dialogId(1) to "Vendor 1"), emptySet()).isEmpty()
+    }
+    check("mute list layout: rows hit, BACK hits, the gap misses") {
+        MuteListPanelLayout.hitAt(0.5f, 0.1211f) == MuteListPanelHit.Row(0) &&
+            MuteListPanelLayout.hitAt(0.5f, 0.5f) == MuteListPanelHit.Row(7) &&
+            MuteListPanelLayout.hitAt(0.5f, 0.8086f) == MuteListPanelHit.Back &&
+            MuteListPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            MuteListPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("mute detail layout: UNMUTE hits, BACK hits, the gap misses") {
+        MuteListDetailLayout.hitAt(0.5f, 0.6758f) == MuteListDetailHit.Unmute &&
+            MuteListDetailLayout.hitAt(0.5f, 0.8086f) == MuteListDetailHit.Back &&
+            MuteListDetailLayout.hitAt(0.5f, 0.6f) == null &&
+            MuteListDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("inventory layout: MUTED hits bottom-left, BACK and rows still hit") {
+        InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
+            InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back &&
+            InventoryPanelLayout.hitAt(0.5f, 0.1211f) == InventoryPanelHit.EntryRow(0) &&
+            InventoryPanelLayout.hitAt(0.5f, 0.65f) == null
+    }
+    check("inventory render draws MUTED teal bottom-left with its count badge") {
+        val pixels = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, mutedCount = 2), 1024, 512,
+        )
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 70, 414), 45, 212, 191)
+    }
+    check("mute list render draws the empty hint and UNMUTE teal on the detail") {
+        val empty = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.LIST), 1024, 512,
+        )
+        val row = MutedObjectRow(dialogId(1), "Vendor 1")
+        val detail = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.DETAIL, row = row), 1024, 512,
+        )
+        empty.size == 1024 * 512 * 4 && detail.size == 1024 * 512 * 4 &&
+            formIs(formPx(detail, 1024, 420, 346), 45, 212, 191)
+    }
+    check("unmuteObject sends a reliable RemoveMuteListEntry with the object id + name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.unmuteObject(dialogId(1), "Vendor 1")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.RemoveMuteListEntry }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the muted id, the name.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == dialogId(1) && r?.str1() == "Vendor 1"
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("unmuteObject before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.unmuteObject(dialogId(1), "Vendor 1") && created.isEmpty()
+        scope.cancel()
         ok
     }
 

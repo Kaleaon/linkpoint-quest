@@ -165,12 +165,27 @@ data class InventoryPanelState(
      * never marks it.
      */
     val activeGestureItemIds: Set<UUID> = emptySet(),
+    /**
+     * The muted objects this login (M6, step 37 —
+     * docs/M6-MUTE-LIST.md): the MUTED button's count badge
+     * ("MUTED (3)", capped at 99+). The button draws even
+     * at zero — the wearer opens the list to check it is
+     * empty, not only to unmute.
+     */
+    val mutedCount: Int = 0,
 )
 
-/** One hit of the inventory list — an entry row (by visible index) or BACK. */
+/** One hit of the inventory list — an entry row (by visible index), the MUTED button, or BACK. */
 sealed interface InventoryPanelHit {
     /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
+    /**
+     * The MUTED button (M6 step 37, docs/M6-MUTE-LIST.md) —
+     * opens the mute-list view (the muted objects, with
+     * unmute), a sub-view of the inventory view; BACK from
+     * the list returns here.
+     */
+    object Muted : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
 }
@@ -185,12 +200,24 @@ sealed interface InventoryPanelHit {
  */
 object InventoryPanelLayout {
     /**
+     * MUTED — bottom row, left of BACK, the chat view's
+     * INVENTORY button's rect; opens the mute-list view
+     * (M6 step 37, docs/M6-MUTE-LIST.md). The bottom row's
+     * left half was free — BACK sits centred, the rows end
+     * above — so the button takes the free slot without
+     * moving anything the wearer's hand already knows.
+     */
+    val mutedButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
-     * lands on no hit (title, gaps, status line). BACK wins
+     * lands on no hit (title, gaps, status line). MUTED wins
      * over a row — the rects do not overlap, so the order is
      * only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): InventoryPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (mutedButton.contains(u, v)) return InventoryPanelHit.Muted
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> InventoryPanelHit.Back
@@ -304,6 +331,28 @@ fun renderInventoryPanelPixels(
             )
         }
     }
+
+    // MUTED: teal, bottom row left of BACK — opens the
+    // mute-list view (M6 step 37, docs/M6-MUTE-LIST.md);
+    // the label carries the muted count while any object
+    // is muted ("MUTED (3)"), capped at 99+ so it fits
+    // the button. It draws even at zero, so the wearer
+    // can open the list to check it is empty.
+    val (mx, my, mw, mh) = intArrayOf(
+        (InventoryPanelLayout.mutedButton.x * width).toInt(),
+        (InventoryPanelLayout.mutedButton.y * height).toInt(),
+        (InventoryPanelLayout.mutedButton.w * width).toInt(),
+        (InventoryPanelLayout.mutedButton.h * height).toInt(),
+    )
+    val mutedHovered = state.hover?.let { InventoryPanelLayout.mutedButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, mx, my, mw, mh, if (mutedHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (mutedHovered) {
+        drawRectOutline(pixels, width, height, mx, my, mw, mh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val mutedCount = if (state.mutedCount > 99) "99+" else state.mutedCount.toString()
+    val mutedLabel = if (state.mutedCount > 0) "MUTED ($mutedCount)" else "MUTED"
+    val mutedY = my + (mh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, mutedLabel, valueScale, mx + mw / 2, mutedY, BUTTON_TEXT)
 
     // BACK: teal, centred under the rows.
     val (bx, by, bw, bh) = intArrayOf(

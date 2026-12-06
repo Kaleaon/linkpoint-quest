@@ -19,6 +19,7 @@ import android.widget.TextView
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
+import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
@@ -124,7 +125,17 @@ import app.linkpoint.quest.xr.ScriptQuestionPanelState
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
 import app.linkpoint.quest.xr.MuteListSeed
+import app.linkpoint.quest.xr.MUTE_LIST_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.MutedObjectRow
+import app.linkpoint.quest.xr.MuteListDetailHit
+import app.linkpoint.quest.xr.MuteListDetailLayout
+import app.linkpoint.quest.xr.MuteListPanelHit
+import app.linkpoint.quest.xr.MuteListPanelLayout
+import app.linkpoint.quest.xr.MuteListPanelMode
+import app.linkpoint.quest.xr.MuteListPanelState
 import app.linkpoint.quest.xr.VrMute
+import app.linkpoint.quest.xr.listedMuteRows
+import app.linkpoint.quest.xr.renderMuteListPanelPixels
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -1206,6 +1217,74 @@ class QuestVrActivity : Activity() {
     private var muteStatus: String = ""
 
     /**
+     * The muted objects' best-known names (M6 step 37 —
+     * docs/M6-MUTE-LIST.md): the grid's name per muted
+     * object id — from the seed's entries, or from the
+     * dialog / permission request the wearer muted from.
+     * The set is the record, this map is only labels, so
+     * one volatile write swaps the whole map — the same
+     * discipline as [mutedObjects]. The seed callback
+     * writes it (region scope); the pixels provider reads
+     * it (frame loop thread); the loop thread writes it
+     * (a MUTE tap).
+     */
+    @Volatile
+    private var mutedObjectNames: Map<UUID, String> = emptyMap()
+
+    /**
+     * The muted objects whose grid send failed (M6 step
+     * 37): a mute made in VR whose `UpdateMuteListEntry`
+     * never reached the simulator is local-only for this
+     * login — the detail view says so ("THIS VIEWER
+     * ONLY") instead of claiming a mute the grid does
+     * not have. A seeded id is synced by definition, so
+     * the seed clears it here; a successful unmute drops
+     * it. Same volatile-swap discipline as [mutedObjects].
+     */
+    @Volatile
+    private var unsyncedMuteIds: Set<UUID> = emptySet()
+
+    /**
+     * Whether the panel shows the mute-list view instead
+     * of the inventory view (M6 step 37 —
+     * docs/M6-MUTE-LIST.md) — the muted objects, with
+     * unmute. A sub-view of the inventory view: the
+     * inventory stays open underneath (the pixels
+     * provider checks this flag first, the click
+     * dispatch too), and BACK from the list returns to
+     * it. Volatile: the frame loop thread reads it (the
+     * pixels provider) while the loop thread writes it
+     * (a panel click, the inventory view's MUTED button).
+     */
+    @Volatile
+    var muteListOpen: Boolean = false
+        private set
+
+    /**
+     * The muted object whose detail the mute-list view
+     * shows, or null for the list (M6 step 37) —
+     * loop-thread only, like [muteListOpen]. A detail
+     * whose object left the set falls back to the list,
+     * never a dead view.
+     */
+    @Volatile
+    var muteListRowId: UUID? = null
+        private set
+
+    /** The mute-list view's status line (M6 step 37) — loop-thread only, like the view flags above. */
+    private var muteListStatus: String = ""
+    private var muteListStatusError: Boolean = false
+
+    /**
+     * The last mute-list pixels rendered for the panel + the
+     * state they were rendered from (M6 step 37) —
+     * loop-thread only, the mute-list half of the
+     * inventory's cache above.
+     */
+    private var lastMuteListPixels: ByteArray? = null
+    private var lastMuteListState: MuteListPanelState? = null
+
+    /**
      * Whether the panel shows the inventory view instead of
      * the chat view (M6 step 14 — docs/M6-INVENTORY.md) — one
      * folder's entries, or the root when [inventoryFolderId]
@@ -2088,6 +2167,45 @@ class QuestVrActivity : Activity() {
             lastPickerState = state
             return pixels
         }
+        if (muteListOpen) {
+            // The mute-list view (M6 step 37): the muted
+            // objects, or one object's detail — the rows are
+            // read from the live set each frame, so an unmute
+            // landing while the view is open drops its row at
+            // once, and a detail whose object left the set
+            // falls back to the list, never a dead view. The
+            // inventory view stays open underneath; BACK from
+            // the list returns to it.
+            val rows = listedMuteRows(
+                mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+            )
+            val row = muteListRowId?.let { id -> rows.firstOrNull { it.id == id } }
+            val state = if (row != null) {
+                MuteListPanelState(
+                    mode = MuteListPanelMode.DETAIL,
+                    row = row,
+                    hover = hover,
+                    status = muteListStatus,
+                    statusError = muteListStatusError,
+                )
+            } else {
+                MuteListPanelState(
+                    mode = MuteListPanelMode.LIST,
+                    rows = rows.take(MUTE_LIST_PANEL_VISIBLE_ROWS),
+                    hover = hover,
+                    status = muteListStatus,
+                    statusError = muteListStatusError,
+                )
+            }
+            val cached = lastMuteListPixels
+            if (cached != null && lastMuteListState == state) return cached
+            val pixels = renderMuteListPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastMuteListPixels = pixels
+            lastMuteListState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -2114,6 +2232,7 @@ class QuestVrActivity : Activity() {
                 wornItemIds = wear.worn.keys + wearables.worn.keys + outfit.wornAttachmentIds,
                 playingAnimationIds = playingAnimationIds,
                 activeGestureItemIds = activeGestureItemIds,
+                mutedCount = mutedObjects.mutedObjectIds.size,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2547,6 +2666,52 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The mute-list view (M6 step 37): the muted-object
+        // list, or one object's detail — but only when the
+        // keyboard is not up from it (the view opens no
+        // keyboard, so this is the whole branch). A detail
+        // whose object left the set falls back to the list;
+        // BACK from the list returns to the inventory view,
+        // BACK from a detail returns to the list.
+        if (muteListOpen && keyboardField == null) {
+            val rowId = muteListRowId
+            if (rowId != null) {
+                when (val hit = MuteListDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    MuteListDetailHit.Back -> {
+                        muteListRowId = null
+                        muteListStatus = ""
+                    }
+                    MuteListDetailHit.Unmute -> {
+                        val rows = listedMuteRows(
+                            mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                        )
+                        val row = rows.firstOrNull { it.id == rowId } ?: run {
+                            muteListRowId = null
+                            return
+                        }
+                        unmuteMuteListRow(row)
+                    }
+                }
+                return
+            }
+            when (val hit = MuteListPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MuteListPanelHit.Back -> {
+                    muteListOpen = false
+                    muteListStatus = ""
+                }
+                is MuteListPanelHit.Row -> {
+                    val rows = listedMuteRows(
+                        mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                    ).take(MUTE_LIST_PANEL_VISIBLE_ROWS)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    muteListRowId = row.id
+                    muteListStatus = ""
+                }
+            }
+            return
+        }
         // The inventory view (M6 step 14): one folder's
         // entries — the click goes to its hits instead, and
         // never to the keyboard (the inventory view has no
@@ -2562,6 +2727,16 @@ class QuestVrActivity : Activity() {
             val folderId = inventoryFolderId ?: inventory.rootId
             when (val hit = InventoryPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
+                InventoryPanelHit.Muted -> {
+                    // MUTED: the mute-list view — the muted
+                    // objects, with unmute; BACK returns here.
+                    // The status clears on open so a stale
+                    // result never reads as this visit's.
+                    muteListOpen = true
+                    muteListRowId = null
+                    muteListStatus = ""
+                    muteListStatusError = false
+                }
                 InventoryPanelHit.Back -> {
                     // BACK: up one level — to the parent folder
                     // when the open folder has one in the
@@ -3301,9 +3476,11 @@ class QuestVrActivity : Activity() {
      */
     private fun muteDialog(entry: ScriptDialogEntry) {
         mutedObjects = mutedObjects.mute(entry.objectId)
+        mutedObjectNames = mutedObjectNames + (entry.objectId to entry.objectName)
         scriptDialogs = scriptDialogs.withoutObject(entry.objectId)
         scriptQuestions = scriptQuestions.withoutObject(entry.objectId)
         val synced = regionConnect?.muteObject(entry.objectId, entry.objectName) ?: false
+        unsyncedMuteIds = if (synced) unsyncedMuteIds - entry.objectId else unsyncedMuteIds + entry.objectId
         muteStatus = entry.describe()
         dialogDraft = ""
         dialogCursor = 0
@@ -3415,14 +3592,51 @@ class QuestVrActivity : Activity() {
         }
         scriptQuestions = scriptQuestions.dismiss(entry)
         mutedObjects = mutedObjects.mute(entry.taskId)
+        mutedObjectNames = mutedObjectNames + (entry.taskId to entry.objectName)
         scriptDialogs = scriptDialogs.withoutObject(entry.taskId)
         scriptQuestions = scriptQuestions.withoutObject(entry.taskId)
         val synced = regionConnect?.muteObject(entry.taskId, entry.objectName) ?: false
+        unsyncedMuteIds = if (synced) unsyncedMuteIds - entry.taskId else unsyncedMuteIds + entry.taskId
         muteStatus = entry.describe()
         questionStatus = if (synced) "MUTED ${entry.describe().uppercase()}"
             else "MUTED ${entry.describe().uppercase()} (NOT SYNCED)"
         questionStatusError = false
         closeQuestionViewIfEmpty()
+    }
+
+    /**
+     * Unmutes one object from the mute-list view (M6 step
+     * 37 — loop thread): the detail's UNMUTE tap. The grid
+     * send goes first — a reliable `RemoveMuteListEntry`
+     * (Low 264) carrying the object's id + the best-known
+     * name (blank when the shell never learned one — the
+     * id is the key, never an invented name) — and the
+     * local record drops only when the send succeeds. A
+     * failed send keeps the mute and names the refusal
+     * ("NOT CONNECTED"): unlike a mute, a failed unmute
+     * must not pretend the object can talk again, because
+     * the grid would re-seed it on the next login anyway.
+     * On success the row leaves the set, its name and any
+     * unsynced mark go with it, the detail closes back to
+     * the list, and the flat status line's mute note clears
+     * when the set empties (nothing is muted anymore);
+     * otherwise it keeps naming the last mute.
+     */
+    private fun unmuteMuteListRow(row: MutedObjectRow) {
+        val sent = regionConnect?.unmuteObject(row.id, row.name) ?: false
+        if (!sent) {
+            muteListStatus = "NOT CONNECTED"
+            muteListStatusError = true
+            return
+        }
+        mutedObjects = mutedObjects.unmute(row.id)
+        mutedObjectNames = mutedObjectNames - row.id
+        unsyncedMuteIds = unsyncedMuteIds - row.id
+        if (mutedObjects.mutedObjectIds.isEmpty()) muteStatus = ""
+        muteListRowId = null
+        muteListStatus = "UNMUTED ${row.displayName.uppercase()}"
+        muteListStatusError = false
+        runOnUiThread { renderStatus() }
     }
 
     /**
@@ -3442,6 +3656,18 @@ class QuestVrActivity : Activity() {
      * values, written on the region scope).
      */
     private fun seedMutedObjects(seed: MuteListSeed) {
+        // The seed carries names too (M6 step 37): merge them
+        // over whatever the VR mutes recorded — the grid's
+        // list is the record — and a seeded id is synced by
+        // definition, so it leaves the unsynced set. This runs
+        // even when the seed added no new ids: a VR mute
+        // recorded under a blank name gains its grid name
+        // from the seed.
+        val seededNames = seed.entries
+            .filter { it.type == MuteType.OBJECT }
+            .associate { it.id to it.name }
+        mutedObjectNames = mutedObjectNames + seededNames
+        unsyncedMuteIds = unsyncedMuteIds - seed.objectIds
         val added = seed.objectIds - mutedObjects.mutedObjectIds
         if (added.isEmpty()) return
         mutedObjects = mutedObjects.withSeeded(seed.objectIds)
@@ -5461,6 +5687,19 @@ class QuestVrActivity : Activity() {
                         // re-seeds this set from it.
                         mutedObjects = VrMute.EMPTY
                         muteStatus = ""
+                        // The mute names, the unsynced marks and
+                        // the mute-list view go with it (M6 step
+                        // 37): the names belong to the old login's
+                        // set — a fresh login starts with no names
+                        // until the seed lands them — and the view
+                        // closes with the panel, like the inventory
+                        // view it hangs from.
+                        mutedObjectNames = emptyMap()
+                        unsyncedMuteIds = emptySet()
+                        muteListOpen = false
+                        muteListRowId = null
+                        muteListStatus = ""
+                        muteListStatusError = false
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.

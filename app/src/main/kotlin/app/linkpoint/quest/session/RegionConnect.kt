@@ -1902,6 +1902,33 @@ class RegionConnect(
     }
 
     /**
+     * Unmute one object on the grid (M6 step 37 —
+     * docs/M6-MUTE-LIST.md): a reliable
+     * RemoveMuteListEntry (Low 264) carrying the
+     * object's id + the best-known name ("" when the
+     * shell never learned one — the id is the key,
+     * never an invented name). The simulator drops the
+     * record, so the unmute stands on the flat viewer
+     * too and across logins. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     * The caller owns the local record — and unlike a
+     * mute, the local unmute waits for this send: a
+     * failed send keeps the mute, because the grid
+     * would re-seed it on the next login anyway and a
+     * mute that silently returns reads as broken.
+     */
+    fun unmuteObject(objectId: UUID, objectName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.removeMuteListEntry(
+                agentId(), sessionId(), objectId, objectName,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Ask the simulator for the resident's mute list (M6
      * step 36 — docs/M6-MUTE-SEED.md): a reliable
      * `MuteListRequest` (Low 262) carrying the CRC of

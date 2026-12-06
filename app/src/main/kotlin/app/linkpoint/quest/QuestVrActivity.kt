@@ -95,6 +95,7 @@ import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.VrChatLog
+import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
@@ -530,6 +531,20 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var imLog: VrImLog = VrImLog.EMPTY
+
+    /**
+     * The group-session log (M6 chat, step 5 —
+     * docs/M6-CHAT.md): one session per group conversation,
+     * fed by the region connect's onGroupMessage listener.
+     * Volatile, like imLog: the region scope writes it while
+     * the UI thread reads it (the status line), and the log is
+     * an immutable value, so one volatile write swaps the whole
+     * log — no torn reads. A fresh login starts a fresh log (a
+     * new region is a new conversation); a disconnect clears it
+     * with the session.
+     */
+    @Volatile
+    private var groupLog: VrGroupLog = VrGroupLog.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -1616,6 +1631,7 @@ class QuestVrActivity : Activity() {
             presenceLine() +
             chatLine() +
             imLine() +
+            groupLine() +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -1730,6 +1746,24 @@ class QuestVrActivity : Activity() {
         val latest = imLog.latestLine ?: return ""
         return " — IM: ${latest.describe()}" +
             if (imLog.totalUnread > 0) " (${imLog.totalUnread} unread)" else ""
+    }
+
+    /**
+     * " — Group chat: Pyn: hello" (or " — Group <name>: Pyn:
+     * hello" once the grid has named the session) while any
+     * group session holds a line, or "" before the first group
+     * line arrives — plus " (2 unread)" while lines arrived
+     * since the log was last read (no group view exists yet to
+     * read them — step 6's panel will clear the count session
+     * by session; the status line is the only reader until
+     * then, and it does not clear it: a group line is not
+     * public chat and not a 1:1 IM).
+     */
+    private fun groupLine(): String {
+        val session = groupLog.latestSession ?: return ""
+        val latest = session.lastLine ?: return ""
+        return " — Group ${session.displayName()}: ${latest.describe()}" +
+            if (groupLog.totalUnread > 0) " (${groupLog.totalUnread} unread)" else ""
     }
 
     /**
@@ -2275,6 +2309,10 @@ class QuestVrActivity : Activity() {
                         // 3): same fresh-conversation rule, one
                         // thread per correspondent.
                         imLog = VrImLog.EMPTY
+                        // The group log goes with it (M6 chat,
+                        // step 5): same fresh-conversation rule,
+                        // one session per group conversation.
+                        groupLog = VrGroupLog.EMPTY
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
@@ -2378,6 +2416,21 @@ class QuestVrActivity : Activity() {
                                     }
                                     imLog = imLog.appendIncoming(im, ownId)
                                         .let { if (imOpen && imPeer == peerId) it.markRead(peerId) else it }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Group sessions (M6 chat, step 5):
+                                // dialog-17 lines go to the group
+                                // log (the 1:1 log ignores them).
+                                // No group view exists yet to read
+                                // them, so the unread count stands
+                                // until step 6's panel clears it
+                                // session by session; the status
+                                // line names the latest line
+                                // meanwhile. The callback fires on
+                                // the region scope, so the rewrite
+                                // posts to the UI thread.
+                                onGroupMessage = { im ->
+                                    groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
                                     runOnUiThread { renderStatus() }
                                 },
                             )

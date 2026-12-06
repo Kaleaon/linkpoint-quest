@@ -322,6 +322,11 @@ import app.linkpoint.quest.xr.ImPanelMode
 import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
 import app.linkpoint.quest.xr.VrImLog
+import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
+import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
+import app.linkpoint.quest.xr.GroupSend
+import app.linkpoint.quest.xr.GroupSession
+import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.listedThreads
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
@@ -11713,6 +11718,338 @@ fun main(args: Array<String>) {
             runCatching {
                 renderImPanelPixels(ImPanelState(mode = ImPanelMode.LIST), 1024, 0)
             }.isFailure
+    }
+
+    // --- 59. M6 chat, step 5 — group sessions: receive + log
+    // + send (docs/M6-CHAT.md, step 5): one session per group
+    // conversation, keyed by the wire session id, the group
+    // recorded from the toAgentId, delivered by the region
+    // connect's onGroupMessage listener, sent as a reliable
+    // ImprovedInstantMessage dialog 17 on the session id.
+    val groupA = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    val groupB = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val groupSessionOther = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    fun groupIncoming(
+        fromName: String,
+        fromAgentId: UUID,
+        groupId: UUID,
+        sessionId: UUID,
+        dialog: Int,
+        message: String,
+    ) = Incoming.InstantMessage(
+        false, fromAgentId, groupId, imRegion,
+        floatArrayOf(128f, 128f, 30f), 0, dialog,
+        sessionId, 0L, fromName, message, ByteArray(0),
+    )
+    fun groupBody(
+        fromName: String,
+        fromAgentId: UUID,
+        groupId: UUID,
+        sessionId: UUID,
+        dialog: Int,
+        message: String,
+    ): ByteArray {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        return WireWriter().uuid(fromAgentId).uuid(loginSession)
+            .bool(false).uuid(groupId).u32(0).uuid(UUID(0, 0))
+            .vec3(0f, 0f, 0f).u8(0).u8(dialog)
+            .uuid(sessionId).u32(0)
+            .str1(fromName).str2(message).bin2(ByteArray(0)).u32(0).toByteArray()
+    }
+    check("group dialog 17 appends to the session keyed by the wire session id") {
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+        )
+        val session = log.session(groupA)
+        log.sessions.size == 1 && log.latestSessionId == groupA &&
+            session?.groupId == groupA && session.groupName == "" &&
+            session.displayName() == GROUP_FALLBACK_NAME &&
+            session.lines.size == 1 && session.unread == 1 &&
+            log.totalUnread == 1 &&
+            log.latestLine?.describe() == "Pyn: hello" &&
+            log.latestLine?.own == false
+    }
+    check("group dialog 0 is not a group line") {
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+            chatOwn,
+        )
+        log == VrGroupLog.EMPTY
+    }
+    check("group notice and offer dialogs are not group lines") {
+        val noticed = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.GROUP_NOTICE, "a notice"), chatOwn,
+        )
+        val offered = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.INVENTORY_OFFERED, "a gift"), chatOwn,
+        )
+        val friended = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.FRIENDSHIP_OFFERED, "be my friend"),
+            chatOwn,
+        )
+        noticed == VrGroupLog.EMPTY && offered == VrGroupLog.EMPTY && friended == VrGroupLog.EMPTY
+    }
+    check("group typing notices and session start and leave are not group lines") {
+        val typing = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.TYPING_START, ""), chatOwn,
+        )
+        val started = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_GROUP_START, ""), chatOwn,
+        )
+        val left = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_LEAVE, ""), chatOwn,
+        )
+        typing == VrGroupLog.EMPTY && started == VrGroupLog.EMPTY && left == VrGroupLog.EMPTY
+    }
+    check("group blank message appends no line") {
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "   "), chatOwn,
+        )
+        log == VrGroupLog.EMPTY
+    }
+    check("group blank speaker reads Resident") {
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+        )
+        val line = log.session(groupA)?.lines?.firstOrNull()
+        line?.senderName == "Resident" && line.describe() == "Resident: hello"
+    }
+    check("group own send logs at once and a relay echo is deduped") {
+        val send = GroupSend.parse(groupA, groupA, "hello")!!
+        val log = VrGroupLog.EMPTY
+            .appendOwn(send.sessionId, send.groupId, send.text, "Test Resident")
+            .appendIncoming(
+                groupIncoming("Test Resident", chatOwn, groupA, groupA, ImDialog.SESSION_SEND, "hello"),
+                chatOwn,
+            )
+        val withOther = log.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+        )
+        log.session(groupA)?.lines?.size == 1 &&
+            log.session(groupA)?.lines?.get(0)?.own == true &&
+            withOther.session(groupA)?.lines?.size == 2 &&
+            withOther.session(groupA)?.lines?.get(1)?.own == false
+    }
+    check("group sent from another viewer lands in the session as own") {
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Test Resident", chatOwn, groupA, groupA, ImDialog.SESSION_SEND, "from my desk"),
+            chatOwn,
+        )
+        val session = log.session(groupA)
+        log.sessions.size == 1 && log.session(chatOwn) == null &&
+            session?.groupId == groupA &&
+            session?.lines?.size == 1 && session.lines[0].own &&
+            session.lines[0].describe() == "Test Resident: from my desk"
+    }
+    check("group session caps at 50 lines, oldest dropped") {
+        var log = VrGroupLog.EMPTY
+        repeat(GROUP_MAX_LINES_PER_SESSION + 1) { i ->
+            log = log.appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "line $i"), chatOwn,
+            )
+        }
+        val session = log.session(groupA)
+        session?.lines?.size == GROUP_MAX_LINES_PER_SESSION &&
+            session?.lines?.first()?.text == "line 1" &&
+            session?.lines?.last()?.text == "line $GROUP_MAX_LINES_PER_SESSION" &&
+            session?.unread == GROUP_MAX_LINES_PER_SESSION + 1
+    }
+    check("group sessions stay separate and totalUnread sums") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "two"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+        log.sessions.size == 2 && log.totalUnread == 3 &&
+            log.latestSessionId == groupB &&
+            log.latestLine?.describe() == "Sen: hey" &&
+            log.session(groupA)?.lines?.size == 2
+    }
+    check("group session is keyed by session id, not group id") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupA, groupSessionOther, ImDialog.SESSION_SEND, "two"),
+                chatOwn,
+            )
+        log.sessions.size == 2 &&
+            log.session(groupA)?.lines?.size == 1 &&
+            log.session(groupSessionOther)?.lines?.size == 1 &&
+            log.session(groupSessionOther)?.groupId == groupA
+    }
+    check("group markRead clears one session only") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+            .markRead(groupA)
+        log.session(groupA)?.unread == 0 &&
+            log.session(groupB)?.unread == 1 && log.totalUnread == 1
+    }
+    check("group markAllRead clears every session and keeps the lines") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming("Sen", imSen, groupB, groupB, ImDialog.SESSION_SEND, "hey"), chatOwn,
+            )
+            .markAllRead()
+        log.totalUnread == 0 &&
+            log.session(groupA)?.lines?.size == 1 &&
+            log.session(groupB)?.lines?.size == 1 &&
+            log.latestLine?.describe() == "Sen: hey"
+    }
+    check("group named upgrades the blank name and a blank name names nothing") {
+        val named = GroupSession.forGroup(groupA, groupA).named("Titans")
+        val unnamed = GroupSession.forGroup(groupA, groupA).named("")
+        named.groupName == "Titans" && named.displayName() == "Titans" &&
+            named.named("Titans") == named &&
+            unnamed.groupName == "" && unnamed.displayName() == GROUP_FALLBACK_NAME
+    }
+    check("group parse blank sends nothing, slash text goes out verbatim") {
+        val blank = GroupSend.parse(groupA, groupA, "   ")
+        val shout = GroupSend.parse(groupA, groupA, "/shout hello")
+        val plain = GroupSend.parse(groupA, groupA, "  hello  ")
+        blank == null &&
+            shout?.text == "/shout hello" && shout?.sessionId == groupA &&
+            shout?.groupId == groupA &&
+            plain?.text == "hello"
+    }
+    check("group send builds a reliable ImprovedInstantMessage dialog 17 on the session id") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val send = GroupSend(groupSessionOther, groupA, "hello")
+        val out = send.toOutgoing(chatOwn, loginSession, "Test Resident")
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val fromGroup = r.bool()
+        val to = r.uuid()
+        val regionU32 = r.u32()
+        val region = r.uuid()
+        val pos = r.vec3()
+        val offline = r.u8()
+        val dialog = r.u8()
+        val imSession = r.uuid()
+        val timestamp = r.u32()
+        val name = r.str1()
+        val text = r.str2()
+        val bucket = r.bin2()
+        val estate = r.u32()
+        out.id == Msg.ImprovedInstantMessage && out.reliable &&
+            agent == chatOwn && sess == loginSession &&
+            !fromGroup && to == groupA && regionU32 == 0L &&
+            region == UUID(0, 0) && pos.all { it == 0f } &&
+            offline == 0 && dialog == ImDialog.SESSION_SEND &&
+            imSession == groupSessionOther &&
+            timestamp == 0L && name == "Test Resident" &&
+            text == "hello" && bucket.isEmpty() && estate == 0L
+    }
+    check("connect delivers a group IM to onGroupMessage and onInstantMessage still hears it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardGroup = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onGroupMessage = { heardGroup += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            groupBody("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello group"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardGroup.size == 1 && heardGroup[0].fromName == "Pyn" &&
+            heardGroup[0].message == "hello group" &&
+            heardGroup[0].dialog == ImDialog.SESSION_SEND &&
+            heardGroup[0].fromAgentId == chatOther &&
+            heardGroup[0].sessionId == groupA &&
+            heardGroup[0].toAgentId == groupA &&
+            heardIm.size == 1 &&
+            VrImLog.EMPTY.appendIncoming(heardIm[0], chatOwn) == VrImLog.EMPTY
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onGroupMessage drops group IMs silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            groupBody("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello group"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED && heardIm.size == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendGroupMessage sends a reliable ImprovedInstantMessage dialog 17") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendGroupMessage(groupA, groupA, "hello", "Test Resident")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msg == null) {
+            false
+        } else {
+            val r = WireReader(msg.body)
+            val agent = r.uuid()
+            val sess = r.uuid()
+            val fromGroup = r.bool()
+            val to = r.uuid()
+            val regionU32 = r.u32()
+            val region = r.uuid()
+            val pos = r.vec3()
+            val offline = r.u8()
+            val dialog = r.u8()
+            val imSession = r.uuid()
+            val timestamp = r.u32()
+            val name = r.str1()
+            val text = r.str2()
+            result is RegionConnectResult.Connected && sent && msg.reliable &&
+                agent == chatOwn &&
+                sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                !fromGroup && to == groupA && regionU32 == 0L &&
+                region == UUID(0, 0) && pos.all { it == 0f } &&
+                offline == 0 && dialog == ImDialog.SESSION_SEND &&
+                imSession == groupA &&
+                timestamp == 0L && name == "Test Resident" && text == "hello"
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendGroupMessage before connect and after disconnect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.sendGroupMessage(groupA, groupA, "hello", "Test Resident")
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = rc.sendGroupMessage(groupA, groupA, "hello", "Test Resident")
+        val ok = !before && result is RegionConnectResult.Connected && !after &&
+            created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
+        scope.cancel()
+        ok
     }
 
     println()

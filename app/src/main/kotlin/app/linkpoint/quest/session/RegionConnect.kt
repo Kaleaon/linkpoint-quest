@@ -3,6 +3,7 @@ package app.linkpoint.quest.session
 import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.Http
+import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
@@ -334,6 +335,20 @@ class RegionConnect(
      * scope — the activity posts to the UI thread itself.
      */
     private val onInstantMessage: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each group-session message (M6 chat, step 5 —
+     * docs/M6-CHAT.md): the decoded `Incoming.InstantMessage`
+     * with dialog [ImDialog.SESSION_SEND], as the circuit
+     * delivers it. The connect delivers every
+     * ImprovedInstantMessage to [onInstantMessage] as well — a
+     * group line reaches both listeners, and each log decides
+     * what counts (the 1:1 log ignores dialog 17, the group
+     * log ignores everything else). Null means nobody listens:
+     * the message is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onGroupMessage: ((Incoming.InstantMessage) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -802,8 +817,15 @@ class RegionConnect(
                 // listener (the activity's IM log); the connect
                 // itself never answers an IM on its own, and a
                 // missing listener drops the message without
-                // affecting the connection.
+                // affecting the connection. A group-session line
+                // (M6 chat, step 5) goes to the group listener
+                // too — the 1:1 log ignores dialog 17, the
+                // group log ignores everything else, so each
+                // listener is the filter for its own log.
                 onInstantMessage?.invoke(m)
+                if (m.dialog == ImDialog.SESSION_SEND) {
+                    onGroupMessage?.invoke(m)
+                }
             }
             else -> { /* not the connect step's concern */ }
         }
@@ -900,6 +922,32 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.instantMessage(agentId(), sessionId(), fromName, toId, text))
+        return true
+    }
+
+    /**
+     * Send one group-session message (M6 chat, step 5 —
+     * docs/M6-CHAT.md): a reliable ImprovedInstantMessage,
+     * dialog 17, on the group session id, addressed to the
+     * group, carrying our avatar name as the fromName so the
+     * other members' viewers can show it. The session id and
+     * the group id are carried separately, never assumed
+     * equal. Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a group send before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go. The caller owns the text (the [GroupSend] parse)
+     * and the log echo (the activity appends its own line; a
+     * duplicate arriving back is deduped by the log).
+     */
+    fun sendGroupMessage(sessionId: UUID, groupId: UUID, text: String, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.instantMessage(
+                agentId(), sessionId(), fromName, groupId, text,
+                dialog = ImDialog.SESSION_SEND, sessionIdForIm = sessionId,
+            ),
+        )
         return true
     }
 

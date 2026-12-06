@@ -1,10 +1,11 @@
-# M6 parity — in-world chat, steps 1–4: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer
+# M6 parity — in-world chat, steps 1–5: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
 (15 checks, harness 957 total); step 3 by section 57 (19 checks,
 harness 976 total); step 4 by section 58 (19 checks, harness 995
-total). Still UNVERIFIED-ON-DEVICE:
+total); step 5 by section 59 (20 checks, harness 1015 total).
+Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
 ## What landed
@@ -261,7 +262,100 @@ rides.
 
 ## NOT in this step (after step 4)
 
-Group sessions, inventory offers, friendship offers and typing
-notices are still not 1:1 chat and are never logged as such —
-each gets its own model when its step comes. First run on a
-Quest is still owed.
+Inventory offers, friendship offers and typing notices are
+still not 1:1 chat and are never logged as such — each gets
+its own model when its step comes. Group sessions have their
+own model now — step 5, below. First run on a Quest is still
+owed.
+
+## Step 5 — group sessions: receive + log + send
+
+Landed Dec 5, 2026 (remote — see STATE.md). The group data
+plane: simulator group lines arrive, are logged per session,
+and the wearer can send — but the composer UI is the next
+step, not this one (see below).
+
+- **The pure model** — `app/linkpoint/quest/xr/VrGroupSession.kt`:
+  `VrGroupLog` (one session per group conversation, keyed by
+  the wire session id, plus which session spoke last),
+  `GroupSession` (the session id, the group id from the
+  toAgentId, the group's name — blank until the grid gives it
+  — the lines, the unread count), `GroupLine` (speaker + text
+  + own), and `GroupSend` (the parsed send: session + group +
+  text). Each session caps at 50 lines, oldest dropped; our
+  own send is logged at once, a relay echo of it dropped; a
+  message sent from another viewer logged in as us lands in
+  the session as an own line.
+- **Receive** — `RegionConnect` takes an `onGroupMessage`
+  listener (the same shape as `onInstantMessage`) and calls
+  it with each decoded `Incoming.InstantMessage` whose dialog
+  is `SESSION_SEND` (17). The connect delivers every
+  ImprovedInstantMessage to `onInstantMessage` as well — a
+  group line reaches both listeners, and each log decides
+  what counts (the 1:1 log ignores dialog 17, the group log
+  ignores everything else). No listener means the line is
+  dropped — the connect itself is unaffected, and the connect
+  never answers a group message on its own. The activity
+  wires it to `groupLog` (appended on the region scope,
+  re-rendered on the UI thread) and resets the log on each
+  fresh login.
+- **Send** — `RegionConnect.sendGroupMessage(sessionId,
+  groupId, text, fromName)` sends a reliable
+  `Messages.instantMessage` with dialog 17, the group session
+  id as the IM session id and the group id as the toAgentId —
+  the two carried separately, never assumed equal. It returns
+  false — and sends nothing — when not CONNECTED or with no
+  circuit: a group send before the movement completes, or
+  after a disconnect, has nowhere to go.
+- **Status line** — the flat line names the latest group line
+  (`— Group chat: Pyn: hello`, or `— Group <name>: Pyn:
+  hello` once the grid has named the session) while the log
+  holds one, beside the IM line. The unread count is shown:
+  no group view exists yet to read the lines, so the count
+  stands until step 6's panel clears it session by session —
+  the status line is the only reader until then, and it does
+  not clear the count.
+
+## The group wire (vendored trunk — nothing re-derived)
+
+`Messages.parse` already decoded `ImprovedInstantMessage`
+(fromAgentId, toAgentId, dialog, sessionId, fromName,
+message) and `Messages.instantMessage` already built the
+send (dialog 0 by default, the session id carried as
+`sessionIdForIm`). This step adds no wire code — only the
+shell-side shape around it: dialog 17 is a message in a
+group session, keyed by the wire session id, addressed to
+the group. The trunk's `GroupChatEntry` model (one line in a
+group session, kept separate from 1:1 resident IMs) is the
+same split this log makes.
+
+## Honesty rules (all harness-checked)
+
+- A blank message appends no line. A blank speaker reads as
+  "Resident" — the nameplate fallback (docs/M5-SOCIAL.md) —
+  never a UUID fragment, never a name the grid did not give us.
+- A session is keyed by the wire session id, never by the
+  group id alone: two sessions addressed to the same group
+  stay two sessions while their session ids differ.
+- The session's name is blank until the grid gives it to us
+  (the wearer's group list, from AgentGroupDataUpdate — the
+  resolution step is owed, not invented here); the display
+  label meanwhile is "Group chat", a label, not a name claim.
+- A 1:1 message, a group notice, an offer, a typing notice,
+  a session start or a session leave is never a group chat
+  line: each is its own thing, with its own step.
+- Our own send is logged at once (`appendOwn`), and the
+  simulator's echo of it is dropped when it matches the last
+  own line in the session.
+
+## NOT in this step (after step 5)
+
+The group view + reply composer (the wearer cannot pick a
+session or type a reply in VR yet — that is step 6, on the
+same panel the chat and IM views ride). The group-name
+resolution (from AgentGroupDataUpdate) is owed with it: the
+`named()` seam is in the model, the connect does not surface
+the group list yet. Inventory offers, friendship offers and
+typing notices are still not group chat and are never logged
+as such — each gets its own model when its step comes. First
+run on a Quest is still owed.

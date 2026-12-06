@@ -558,6 +558,24 @@ for VR one at a time.
   marked read at once. Host-verified by ProbeHarness section 58
   (19 checks, harness 995 total). Still owed: first run on a
   Quest.
+- [x] Group sessions, step 5 — receive + log + send (landed
+  Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin `VrGroupLog`
+  (one session per group conversation, keyed by the wire session
+  id, the group recorded from the toAgentId, capped at 50 lines
+  per session, blank sender as "Resident", own-send logged at
+  once with relay-echo dedup, a message sent from another viewer
+  landing in the session as own, the group's name blank until
+  the grid gives it — "Group chat" as the display label meanwhile)
+  fed by the region connect's `onGroupMessage` listener (dialog
+  17 only; the 1:1 listener hears it too and its log is the
+  filter), the `sendGroupMessage` path on the circuit (reliable
+  `ImprovedInstantMessage`, dialog 17, the group session id as
+  the IM session id and the group id as the toAgentId, carried
+  separately, false when not CONNECTED), and the latest group
+  line on the flat status line with the total unread count.
+  Host-verified by ProbeHarness section 59 (20 checks, harness
+  1015 total). Still owed: the group view + reply composer,
+  the group-name resolution, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

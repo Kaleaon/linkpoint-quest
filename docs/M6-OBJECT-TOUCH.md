@@ -1,6 +1,6 @@
 # M6 object touch — step 23 (Dec 6, 2026)
 
-Step 23 landed Dec 6, 2026 (remote — TBD).
+Step 23 landed Dec 6, 2026 (remote c648b2305bdf3135b7f7a2b3b31b6114cc8a5c01).
 
 Touching world objects with the laser pointer — the flat
 viewer's click-to-touch, rebuilt for VR. The pointer's
@@ -72,7 +72,7 @@ and the laser ends at the hit.
   CONNECTED" on the status line's touch line (hover + send
   result), cleared on a fresh login.
 - Host-verified by ProbeHarness section 77 (19 checks,
-  harness TBD total).
+  harness 1305 total).
 
 ## Honesty notes
 

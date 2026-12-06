@@ -1,6 +1,6 @@
 # M6 parity — the inventory skeleton, step 12
 
-Landed Dec 5, 2026. Step 12 host-verified by ProbeHarness
+Landed Dec 5, 2026 (remote 8099ab12). Step 12 host-verified by ProbeHarness
 section 66 (11 checks, harness 1116 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.

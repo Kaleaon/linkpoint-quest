@@ -339,6 +339,14 @@ import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.CALLING_CARD_FOLDER_TYPE
 import app.linkpoint.quest.xr.VrInventory
+import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
+import app.linkpoint.quest.xr.InventoryEntry
+import app.linkpoint.quest.xr.InventoryPanelHit
+import app.linkpoint.quest.xr.InventoryPanelLayout
+import app.linkpoint.quest.xr.InventoryPanelState
+import app.linkpoint.quest.xr.folderTitle
+import app.linkpoint.quest.xr.listedEntries
+import app.linkpoint.quest.xr.renderInventoryPanelPixels
 import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
 import app.linkpoint.quest.xr.OfferDetailHit
 import app.linkpoint.quest.xr.OfferDetailLayout
@@ -13865,6 +13873,179 @@ fun main(args: Array<String>) {
             rc.inventoryCapability == null && rc.capabilities.isEmpty()
         scope.cancel()
         ok
+    }
+
+    // --- 68. M6, step 14 — the inventory view in VR
+    // (docs/M6-INVENTORY.md): the chat view's INVENTORY
+    // button (bottom row, left of DONE — the top row is full)
+    // opens one folder's entries on the same quad panel,
+    // folders first then items, BACK walking back up to the
+    // parent folder or the chat view from the root.
+    fun invMerged(): VrInventory {
+        val skeleton = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val contents = InventoryFetch.parseReply(Llsd.parseXml(invReplyXml(invRoot)))[0]
+        return skeleton.withContents(contents)
+    }
+    check("inventory listedEntries puts folders first then items, both sorted by name") {
+        val entries = invMerged().listedEntries(invRoot)
+        entries.size == 7 &&
+            entries.take(5).map { (it as InventoryEntry.Folder).folder.name } ==
+                listOf("Calling Cards", "Notecards", "Objects", "Textures", "Trash") &&
+            entries.drop(5).map { (it as InventoryEntry.Item).item.name } == listOf("apple", "Zebra")
+    }
+    check("inventory listedEntries on an unloaded folder lists the skeleton children and no items") {
+        val skeleton = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val entries = skeleton.listedEntries(invRoot)
+        entries.size == 2 &&
+            entries.all { it is InventoryEntry.Folder } &&
+            entries.map { (it as InventoryEntry.Folder).folder.name } == listOf("Calling Cards", "Trash")
+    }
+    check("inventory listedEntries on an unknown folder lists nothing") {
+        invMerged().listedEntries(UUID.fromString("12121212-1212-1212-1212-121212121212")).isEmpty() &&
+            VrInventory.EMPTY.listedEntries(invRoot).isEmpty()
+    }
+    check("inventory folderTitle is INVENTORY at the root and the folder name below") {
+        val merged = invMerged()
+        merged.folderTitle(null) == "INVENTORY" &&
+            merged.folderTitle(invRoot) == "INVENTORY" &&
+            merged.folderTitle(invTextures) == "Textures" &&
+            merged.folderTitle(UUID.fromString("12121212-1212-1212-1212-121212121212")) == "INVENTORY" &&
+            VrInventory.EMPTY.folderTitle(invRoot) == "INVENTORY"
+    }
+    check("inventory folderTitle reads a blank folder name as Folder") {
+        val blank = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invTextures, "", -1)),
+        )
+        blank.folderTitle(invTextures) == "Folder"
+    }
+    check("inventory entry describe marks folders with a slash and items with their type") {
+        val folder = InventoryEntry.Folder(invFolder(invTextures, "Textures", -1))
+        val item = InventoryEntry.Item(InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "", invItemAsset))
+        val blankItem = InventoryEntry.Item(InventoryItem(invItemApple, invRoot, "", 6, 6, "", null))
+        val blankFolder = InventoryEntry.Folder(invFolder(invObjects, "", -1))
+        folder.describe() == "Textures /" &&
+            item.describe() == "Zebra (Texture)" &&
+            blankItem.describe() == "Object" &&
+            blankFolder.describe() == "Folder /"
+    }
+    check("inventory panel layout hits rows and BACK, misses the gaps and non-finite UVs") {
+        val area = ImPanelLayout.threadArea
+        val row0 = InventoryPanelLayout.hitAt(area.x + 0.1f, area.y + area.h / 18f)
+        val row8 = InventoryPanelLayout.hitAt(area.x + 0.1f, area.y + area.h * 17f / 18f)
+        val back = ImPanelLayout.backButton
+        row0 is InventoryPanelHit.EntryRow && row0.index == 0 &&
+            row8 is InventoryPanelHit.EntryRow && row8.index == 8 &&
+            InventoryPanelLayout.hitAt(back.x + back.w / 2f, back.y + back.h / 2f) == InventoryPanelHit.Back &&
+            InventoryPanelLayout.hitAt(0.5f, 0.05f) == null &&
+            InventoryPanelLayout.hitAt(0.5f, 0.95f) == null &&
+            InventoryPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("chat panel itemAt hits the INVENTORY button centre and the button sits clear of the other rects") {
+        val button = ChatPanelLayout.inventoryButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.logArea, ChatPanelLayout.composerBox,
+            ChatPanelLayout.sendButton, ChatPanelLayout.doneButton,
+            ChatPanelLayout.imButton, ChatPanelLayout.groupButton,
+            ChatPanelLayout.offerButton, ChatPanelLayout.friendButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        ChatPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == ChatPanelItem.INVENTORY &&
+            inside && !overlap
+    }
+    check("chat panel render draws the INVENTORY button, teal, bottom row") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.inventoryButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("inventory list render draws folder rows bright and item rows dim") {
+        val pixels = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "INVENTORY",
+                entries = invMerged().listedEntries(invRoot),
+                hasInventory = true,
+            ),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("inventory list render shows the empty hints, each different from the others") {
+        val noInventory = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = false), 1024, 512,
+        )
+        val loading = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, loading = true), 1024, 512,
+        )
+        val emptyFolder = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(noInventory, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(loading, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(emptyFolder, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            !noInventory.contentEquals(loading) &&
+            !loading.contentEquals(emptyFolder) &&
+            !noInventory.contentEquals(emptyFolder)
+    }
+    check("inventory list render shows no dim rows for a folders-only folder") {
+        val skeleton = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val pixels = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "INVENTORY",
+                entries = skeleton.listedEntries(invRoot),
+                hasInventory = true,
+            ),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("inventory list render draws BACK teal and the status line, red on error") {
+        val error = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "Textures",
+                entries = invMerged().listedEntries(invRoot),
+                hasInventory = true,
+                status = "COULD NOT LOAD",
+                statusError = true,
+            ),
+            1024, 512,
+        )
+        val info = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "Textures",
+                entries = invMerged().listedEntries(invRoot),
+                hasInventory = true,
+                status = "LOADING...",
+            ),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ImPanelLayout.backButton, 1024, 512)
+        val y = (0.935f * 512).toInt()
+        formIs(formPx(error, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(error, 1024, bx, by, bw, bh, 13, 17, 23) > 0 &&
+            formCount(error, 1024, 0, y, 1024, 14, 248, 113, 113) > 0 &&
+            formCount(error, 1024, 0, y, 1024, 14, 203, 213, 225) == 0 &&
+            formCount(info, 1024, 0, y, 1024, 14, 248, 113, 113) == 0 &&
+            formCount(info, 1024, 0, y, 1024, 14, 203, 213, 225) > 0
     }
 
     println()

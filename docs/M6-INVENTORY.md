@@ -1,10 +1,74 @@
-# M6 parity — the inventory skeleton, step 12, and folder contents, step 13
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, and the inventory view, step 14
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
-bf0cd7a2 for step 13). Steps 12 + 13 host-verified by ProbeHarness
-sections 66 (11 checks) + 67 (17 checks, harness 1133 total).
+bf0cd7a2 for step 13; remote TBD for step 14). Steps 12 + 13 +
+14 host-verified by ProbeHarness
+sections 66 (11 checks) + 67 (17 checks) + 68 (13 checks,
+harness 1146 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 14 — the inventory view in VR
+
+The skeleton and the fetch are only the data — this step
+is the view: the wearer browses folders + items on the
+quad panel, opening folders through
+`RegionConnect.fetchInventoryFolder` (step 13) and reading
+the loaded contents off `VrInventory`.
+
+- **The entry** — `app/linkpoint/quest/xr/VrInventoryPanel.kt`:
+  `InventoryEntry` (a subfolder, or an item — folders open
+  when tapped, items are read-only for now: wearing an item
+  is a later M6 step, so a tap on an item does nothing
+  instead of pretending to wear it) + `VrInventory
+  .listedEntries(folderId)` (the subfolders first, sorted by
+  name — `InventoryState.children` sorts — then the items,
+  sorted by name — the fetch sorts them; an unloaded folder
+  lists the subfolders the skeleton already knows and no
+  items) + `VrInventory.folderTitle(folderId)` ("INVENTORY"
+  for the root — the root folder itself is never in the
+  skeleton, only its id — and for an unknown folder, the
+  folder's own name below, "Folder" for a blank name).
+  A folder row reads "NAME /" and draws bright; an item row
+  reads "NAME (TYPE)" (the trunk's asset-type label) and
+  draws dim, so an item never reads as openable.
+- **The view** — `InventoryPanelState` (the open folder's
+  title + entries + whether a fetch is in flight +
+  whether login carried an inventory at all) +
+  `InventoryPanelLayout` (the IM thread list's layout, shared
+  by design — the same nine rows at 28 px pitch, the same
+  BACK rect) + `renderInventoryPanelPixels`: the title
+  (clipped to the panel, so a long folder name never draws
+  off the edge), the rows, BACK, and the status line (red on
+  error). The empty hints, in order: "NO INVENTORY" when
+  login carried no inventory at all, "LOADING..." while a
+  fetch for the folder is in flight, "EMPTY FOLDER" when the
+  folder loaded with nothing in it.
+- **The button** — the chat view's INVENTORY button
+  (`ChatPanelItem.INVENTORY`): the top row is full (GROUPS /
+  OFFERS / the centred title / FRIENDS / IMS), so it sits on
+  the bottom row, left of DONE, the same size as DONE — no
+  badge, there is nothing to count in an inventory. The
+  sub-views (IM / group threads) hide it with the other
+  chat-view buttons, and a tap on its rect while inside one
+  does nothing, like the other four.
+- **The activity** — `inventoryOpen` / `inventoryFolderId`
+  (null is the root) / `inventoryStatus` / the pixel cache, the
+  pixels provider reading the live inventory each frame (a
+  fetch landing while the view is open fills the rows in at
+  once), the click dispatch (a folder row opens that folder,
+  an item row does nothing, BACK walks back up — to the
+  parent folder from a subfolder, to the chat view from the
+  root), and `openInventoryFolder(folderId)`: sets the open
+  folder, clears the status, and fetches the folder's contents
+  on the region scope when they are not loaded yet — the retry
+  step 13 promised on open. A failed fetch says "COULD NOT
+  LOAD" (only when the view still shows that folder — a fetch
+  for a folder the wearer already left never writes on the new
+  folder's view) and re-opening the folder retries. The view
+  closes with the chat panel (DONE / Y) and on a fresh login,
+  the open folder resetting to the root; the inventory itself
+  is per-account and stands across region crossings.
 
 ## Step 13 — folder contents over FetchInventoryDescendents2
 
@@ -152,10 +216,7 @@ two skeleton folders — Calling Cards (type 2) and Trash
 
 ## Still owed
 
-- An inventory view in VR (browsing folders, wearing items)
-  — that is a later M6 step, not this one. It opens folders
-  through `RegionConnect.fetchInventoryFolder` (step 13) and
-  reads the loaded contents off `VrInventory`; the root's
-  contents are already loaded by the connect, deeper folders
-  load on demand.
+- Wearing items from the inventory view (tap an item to
+  wear / attach it) — a later M6 step, not this one. The view
+  deliberately leaves items read-only until then.
 - First run on a Quest.

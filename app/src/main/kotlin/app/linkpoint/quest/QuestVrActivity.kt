@@ -95,10 +95,18 @@ import app.linkpoint.quest.xr.FriendPanelHit
 import app.linkpoint.quest.xr.FriendPanelLayout
 import app.linkpoint.quest.xr.FriendPanelMode
 import app.linkpoint.quest.xr.FriendPanelState
+import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
+import app.linkpoint.quest.xr.InventoryEntry
+import app.linkpoint.quest.xr.InventoryPanelHit
+import app.linkpoint.quest.xr.InventoryPanelLayout
+import app.linkpoint.quest.xr.InventoryPanelState
+import app.linkpoint.quest.xr.folderTitle
+import app.linkpoint.quest.xr.listedEntries
 import app.linkpoint.quest.xr.listedFriends
 import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
+import app.linkpoint.quest.xr.renderInventoryPanelPixels
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FaceSampler
@@ -836,6 +844,60 @@ class QuestVrActivity : Activity() {
     private var lastFriendState: FriendPanelState? = null
 
     /**
+     * Whether the panel shows the inventory view instead of
+     * the chat view (M6 step 14 — docs/M6-INVENTORY.md) — one
+     * folder's entries, or the root when [inventoryFolderId]
+     * is null. Volatile: the frame loop thread reads it (the
+     * pixels provider) while the loop thread writes it (a panel
+     * click, the chat view's INVENTORY button); the loop thread
+     * also writes it so the next frame's pixels switch at once.
+     * The view's own state (the open folder) is stepped on the
+     * loop thread (panel clicks) and read on the loop thread
+     * (the pixels provider) — the same thread, so no
+     * cross-thread write races it. The inventory itself
+     * ([inventory]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var inventoryOpen: Boolean = false
+        private set
+
+    /**
+     * The folder the inventory view shows, or null for the
+     * root (M6 step 14) — loop-thread only, like
+     * [inventoryOpen]. The root's id lives on the inventory
+     * itself; null here means "whatever the root is".
+     */
+    @Volatile
+    var inventoryFolderId: UUID? = null
+        private set
+
+    /** The inventory view's status line (M6 step 14) — loop-thread only, like the view flags above. */
+    private var inventoryStatus: String = ""
+    private var inventoryStatusError: Boolean = false
+
+    /**
+     * The folder whose contents a fetch is in flight for, or
+     * null when none is (M6 step 14) — written by the loop
+     * thread when it launches a fetch and by the region scope
+     * when the fetch lands or fails, so the pixels provider
+     * can say "LOADING..." while the folder fills in. Volatile
+     * for that cross-thread read; only ever one folder at a
+     * time — a second open retires the first fetch's flag, and
+     * the merge still lands (it is keyed by folder id).
+     */
+    @Volatile
+    private var inventoryLoadingFolder: UUID? = null
+
+    /**
+     * The last inventory pixels rendered for the panel + the
+     * state they were rendered from (M6 step 14) —
+     * loop-thread only, the inventory half of the chat's cache
+     * above.
+     */
+    private var lastInventoryPixels: ByteArray? = null
+    private var lastInventoryState: InventoryPanelState? = null
+
+    /**
      * The last capture pixels rendered for the panel + the state
      * they were rendered from (M5 step 4) — loop-thread only, the
      * capture half of the form's cache above.
@@ -1367,6 +1429,39 @@ class QuestVrActivity : Activity() {
             lastImState = state
             return pixels
         }
+        if (inventoryOpen) {
+            // The inventory view (M6 step 14): one folder's
+            // entries — the folder's subfolders (the skeleton
+            // already knows them) + its items (once the fetch
+            // landed). The entries are read from the live
+            // inventory each frame, so a fetch landing while
+            // the view is open fills the rows in at once, and a
+            // folder that never loaded reads "LOADING..." while
+            // its fetch is in flight. A null folder id is the
+            // root; a folder whose id the inventory does not
+            // know lists nothing, never a guessed folder.
+            val folderId = inventoryFolderId ?: inventory.rootId
+            val inv = inventory
+            val state = InventoryPanelState(
+                folderTitle = inv.folderTitle(folderId),
+                entries = folderId?.let { inv.listedEntries(it) } ?: emptyList(),
+                loading = folderId != null &&
+                    inventoryLoadingFolder == folderId &&
+                    folderId !in inv.state.loaded,
+                hasInventory = inv.hasSkeleton,
+                hover = hover,
+                status = inventoryStatus,
+                statusError = inventoryStatusError,
+            )
+            val cached = lastInventoryPixels
+            if (cached != null && lastInventoryState == state) return cached
+            val pixels = renderInventoryPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastInventoryPixels = pixels
+            lastInventoryState = state
+            return pixels
+        }
         if (chatOpen) {
             val state = ChatPanelState(
                 lines = chatLog.panelLines(),
@@ -1455,7 +1550,14 @@ class QuestVrActivity : Activity() {
      * opens that request, BACK returns to the chat view from
      * the list or to the list from a request, and ACCEPT /
      * DECLINE answers it (a tap on an already-answered request
-     * sends nothing).
+     * sends nothing). While the inventory view is up (M6 step
+     * 14), the click goes to its hits instead — the inventory
+     * view has no composer either: a folder row opens that
+     * folder (fetching its contents when they are not loaded
+     * yet), an item row does nothing (items are read-only here
+     * for now — wearing is a later step), and BACK walks back
+     * up: to the parent folder from a subfolder, to the chat
+     * view from the root.
      */
     private fun onPanelClick(click: PanelClick) {
         // The offer view (M6 step 9): the offer list, or one
@@ -1554,6 +1656,48 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The inventory view (M6 step 14): one folder's
+        // entries — the click goes to its hits instead, and
+        // never to the keyboard (the inventory view has no
+        // composer, so no keyboard ever opens from it). A folder
+        // row opens that folder (fetching its contents when they
+        // are not loaded yet); an item row does nothing — items
+        // are read-only here for now, wearing is a later M6
+        // step, so a tap never pretends to wear one. BACK walks
+        // back up: to the parent folder from a subfolder, to
+        // the chat view from the root.
+        if (inventoryOpen && keyboardField == null) {
+            val folderId = inventoryFolderId ?: inventory.rootId
+            when (val hit = InventoryPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                InventoryPanelHit.Back -> {
+                    // BACK: up one level — to the parent folder
+                    // when the open folder has one in the
+                    // inventory, else to the chat view (the root
+                    // has no parent, and neither does a folder
+                    // the inventory does not know). The status
+                    // clears with the step up.
+                    val parent = folderId?.let { inventory.folders[it]?.parentId }
+                    if (parent == null) {
+                        inventoryOpen = false
+                        inventoryFolderId = null
+                        inventoryStatus = ""
+                    } else {
+                        openInventoryFolder(parent)
+                    }
+                }
+                is InventoryPanelHit.EntryRow -> {
+                    val entries = folderId?.let { inventory.listedEntries(it) } ?: emptyList()
+                    val entry = entries.getOrNull(hit.index) ?: return
+                    // A folder opens; an item is read, not
+                    // pressed — wearing is a later step.
+                    if (entry is InventoryEntry.Folder) {
+                        openInventoryFolder(entry.folder.id)
+                    }
+                }
+            }
+            return
+        }
         // The group view (M6 step 6): the session list, or one
         // session's log + composer — but only when the keyboard
         // is not up from it (the keyboard's keys are panel
@@ -1594,6 +1738,9 @@ class QuestVrActivity : Activity() {
                     // The FRIENDS button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS (M6 step 11).
                     ChatPanelItem.FRIENDS -> return
+                    // The INVENTORY button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS (M6 step 14).
+                    ChatPanelItem.INVENTORY -> return
                 }
                 return
             }
@@ -1658,6 +1805,9 @@ class QuestVrActivity : Activity() {
                     // The FRIENDS button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS (M6 step 11).
                     ChatPanelItem.FRIENDS -> return
+                    // The INVENTORY button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS (M6 step 14).
+                    ChatPanelItem.INVENTORY -> return
                 }
                 return
             }
@@ -1736,6 +1886,17 @@ class QuestVrActivity : Activity() {
                     friendOpen = true
                     friendSessionId = null
                     friendStatus = ""
+                }
+                ChatPanelItem.INVENTORY -> {
+                    // The inventory view (M6 step 14) — the panel
+                    // switches from the chat view to the root
+                    // folder; BACK returns here from the root, or
+                    // to the parent folder from a subfolder.
+                    // Opening it fetches the root's contents when
+                    // they are not loaded yet — the same retry
+                    // step 13 promised on open.
+                    inventoryOpen = true
+                    openInventoryFolder(inventory.rootId)
                 }
             }
             return
@@ -2067,6 +2228,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one inventory folder in the inventory view (M6,
+     * step 14 — docs/M6-INVENTORY.md): sets the open folder
+     * (null is the root) and clears the view's status, then
+     * fetches the folder's contents when they are not loaded
+     * yet — the retry step 13 promised on open. The fetch runs
+     * on the region scope, never the loop thread: while it is
+     * in flight the view lists the subfolders the skeleton
+     * already knows with "LOADING..." on the status line, and
+     * the merge lands the items the frame it returns (the
+     * pixels provider reads the live inventory each frame). A
+     * failed fetch leaves the skeleton standing and says
+     * "COULD NOT LOAD" — re-opening the folder retries. The
+     * failure status only lands when the view still shows that
+     * folder: a fetch for a folder the wearer already left
+     * never writes on the new folder's view. Runs on the loop
+     * thread; the fetch itself runs on the region scope.
+     */
+    private fun openInventoryFolder(folderId: UUID?) {
+        inventoryFolderId = folderId
+        inventoryStatus = ""
+        inventoryStatusError = false
+        if (folderId == null) return
+        if (folderId in inventory.state.loaded) return
+        val rc = regionConnect ?: return
+        inventoryLoadingFolder = folderId
+        regionScope.launch {
+            val contents = try {
+                rc.fetchInventoryFolder(folderId)
+            } catch (_: Exception) {
+                if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+                if (inventoryFolderId == folderId) {
+                    inventoryStatus = "COULD NOT LOAD"
+                    inventoryStatusError = true
+                }
+                return@launch
+            }
+            if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+            if (contents != null) {
+                inventory = inventory.withContents(contents)
+            }
+        }
+    }
+
+    /**
      * Answers one inventory offer (M6 step 9) — loop thread.
      * The answer rides the region connect's
      * `answerInventoryOffer` (dialog 5 / 6, or 10 / 11 for a
@@ -2148,7 +2353,10 @@ class QuestVrActivity : Activity() {
      * it from the chat view's OFFERS button next time. The
      * friend view goes with it too (M6 step 11) — an unanswered
      * request stays unanswered, and the wearer answers it from
-     * the chat view's FRIENDS button next time.
+     * the chat view's FRIENDS button next time. The inventory
+     * view goes with it too (M6 step 14) — the open folder
+     * resets to the root, and the wearer browses it again from
+     * the chat view's INVENTORY button next time.
      */
     private fun closeChatPanel() {
         chatOpen = false
@@ -2162,6 +2370,9 @@ class QuestVrActivity : Activity() {
         offerSessionId = null
         friendOpen = false
         friendSessionId = null
+        inventoryOpen = false
+        inventoryFolderId = null
+        inventoryStatus = ""
         panelController?.hide()
     }
 
@@ -3145,6 +3356,15 @@ class QuestVrActivity : Activity() {
                         friendSessionId = null
                         friendStatus = ""
                         friendStatusError = false
+                        // The inventory view goes with it too (M6,
+                        // step 14): the view closes with the panel
+                        // and the open folder resets to the root —
+                        // the inventory itself is per-account and
+                        // stands, replaced only by the next login.
+                        inventoryOpen = false
+                        inventoryFolderId = null
+                        inventoryStatus = ""
+                        inventoryStatusError = false
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +

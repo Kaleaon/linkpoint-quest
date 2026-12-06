@@ -704,6 +704,21 @@ for VR one at a time.
   retries on open). Host-verified by ProbeHarness section 67
   (17 checks, harness 1133 total). Still owed: an inventory
   view in VR, first run on a Quest.
+- [x] Inventory view in VR, step 14 (landed Dec 5, 2026 —
+  docs/M6-INVENTORY.md): the pure-Kotlin `VrInventoryPanel`
+  (one folder's entries on the same quad panel — subfolders
+  first, sorted by name, then items, sorted by name; a folder
+  row reads "NAME /" and draws bright, an item row reads
+  "NAME (TYPE)" and draws dim, items read-only for now —
+  wearing is a later step), reached from the chat view's
+  INVENTORY button (bottom row, left of DONE — the top row is
+  full), opening folders through `RegionConnect
+  .fetchInventoryFolder` on demand with "LOADING..." while a
+  fetch is in flight and "COULD NOT LOAD" on a failed one,
+  BACK walking back up to the parent folder or the chat view
+  from the root. Host-verified by ProbeHarness section 68
+  (13 checks, harness 1146 total). Still owed: wearing items
+  from the view, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

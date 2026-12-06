@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, or FRIENDS. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, or INVENTORY. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -81,6 +81,16 @@ enum class ChatPanelItem {
      * request waits for an answer.
      */
     FRIENDS,
+    /**
+     * Opens the inventory view (M6 step 14) — the wearer
+     * browses folders + items from there; BACK returns here
+     * from the root, or to the parent folder from a subfolder.
+     * It carries no badge: there is nothing to count in an
+     * inventory. It sits on the bottom row, left of DONE: the
+     * top row is full (GROUPS / OFFERS / the centred title /
+     * FRIENDS / IMS), and the bottom row's left half was free.
+     */
+    INVENTORY,
 }
 
 /**
@@ -126,6 +136,15 @@ object ChatPanelLayout {
      * clear of both.
      */
     val friendButton = PanelRect(0.6094f, 0.0195f, 0.1719f, 0.0586f)
+    /**
+     * INVENTORY — bottom row, left of DONE; opens the
+     * inventory view (M6 step 14). The same size as DONE, so
+     * the bottom row reads as two buttons; the label
+     * ("INVENTORY", 9 characters) fits with room. It sits
+     * clear of DONE (0.3828..0.6172), the composer row above
+     * it, and the log area.
+     */
+    val inventoryButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -136,6 +155,7 @@ object ChatPanelLayout {
         ChatPanelItem.GROUPS -> groupButton
         ChatPanelItem.OFFERS -> offerButton
         ChatPanelItem.FRIENDS -> friendButton
+        ChatPanelItem.INVENTORY -> inventoryButton
     }
 
     /**
@@ -231,8 +251,9 @@ class ChatPanelToggle {
  * its group's display name, M6 step 6), [doneLabel] the bottom
  * button's label ("DONE" — the thread / session views pass
  * "BACK"), and [showImButton] whether the IMS, GROUPS,
- * OFFERS and FRIENDS buttons draw (the thread / session views
- * are already inside the IMs / groups, so they hide all four).
+ * OFFERS, FRIENDS and INVENTORY buttons draw (the thread /
+ * session views are already inside the IMs / groups, so they
+ * hide all five).
  * The defaults are the chat view itself, so existing callers
  * are unchanged.
  */
@@ -347,6 +368,24 @@ fun renderChatPanelPixels(
         val friendLabel = if (state.friendUnanswered > 0) "FRIENDS ($friendCount)" else "FRIENDS"
         val friendY = fy + (fh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, friendLabel, lineScale, fx + fw / 2, friendY, BUTTON_TEXT)
+
+        // INVENTORY — bottom row, left of DONE, opens the
+        // inventory view (M6 step 14); no badge — there is
+        // nothing to count in an inventory. The sub-views hide
+        // it: they are already inside the chat's views.
+        val (nx, ny, nw, nh) = intArrayOf(
+            (ChatPanelLayout.inventoryButton.x * width).toInt(),
+            (ChatPanelLayout.inventoryButton.y * height).toInt(),
+            (ChatPanelLayout.inventoryButton.w * width).toInt(),
+            (ChatPanelLayout.inventoryButton.h * height).toInt(),
+        )
+        val inventoryHovered = state.hover?.let { ChatPanelLayout.inventoryButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, nx, ny, nw, nh, if (inventoryHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (inventoryHovered) {
+            drawRectOutline(pixels, width, height, nx, ny, nw, nh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val inventoryY = ny + (nh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "INVENTORY", valueScale, nx + nw / 2, inventoryY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

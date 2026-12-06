@@ -1,0 +1,279 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.model.InventoryFolder
+import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.PendingOffer
+import java.util.UUID
+import kotlin.math.max
+
+/**
+ * M6 parity, step 14 — the inventory view in VR
+ * (docs/M6-INVENTORY.md, step 14).
+ *
+ * Pure Kotlin, no Android imports: the skeleton step 12
+ * built ([VrInventory]) and the contents step 13 fetched
+ * ([InventoryFetch] + [VrInventory.withContents]) become
+ * something the wearer can browse while in-world. The chat
+ * view (step 2) gains an INVENTORY button that opens the
+ * root folder; a row opens that subfolder — its contents
+ * fetched on demand through the region connect's
+ * [RegionConnect.fetchInventoryFolder] when they are not
+ * loaded yet — and BACK walks back up: to the parent folder
+ * from a subfolder, to the chat view from the root. The panel
+ * is the same quad swapchain, the same panel geometry, the
+ * same laser + trigger-click pointer as the form, the
+ * keyboard, the capture view, the chat view, the IM view, the
+ * group view, the offer view and the friend view — no native
+ * change rides this step.
+ *
+ * The list view reuses the IM thread list's layout
+ * ([ImPanelLayout]: the rows at y 48..300, BACK at y
+ * 392..436) and its row shape — one list shape, drawn four
+ * times now, so the views can never drift. Folders list
+ * first (sorted by name — [InventoryState.children]), then
+ * items (sorted by name — the fetch sorts them); a folder row
+ * reads "NAME /" and an item row "NAME (TYPE)" (the trunk's
+ * asset-type label, [PendingOffer.assetTypeLabelFor]).
+ *
+ * Honesty rules: a folder row is bright — tapping it opens
+ * the folder — and an item row is dim, because items are
+ * read-only here for now: wearing an item is a later M6 step,
+ * not this one, so a tap on an item does nothing instead of
+ * pretending to wear it. A folder whose contents have not
+ * loaded yet still lists the subfolders the skeleton already
+ * knows, with "LOADING..." on the status line until the fetch
+ * lands — the pixels provider reads the live inventory each
+ * frame, so the items appear the frame the merge lands. A
+ * folder with no inventory at all reads "NO INVENTORY", never
+ * a pretend root; an empty folder reads "EMPTY FOLDER". The
+ * inventory is per-account, so the view stands across region
+ * crossings and a fresh login replaces it with the new
+ * account's (the view closes with the panel, like the other
+ * sub-views).
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many entries the list shows — the newest ones, folders first. */
+const val INVENTORY_PANEL_VISIBLE_ENTRIES: Int = 9
+
+/**
+ * One row of the inventory list — a subfolder, or an item.
+ * Folders open when tapped; items are read-only for now
+ * (wearing is a later M6 step), so the rasterizer draws them
+ * dim and the activity ignores a tap on one.
+ */
+sealed interface InventoryEntry {
+    /** A subfolder — tapping it opens the folder. */
+    data class Folder(val folder: InventoryFolder) : InventoryEntry
+    /** An item — read-only for now, wearing is a later step. */
+    data class Item(val item: InventoryItem) : InventoryEntry
+
+    /**
+     * The row's text: a folder reads "NAME /" (the slash
+     * marks it as openable) and an item "NAME (TYPE)" (the
+     * trunk's asset-type label). A blank name reads as the
+     * fallback — "Folder" for a folder, the type label for
+     * an item — never as a blank row.
+     */
+    fun describe(): String = when (this) {
+        is Folder -> "${folder.name.ifBlank { "Folder" }} /"
+        is Item -> {
+            val type = PendingOffer.assetTypeLabelFor(item.assetType)
+            if (item.name.isBlank()) type else "${item.name} ($type)"
+        }
+    }
+}
+
+/**
+ * The entries of one folder, in list order: the subfolders
+ * first, sorted by name ([InventoryState.children] sorts),
+ * then the items, sorted by name (the fetch sorts them).
+ * An unloaded folder lists the subfolders the skeleton
+ * already knows and no items — the fetch fills the items in
+ * when it lands. An unknown folder lists nothing.
+ */
+fun VrInventory.listedEntries(folderId: UUID): List<InventoryEntry> {
+    val folders = state.children(folderId).map { InventoryEntry.Folder(it) }
+    val items = (state.items[folderId] ?: emptyList()).map { InventoryEntry.Item(it) }
+    return folders + items
+}
+
+/**
+ * The title for one folder: the folder's own name, or
+ * "INVENTORY" for the root (the root folder itself is never
+ * in the skeleton — only its id is) and for an unknown
+ * folder, never a guessed name. A blank folder name reads as
+ * "Folder".
+ */
+fun VrInventory.folderTitle(folderId: UUID?): String {
+    if (folderId == null) return "INVENTORY"
+    if (folderId == rootId) return "INVENTORY"
+    return folders[folderId]?.name?.ifBlank { "Folder" } ?: "INVENTORY"
+}
+
+/**
+ * One snapshot of the inventory view, as the panel draws it.
+ * [folderTitle] is the open folder's title
+ * ([VrInventory.folderTitle]); [entries] is the visible slice
+ * of the folder ([VrInventory.listedEntries], folders first,
+ * then items); [loading] says a fetch for this folder is in
+ * flight (the rows may still be filling in); [hasInventory]
+ * says login carried an inventory at all — without one the
+ * view reads "NO INVENTORY" instead of a pretend root.
+ * [hover] is the loop thread's live hover. [status] is the
+ * one-line confirmation / refusal shown at the bottom.
+ */
+data class InventoryPanelState(
+    val folderTitle: String = "INVENTORY",
+    val entries: List<InventoryEntry> = emptyList(),
+    val loading: Boolean = false,
+    val hasInventory: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the inventory list — an entry row (by visible index) or BACK. */
+sealed interface InventoryPanelHit {
+    /** A tap on the [index]-th visible entry row — opens that folder, or nothing for an item. */
+    data class EntryRow(val index: Int) : InventoryPanelHit
+    /** BACK — to the parent folder, or to the chat view from the root. */
+    object Back : InventoryPanelHit
+}
+
+/**
+ * The inventory list's hit test — the IM thread list's
+ * layout ([ImPanelLayout]), shared by design: the same
+ * 1024×512 panel, the same nine rows at 28 px pitch, the
+ * same BACK rect, so the four lists can never drift. The hit
+ * type is the inventory's own ([InventoryPanelHit]) so the
+ * activity's `when` reads as inventory, not threads.
+ */
+object InventoryPanelLayout {
+    /**
+     * The list hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). BACK wins
+     * over a row — the rects do not overlap, so the order is
+     * only a guard. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): InventoryPanelHit? {
+        return when (val hit = ImPanelLayout.hitAt(u, v)) {
+            null -> null
+            ImPanelHit.Back -> InventoryPanelHit.Back
+            is ImPanelHit.ThreadRow -> InventoryPanelHit.EntryRow(hit.index)
+        }
+    }
+}
+
+/**
+ * Renders the inventory view into RGBA8 pixels, top row first —
+ * the same convention as the form, the keyboard, the capture
+ * view, the chat view, the IM view, the group view, the offer
+ * view and the friend view, so the upload swizzles R↔B for a
+ * BGRA runtime exactly like the copy does. [width] / [height]
+ * must be positive (a programming error throws); any size
+ * works — the layout is fractional, the font scales with the
+ * height.
+ *
+ * One row per entry — folders first, then items: a folder row
+ * reads "NAME /" and draws bright (tapping it opens the
+ * folder), an item row reads "NAME (TYPE)" and draws dim (an
+ * item is read-only for now — wearing is a later M6 step, so
+ * it never reads as openable). Or the empty hint when the
+ * folder has nothing to show yet: "NO INVENTORY" when login
+ * carried no inventory at all, "LOADING..." while a fetch for
+ * the folder is in flight, "EMPTY FOLDER" when the folder
+ * loaded with nothing in it — so an empty folder reads as
+ * empty, never as a broken panel. A row longer than the list
+ * area clips to its prefix; a status longer than the panel
+ * clips to its centred prefix.
+ */
+fun renderInventoryPanelPixels(
+    state: InventoryPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred — the open folder's name, clipped to the
+    // panel like the status line, so a long folder name never
+    // draws off the panel's edge.
+    val maxTitleChars = max(1, width / (6 * titleScale))
+    drawTextCentred(
+        pixels, width, height, state.folderTitle.take(maxTitleChars), titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The entries: one row each, folders first then items — or
+    // the empty hint when the folder has nothing to show yet.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    if (state.entries.isEmpty()) {
+        val hint = when {
+            !state.hasInventory -> "NO INVENTORY"
+            state.loading -> "LOADING..."
+            else -> "EMPTY FOLDER"
+        }
+        drawTextCentred(
+            pixels, width, height, hint, lineScale,
+            lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        val maxChars = max(1, lw / (6 * lineScale))
+        val shown = state.entries.take(INVENTORY_PANEL_VISIBLE_ENTRIES)
+        shown.forEachIndexed { i, entry ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            // A folder row draws bright — tapping it opens the
+            // folder — and an item row draws dim, because an
+            // item is read-only here for now and never reads as
+            // openable.
+            drawText(
+                pixels, width, height, entry.describe().take(maxChars),
+                lineScale, lx, y,
+                if (entry is InventoryEntry.Folder) VALUE_TEXT else LABEL_TEXT,
+            )
+        }
+    }
+
+    // BACK: teal, centred under the rows.
+    val (bx, by, bw, bh) = intArrayOf(
+        (ImPanelLayout.backButton.x * width).toInt(),
+        (ImPanelLayout.backButton.y * height).toInt(),
+        (ImPanelLayout.backButton.w * width).toInt(),
+        (ImPanelLayout.backButton.h * height).toInt(),
+    )
+    val backHovered = state.hover?.let { ImPanelLayout.backButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, bx, by, bw, bh, if (backHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (backHovered) {
+        drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val backY = by + (bh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

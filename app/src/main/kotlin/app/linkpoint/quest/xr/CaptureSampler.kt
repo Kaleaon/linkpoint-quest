@@ -170,6 +170,10 @@ class CaptureSampler(
     var lastChatTogglePresses: Int = 0
         private set
 
+    /** X presses seen so far — the frame loop mirrors this count and fires once per new press (M6 step 27). */
+    var lastRadarTogglePresses: Int = 0
+        private set
+
     /** The Touch → locomotion state machine (fly, snap-turn yaw, jump latch) — one per VR session. */
     val locomotion: Locomotion = Locomotion()
 
@@ -178,6 +182,9 @@ class CaptureSampler(
 
     /** The chat-panel toggle (Y press edge) — one per VR session (M6 step 2). */
     val chatPanelToggle: ChatPanelToggle = ChatPanelToggle()
+
+    /** The radar-panel toggle (X press edge) — one per VR session (M6 step 27). */
+    val radarPanelToggle: RadarPanelToggle = RadarPanelToggle()
 
     /** Samples solved into a pose. */
     var samplesOk: Int = 0
@@ -205,6 +212,7 @@ class CaptureSampler(
         locomotion.reset()
         pointer.reset()
         chatPanelToggle.reset()
+        radarPanelToggle.reset()
         previousTimestampNs = null
         previousHeadYaw = null
         lastSolved = null
@@ -213,6 +221,7 @@ class CaptureSampler(
         lastPointer = null
         lastControllers = null
         lastChatTogglePresses = 0
+        lastRadarTogglePresses = 0
     }
 
     /**
@@ -286,6 +295,12 @@ class CaptureSampler(
             // a press held through a hide / show fires nothing
             // when the panel returns.
             if (chatPanelToggle.step(touch)) lastChatTogglePresses++
+
+            // M6 radar panel (docs/M6-RADAR.md, step 27): the X
+            // press edge toggles the radar panel — stepped on
+            // every good sample, whether a panel is up or not,
+            // the same discipline as the chat toggle above.
+            if (radarPanelToggle.step(touch)) lastRadarTogglePresses++
 
             // M4 panel interaction: the controllers' aim poses +
             // triggers become the panel pointer (laser + hover +

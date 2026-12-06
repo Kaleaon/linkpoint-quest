@@ -42,7 +42,14 @@ import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
+import app.linkpoint.quest.xr.RadarPanelHit
+import app.linkpoint.quest.xr.RadarPanelLayout
+import app.linkpoint.quest.xr.RadarPanelState
+import app.linkpoint.quest.xr.RadarPlot
 import app.linkpoint.quest.xr.ResidentPresence
+import app.linkpoint.quest.xr.radarPlotFor
+import app.linkpoint.quest.xr.radarRowsFor
+import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
@@ -776,6 +783,32 @@ class QuestVrActivity : Activity() {
      */
     private var lastChatPixels: ByteArray? = null
     private var lastChatState: ChatPanelState? = null
+
+    /**
+     * Whether the panel shows the radar view instead of the chat
+     * view (M6 step 27 — docs/M6-RADAR.md): the north-up plot of
+     * the nearby residents + the tap-to-IM list. Volatile: the
+     * frame loop thread reads it (the pixels provider) while the
+     * loop thread writes it (an X press, a panel click); the loop
+     * thread also writes it so the next frame's pixels switch at
+     * once. The view's own state (the plot) is read fresh from
+     * the scene's presence each frame, never stored.
+     */
+    @Volatile
+    var radarOpen: Boolean = false
+        private set
+
+    /** The radar view's status line (M6 step 27) — loop-thread only, like the view flag above. */
+    private var radarStatus: String = ""
+    private var radarStatusError: Boolean = false
+
+    /**
+     * The last radar pixels rendered for the panel + the state
+     * they were rendered from (M6 step 27) — loop-thread only, the
+     * radar half of the form's cache above.
+     */
+    private var lastRadarPixels: ByteArray? = null
+    private var lastRadarState: RadarPanelState? = null
 
     /**
      * Whether the panel shows the IM view instead of the chat
@@ -1805,6 +1838,42 @@ class QuestVrActivity : Activity() {
             lastTeleportState = state
             return pixels
         }
+        if (radarOpen) {
+            // The radar view (M6 step 27): the north-up plot of
+            // the nearby residents + the tap-to-IM list — the
+            // plot is read fresh from the scene's presence each
+            // frame, so a resident walking in or out moves
+            // their dot the frame the snapshot says so, and a
+            // name resolving lights their dot up at once. The
+            // centre is the avatar's region position (the rig
+            // placement's feet — the head is directly above
+            // them, so the plot's x / y are the head's); with no
+            // placement yet the plot draws empty and the status
+            // reads NOT CONNECTED.
+            val head = currentRigPlacement()?.avatarPosition
+            val presence = lastPresence
+            val plot = if (head != null && presence != null) {
+                radarPlotFor(presence, head)
+            } else {
+                RadarPlot.EMPTY
+            }
+            val state = RadarPanelState(
+                plot = plot,
+                rows = radarRowsFor(plot),
+                headKnown = head != null,
+                hover = hover,
+                status = if (head == null) "NOT CONNECTED" else radarStatus,
+                statusError = head == null || radarStatusError,
+            )
+            val cached = lastRadarPixels
+            if (cached != null && lastRadarState == state) return cached
+            val pixels = renderRadarPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastRadarPixels = pixels
+            lastRadarState = state
+            return pixels
+        }
         if (chatOpen) {
             val state = ChatPanelState(
                 lines = chatLog.panelLines(),
@@ -2280,6 +2349,37 @@ class QuestVrActivity : Activity() {
                 TeleportPanelItem.HOME -> sendTeleportHome()
                 TeleportPanelItem.LANDMARKS -> openLandmarkPicker()
                 TeleportPanelItem.BACK -> teleportOpen = false
+            }
+            return
+        }
+        // The radar view (M6 step 27): BACK, or one list row
+        // opening that resident's IM thread — but only when the
+        // keyboard is not up from it (the radar opens no
+        // keyboard, so this is the whole branch). A row whose
+        // resident has never messaged gains an empty thread
+        // first, so the composer works at once; the plot itself
+        // is read, not pressed.
+        if (radarOpen && keyboardField == null) {
+            val head = currentRigPlacement()?.avatarPosition
+            val presence = lastPresence
+            val plot = if (head != null && presence != null) {
+                radarPlotFor(presence, head)
+            } else {
+                RadarPlot.EMPTY
+            }
+            val rows = radarRowsFor(plot)
+            when (val hit = RadarPanelLayout.itemAt(click.u, click.v, rows.size)) {
+                null -> return
+                RadarPanelHit.Back -> closeRadarPanel()
+                is RadarPanelHit.Row -> {
+                    val row = rows.getOrNull(hit.index) ?: return
+                    imLog = imLog.ensureThread(row.agentId, row.name)
+                    imOpen = true
+                    imPeer = row.agentId
+                    imLog = imLog.markRead(row.agentId)
+                    radarOpen = false
+                    imStatus = ""
+                }
             }
             return
         }
@@ -3195,6 +3295,8 @@ class QuestVrActivity : Activity() {
      */
     private fun closeChatPanel() {
         chatOpen = false
+        radarOpen = false
+        radarStatus = ""
         keyboardField = null
         keyboard.reset()
         imOpen = false
@@ -3229,6 +3331,7 @@ class QuestVrActivity : Activity() {
         if (chatOpen) {
             closeChatPanel()
         } else {
+            radarOpen = false
             chatOpen = true
             keyboardField = null
             keyboard.reset()
@@ -3236,6 +3339,38 @@ class QuestVrActivity : Activity() {
             panelController?.show()
             runOnUiThread { renderStatus() }
         }
+    }
+
+    /**
+     * The radar-panel toggle (M6 step 27) — the frame loop
+     * delivers an X press edge here, on the loop thread. Before
+     * login the panel is the form and X does nothing; after
+     * login it opens the radar view (closing the chat view
+     * first — the two share the one quad panel) or closes it
+     * again. A panel that never existed (no quad swapchain)
+     * still toggles the flag — the pixels provider returns null
+     * without a panel, so nothing renders, and X stays the way
+     * back.
+     */
+    private fun onRadarToggle() {
+        if (viewerSession == null) return
+        if (radarOpen) {
+            closeRadarPanel()
+        } else {
+            closeChatPanel()
+            radarOpen = true
+            keyboardField = null
+            keyboard.reset()
+            panelController?.show()
+            runOnUiThread { renderStatus() }
+        }
+    }
+
+    /** Closes the radar view (M6 step 27) — the panel hides with it, like the chat view's close. */
+    private fun closeRadarPanel() {
+        radarOpen = false
+        radarStatus = ""
+        panelController?.hide()
     }
 
     /**
@@ -3835,8 +3970,12 @@ class QuestVrActivity : Activity() {
                     // the same way, its log stands the same way.
                     // The group view goes with it too (M6 step
                     // 6) — its draft clears the same way, its log
-                    // stands the same way.
+                    // stands the same way. The radar view goes
+                    // with it too (M6 step 27) — it is a view of
+                    // the old region's presence, so it closes.
                     chatOpen = false
+                    radarOpen = false
+                    radarStatus = ""
                     chatDraft = ""
                     chatCursor = 0
                     chatStatus = ""
@@ -4096,6 +4235,9 @@ class QuestVrActivity : Activity() {
                                         // A Y press toggles the chat
                                         // panel (M6 step 2).
                                         onChatToggle = { onChatToggle() },
+                                        // An X press toggles the radar
+                                        // panel (M6 step 27).
+                                        onRadarToggle = { onRadarToggle() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -4320,8 +4462,13 @@ class QuestVrActivity : Activity() {
                         // log. The IM view goes with it (M6 step
                         // 4) — its draft clears with its log. The
                         // group view goes with it too (M6 step
-                        // 6) — its draft clears with its log.
+                        // 6) — its draft clears with its log. The
+                        // radar view goes with it too (M6 step
+                        // 27) — it is a view of the old region's
+                        // presence, so it closes.
                         chatOpen = false
+                        radarOpen = false
+                        radarStatus = ""
                         chatDraft = ""
                         chatCursor = 0
                         chatStatus = ""

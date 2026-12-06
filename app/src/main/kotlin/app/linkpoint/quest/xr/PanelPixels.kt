@@ -169,6 +169,54 @@ internal fun drawRectOutline(pixels: ByteArray, width: Int, height: Int, x0: Int
     fillRect(pixels, width, height, x0 + w - thickness, y0, thickness, h, color)
 }
 
+/**
+ * A circle's outline, 1 px, centred on (cx, cy) — the
+ * midpoint algorithm, clipped at the image edge (setPixel
+ * does not clip, so every plotted point is checked first).
+ * A radius of 0 or less draws nothing.
+ */
+internal fun drawCircleOutline(pixels: ByteArray, width: Int, height: Int, cx: Int, cy: Int, radius: Int, color: Rgb) {
+    if (radius <= 0) return
+    fun plot(x: Int, y: Int) {
+        if (x in 0 until width && y in 0 until height) {
+            setPixel(pixels, width, x, y, color.r, color.g, color.b)
+        }
+    }
+    var x = 0
+    var y = radius
+    var d = 1 - radius
+    while (x <= y) {
+        plot(cx + x, cy + y)
+        plot(cx - x, cy + y)
+        plot(cx + x, cy - y)
+        plot(cx - x, cy - y)
+        plot(cx + y, cy + x)
+        plot(cx - y, cy + x)
+        plot(cx + y, cy - x)
+        plot(cx - y, cy - x)
+        if (d < 0) {
+            d += 2 * x + 3
+        } else {
+            d += 2 * (x - y) + 5
+            y--
+        }
+        x++
+    }
+}
+
+/**
+ * A filled circle centred on (cx, cy) — one horizontal span
+ * per row, clipped by fillRect. A radius of 0 or less draws
+ * nothing.
+ */
+internal fun fillCircle(pixels: ByteArray, width: Int, height: Int, cx: Int, cy: Int, radius: Int, color: Rgb) {
+    if (radius <= 0) return
+    for (dy in -radius..radius) {
+        val dx = kotlin.math.sqrt((radius * radius - dy * dy).toDouble()).toInt()
+        fillRect(pixels, width, height, cx - dx, cy + dy, 2 * dx + 1, 1, color)
+    }
+}
+
 internal fun textWidth(text: String, scale: Int): Int =
     if (text.isEmpty()) 0 else text.length * 6 * scale - scale
 

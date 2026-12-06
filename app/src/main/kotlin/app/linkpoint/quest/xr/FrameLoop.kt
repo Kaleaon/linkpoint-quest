@@ -146,6 +146,16 @@ class FrameLoop(
      */
     private val onChatToggle: (() -> Unit)? = null,
     /**
+     * The M6 step 27 radar-panel toggle delivery: when the
+     * sampler's X edge fires a new press, the loop hands it here
+     * (loop thread) — the activity toggles the radar panel. Null
+     * when unwired — presses are then only mirrored in
+     * [radarTogglesDelivered]'s count, as the clicks are. A
+     * handler failure never fails the frame: it is counted
+     * ([radarToggleFailures]) and the loop continues.
+     */
+    private val onRadarToggle: (() -> Unit)? = null,
+    /**
      * The wearer's effective capture toggles (docs/M5-CAPTURE-TOGGLE.md):
      * read once per iteration, so a flip takes effect the same
      * frame it happens. Null means no policy — every output on
@@ -394,6 +404,21 @@ class FrameLoop(
     /** Y presses seen so far — the dispatch fires once per new press, never twice for a mirrored state. */
     private var lastSeenChatTogglePresses: Int = 0
 
+    /** Radar-panel toggles delivered to [onRadarToggle] so far (M6 step 27). */
+    var radarTogglesDelivered: Int = 0
+        private set
+
+    /** Radar-toggle handler failures — the frame rendered on, the toggle was lost, never a crash. */
+    var radarToggleFailures: Int = 0
+        private set
+
+    /** The latest radar-toggle handler failure's reason, null when none has failed. */
+    var lastRadarToggleFailure: String? = null
+        private set
+
+    /** X presses seen so far — the dispatch fires once per new press, never twice for a mirrored state. */
+    private var lastSeenRadarTogglePresses: Int = 0
+
     /** The latest per-frame failure's reason, null when none has failed. */
     var lastFailure: String? = null
         private set
@@ -583,6 +608,28 @@ class FrameLoop(
                             chatToggleFailures++
                             lastChatToggleFailure =
                                 "chat toggle handler failed: " +
+                                    (t.message ?: t::class.simpleName)
+                        }
+                    }
+                }
+                // M6 step 27: a new X press toggles the radar
+                // panel — once per press, never twice for a state
+                // the loop merely mirrors again (a held X fires
+                // nothing). A handler failure never fails the
+                // frame: it is counted and the toggle is lost.
+                // The toggle is not panel-gated: it is how a
+                // hidden panel comes back, so it fires whether
+                // the panel is up or not.
+                if (capture.lastRadarTogglePresses > lastSeenRadarTogglePresses) {
+                    lastSeenRadarTogglePresses = capture.lastRadarTogglePresses
+                    if (onRadarToggle != null) {
+                        try {
+                            onRadarToggle()
+                            radarTogglesDelivered++
+                        } catch (t: Throwable) {
+                            radarToggleFailures++
+                            lastRadarToggleFailure =
+                                "radar toggle handler failed: " +
                                     (t.message ?: t::class.simpleName)
                         }
                     }

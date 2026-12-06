@@ -221,6 +221,21 @@ data class VrImLog(
         return copy(threads = threads + (peerId to thread.markRead()))
     }
 
+    /**
+     * The thread for a peer, created empty when they have never
+     * messaged (or been messaged) — the radar view's tap-to-IM
+     * (M6 step 27) opens the thread so the wearer can write
+     * first. Returns this log unchanged when the thread already
+     * exists, and never touches [latestPeerId]: an empty thread
+     * the wearer opened is not the thread that spoke last. A
+     * later incoming line still appends into it, and the first
+     * own send still logs through [appendOwn].
+     */
+    fun ensureThread(peerId: UUID, peerName: String): VrImLog {
+        if (threads.containsKey(peerId)) return this
+        return copy(threads = threads + (peerId to ImThread.forPeer(peerId, peerName)))
+    }
+
     /** All threads read — the counts clear, the lines stay. */
     fun markAllRead(): VrImLog {
         if (totalUnread == 0) return this

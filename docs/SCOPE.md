@@ -933,6 +933,18 @@ section, docs/M2-RIG-PLACEMENT.md.
   status line reading "ground plane" while held on it.
   Host-verified by ProbeHarness section 80 (6 checks,
   harness 1329 total). Still owed: first run on a Quest.
+- [x] Radar panel, step 27 (landed
+  Dec 6, 2026 — docs/M6-RADAR.md): the flat viewer's radar
+  rebuilt for the VR panel — a north-up plot of the nearby
+  residents inside the 32 m presence range (the wearer as a
+  white dot at the centre, range rings at half and full
+  range, distances horizontal so a resident's height never
+  moves their dot) + a tap-to-IM list beside it (a row opens
+  that resident's thread, created empty when they have never
+  messaged) + the X button (left primary, the free face
+  button) toggling it open and closed. Host-verified by
+  ProbeHarness section 81 (14 checks, harness TBD total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

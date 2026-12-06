@@ -463,6 +463,16 @@ import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderChatPanelPixels
+import app.linkpoint.quest.xr.RADAR_LIST_ROWS
+import app.linkpoint.quest.xr.RADAR_RANGE_M
+import app.linkpoint.quest.xr.RadarPanelHit
+import app.linkpoint.quest.xr.RadarPanelLayout
+import app.linkpoint.quest.xr.RadarPanelState
+import app.linkpoint.quest.xr.RadarPanelToggle
+import app.linkpoint.quest.xr.RadarPlot
+import app.linkpoint.quest.xr.radarPlotFor
+import app.linkpoint.quest.xr.radarRowsFor
+import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
 import app.linkpoint.quest.xr.panelRayHit
 import app.linkpoint.quest.xr.placePanelInFrontOfHead
@@ -16691,6 +16701,241 @@ fun main(args: Array<String>) {
             openResult == FrameLoopResult.RENDERED &&
             openLoop.lastObjectDrag?.held == true &&
             openLoop.lastObjectDrag?.groundPlane == false
+    }
+
+    // --- 81. M6 radar panel, step 27 (docs/M6-RADAR.md): the
+    // flat viewer's radar rebuilt for the VR panel — a
+    // north-up plot of the nearby residents inside the presence
+    // range, the wearer as a white dot at the centre, range
+    // rings at half and full range, a tap-to-IM list beside it,
+    // and the X button (left primary) toggling it open and
+    // closed. Distances are horizontal: the plot is top-down,
+    // so a resident's height never moves their dot.
+    fun radarPresence(vararg objects: SimObject) =
+        presenceFromSnapshot(presenceSnapshot(*objects), ownId, presenceHead)
+    // The plot's pixel geometry at 1024×512, from the layout's
+    // fractions — the same arithmetic the rasterizer uses, so
+    // the checks assert the mapping, not the constants.
+    fun radarPlotPx(width: Int = 1024, height: Int = 512): IntArray {
+        val px = (RadarPanelLayout.plotArea.x * width).toInt()
+        val py = (RadarPanelLayout.plotArea.y * height).toInt()
+        val pw = (RadarPanelLayout.plotArea.w * width).toInt()
+        val ph = (RadarPanelLayout.plotArea.h * height).toInt()
+        val side = minOf(pw, ph)
+        return intArrayOf(px, py, pw, ph, px + pw / 2, py + ph / 2, side / 2)
+    }
+    check("radar plot: an east resident plots right of centre, a north resident plots up") {
+        val eastId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val northId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val presence = radarPresence(
+            avatarObject(1L, eastId, 16f),
+            avatarObject(2L, northId, 0f, 17.66f),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        val east = plot.dots.firstOrNull { it.agentId == eastId }
+        val north = plot.dots.firstOrNull { it.agentId == northId }
+        plot.totalInRange == 2 && plot.dots.size == 2 &&
+            east != null && east.dxM == 16f && east.dyM == 0f &&
+            kotlin.math.abs(east.distanceM - 16f) < 0.001f &&
+            north != null && north.dxM == 0f &&
+            kotlin.math.abs(north.dyM - 16f) < 0.001f &&
+            kotlin.math.abs(north.distanceM - 16f) < 0.001f
+    }
+    check("radar plot: out-of-range residents drop, and height never moves a dot") {
+        val nearId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val farId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val skyId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val presence = radarPresence(
+            avatarObject(1L, nearId, 8f),
+            avatarObject(2L, farId, 33f),
+            avatarObject(3L, skyId, 8f, 1.66f, 20f),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        // The presence already drops the 33 m resident; the sky
+        // resident (8 m east, 20 m up) plots at 8 m, not at
+        // their 3D distance of ~21.5 m.
+        plot.totalInRange == 2 && plot.dots.size == 2 &&
+            plot.dots.all { it.distanceM <= RADAR_RANGE_M } &&
+            plot.dots.firstOrNull { it.agentId == skyId }?.let {
+                kotlin.math.abs(it.distanceM - 8f) < 0.001f && it.dxM == 8f && it.dyM == 0f
+            } == true &&
+            plot.dots.none { it.agentId == farId }
+    }
+    check("radar rows: nearest first, capped at nine, unresolved reads Resident") {
+        val ids = (1..11).map { UUID.fromString("33333333-3333-3333-3333-33333333333$it".take(36)) }
+        // Eleven residents at 2..22 m east; the second-nearest
+        // is the only resolved one.
+        val named = presenceFromSnapshot(
+            presenceSnapshot(
+                *ids.mapIndexed { i, id ->
+                    avatarObject((i + 1).toLong(), id, (2 + i * 2).toFloat())
+                }.toTypedArray(),
+            ),
+            ownId, presenceHead, mapOf(ids[1] to "Pyn"),
+        )
+        val rows = radarRowsFor(radarPlotFor(named, presenceHead))
+        rows.size == RADAR_LIST_ROWS &&
+            rows[0].agentId == ids[0] &&
+            rows[1].agentId == ids[1] && rows[1].name == "Pyn" && rows[1].nameResolved &&
+            rows[0].name == NAMEPLATE_FALLBACK_TEXT && !rows[0].nameResolved &&
+            rows.map { it.distanceM } == rows.map { it.distanceM }.sorted() &&
+            kotlin.math.abs(rows[0].distanceM - 2f) < 0.001f
+    }
+    check("radar layout: BACK and rows hit, a row past the list and the plot miss") {
+        val back = RadarPanelLayout.itemAt(0.7266f, 0.8086f, 3)
+        val row0 = RadarPanelLayout.itemAt(0.7149f, 0.1992f, 3)
+        val row2 = RadarPanelLayout.itemAt(0.7149f, 0.3086f, 3)
+        val pastList = RadarPanelLayout.itemAt(0.7149f, 0.3086f, 2)
+        val plot = RadarPanelLayout.itemAt(0.25f, 0.5f, 3)
+        val nan = RadarPanelLayout.itemAt(Float.NaN, 0.5f, 3)
+        back == RadarPanelHit.Back &&
+            row0 == RadarPanelHit.Row(0) && row2 == RadarPanelHit.Row(2) &&
+            pastList == null && plot == null && nan == null
+    }
+    check("radar panel toggle fires on the X press edge only") {
+        val toggle = RadarPanelToggle()
+        val first = toggle.step(yTouch(TOUCH_BUTTON_PRIMARY))
+        val held = toggle.step(yTouch(TOUCH_BUTTON_PRIMARY))
+        first && !held && toggle.presses == 1
+    }
+    check("radar panel toggle ignores Y, A, B, and menu") {
+        val toggle = RadarPanelToggle()
+        val y = toggle.step(yTouch(TOUCH_BUTTON_SECONDARY))
+        val menu = toggle.step(yTouch(TOUCH_BUTTON_MENU))
+        val right = TouchState(
+            TouchHand(0f, 0f, 0),
+            TouchHand(0f, 0f, TOUCH_BUTTON_PRIMARY or TOUCH_BUTTON_SECONDARY),
+            1_000_000L,
+        )
+        val ab = toggle.step(right)
+        !y && !menu && !ab && toggle.presses == 0
+    }
+    check("radar panel toggle re-fires after release and press, and reset clears") {
+        val toggle = RadarPanelToggle()
+        toggle.step(yTouch(TOUCH_BUTTON_PRIMARY))
+        toggle.step(yTouch(0))
+        val second = toggle.step(yTouch(TOUCH_BUTTON_PRIMARY))
+        val count = toggle.presses
+        toggle.reset()
+        val afterReset = toggle.step(yTouch(TOUCH_BUTTON_PRIMARY))
+        second && count == 2 && toggle.presses == 1 && afterReset
+    }
+    check("radar render returns width*height*4 RGBA bytes at any size") {
+        renderRadarPanelPixels(RadarPanelState(), 1024, 512).size == 1024 * 512 * 4 &&
+            renderRadarPanelPixels(RadarPanelState(), 256, 128).size == 256 * 128 * 4
+    }
+    check("radar render draws the wearer white at the centre, an east dot teal, and both range rings") {
+        val eastId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        // Resolved, so the dot draws teal — an unresolved dot
+        // draws dim, and that is the next check's case.
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, eastId, 8f)),
+            ownId, presenceHead, mapOf(eastId to "Pyn"),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        val state = RadarPanelState(
+            plot = plot, rows = radarRowsFor(plot), headKnown = true,
+        )
+        val pixels = renderRadarPanelPixels(state, 1024, 512)
+        val plotPx = radarPlotPx()
+        val cx = plotPx[4]
+        val cy = plotPx[5]
+        val half = plotPx[6]
+        // The 8 m east dot sits a quarter-range right of
+        // centre — clear of both rings.
+        val dotX = cx + (8f / RADAR_RANGE_M * half).toInt()
+        formIs(formPx(pixels, 1024, cx, cy), 235, 240, 245) &&
+            formIs(formPx(pixels, 1024, dotX, cy), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, cx, cy - half / 2), 71, 85, 105) &&
+            formIs(formPx(pixels, 1024, cx, cy - half + 1), 71, 85, 105)
+    }
+    check("radar render shows the empty hint with no residents and no teal dots") {
+        val state = RadarPanelState(
+            plot = RadarPlot.EMPTY, rows = emptyList(), headKnown = true,
+        )
+        val pixels = renderRadarPanelPixels(state, 1024, 512)
+        val plotPx = radarPlotPx()
+        val cx = plotPx[4]
+        val cy = plotPx[5]
+        val half = plotPx[6]
+        // The hint sits below the centre; count its label-grey
+        // pixels in that band — and the plot holds no teal dot.
+        val hint = formCount(pixels, 1024, cx - 120, cy + half / 4 - 4, 240, 24, 203, 213, 225)
+        val teal = formCount(pixels, 1024, 48, 60, 400, 400, 45, 212, 191)
+        hint > 20 && teal == 0 &&
+            formIs(formPx(pixels, 1024, cx, cy), 235, 240, 245)
+    }
+    check("radar render draws an unresolved dot dim and a resolved dot teal") {
+        val dimId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val litId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(1L, dimId, 8f),
+                avatarObject(2L, litId, -8f),
+            ),
+            ownId, presenceHead, mapOf(litId to "Pyn"),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        val state = RadarPanelState(
+            plot = plot, rows = radarRowsFor(plot), headKnown = true,
+        )
+        val pixels = renderRadarPanelPixels(state, 1024, 512)
+        val plotPx = radarPlotPx()
+        val cx = plotPx[4]
+        val cy = plotPx[5]
+        val half = plotPx[6]
+        val eastX = cx + (8f / RADAR_RANGE_M * half).toInt()
+        val westX = cx - (8f / RADAR_RANGE_M * half).toInt()
+        formIs(formPx(pixels, 1024, eastX, cy), 100, 116, 139) &&
+            formIs(formPx(pixels, 1024, westX, cy), 45, 212, 191)
+    }
+    check("im log ensureThread opens an empty thread without touching the latest") {
+        val peer = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val opened = VrImLog.EMPTY.ensureThread(peer, "Pyn")
+        val again = opened.ensureThread(peer, "Pyn")
+        val thread = opened.thread(peer)
+        opened.threads.size == 1 && again == opened &&
+            thread?.peerName == "Pyn" && thread.lines.isEmpty() &&
+            thread.unread == 0 && opened.latestPeerId == null &&
+            opened.totalUnread == 0
+    }
+    check("im log ensureThread: a later message still lands in the opened thread") {
+        val peer = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val opened = VrImLog.EMPTY.ensureThread(peer, "Pyn")
+        val logged = opened.appendIncoming(
+            imIncoming("Pyn", peer, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = logged.thread(peer)
+        logged.threads.size == 1 && logged.latestPeerId == peer &&
+            thread?.lines?.size == 1 && thread.unread == 1
+    }
+    check("radar frame loop delivers an X press to onRadarToggle once") {
+        val bridge = FakeFrameBridge()
+        val native = NativeXrFrame(bridge)
+        native.createSpaces()
+        val driver = StereoFrameDriver(
+            { XrSessionState.SESSION_RUNNING }, 2048, 1024, SwapchainLayout.PER_EYE,
+        )
+        val images = object : SwapchainEyeImages {
+            override fun acquireEye(eye: XrCameraRig.XrEye): Int = 0
+            override fun releaseEye(eye: XrCameraRig.XrEye, imageIndex: Int) {}
+        }
+        val sampler = feedPointerSampler(
+            goodSampleFacts(leftButtons = TOUCH_BUTTON_PRIMARY),
+            active = true,
+        )
+        var toggles = 0
+        val loop = FrameLoop(
+            native, driver,
+            StereoEyeRenderer { _, _ -> },
+            images, null, sampler,
+            onRadarToggle = { toggles++ },
+        )
+        val first = loop.runOnce()
+        val deliveredOnce = first == FrameLoopResult.RENDERED && toggles == 1 &&
+            loop.radarTogglesDelivered == 1
+        loop.runOnce()
+        deliveredOnce && toggles == 1 && loop.radarTogglesDelivered == 1
     }
 
     println()

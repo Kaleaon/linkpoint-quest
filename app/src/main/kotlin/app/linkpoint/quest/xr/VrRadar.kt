@@ -1,0 +1,379 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.scene.Vec3
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * M6 parity, step 27 — the radar panel (docs/M6-RADAR.md).
+ *
+ * Pure Kotlin, no Android imports: the flat viewer's radar
+ * (Linkpoint-Android `RadarScreen` — a north-up plot of the
+ * nearby avatars in this region, the wearer as a white dot,
+ * and a tap-to-IM list under it) rebuilt for the VR panel.
+ * The flat radar plots the whole 256 m region from the
+ * session's coarse nearby list; the Quest radar plots what
+ * the snapshot knows — the residents in [ResidentPresence],
+ * inside [RADAR_RANGE_M] of the head — because the snapshot
+ * is the only nearby list this shell has. The plot is
+ * north-up (region +Y up, +X east right), the wearer at the
+ * centre, the range rings at half and full range.
+ *
+ * The view: the X button (left primary — X / Y / menu are
+ * unbound by locomotion, Y is the chat toggle, M6 step 2)
+ * toggles it open and closed, on the same quad panel as the
+ * chat view — the chat view is full, so the radar is a
+ * sibling view, not a button on it. Tapping a list row opens
+ * that resident's IM thread (the log gains an empty thread
+ * when they have never messaged — [VrImLog.ensureThread] —
+ * so the composer works at once, the flat radar's tap-to-IM
+ * with the same target). The plot itself is read, not
+ * pressed: dots are small targets, rows are the tap surface.
+ *
+ * Distances are horizontal: the plot is top-down, so a
+ * resident on a sky platform above reads by their ground
+ * distance, not their 3D distance — the row's metres are the
+ * same number the dot's place uses, never two numbers for
+ * one resident. An unresolved name plots dim and reads
+ * "Resident" in the list, never a UUID fragment.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The radar's range: the presence range, the data we actually have (docs/M5-SOCIAL.md). */
+const val RADAR_RANGE_M: Float = NAMEPLATE_RANGE_M
+
+/** At most this many dots draw on the plot (the plate cap — a crowd never floods the plot). */
+const val RADAR_MAX_DOTS: Int = NAMEPLATE_MAX_COUNT
+
+/** How many list rows the panel shows — the nearest residents, like the other panels' nine. */
+const val RADAR_LIST_ROWS: Int = 9
+
+/** One plotted resident: their offset east / north of the head, in metres, and their name if resolved. */
+data class RadarDot(
+    val agentId: UUID,
+    /** Metres east of the head (region +X — right on the north-up plot). */
+    val dxM: Float,
+    /** Metres north of the head (region +Y — up on the north-up plot). */
+    val dyM: Float,
+    /** Horizontal distance from the head — the same number the list row shows. */
+    val distanceM: Float,
+    /** Null until the GetDisplayNames lookup resolves it — the dot draws dim meanwhile. */
+    val displayName: String?,
+    /** True only when [displayName] came from the grid. */
+    val nameResolved: Boolean,
+)
+
+/** The radar plot for one frame: the dots to draw, and how many residents are in range in total. */
+data class RadarPlot(
+    val dots: List<RadarDot>,
+    /** Everyone in range, whether or not they drew (the header's count). */
+    val totalInRange: Int,
+) {
+    companion object {
+        val EMPTY = RadarPlot(emptyList(), 0)
+    }
+}
+
+/** One list row: the resident's name as the list shows it, and their horizontal distance. */
+data class RadarRow(
+    val agentId: UUID,
+    val name: String,
+    val distanceM: Float,
+    val nameResolved: Boolean,
+)
+
+/**
+ * The plot for one presence snapshot: the residents in range
+ * as dots, nearest first, at most [RADAR_MAX_DOTS] of them.
+ * The plot is top-down, so the offsets are horizontal (x / y
+ * only — a resident's height never moves their dot); a
+ * non-finite offset or a resident past the range plots
+ * nothing, never a dot at a garbage place. Never throws: a
+ * malformed presence yields fewer dots, never a crash.
+ */
+fun radarPlotFor(presence: ResidentPresence, headPosition: Vec3): RadarPlot {
+    val dots = ArrayList<RadarDot>()
+    for (r in presence.residents) {
+        val dx = r.position.x - headPosition.x
+        val dy = r.position.y - headPosition.y
+        if (!dx.isFinite() || !dy.isFinite()) continue
+        val horizontal = sqrt(dx * dx + dy * dy)
+        if (!horizontal.isFinite() || horizontal > RADAR_RANGE_M) continue
+        dots += RadarDot(r.agentId, dx, dy, horizontal, r.displayName, r.nameResolved)
+    }
+    dots.sortBy { it.distanceM }
+    return RadarPlot(dots.take(RADAR_MAX_DOTS), dots.size)
+}
+
+/** The list rows for a plot: the nearest [RADAR_LIST_ROWS] dots, name or the "Resident" fallback. */
+fun radarRowsFor(plot: RadarPlot): List<RadarRow> =
+    plot.dots.take(RADAR_LIST_ROWS).map { dot ->
+        RadarRow(
+            dot.agentId,
+            (dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS),
+            dot.distanceM,
+            dot.nameResolved,
+        )
+    }
+
+/**
+ * The radar-panel toggle: the X button (left primary,
+ * [TOUCH_BUTTON_PRIMARY]) press edge. One instance per VR
+ * session (owned by the capture sampler); [step] is called
+ * once per sampled frame with the frame's touch state and
+ * returns true on the frame X goes down — a held X never
+ * re-fires, and Y / A / B / menu never fire it (Y is the chat
+ * toggle, A jumps, B toggles flying, menu is the OS's
+ * universal menu on Quest). Never throws for a bad touch
+ * state — the button mask is just bits.
+ */
+class RadarPanelToggle {
+    /** X presses seen so far — the frame loop mirrors this count and fires once per new press. */
+    var presses: Int = 0
+        private set
+
+    private var previousLeftButtons: Int = 0
+
+    /** Forget the button state — the harness / re-enter path. */
+    fun reset() {
+        presses = 0
+        previousLeftButtons = 0
+    }
+
+    /** One frame's touch state: true on the frame X goes down, false otherwise (held or up). */
+    fun step(touch: TouchState): Boolean {
+        val pressed = (touch.left.buttons and TOUCH_BUTTON_PRIMARY) != 0 &&
+            (previousLeftButtons and TOUCH_BUTTON_PRIMARY) == 0
+        previousLeftButtons = touch.left.buttons
+        if (pressed) presses++
+        return pressed
+    }
+}
+
+/** One hit on the radar view — BACK, or one list row (tap-to-IM). The plot itself is read, not pressed. */
+sealed interface RadarPanelHit {
+    /** BACK — closes the radar view (the panel hides with it, like the chat view's DONE). */
+    data object Back : RadarPanelHit
+
+    /** One list row — opens that resident's IM thread. */
+    data class Row(val index: Int) : RadarPanelHit
+}
+
+/**
+ * The radar view's layout in panel fractions — the one
+ * definition the rasterizer draws and [itemAt] hit-tests. The
+ * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
+ * fractions are the 1024×512 pixel layout (the plot a 400 px
+ * square at x 48..448, y 60..460; the list at x 488..976 with
+ * a header row then nine 28 px rows; BACK under the list, in
+ * the chat view's DONE row), so the layout survives any panel size.
+ */
+object RadarPanelLayout {
+    /** The plot: a square, left — the fractions are its 1024×512 pixel rect (48, 60, 400, 400). */
+    val plotArea = PanelRect(0.0469f, 0.1172f, 0.3906f, 0.7812f)
+
+    /** The list: right — the header at its top, the rows under it. */
+    val listArea = PanelRect(0.4766f, 0.1172f, 0.4766f, 0.4922f)
+
+    /** One list row's height in panel fractions (28 px at 512 tall, the other panels' pitch). */
+    const val rowPitch: Float = 0.0547f
+
+    /** BACK — under the list, clear of the plot (the chat view's DONE slot would cover the plot's corner). */
+    val backButton = PanelRect(0.6094f, 0.7656f, 0.2344f, 0.0859f)
+
+    /** One list row's rect: the list's width, the header's row below the header, then down. */
+    fun rowRect(index: Int): PanelRect =
+        PanelRect(listArea.x, listArea.y + (index + 1) * rowPitch, listArea.w, rowPitch)
+
+    fun rect(hit: RadarPanelHit): PanelRect = when (hit) {
+        RadarPanelHit.Back -> backButton
+        is RadarPanelHit.Row -> rowRect(hit.index)
+    }
+
+    /**
+     * The hit at a click's UV, or null when the click lands on
+     * no item (title, plot, gaps, status line). A row past the
+     * last listed resident is no hit — the click lands on empty
+     * list space, never on a resident who is not there. A
+     * non-finite UV is no item, never a crash.
+     */
+    fun itemAt(u: Float, v: Float, rowCount: Int): RadarPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return RadarPanelHit.Back
+        for (i in 0 until min(rowCount, RADAR_LIST_ROWS)) {
+            if (rowRect(i).contains(u, v)) return RadarPanelHit.Row(i)
+        }
+        return null
+    }
+}
+
+/**
+ * One snapshot of the radar view, as the panel draws it.
+ * [plot] is this frame's plot (empty with no presence yet);
+ * [rows] its list rows; [headKnown] false when the avatar has
+ * no region position yet (before the first region connect) —
+ * the plot still draws its rings, with "NOT CONNECTED" on the
+ * status line. [hover] is the loop thread's live hover.
+ * [status] is the one-line confirmation / refusal shown at
+ * the bottom.
+ */
+data class RadarPanelState(
+    val plot: RadarPlot = RadarPlot.EMPTY,
+    val rows: List<RadarRow> = emptyList(),
+    val headKnown: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** The unresolved dot's colour — dim slate, against the resolved dot's teal. */
+internal val RADAR_DOT_UNRESOLVED = Rgb(100, 116, 139)
+
+/**
+ * Renders the radar view into RGBA8 pixels, top row first —
+ * the same convention as the form, the keyboard and the chat
+ * view, so the upload swizzles R↔B for a BGRA runtime exactly
+ * like the copy does. [width] / [height] must be positive (a
+ * programming error throws); any size works — the layout is
+ * fractional, the font scales with the height. A name longer
+ * than the list area clips to its prefix; a distance is whole
+ * metres, never a fraction the wearer cannot read at a glance.
+ *
+ * The plot: the border, the half- and full-range rings, "N"
+ * at the top, the wearer's white dot at the centre, each
+ * resident a teal dot (dim while their name is unresolved) —
+ * north-up, so east is right and north is up. An empty plot
+ * reads "NO RESIDENTS NEARBY" across its centre, never a
+ * blank square. The list: "N NEARBY" as its header, then one
+ * row per resident — "NAME - 12 M", resolved rows bright,
+ * unresolved rows dim — with BACK under it.
+ */
+fun renderRadarPanelPixels(
+    state: RadarPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "RADAR", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The plot: border, rings, "N", dots, the wearer.
+    val (px, py, pw, ph) = intArrayOf(
+        (RadarPanelLayout.plotArea.x * width).toInt(),
+        (RadarPanelLayout.plotArea.y * height).toInt(),
+        (RadarPanelLayout.plotArea.w * width).toInt(),
+        (RadarPanelLayout.plotArea.h * height).toInt(),
+    )
+    val side = min(pw, ph)
+    val cx = px + pw / 2
+    val cy = py + ph / 2
+    val halfSide = side / 2
+    drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(1, height), BOX_BORDER)
+    drawCircleOutline(pixels, width, height, cx, cy, halfSide / 2, BOX_BORDER)
+    drawCircleOutline(pixels, width, height, cx, cy, halfSide - 1, BOX_BORDER)
+    drawTextCentred(
+        pixels, width, height, "N", lineScale,
+        cx, py + pxScale(6, height), LABEL_TEXT,
+    )
+    val dotRadius = pxScale(3, height)
+    for (dot in state.plot.dots) {
+        // North-up: east right, north up. A dot at the range
+        // lands on the full ring, never outside the plot — the
+        // model drops anything past the range, and the clamp
+        // keeps the dot's edge inside the border.
+        val dotX = (cx + (dot.dxM / RADAR_RANGE_M * halfSide).toInt())
+            .coerceIn(cx - halfSide + dotRadius + 1, cx + halfSide - dotRadius - 1)
+        val dotY = (cy - (dot.dyM / RADAR_RANGE_M * halfSide).toInt())
+            .coerceIn(cy - halfSide + dotRadius + 1, cy + halfSide - dotRadius - 1)
+        fillCircle(
+            pixels, width, height, dotX, dotY, dotRadius,
+            if (dot.nameResolved) BUTTON_FILL else RADAR_DOT_UNRESOLVED,
+        )
+    }
+    // The wearer: a white dot at the centre, drawn last so it
+    // stays white even when a resident stands on top of us.
+    fillCircle(pixels, width, height, cx, cy, pxScale(4, height), VALUE_TEXT)
+    if (state.headKnown && state.plot.dots.isEmpty()) {
+        // Below the centre, clear of the wearer dot — the hint
+        // never paints over the wearer.
+        drawTextCentred(
+            pixels, width, height, "NO RESIDENTS NEARBY", lineScale,
+            cx, cy + halfSide / 4, LABEL_TEXT,
+        )
+    }
+
+    // The list: "N NEARBY" as the header, then one row per
+    // resident — "NAME - 12 M", resolved bright, unresolved
+    // dim, the hovered row outlined.
+    val (lx, ly, lw, _) = intArrayOf(
+        (RadarPanelLayout.listArea.x * width).toInt(),
+        (RadarPanelLayout.listArea.y * height).toInt(),
+        (RadarPanelLayout.listArea.w * width).toInt(),
+        (RadarPanelLayout.listArea.h * height).toInt(),
+    )
+    val header = "${state.plot.totalInRange} NEARBY"
+    drawText(pixels, width, height, header, lineScale, lx, ly, LABEL_TEXT)
+    val rowPitchPx = pxScale(14, height) * 2
+    val maxChars = max(1, lw / (6 * lineScale))
+    state.rows.forEachIndexed { i, row ->
+        val y = ly + (i + 1) * rowPitchPx + (rowPitchPx - 7 * lineScale) / 2
+        val rowHovered = state.hover?.let { RadarPanelLayout.rowRect(i).contains(it.u, it.v) } ?: false
+        if (rowHovered) {
+            val (rx, ry, rw, rh) = intArrayOf(
+                (RadarPanelLayout.rowRect(i).x * width).toInt(),
+                (RadarPanelLayout.rowRect(i).y * height).toInt(),
+                (RadarPanelLayout.rowRect(i).w * width).toInt(),
+                (RadarPanelLayout.rowRect(i).h * height).toInt(),
+            )
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val text = "${row.name} - ${row.distanceM.toInt()} M"
+        drawText(
+            pixels, width, height, text.uppercase().take(maxChars),
+            lineScale, lx, y, if (row.nameResolved) VALUE_TEXT else LABEL_TEXT,
+        )
+    }
+
+    // BACK: teal, under the list.
+    val (bx, by, bw, bh) = intArrayOf(
+        (RadarPanelLayout.backButton.x * width).toInt(),
+        (RadarPanelLayout.backButton.y * height).toInt(),
+        (RadarPanelLayout.backButton.w * width).toInt(),
+        (RadarPanelLayout.backButton.h * height).toInt(),
+    )
+    val backHovered = state.hover?.let { RadarPanelLayout.backButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, bx, by, bw, bh, if (backHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (backHovered) {
+        drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val backY = by + (bh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

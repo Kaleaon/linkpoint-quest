@@ -46,11 +46,13 @@ import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
+import app.linkpoint.quest.session.RegionChange
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.regionChangeStatusText
+import app.linkpoint.quest.session.teleportArrivedStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.WornMeshAttachments
 import kotlinx.coroutines.CoroutineScope
@@ -1656,6 +1658,11 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = teleportStatus,
                 statusError = teleportStatusError,
+                // The cross-region hint (M6 step 20): drawn only
+                // while the event queue is not running — a running
+                // queue brings the arrival back, so no fresh-login
+                // warning is owed.
+                arrivalHandled = regionConnect?.eventQueueRunning == true,
             )
             val cached = lastTeleportPixels
             if (cached != null && lastTeleportState == state) return cached
@@ -2462,10 +2469,14 @@ class QuestVrActivity : Activity() {
      * that finds no such region, or times out, says so on the
      * view's status line — the request never goes out without a
      * handle. A cross-region request says on the status line
-     * that the wearer logs in again after the move (the arrival
-     * handover waits on the event queue); a same-region one
-     * just says TELEPORTING... until the simulator answers with
-     * TeleportLocal or TeleportFailed.
+     * that the arrival comes back over the event queue (M6 step
+     * 20) while the queue runs — and that the wearer logs in
+     * again after the move while it does not (the status is the
+     * send-time read; the arrival listener is authoritative,
+     * and overwrites it with ARRIVED IN <region> when the
+     * re-enter lands). A same-region one just says TELEPORTING...
+     * until the simulator answers with TeleportLocal or
+     * TeleportFailed.
      */
     private fun sendTeleport() {
         val form = teleportForm
@@ -2503,8 +2514,18 @@ class QuestVrActivity : Activity() {
                         teleportStatus = "NOT CONNECTED"
                         teleportStatusError = true
                     } else if (crossRegion) {
-                        teleportStatus = "TELEPORTING TO ${destination.region.uppercase()} - " +
-                            "LOG IN AGAIN AFTER THE MOVE"
+                        // The arrival comes back over the event
+                        // queue while it runs (M6 step 20); with
+                        // no queue running, the wearer logs in
+                        // again after the move — the status is the
+                        // send-time read, and the arrival listener
+                        // overwrites it when the re-enter lands.
+                        teleportStatus = if (regionConnect?.eventQueueRunning == true) {
+                            "TELEPORTING TO ${destination.region.uppercase()}..."
+                        } else {
+                            "TELEPORTING TO ${destination.region.uppercase()} - " +
+                                "LOG IN AGAIN AFTER THE MOVE"
+                        }
                         teleportStatusError = false
                     } else {
                         teleportStatus = "TELEPORTING..."
@@ -2519,9 +2540,9 @@ class QuestVrActivity : Activity() {
     /**
      * Teleport home (M6 step 19): the null-landmark request, no
      * form and no lookup. Home is usually another region, so the
-     * status says TELEPORTING HOME... and the arrival handover
-     * waits on the event queue — the wearer logs in again after
-     * the move (docs/M6-TELEPORT.md). A failed send (not
+     * status says TELEPORTING HOME... while the event queue runs
+     * (M6 step 20 — the arrival comes back over it) and adds the
+     * fresh-login warning while it does not. A failed send (not
      * connected) says so at once.
      */
     private fun sendTeleportHome() {
@@ -2529,8 +2550,11 @@ class QuestVrActivity : Activity() {
         if (!sent) {
             teleportStatus = "NOT CONNECTED"
             teleportStatusError = true
-        } else {
+        } else if (regionConnect?.eventQueueRunning == true) {
             teleportStatus = "TELEPORTING HOME..."
+            teleportStatusError = false
+        } else {
+            teleportStatus = "TELEPORTING HOME... - LOG IN AGAIN AFTER THE MOVE"
             teleportStatusError = false
         }
         runOnUiThread { renderStatus() }
@@ -4059,7 +4083,20 @@ class QuestVrActivity : Activity() {
                                     runOnUiThread {
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
+                                        // A failed re-enter kills the
+                                        // connection (M6 step 20): when
+                                        // the teleport view is open, its
+                                        // status says so too — otherwise
+                                        // a "TELEPORTING TO ..." line
+                                        // would stand forever with no
+                                        // arrival coming. The flat line
+                                        // already carries the reason.
+                                        if (teleportOpen && change is RegionChange.Failed) {
+                                            teleportStatus = "TELEPORT FAILED"
+                                            teleportStatusError = true
+                                        }
                                         refreshFormSnapshot()
+                                        renderStatus()
                                     }
                                 },
                                 // In-world chat (M6 chat, step 1 —
@@ -4217,11 +4254,13 @@ class QuestVrActivity : Activity() {
                                 // renderStatus). The callbacks fire on the
                                 // region scope, so the rewrite posts to
                                 // the UI thread. A cross-region landing
-                                // never arrives here — its arrival is
-                                // TeleportFinish over the event queue,
-                                // which this shell does not run yet — so
-                                // the status keeps saying TELEPORTING...
-                                // until the wearer logs in again.
+                                // arrives as TeleportFinish over the event
+                                // queue (M6 step 20, docs/M6-EVENT-QUEUE.md)
+                                // and reports through onTeleportArrived
+                                // below — the status says ARRIVED IN
+                                // <region> instead of standing on
+                                // TELEPORTING... until the wearer logs in
+                                // again.
                                 onTeleportStart = {
                                     teleportStatus = "TELEPORTING..."
                                     teleportStatusError = false
@@ -4242,6 +4281,27 @@ class QuestVrActivity : Activity() {
                                     teleportStatus = "ARRIVED"
                                     teleportStatusError = false
                                     runOnUiThread { renderStatus() }
+                                },
+                                // A cross-region teleport's arrival (M6
+                                // teleport, step 20): the TeleportFinish
+                                // re-enter landed on the destination, so
+                                // the view says ARRIVED IN <region> and
+                                // the flat line names it too (the
+                                // teleport line mirrors the view's
+                                // status, through renderStatus). The
+                                // callback fires from the re-enter loop
+                                // on the region scope, so the rewrite
+                                // posts to the UI thread.
+                                onTeleportArrived = { region ->
+                                    teleportStatus = "ARRIVED IN " +
+                                        region.name.ifBlank { "THE NEXT REGION" }.uppercase()
+                                    teleportStatusError = false
+                                    runOnUiThread {
+                                        loginStatusView.text =
+                                            teleportArrivedStatusText(result.avatarName, region)
+                                        refreshFormSnapshot()
+                                        renderStatus()
+                                    }
                                 },
                             )
                             regionConnect = rc

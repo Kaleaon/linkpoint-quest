@@ -821,10 +821,27 @@ for VR one at a time.
   the chat view's TELEPORT button (bottom row, right of DONE —
   the last free slot on the chat view) + the last result on the
   flat status line. Host-verified by ProbeHarness section 73
-  (29 checks, harness 1236 total). Still owed: the event queue
-  + TeleportFinish arrival for a cross-region teleport (until
-  then the view + status say the wearer logs in again after
-  the move), landmark teleport, first run on a Quest.
+  (29 checks, harness 1236 total). Still owed: landmark teleport,
+  first run on a Quest.
+- [x] Event queue + TeleportFinish arrival, step 20 (landed Dec 6,
+  2026 — docs/M6-EVENT-QUEUE.md): the vendored trunk `EventQueue`
+  long-polls the region's `EventQueueGet` capability once the caps
+  land (before the environment fetch, on its own job, so a region
+  with no ExtEnvironment still brings its arrivals back), a
+  TeleportFinish re-enters on the destination through the
+  CrossedRegion machinery with the event's circuit code (the
+  base's rule — `Info` as a list or a bare map, SimIP binary or
+  string, SimPort required, CircuitCode defaulting to the current
+  circuit's, Location / LookAt as 3-number arrays or the region
+  default), reporting through `onTeleportArrived` (never counted
+  or reported as a crossing; a failed arrival reports through
+  `onRegionChanged.Failed` as "Teleport arrival failed: …"), the
+  queue restarting on the new region's caps, and the teleport
+  view's fresh-login hint + the send-time status following
+  `eventQueueRunning` — `ARRIVED IN <region>` with the queue,
+  the fresh-login warning without it. Host-verified by
+  ProbeHarness section 74 (17 checks, harness 1253 total). Still
+  owed: landmark teleport, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

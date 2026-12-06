@@ -97,18 +97,15 @@ half waits on the event queue (the next step).
   NAMED`, never a guessed handle; a lookup the grid never answers
   is `TIMED OUT`, never a stale handle from an earlier lookup (the
   deferred is cleared only when it is still ours).
-- The cross-region gap is the named one: a teleport to another
-  region lands with TeleportFinish, which arrives over the event
-  queue — and this shell has no event queue yet
-  (docs/M2-ENVIRONMENT.md names it as its own step). Until that
-  step lands, a cross-region teleport's request goes out and its
-  progress reports, but the wearer is NOT reconnected to the new
-  region: the view says so before the tap (the hint line) and the
-  status says `TELEPORTING TO <name> - LOG IN AGAIN AFTER THE
-  MOVE` when the request goes out — and the wearer logs in again
-  after the move (the login reply's region is where the agent is).
-  HOME is usually another region, so the same applies to it. The
-  form never claims an arrival it cannot complete.
+- The cross-region gap is closed (M6 step 20,
+  docs/M6-EVENT-QUEUE.md): the event queue runs, and a
+  cross-region teleport's TeleportFinish re-enters on the
+  destination instead of asking for a fresh login. The view +
+  status still say the wearer logs in again after the move
+  only while no event queue is running (a region that offers
+  no `EventQueueGet`, or a dead queue). HOME is usually another
+  region, so the same applies to it. The form never claims an
+  arrival it cannot complete.
 - A same-region teleport is complete: the request, the progress,
   and the landing (TeleportLocal moves the camera + sends an
   AgentUpdate at once). The camera may sit on the sim's word for
@@ -121,13 +118,10 @@ half waits on the event queue (the next step).
 
 ## Still owed
 
-- The event queue (`EventQueueGet` in the caps map — the vendored
-  trunk's `EventQueue` long-polls it already) + the TeleportFinish
-  arrival: the destination sim's SimIP / SimPort / SeedCapability
-  / CircuitCode, then the re-enter on the new region (the
-  CrossedRegion re-enter machinery, reused) — after that step, a
-  cross-region teleport reconnects instead of asking for a fresh
-  login. That is the next M6 step.
+- The event queue + TeleportFinish arrival landed as M6 step 20
+  (docs/M6-EVENT-QUEUE.md) — a cross-region teleport now
+  reconnects instead of asking for a fresh login, while the
+  queue runs.
 - Landmark teleport (`teleportLandmark` — the trunk builder exists,
   the view has no landmark picker yet).
 - First run on a Quest.

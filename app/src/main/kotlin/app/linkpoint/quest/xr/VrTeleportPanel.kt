@@ -106,13 +106,18 @@ object TeleportPanelLayout {
  * One snapshot of the teleport view, as the panel draws it.
  * [form] is the four fields with their carets; [hover] is the
  * loop thread's live hover; [status] is the one-line
- * confirmation / refusal shown at the bottom.
+ * confirmation / refusal shown at the bottom; [arrivalHandled]
+ * is whether the event queue is running (M6 step 20) — when
+ * true, a cross-region teleport's arrival comes back over the
+ * queue and the view draws no fresh-login warning; when false,
+ * the view warns before the tap, as before.
  */
 data class TeleportPanelState(
     val form: TeleportForm = TeleportForm(),
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val arrivalHandled: Boolean = false,
 )
 
 /**
@@ -171,14 +176,19 @@ fun renderTeleportPanelPixels(
     )
 
     // The cross-region hint, centred between the action row and
-    // BACK: the arrival handover for another region waits on
-    // the event queue (docs/M6-TELEPORT.md), so the wearer
-    // reads it here, before tapping — not after the move.
-    drawTextCentred(
-        pixels, width, height,
-        "ANOTHER REGION NEEDS A FRESH LOGIN AFTER THE MOVE",
-        labelScale, width / 2, (0.625f * height).toInt(), LABEL_TEXT,
-    )
+    // BACK: only when the arrival is NOT handled (M6 step 20) —
+    // with no event queue running, another region needs a fresh
+    // login after the move, so the wearer reads it here, before
+    // tapping — not after the move. With the queue running, the
+    // arrival comes back over it and no warning is owed; the row
+    // stays blank.
+    if (!state.arrivalHandled) {
+        drawTextCentred(
+            pixels, width, height,
+            "ANOTHER REGION NEEDS A FRESH LOGIN AFTER THE MOVE",
+            labelScale, width / 2, (0.625f * height).toInt(), LABEL_TEXT,
+        )
+    }
 
     // BACK: teal, centred — the chat DONE's spot.
     drawTeleportButton(

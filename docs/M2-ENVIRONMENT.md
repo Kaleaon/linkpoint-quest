@@ -101,8 +101,9 @@ verification, wrote the docs, and landed it. LANDED on main.
 
 ## Contract
 
-- No event queue yet — `EventQueueGet` is in the same caps
-  map and its step follows; the fetch does not start it.
+- The event queue runs (M6 step 20, docs/M6-EVENT-QUEUE.md): the
+  long-poll starts once the caps land, and a TeleportFinish
+  re-enters on the destination region.
 - No day-cycle re-sampling yet — this fetch samples once per
   connect; the stored cycle's next sample as time passes is
   a follow-up (the sync re-reads the snapshot each frame, so

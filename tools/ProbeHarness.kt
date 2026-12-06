@@ -109,6 +109,7 @@ import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.RegionInfo
 import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.regionChangeStatusText
+import app.linkpoint.quest.session.teleportArrivedStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
 import app.linkpoint.quest.session.WornMeshAttachments
@@ -388,6 +389,7 @@ import app.linkpoint.quest.xr.TeleportPanelItem
 import app.linkpoint.quest.xr.TeleportPanelLayout
 import app.linkpoint.quest.xr.TeleportPanelState
 import app.linkpoint.quest.xr.isCrossRegion
+import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
@@ -15092,6 +15094,266 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 74. M6, step 20 — the event queue + TeleportFinish arrival
+    // (docs/M6-EVENT-QUEUE.md): the long-poll starts once the caps
+    // land, a TeleportFinish re-enters on the destination through
+    // the crossing machinery (with the event's circuit code), and
+    // the teleport view's fresh-login hint follows the queue.
+    fun teleportFinishInfo(
+        simIp: Any = byteArrayOf(10, 0, 0, 2),
+        simPort: Int? = 9001,
+        seed: String? = "http://10.0.0.2:9000/seed",
+        circuitCode: Int? = 12345,
+        regionHandle: Long? = 555L,
+        location: List<Number>? = listOf(200, 200, 30),
+        lookAt: List<Number>? = listOf(0, 1, 0),
+    ): Map<String, Any?> {
+        val info = mutableMapOf<String, Any?>()
+        info["SimIP"] = simIp
+        if (simPort != null) info["SimPort"] = simPort
+        if (seed != null) info["SeedCapability"] = seed
+        if (circuitCode != null) info["CircuitCode"] = circuitCode
+        if (regionHandle != null) info["RegionHandle"] = regionHandle
+        if (location != null) info["Location"] = location
+        if (lookAt != null) info["LookAt"] = lookAt
+        return info
+    }
+    fun teleportFinishEvent(info: Map<String, Any?> = teleportFinishInfo()): Map<String, Any?> =
+        mapOf("message" to "TeleportFinish", "body" to mapOf("Info" to listOf(info)))
+    fun eqResponse(event: Map<String, Any?>): HttpResponse =
+        HttpResponse(
+            200,
+            Llsd.toXml(mapOf("id" to 1, "events" to listOf(event))).toByteArray(Charsets.UTF_8),
+        )
+    fun queueCapsHttp(
+        eqResponses: ArrayDeque<HttpResponse>,
+        seedCaps: Map<String, String> = mapOf(
+            "EventQueueGet" to "http://127.0.0.1:9000/eq",
+        ),
+    ) = FakeQueueHttp(
+        HttpResponse(200, Llsd.toXml(seedCaps).toByteArray(Charsets.UTF_8)),
+        eqResponses,
+    )
+    check("teleportFinish parses Info as a list with the destination and the arrival spot") {
+        val f = parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo())), 99)
+        f != null && f.simIp == "10.0.0.2" && f.simPort == 9001 &&
+            f.seedCapability == "http://10.0.0.2:9000/seed" && f.circuitCode == 12345 &&
+            f.regionHandle == 555L &&
+            f.position.contentEquals(floatArrayOf(200f, 200f, 30f)) &&
+            f.lookAt.contentEquals(floatArrayOf(0f, 1f, 0f))
+    }
+    check("teleportFinish parses Info as a bare map") {
+        val f = parseTeleportFinish(mapOf("Info" to teleportFinishInfo()), 99)
+        f != null && f.simIp == "10.0.0.2" && f.simPort == 9001
+    }
+    check("teleportFinish parses SimIP as a dotted string") {
+        val f = parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo(simIp = "10.0.0.3"))), 99)
+        f != null && f.simIp == "10.0.0.3"
+    }
+    check("teleportFinish defaults the circuit code, seed, position and look direction when absent") {
+        val f = parseTeleportFinish(
+            mapOf(
+                "Info" to listOf(
+                    teleportFinishInfo(
+                        circuitCode = null, seed = null, regionHandle = null,
+                        location = null, lookAt = null,
+                    ),
+                ),
+            ),
+            99,
+        )
+        f != null && f.circuitCode == 99 && f.seedCapability.isEmpty() && f.regionHandle == 0L &&
+            f.position.contentEquals(floatArrayOf(128f, 128f, 30f)) &&
+            f.lookAt.contentEquals(floatArrayOf(0f, 1f, 0f))
+    }
+    check("teleportFinish refuses a missing or empty Info block") {
+        parseTeleportFinish(emptyMap<String, Any?>(), 99) == null &&
+            parseTeleportFinish(mapOf("Info" to emptyList<Any>()), 99) == null &&
+            parseTeleportFinish(mapOf("Info" to "not a map"), 99) == null &&
+            parseTeleportFinish(mapOf("Info" to listOf("not a map")), 99) == null
+    }
+    check("teleportFinish refuses a missing SimPort") {
+        parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo(simPort = null))), 99) == null
+    }
+    check("teleportFinish refuses a SimIP of the wrong size or type") {
+        parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo(simIp = byteArrayOf(10, 0, 0)))), 99) == null &&
+            parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo(simIp = 12345))), 99) == null
+    }
+    check("teleportFinish reads a short Location as absent, not a guessed spot") {
+        val f = parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo(location = listOf(10, 20)))), 99)
+        f != null && f.position.contentEquals(floatArrayOf(128f, 128f, 30f))
+    }
+    check("teleportFinish facts convert to the crossing the re-enter loop follows") {
+        val f = parseTeleportFinish(mapOf("Info" to listOf(teleportFinishInfo())), 99)!!
+        val c = f.toCrossedRegionFacts()
+        c.ip == "10.0.0.2" && c.port == 9001 && c.regionHandle == 555L &&
+            c.seedCapability == "http://10.0.0.2:9000/seed" &&
+            c.position.contentEquals(floatArrayOf(200f, 200f, 30f)) &&
+            c.lookAt.contentEquals(floatArrayOf(0f, 1f, 0f))
+    }
+    check("teleportArrivedStatusText names the destination region") {
+        teleportArrivedStatusText(
+            "Test Resident",
+            RegionInfo(
+                "Elsewhere", 0, 20f, 987654322L,
+                floatArrayOf(200f, 200f, 30f), floatArrayOf(0f, 1f, 0f),
+            ),
+        ) == "Logged in as Test Resident — arrived in Elsewhere (region 987654322)." &&
+            teleportArrivedStatusText(
+                "Test Resident",
+                RegionInfo(
+                    "", 0, 20f, 0L,
+                    floatArrayOf(128f, 128f, 30f), floatArrayOf(0f, 1f, 0f),
+                ),
+            ).contains("arrived in the next region")
+    }
+    check("teleport panel hides the fresh-login hint while the arrival is handled") {
+        val handled = renderTeleportPanelPixels(TeleportPanelState(arrivalHandled = true), 1024, 512)
+        formCount(handled, 1024, 0, 320, 1024, 14, 203, 213, 225) == 0
+    }
+    check("teleport panel shows the fresh-login hint while the arrival is not handled") {
+        val plain = renderTeleportPanelPixels(TeleportPanelState(), 1024, 512)
+        formCount(plain, 1024, 0, 320, 1024, 14, 203, 213, 225) > 0
+    }
+    check("connect starts the event queue after the caps land") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val http = queueCapsHttp(ArrayDeque())
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        var running = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (rc.eventQueueRunning) { running = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected && running && http.eqCalls >= 1 &&
+            rc.eventQueueError == null
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("a TeleportFinish on the event queue re-enters on the destination region") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val arrived = java.util.concurrent.CopyOnWriteArrayList<RegionInfo>()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val http = queueCapsHttp(
+            ArrayDeque(
+                listOf(
+                    eqResponse(teleportFinishEvent(teleportFinishInfo(circuitCode = 54321))),
+                ),
+            ),
+        )
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created), http = http,
+            onTeleportArrived = { arrived += it },
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        var reentered = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
+                    rc.region?.regionHandle == 987654322L && arrived.size == 1
+                ) { reentered = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        // The neighbour's handshake used the event's circuit code,
+        // and the first idle update reports the arrival position,
+        // not the region default.
+        val firstUpdate = created.getOrNull(1)?.sent?.firstOrNull { it.id == Msg.AgentUpdate }
+        val r = firstUpdate?.let { WireReader(it.body) }
+        r?.uuid(); r?.uuid()
+        repeat(3) { r?.f32() }; repeat(3) { r?.f32() }; r?.u8()
+        val camera = r?.vec3()
+        val secondUse = created.getOrNull(1)?.sent?.firstOrNull { it.id == Msg.UseCircuitCode }
+        val u = secondUse?.let { WireReader(it.body) }
+        // The new region's queue restarts on its own caps.
+        var queueRestarted = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (rc.eventQueueRunning) { queueRestarted = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = result is RegionConnectResult.Connected && reentered &&
+            created.size == 2 && created[0].closed && !created[1].closed &&
+            created[1].host == "10.0.0.2" && created[1].port == 9001 &&
+            rc.crossingCount == 0 && rc.pendingCrossing == null && changes.isEmpty() &&
+            arrived.size == 1 && arrived[0].regionHandle == 987654322L &&
+            secondUse != null && u?.u32() == 54321L &&
+            u?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            u?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            camera?.contentEquals(floatArrayOf(200f, 200f, 30f)) == true &&
+            queueRestarted
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("a TeleportFinish without a usable Info block is dropped") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val arrived = java.util.concurrent.CopyOnWriteArrayList<RegionInfo>()
+        val http = queueCapsHttp(
+            ArrayDeque(
+                listOf(
+                    eqResponse(
+                        mapOf(
+                            "message" to "TeleportFinish",
+                            "body" to mapOf("Info" to emptyList<Any>()),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created), http = http,
+            onTeleportArrived = { arrived += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking { kotlinx.coroutines.delay(400) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED && created.size == 1 &&
+            arrived.isEmpty() && rc.eventQueueRunning
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("disconnect stops the event queue") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val http = queueCapsHttp(ArrayDeque())
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        var running = false
+        runBlocking {
+            for (i in 0 until 100) {
+                if (rc.eventQueueRunning) { running = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        rc.disconnect()
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val callsAfterSettle = http.eqCalls
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val ok = result is RegionConnectResult.Connected && running &&
+            !rc.eventQueueRunning && http.eqCalls == callsAfterSettle
+        scope.cancel()
+        ok
+    }
+    check("connect without EventQueueGet never starts a queue") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val http = queueCapsHttp(ArrayDeque(), seedCaps = emptyMap())
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking { kotlinx.coroutines.delay(400) }
+        val ok = result is RegionConnectResult.Connected &&
+            !rc.eventQueueRunning && http.eqCalls == 0 && rc.capabilities.isEmpty()
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -15157,10 +15419,62 @@ private class FakeCapsHttp(
         headers: Map<String, String>,
         timeoutMs: Int,
     ): HttpResponse {
+        // A POST that is not the seed fetch is the event queue's
+        // long-poll (M6 step 20): the real sim holds it 20–30 s,
+        // but this fake used to answer it instantly with the seed
+        // caps — the queue then spun with no suspension, each poll
+        // counting as another seed call, which starved the caps /
+        // environment jobs and broke the seedCalls == 1 assertion
+        // in the GetMesh2 check. Answer the trunk's poll-timeout
+        // (499) after a short pause instead, and do not count it
+        // as a seed call — the queue paces, the caps map stays exact.
+        if (!url.endsWith("/seed")) {
+            kotlinx.coroutines.delay(50)
+            return HttpResponse(499, ByteArray(0))
+        }
         seedCalls++
         lastSeedUrl = url
         lastSeedBody = body.toString(Charsets.UTF_8)
         return seedResponse
+    }
+}
+
+/**
+ * [Http] fake for the event-queue checks (M6 step 20): one canned
+ * seed response (the caps map) for any URL ending in "/seed", and
+ * a queue of canned event-queue responses for the EventQueueGet
+ * URL — each poll takes the next one, and an empty queue answers
+ * 499 (the trunk's poll-timeout) after a short pause, so the
+ * long-poll paces instead of spinning. The environment GET never
+ * runs here (the seed caps carry no ExtEnvironment), so it
+ * answers 404.
+ */
+private class FakeQueueHttp(
+    var seedResponse: HttpResponse,
+    var eqResponses: ArrayDeque<HttpResponse> = ArrayDeque(),
+) : Http {
+    var seedCalls = 0
+    var eqCalls = 0
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse =
+        HttpResponse(404, ByteArray(0))
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse {
+        if (url.endsWith("/seed")) {
+            seedCalls++
+            return seedResponse
+        }
+        eqCalls++
+        val next = eqResponses.removeFirstOrNull()
+        if (next != null) return next
+        kotlinx.coroutines.delay(50)
+        return HttpResponse(499, ByteArray(0))
     }
 }
 

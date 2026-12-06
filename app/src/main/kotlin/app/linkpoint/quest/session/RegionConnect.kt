@@ -2,6 +2,7 @@ package app.linkpoint.quest.session
 
 import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Circuit
+import app.linkpoint.core.net.EventQueue
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
@@ -10,6 +11,7 @@ import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.net.SimEvent
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.scene.MeshFetcher
@@ -24,7 +26,9 @@ import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
+import app.linkpoint.quest.xr.TeleportFinishFacts
 import app.linkpoint.quest.xr.VrOutfit
+import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
 import java.io.IOException
 import java.util.UUID
@@ -178,6 +182,19 @@ fun regionChangeStatusText(avatarName: String, change: RegionChange): String =
         is RegionChange.Failed ->
             "Logged in as $avatarName — ${change.reason} (log in again to reconnect)."
     }
+
+/**
+ * The status line after a cross-region teleport lands (M6
+ * teleport, step 20 — docs/M6-EVENT-QUEUE.md): the wearer is in
+ * the destination now, and the flat line + the VR panel (through
+ * the form snapshot) must name it, not the region the wearer
+ * teleported from. A blank region name never invents one — the
+ * line says "the next region".
+ */
+fun teleportArrivedStatusText(avatarName: String, region: RegionInfo): String {
+    val name = region.name.ifBlank { "the next region" }
+    return "Logged in as $avatarName — arrived in $name (region ${region.regionHandle})."
+}
 
 /**
  * The circuit surface [RegionConnect] needs. The real circuit is
@@ -489,13 +506,31 @@ class RegionConnect(
      * AgentUpdate at once (the flat viewer's TeleportLocal
      * handling), so the listener only has to report it. A
      * teleport to another region never arrives here — its
-     * arrival is TeleportFinish over the event queue, which this
-     * shell does not run yet (docs/M6-TELEPORT.md). Null means
-     * nobody listens: the landing is dropped, the connect
+     * arrival is TeleportFinish over the event queue
+     * (docs/M6-EVENT-QUEUE.md), re-entered through the crossing
+     * machinery and reported through [onTeleportArrived]. Null
+     * means nobody listens: the landing is dropped, the connect
      * itself is unaffected. Invoked on the circuit's collection
      * scope — the activity posts to the UI thread itself.
      */
     private val onTeleportLocal: ((Incoming.TeleportLocal) -> Unit)? = null,
+    /**
+     * Called when a teleport to another region lands (M6
+     * teleport, step 20 — docs/M6-EVENT-QUEUE.md): the region
+     * the TeleportFinish re-enter landed on. The connect itself
+     * re-entered on the destination (the crossing machinery,
+     * with the same session / agent / circuit code), so the
+     * listener only has to report it — the activity rewrites
+     * the teleport view's status ("ARRIVED IN <region>") and
+     * the flat line. A failed arrival reports through
+     * [onRegionChanged] instead (the connection is dead, the
+     * same as a failed crossing), never here. Null means nobody
+     * listens: the arrival is dropped from the status line, the
+     * connect itself is unaffected. Invoked from the re-enter
+     * loop on the connect scope — the activity posts to the UI
+     * thread itself.
+     */
+    private val onTeleportArrived: ((RegionInfo) -> Unit)? = null,
     /**
      * How long a region-name lookup waits for the simulator's
      * MapBlockReply (the base's 15 s). Injected for the harness
@@ -669,8 +704,45 @@ class RegionConnect(
     private var capsJob: Job? = null
     /** The re-enter loop, when one is running (at most one). */
     private var reenterJob: Job? = null
-    /** The next crossing for the re-enter loop (latest wins — the simulator only ever announces where we are now). */
-    private var queuedCrossing: CrossedRegionFacts? = null
+    /** The event-queue long-poll, when one is running (at most one — M6 step 20). */
+    private var eventQueueJob: Job? = null
+    /**
+     * The last event-queue failure, when the queue died (M6 step
+     * 20): the trunk `EventQueue` reports it through its onError
+     * after five consecutive failures, or when the queue is gone
+     * (HTTP 404). Null while the queue runs or never started — a
+     * dead queue means cross-region arrivals stop, so the
+     * activity reads [eventQueueRunning] before promising one.
+     */
+    @Volatile
+    var eventQueueError: String? = null
+        private set
+    /**
+     * Whether the event queue is long-polling this region right
+     * now (M6 step 20): true once the caps land with an
+     * `EventQueueGet` URL and the poll starts, false before that
+     * or after a disconnect / queue death. The activity reads it
+     * when a cross-region teleport goes out — only a running
+     * queue can bring the arrival back.
+     */
+    val eventQueueRunning: Boolean get() = eventQueueJob?.isActive == true
+    /** The next re-enter for the re-enter loop (latest wins — the simulator only ever announces where we are now). */
+    private var queuedReenter: QueuedReenter? = null
+
+    /**
+     * One queued re-enter: the destination ([facts]), whether it
+     * came from a TeleportFinish rather than a CrossedRegion
+     * ([teleport] — a teleport arrival reports through
+     * [onTeleportArrived] and never counts as a crossing), and
+     * the circuit code to enter with ([circuitCode] — the
+     * TeleportFinish event's, the base's rule; null for a
+     * crossing, which keeps the current circuit's code).
+     */
+    private data class QueuedReenter(
+        val facts: CrossedRegionFacts,
+        val teleport: Boolean,
+        val circuitCode: Int?,
+    )
     /** The camera position the next connect starts from (a crossing's position, or null for the region default). */
     private var startPosition: FloatArray? = null
     private var movementDone: CompletableDeferred<RegionConnectResult>? = null
@@ -787,7 +859,7 @@ class RegionConnect(
         ) return
         reenterJob?.cancel()
         reenterJob = null
-        queuedCrossing = null
+        queuedReenter = null
         pendingCrossing = null
         lastCrossingError = null
         closeCircuit()
@@ -800,11 +872,14 @@ class RegionConnect(
         updateJob?.cancel()
         watchdogJob?.cancel()
         capsJob?.cancel()
+        eventQueueJob?.cancel()
         collectJob = null
         lostJob = null
         updateJob = null
         watchdogJob = null
         capsJob = null
+        eventQueueJob = null
+        eventQueueError = null
         // The caps belong to this region's circuit: a disconnect
         // (or a re-enter teardown) drops them with the fetcher's
         // cache, so the next region never fetches on the old
@@ -854,8 +929,10 @@ class RegionConnect(
         while (true) {
             while (state == RegionConnectState.CONNECTING) delay(50)
             if (state != RegionConnectState.CONNECTED) return
-            val crossing = queuedCrossing ?: return
-            queuedCrossing = null
+            val queued = queuedReenter ?: return
+            queuedReenter = null
+            val crossing = queued.facts
+            val isTeleport = queued.teleport
             lastCrossingError = null
             session.clearWorld()
             closeCircuit()
@@ -864,23 +941,37 @@ class RegionConnect(
             val next = RegionFacts(
                 simIp = crossing.ip,
                 simPort = crossing.port,
-                circuitCode = circuitCode(),
+                // A teleport enters with the event's circuit code
+                // (the base's rule); a crossing keeps the current
+                // circuit's code.
+                circuitCode = queued.circuitCode ?: circuitCode(),
                 seedCapability = crossing.seedCapability,
                 sessionId = sessionId(),
                 agentId = agentId(),
             )
             when (val result = connect(next)) {
                 is RegionConnectResult.Connected -> {
-                    // The status line follows the crossing: the
-                    // wearer is in a new region now, and the flat
-                    // line + the VR panel both say so (the
-                    // activity's listener rewrites them).
-                    onRegionChanged?.invoke(RegionChange.Crossed(result.region, crossingCount))
+                    // The status line follows the move: a crossing
+                    // names the neighbour through onRegionChanged,
+                    // a teleport arrival through onTeleportArrived
+                    // (the wearer is in a new region now, and the
+                    // flat line + the VR panel both say so — the
+                    // activity's listener rewrites them). A
+                    // teleport never counts as a crossing.
+                    if (isTeleport) {
+                        onTeleportArrived?.invoke(result.region)
+                    } else {
+                        onRegionChanged?.invoke(RegionChange.Crossed(result.region, crossingCount))
+                    }
                     // Loop: a crossing may have queued while the
                     // handshake was in flight.
                 }
                 is RegionConnectResult.Failed -> {
-                    val reason = "Crossing into the next region failed: ${result.reason}"
+                    val reason = if (isTeleport) {
+                        "Teleport arrival failed: ${result.reason}"
+                    } else {
+                        "Crossing into the next region failed: ${result.reason}"
+                    }
                     lastCrossingError = reason
                     // The connection is dead — say so on the
                     // status line instead of leaving the old
@@ -923,9 +1014,68 @@ class RegionConnect(
         capabilities = caps
         meshFetcher = MeshFetcher(h, scope, { meshCapability })
         textureFetcher = TextureFetcher(h, scope, { textureCapability })
+        // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):
+        // the long-poll starts as soon as the caps land, BEFORE
+        // the environment fetch — a region that offers no
+        // ExtEnvironment still brings its TeleportFinish
+        // arrivals back. A region with no EventQueueGet starts
+        // no queue, and the teleport view keeps saying the
+        // wearer logs in again after the move.
+        startEventQueue(h, caps)
         val water = region?.waterHeight ?: 20f
         val env = EnvironmentFetch.fetch(h, caps, environmentClock(), water) ?: return
         if (state == RegionConnectState.CONNECTED) session.applyEnvironment(env)
+    }
+
+    /**
+     * Start the event-queue long-poll (M6 step 20): the vendored
+     * trunk [EventQueue] over the region's `EventQueueGet`
+     * capability, on its own job so the caps job can finish —
+     * the poll runs until the circuit closes (a re-enter or a
+     * disconnect cancels it, and the next region starts its
+     * own). No capability URL means no queue. A dead queue
+     * records [eventQueueError] and stops polling (the trunk's
+     * rule: five consecutive failures, or a 404) — cross-region
+     * arrivals stop with it, and the activity reads
+     * [eventQueueRunning] before promising one.
+     */
+    private fun startEventQueue(h: Http, caps: Map<String, String>) {
+        val url = caps["EventQueueGet"] ?: return
+        eventQueueJob?.cancel()
+        eventQueueError = null
+        eventQueueJob = scope.launch {
+            EventQueue(h, url).run(scope, ::onSimEvent) { error ->
+                eventQueueError = error
+            }
+        }
+    }
+
+    /**
+     * One event off the queue (M6 step 20): only TeleportFinish
+     * is followed — a teleport to another region, re-entered
+     * through the crossing machinery with the same session /
+     * agent / circuit code (the base's `ViewerSession.onEvent`
+     * rule). Any other event is not this step's concern and is
+     * ignored. A TeleportFinish with no usable Info block is
+     * dropped — the session stays exactly where it is, never
+     * re-entered on a guessed destination. The re-enter runs on
+     * its own job, never inline here: the re-enter closes this
+     * region's circuit, and the queue's poll belongs to it.
+     * A teleport arrival never counts as a crossing
+     * ([crossingCount] / [pendingCrossing] are the circuit's
+     * CrossedRegion only) and never reports through
+     * [onRegionChanged] — it reports through [onTeleportArrived].
+     */
+    private suspend fun onSimEvent(event: SimEvent) {
+        if (event.message != "TeleportFinish") return
+        val code = facts?.circuitCode ?: return
+        val finish = parseTeleportFinish(event.body, code) ?: return
+        queuedReenter = QueuedReenter(
+            finish.toCrossedRegionFacts(), teleport = true, circuitCode = finish.circuitCode,
+        )
+        if (reenterJob?.isActive != true) {
+            reenterJob = scope.launch { reenterLoop() }
+        }
     }
 
     /**
@@ -994,7 +1144,7 @@ class RegionConnect(
                 )
                 pendingCrossing = crossing
                 crossingCount++
-                queuedCrossing = crossing
+                queuedReenter = QueuedReenter(crossing, teleport = false, circuitCode = null)
                 if (reenterJob?.isActive != true) {
                     reenterJob = scope.launch { reenterLoop() }
                 }
@@ -1396,8 +1546,9 @@ class RegionConnect(
      * nowhere to go. The simulator answers with TeleportStart /
      * TeleportProgress, then TeleportLocal (same region) or
      * TeleportFailed — a cross-region landing arrives as
-     * TeleportFinish over the event queue, which this shell does
-     * not run yet (docs/M6-TELEPORT.md).
+     * TeleportFinish over the event queue, which re-enters on
+     * the destination and reports through [onTeleportArrived]
+     * (M6 step 20, docs/M6-EVENT-QUEUE.md).
      */
     fun teleportTo(regionHandle: Long, x: Float, y: Float, z: Float): Boolean {
         val c = circuit ?: return false
@@ -1414,9 +1565,9 @@ class RegionConnect(
      * nothing — when not CONNECTED or with no circuit. The
      * simulator answers the same way as [teleportTo]: home is
      * usually another region, so its landing arrives as
-     * TeleportFinish over the event queue, which this shell does
-     * not run yet — the wearer logs in again after the move
-     * (docs/M6-TELEPORT.md).
+     * TeleportFinish over the event queue, which re-enters on
+     * the destination and reports through [onTeleportArrived]
+     * (M6 step 20, docs/M6-EVENT-QUEUE.md).
      */
     fun teleportHome(): Boolean {
         val c = circuit ?: return false

@@ -82,6 +82,7 @@ import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.PanelClick
+import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
@@ -486,6 +487,19 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var lastPresence: ResidentPresence? = null
+
+    /**
+     * The in-world chat log (M6 chat, step 1 — docs/M6-CHAT.md):
+     * every ChatFromSimulator line the region connect delivers,
+     * in arrival order. Volatile: the region scope writes it
+     * (the onChat listener) while the UI thread reads it (the
+     * status line). The log is an immutable value, so one
+     * volatile write swaps the whole log — no torn reads. A
+     * fresh login starts a fresh log (a new region is a new
+     * conversation); a disconnect clears it with the session.
+     */
+    @Volatile
+    private var chatLog: VrChatLog = VrChatLog.EMPTY
 
     /**
      * The last capture pixels rendered for the panel + the state
@@ -1183,6 +1197,7 @@ class QuestVrActivity : Activity() {
             pointerLine(loop) +
             indicatorLine(loop) +
             presenceLine() +
+            chatLine() +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -1269,6 +1284,19 @@ class QuestVrActivity : Activity() {
         val presence = lastPresence ?: return ""
         if (presence.residents.isEmpty()) return ""
         return " — ${presence.describe()}"
+    }
+
+    /**
+     * " — chat: Pyn: hello" while the log holds a line, or ""
+     * before the first line arrives — the in-world chat panel
+     * is the next step (docs/M6-CHAT.md), so meanwhile the flat
+     * status line names the latest line. The unread count is
+     * not shown: nothing has read the log yet, and a count with
+     * no panel to open would only nag.
+     */
+    private fun chatLine(): String {
+        val latest = chatLog.lastLine ?: return ""
+        return " — chat: ${latest.describe()}"
     }
 
     /**
@@ -1788,6 +1816,10 @@ class QuestVrActivity : Activity() {
                         bakedTextures = null
                         attachmentFaceTextures = null
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
+                        // A fresh login is a fresh chat log (M6
+                        // chat, step 1 — docs/M6-CHAT.md): a new
+                        // region is a new conversation.
+                        chatLog = VrChatLog.EMPTY
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +
@@ -1833,6 +1865,18 @@ class QuestVrActivity : Activity() {
                                             regionChangeStatusText(result.avatarName, change)
                                         refreshFormSnapshot()
                                     }
+                                },
+                                // In-world chat (M6 chat, step 1 —
+                                // docs/M6-CHAT.md): each simulator
+                                // line appends to the log (the echo
+                                // of our own send is deduped there)
+                                // and the status line re-renders.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onChat = { chat ->
+                                    chatLog = chatLog.appendIncoming(chat, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
                                 },
                             )
                             regionConnect = rc

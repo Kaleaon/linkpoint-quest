@@ -1,0 +1,264 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.net.Messages
+import app.linkpoint.core.net.Outgoing
+import java.util.UUID
+
+/**
+ * M6 parity, step 1 — in-world chat: receive + log + send
+ * (docs/M6-CHAT.md).
+ *
+ * Pure Kotlin, no Android imports: the chat log the session
+ * feed fills from `Incoming.ChatFromSimulator` and the send
+ * command the composer will hand the region connect. The wire
+ * already exists in the vendored trunk (`Messages.parse`
+ * decodes ChatFromSimulator, `Messages.chatFromViewer` builds
+ * the send — chatType 0 whisper, 1 normal, 2 shout, channel 0
+ * is public chat); this file is only the shell-side shape
+ * around it.
+ *
+ * What a line is: a sender, a text, a kind, and whether it is
+ * ours. The kind comes from the wire's chatType (0 whisper, 1
+ * normal, 2 shout) — an unknown type still shows as SAY, never
+ * dropped, because the grid may grow types we do not know yet.
+ * A "/me " prefix on an incoming line renders as EMOTE (the
+ * receiving viewer renders it — the prefix is the wire's own
+ * convention, kept verbatim when we send one). Object chat
+ * (sourceType != agent) shows with the object's name, which
+ * the simulator puts in fromName; nothing here filters by
+ * source — the wearer sees what the region says.
+ *
+ * Honesty rules, all harness-checked:
+ * - A blank message appends no line (there is nothing to show).
+ * - A blank sender reads as "Resident" — the same fallback the
+ *   nameplates use (docs/M5-SOCIAL.md) — never a UUID fragment,
+ *   never a name the grid did not give us.
+ * - Our own send is logged at once by [VrChatLog.appendOwn],
+ *   and the simulator's echo of it is dropped by
+ *   [VrChatLog.appendIncoming] when it matches the last own
+ *   line — one line per send, never a doubled echo. The echo
+ *   is recognised by sender + text + kind, and only when the
+ *   last line is our own: someone else saying the same words
+ *   still shows.
+ * - The log caps at [CHAT_MAX_LINES] lines, oldest dropped —
+ *   a busy region never grows the log without bound.
+ * - Send parsing interprets only the three commands this step
+ *   knows — /shout, /whisper, /me — and passes anything else
+ *   through verbatim as SAY. The trunk's composer slash
+ *   commands (/tp, /home, /follow — trunk c1c850b5) are viewer
+ *   commands, not chat, and are NOT interpreted here: "/tp
+ *   home" typed in VR goes out as the chat text "/tp home",
+ *   which is what the wearer typed. A command with no text
+ *   after it sends nothing.
+ *
+ * NOT in this step: the chat panel view + composer (the VR
+ * keyboard is tied to the login form's fields today, and the
+ * panel hides on login success — showing chat after login
+ * needs the panel re-summonable, which is step 2's design).
+ * The flat status line names the latest line meanwhile
+ * (QuestVrActivity.chatLine), and [VrChatLog.unread] is the
+ * count the panel will clear.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** At most this many lines are kept; the oldest drops off. */
+const val CHAT_MAX_LINES: Int = 50
+
+/** What a blank sender reads as — the nameplate fallback, never a UUID fragment. */
+const val CHAT_FALLBACK_SENDER: String = "Resident"
+
+/** The public chat channel (ChatFromViewer channel 0). */
+const val CHAT_CHANNEL_PUBLIC: Int = 0
+
+/** The wire chat types (Messages.chatFromViewer): 0 whisper, 1 normal, 2 shout. */
+const val CHAT_TYPE_WHISPER: Int = 0
+const val CHAT_TYPE_SAY: Int = 1
+const val CHAT_TYPE_SHOUT: Int = 2
+
+/** One chat kind: what the line is, and how it renders. */
+enum class ChatKind {
+    /** Normal chat (chatType 1). */
+    SAY,
+    /** Whisper (chatType 0). */
+    WHISPER,
+    /** Shout (chatType 2). */
+    SHOUT,
+    /** "/me ..." — an action, not a quote. */
+    EMOTE,
+    /** A local notice (never from the grid). */
+    SYSTEM,
+}
+
+/** One chat line: who said it, what they said, how, and whether it is ours. */
+data class ChatLine(
+    val sender: String,
+    val text: String,
+    val kind: ChatKind,
+    /** True when the line is our own send (or its echo, before the dedup drops it). */
+    val own: Boolean,
+) {
+    /**
+     * "Pyn: hello", "Pyn (whisper): hello", "Pyn (shout): hello",
+     * "Pyn waves" for an emote, "— Chat cleared" for a system
+     * line. An own line renders with our name, like anyone else's.
+     */
+    fun describe(): String = when (kind) {
+        ChatKind.SAY -> "$sender: $text"
+        ChatKind.WHISPER -> "$sender (whisper): $text"
+        ChatKind.SHOUT -> "$sender (shout): $text"
+        ChatKind.EMOTE -> "$sender $text"
+        ChatKind.SYSTEM -> "— $text"
+    }
+}
+
+/**
+ * The chat log: the lines in arrival order (oldest first) and
+ * how many incoming lines arrived since the last read. Immutable
+ * value — every append returns the new log, so the activity can
+ * hold it in one @Volatile var across the region scope and the
+ * UI thread.
+ */
+data class VrChatLog(
+    val lines: List<ChatLine> = emptyList(),
+    /** Incoming lines since [markRead]; own lines never count. */
+    val unread: Int = 0,
+) {
+    /** The latest line, or null when the log is empty. */
+    val lastLine: ChatLine? get() = lines.lastOrNull()
+
+    /**
+     * One simulator chat line, from the decoded
+     * [Incoming.ChatFromSimulator]. Returns this log unchanged
+     * when the message is blank, and when the line is the echo
+     * of our own last send (same sender + text + kind, last
+     * line own) — the send was already logged by [appendOwn].
+     * Otherwise appends the line (capped at [CHAT_MAX_LINES])
+     * and counts one unread.
+     */
+    fun appendIncoming(m: Incoming.ChatFromSimulator, ownAgentId: UUID?): VrChatLog {
+        val raw = m.message
+        if (raw.isBlank()) return this
+        val sender = m.fromName.ifBlank { CHAT_FALLBACK_SENDER }
+        val own = ownAgentId != null && m.sourceId == ownAgentId
+        val (kind, text) = parseIncoming(raw, m.chatType)
+        val line = ChatLine(sender, text, kind, own)
+        val last = lines.lastOrNull()
+        if (own && last != null && last.own && last.sender == sender &&
+            last.text == text && last.kind == kind
+        ) {
+            return this
+        }
+        return append(line, countUnread = true)
+    }
+
+    /**
+     * Our own send, logged at once so the wearer sees it
+     * without waiting for the simulator's echo (which
+     * [appendIncoming] then drops). The line carries our avatar
+     * name; a blank name reads as [CHAT_FALLBACK_SENDER].
+     */
+    fun appendOwn(send: ChatSend, ownName: String): VrChatLog {
+        val sender = ownName.ifBlank { CHAT_FALLBACK_SENDER }
+        return append(ChatLine(sender, send.text, send.kind, own = true), countUnread = false)
+    }
+
+    /** A local notice (never from the grid) — a system line, no unread. */
+    fun appendSystem(text: String): VrChatLog {
+        if (text.isBlank()) return this
+        return append(ChatLine(CHAT_FALLBACK_SENDER, text.trim(), ChatKind.SYSTEM, own = false), countUnread = false)
+    }
+
+    /** All lines read — the count clears, the lines stay. */
+    fun markRead(): VrChatLog = copy(unread = 0)
+
+    /** The log emptied (a disconnect clears it — a new region is a new conversation). */
+    fun clear(): VrChatLog = EMPTY
+
+    private fun append(line: ChatLine, countUnread: Boolean): VrChatLog {
+        val kept = (lines + line).takeLast(CHAT_MAX_LINES)
+        return copy(lines = kept, unread = if (countUnread) unread + 1 else unread)
+    }
+
+    companion object {
+        val EMPTY = VrChatLog()
+    }
+}
+
+/**
+ * A chat line split from an incoming message: the "/me "
+ * prefix becomes EMOTE with the prefix stripped; any other
+ * text keeps the wire's chatType (0 whisper, 1 normal, 2
+ * shout — anything else reads as SAY, never dropped).
+ */
+private fun parseIncoming(message: String, chatType: Int): Pair<ChatKind, String> {
+    val trimmed = message.trim()
+    if (trimmed.startsWith("/me ")) {
+        val rest = trimmed.removePrefix("/me ").trim()
+        if (rest.isNotEmpty()) return ChatKind.EMOTE to rest
+    }
+    val kind = when (chatType) {
+        CHAT_TYPE_WHISPER -> ChatKind.WHISPER
+        CHAT_TYPE_SHOUT -> ChatKind.SHOUT
+        else -> ChatKind.SAY
+    }
+    return kind to trimmed
+}
+
+/**
+ * One send: the text to log, its kind, and the wire values it
+ * maps to. [sentText] is what actually goes on the wire — an
+ * emote keeps its "/me " prefix so other viewers render it;
+ * every other kind sends the text as-is.
+ */
+data class ChatSend(
+    val text: String,
+    val kind: ChatKind,
+    val chatType: Int,
+    val channel: Int = CHAT_CHANNEL_PUBLIC,
+) {
+    /** What goes on the wire (an emote keeps its "/me " prefix). */
+    val sentText: String get() = if (kind == ChatKind.EMOTE) "/me $text" else text
+
+    /** The ChatFromViewer message for this send (reliable, channel 0 = public chat). */
+    fun toOutgoing(agentId: UUID, sessionId: UUID): Outgoing =
+        Messages.chatFromViewer(agentId, sessionId, sentText, chatType, channel)
+
+    companion object {
+        /**
+         * Parse raw composer text into a send, or null when
+         * there is nothing to send: blank text, or a known
+         * command with no text after it ("/shout", "/me").
+         * "/shout <text>" → SHOUT, "/whisper <text>" →
+         * WHISPER, "/me <text>" → EMOTE; anything else — plain
+         * text, or an unknown "/command ..." — goes out
+         * verbatim as SAY.
+         */
+        fun parse(raw: String): ChatSend? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val (command, rest) = splitCommand(trimmed)
+            return when (command) {
+                "/shout" -> rest?.let { ChatSend(it, ChatKind.SHOUT, CHAT_TYPE_SHOUT) }
+                "/whisper" -> rest?.let { ChatSend(it, ChatKind.WHISPER, CHAT_TYPE_WHISPER) }
+                "/me" -> rest?.let { ChatSend(it, ChatKind.EMOTE, CHAT_TYPE_SAY) }
+                else -> ChatSend(trimmed, ChatKind.SAY, CHAT_TYPE_SAY)
+            }
+        }
+
+        /**
+         * Split "/command rest" into the command and the rest
+         * (null when there is no rest, or the rest is blank).
+         * Plain text returns (null, the whole text) — the
+         * caller treats a null command as SAY.
+         */
+        private fun splitCommand(trimmed: String): Pair<String?, String?> {
+            if (!trimmed.startsWith("/")) return null to trimmed
+            val space = trimmed.indexOf(' ')
+            if (space < 0) return trimmed to null
+            val rest = trimmed.substring(space + 1).trim()
+            return trimmed.substring(0, space) to rest.ifEmpty { null }
+        }
+    }
+}

@@ -312,6 +312,15 @@ class RegionConnect(
      * scope — the activity posts to the UI thread itself.
      */
     private val onRegionChanged: ((RegionChange) -> Unit)? = null,
+    /**
+     * Called with each simulator chat line (M6 chat, step 1 —
+     * docs/M6-CHAT.md): the decoded `Incoming
+     * .ChatFromSimulator`, as the circuit delivers it. Null
+     * means nobody listens: the line is dropped, the connect
+     * itself is unaffected. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onChat: ((Incoming.ChatFromSimulator) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -766,6 +775,14 @@ class RegionConnect(
                     reenterJob = scope.launch { reenterLoop() }
                 }
             }
+            is Incoming.ChatFromSimulator -> {
+                // In-world chat (M6 chat, step 1 — docs/M6-CHAT.md):
+                // the line goes to the listener (the activity's
+                // chat log); the connect itself never answers
+                // chat on its own, and a missing listener drops
+                // the line without affecting the connection.
+                onChat?.invoke(m)
+            }
             else -> { /* not the connect step's concern */ }
         }
     }
@@ -824,6 +841,24 @@ class RegionConnect(
             agentUpdatesIdle++
         }
         if (controlFlags != 0L) agentUpdatesWithMovement++
+    }
+
+    /**
+     * Send one chat line (M6 chat, step 1 — docs/M6-CHAT.md):
+     * a ChatFromViewer on the circuit (reliable, channel 0 =
+     * public chat unless the caller says otherwise). Returns
+     * false — and sends nothing — when not CONNECTED or with
+     * no circuit: chat before the movement completes, or after
+     * a disconnect, has nowhere to go. The caller owns the
+     * text (the [ChatSend] parse) and the log echo (the
+     * activity appends its own line; the simulator's echo is
+     * deduped by the log).
+     */
+    fun sendChat(text: String, chatType: Int, channel: Int = 0): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.chatFromViewer(agentId(), sessionId(), text, chatType, channel))
+        return true
     }
 
     /** The trunk's agentUpdateLoop: an idle update every second while connected. */

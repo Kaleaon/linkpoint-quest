@@ -72,6 +72,7 @@ import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.AgentControl
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
+import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
@@ -307,6 +308,10 @@ import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.toggleEyeBones
 import app.linkpoint.quest.xr.toggleEyeLookAt
 import app.linkpoint.quest.xr.toggleFace
+import app.linkpoint.quest.xr.CHAT_MAX_LINES
+import app.linkpoint.quest.xr.ChatKind
+import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
 import app.linkpoint.quest.xr.panelRayHit
 import app.linkpoint.quest.xr.placePanelInFrontOfHead
@@ -10770,6 +10775,219 @@ fun main(args: Array<String>) {
             GradleSdkLevels(37, 35, 29, platforms).buildable
     }
 
+    // --- 55. M6 chat, step 1 — receive + log + send
+    // (docs/M6-CHAT.md): the pure log around the vendored
+    // trunk's ChatFromSimulator decode + chatFromViewer build,
+    // the region connect delivering lines to a listener, and
+    // the send path on the circuit.
+    val chatOwn = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val chatOther = UUID.fromString("33333333-3333-3333-3333-333333333333")
+    fun chatIncoming(
+        fromName: String,
+        sourceId: UUID,
+        chatType: Int,
+        message: String,
+    ) = Incoming.ChatFromSimulator(
+        fromName, sourceId, sourceId, 0, chatType, 0,
+        floatArrayOf(128f, 128f, 30f), message,
+    )
+    check("chat say maps chatType 1 to SAY") {
+        val log = VrChatLog.EMPTY.appendIncoming(
+            chatIncoming("Pyn", chatOther, 1, "hello"), chatOwn,
+        )
+        log.lines.size == 1 && log.unread == 1 &&
+            log.lines[0].kind == ChatKind.SAY &&
+            log.lines[0].sender == "Pyn" && !log.lines[0].own &&
+            log.lines[0].describe() == "Pyn: hello"
+    }
+    check("chat whisper and shout map chatType 0 and 2") {
+        val log = VrChatLog.EMPTY
+            .appendIncoming(chatIncoming("Pyn", chatOther, 0, "hi"), chatOwn)
+            .appendIncoming(chatIncoming("Pyn", chatOther, 2, "hey"), chatOwn)
+        log.lines.size == 2 &&
+            log.lines[0].kind == ChatKind.WHISPER &&
+            log.lines[0].describe() == "Pyn (whisper): hi" &&
+            log.lines[1].kind == ChatKind.SHOUT &&
+            log.lines[1].describe() == "Pyn (shout): hey"
+    }
+    check("chat unknown chatType still shows as SAY") {
+        val log = VrChatLog.EMPTY.appendIncoming(
+            chatIncoming("Pyn", chatOther, 7, "future"), chatOwn,
+        )
+        log.lines.size == 1 && log.lines[0].kind == ChatKind.SAY &&
+            log.lines[0].describe() == "Pyn: future"
+    }
+    check("chat blank message appends no line") {
+        val log = VrChatLog.EMPTY.appendIncoming(
+            chatIncoming("Pyn", chatOther, 1, "   "), chatOwn,
+        )
+        log == VrChatLog.EMPTY && log.unread == 0
+    }
+    check("chat blank sender reads Resident") {
+        val log = VrChatLog.EMPTY.appendIncoming(
+            chatIncoming("", chatOther, 1, "hello"), chatOwn,
+        )
+        log.lines.size == 1 && log.lines[0].sender == "Resident" &&
+            log.lines[0].describe() == "Resident: hello"
+    }
+    check("chat /me incoming renders as emote") {
+        val log = VrChatLog.EMPTY.appendIncoming(
+            chatIncoming("Pyn", chatOther, 1, "/me waves"), chatOwn,
+        )
+        log.lines.size == 1 && log.lines[0].kind == ChatKind.EMOTE &&
+            log.lines[0].text == "waves" &&
+            log.lines[0].describe() == "Pyn waves"
+    }
+    check("chat log caps at 50 lines, oldest dropped") {
+        var log = VrChatLog.EMPTY
+        repeat(CHAT_MAX_LINES + 1) { i ->
+            log = log.appendIncoming(
+                chatIncoming("Pyn", chatOther, 1, "line $i"), chatOwn,
+            )
+        }
+        log.lines.size == CHAT_MAX_LINES &&
+            log.lines.first().text == "line 1" &&
+            log.lines.last().text == "line $CHAT_MAX_LINES" &&
+            log.unread == CHAT_MAX_LINES + 1
+    }
+    check("chat unread counts incoming and markRead clears") {
+        val log = VrChatLog.EMPTY
+            .appendIncoming(chatIncoming("Pyn", chatOther, 1, "one"), chatOwn)
+            .appendIncoming(chatIncoming("Pyn", chatOther, 1, "two"), chatOwn)
+        val read = log.markRead()
+        log.unread == 2 && read.unread == 0 && read.lines == log.lines
+    }
+    check("chat own echo is deduped, others saying the same words still show") {
+        val send = ChatSend.parse("hello")!!
+        val log = VrChatLog.EMPTY
+            .appendOwn(send, "Test Resident")
+            .appendIncoming(chatIncoming("Test Resident", chatOwn, 1, "hello"), chatOwn)
+        val withOther = log.appendIncoming(
+            chatIncoming("Pyn", chatOther, 1, "hello"), chatOwn,
+        )
+        log.lines.size == 1 && log.lines[0].own &&
+            withOther.lines.size == 2 && !withOther.lines[1].own
+    }
+    check("chat parse shout whisper me") {
+        val shout = ChatSend.parse("/shout hello")
+        val whisper = ChatSend.parse("/whisper hi")
+        val me = ChatSend.parse("/me waves")
+        shout?.kind == ChatKind.SHOUT && shout?.chatType == 2 &&
+            shout?.text == "hello" && shout?.sentText == "hello" &&
+            whisper?.kind == ChatKind.WHISPER && whisper?.chatType == 0 &&
+            whisper?.text == "hi" &&
+            me?.kind == ChatKind.EMOTE && me?.chatType == 1 &&
+            me?.text == "waves" && me?.sentText == "/me waves"
+    }
+    check("chat parse plain text is SAY verbatim") {
+        val plain = ChatSend.parse("hello there")
+        val padded = ChatSend.parse("  hello  ")
+        plain?.kind == ChatKind.SAY && plain?.chatType == 1 &&
+            plain?.text == "hello there" &&
+            padded?.text == "hello"
+    }
+    check("chat parse blank and bare commands send nothing") {
+        ChatSend.parse("") == null &&
+            ChatSend.parse("   ") == null &&
+            ChatSend.parse("/shout") == null &&
+            ChatSend.parse("/me") == null &&
+            ChatSend.parse("/whisper  ") == null
+    }
+    check("chat parse unknown slash goes out verbatim as SAY") {
+        val tp = ChatSend.parse("/tp home")
+        tp?.kind == ChatKind.SAY && tp?.text == "/tp home" && tp?.sentText == "/tp home"
+    }
+    check("chat send builds a reliable ChatFromViewer on channel 0") {
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = ChatSend("hello", ChatKind.SAY, 1).toOutgoing(chatOwn, session)
+        val emote = ChatSend("waves", ChatKind.EMOTE, 1).toOutgoing(chatOwn, session)
+        val r = out.let { WireReader(it.body) }
+        val re = emote.let { WireReader(it.body) }
+        out.id == Msg.ChatFromViewer && out.reliable &&
+            r?.uuid() == chatOwn && r?.uuid() == session &&
+            r?.str2() == "hello" && r?.u8() == 1 && r?.s32() == 0 &&
+            re?.uuid() == chatOwn && re?.uuid() == session &&
+            re?.str2() == "/me waves"
+    }
+    check("chat describe renders each kind") {
+        val log = VrChatLog.EMPTY
+            .appendIncoming(chatIncoming("Pyn", chatOther, 0, "hi"), chatOwn)
+            .appendSystem("Chat cleared")
+        log.lines[0].describe() == "Pyn (whisper): hi" &&
+            log.lines[1].kind == ChatKind.SYSTEM &&
+            log.lines[1].describe() == "— Chat cleared" &&
+            log.unread == 1
+    }
+    check("chat system line appends without unread") {
+        val log = VrChatLog.EMPTY.appendSystem("Chat cleared")
+        log.lines.size == 1 && log.unread == 0 &&
+            log.appendSystem("   ") == log
+    }
+    check("connect delivers simulator chat to onChat") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.ChatFromSimulator>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onChat = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ChatFromSimulator,
+            chatFromSimulatorBody("Pyn", chatOther, 1, "hello"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].fromName == "Pyn" &&
+            heard[0].message == "hello" && heard[0].chatType == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onChat drops chat silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ChatFromSimulator,
+            chatFromSimulatorBody("Pyn", chatOther, 1, "hello"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendChat sends a reliable ChatFromViewer") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendChat("hello", 1)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ChatFromViewer }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == chatOwn &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.str2() == "hello" && r?.u8() == 1 && r?.s32() == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendChat before connect and after disconnect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = rc.sendChat("hello", 1)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = rc.sendChat("hello", 1)
+        val ok = !before && result is RegionConnectResult.Connected && !after &&
+            created[0].sent.none { it.id == Msg.ChatFromViewer }
+        scope.cancel()
+        ok
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -11561,6 +11779,16 @@ private fun agentMovementCompleteBody(position: FloatArray, lookAt: FloatArray, 
         .vec3(position[0], position[1], position[2])
         .vec3(lookAt[0], lookAt[1], lookAt[2])
         .u64(handle).toByteArray()
+
+/** A minimal ChatFromSimulator body (str1 fromName, source + owner ids, sourceType, chatType, audible, position, str2 message). */
+private fun chatFromSimulatorBody(
+    fromName: String,
+    sourceId: UUID,
+    chatType: Int,
+    message: String,
+): ByteArray =
+    WireWriter().str1(fromName).uuid(sourceId).uuid(sourceId).u8(0).u8(chatType).u8(0)
+        .vec3(128f, 128f, 30f).str2(message).toByteArray()
 
 /** A minimal CrossedRegion body (same layout the "records a region crossing" check builds inline). */
 private fun crossedRegionBody(

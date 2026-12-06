@@ -492,6 +492,33 @@ capture the same frame.
   (over the Layer 2 pose stream) + the GetDisplayNames lookup.
 - [ ] First run on a Quest Pro.
 
+## M6 parity with the flat viewer
+
+Started Dec 5, 2026 — M1–M5 are complete except first run on
+a Quest (Pro, for the eye/face paths), Layer 2 is still
+blocked on the base surface (linkpoint-base remote main
+unchanged at `f251ca87`, no gaze→LookAt surface yet) and Layer
+3 is Joe's call after Layer 2, so M6 is the next genuinely
+workable step: the flat viewer's in-world features, rebuilt
+for VR one at a time.
+
+- [x] In-world chat, step 1 — receive + log + send (landed
+  Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin `VrChat`
+  log (`VrChatLog` + `ChatLine` + `ChatKind` + `ChatSend`,
+  capped at 50 lines, own-echo dedup, "/me" as EMOTE, blank
+  sender as "Resident", unknown chatType as SAY) fed by the
+  region connect's `onChat` listener from the vendored trunk's
+  `Incoming.ChatFromSimulator` decode, the `sendChat` path on
+  the circuit (reliable `ChatFromViewer`, channel 0, false
+  when not CONNECTED), and the latest line on the flat status
+  line. Host-verified by ProbeHarness section 55 (20 checks,
+  harness 942 total). Still owed: the chat panel view +
+  composer (the VR keyboard is tied to the login form's fields
+  and the panel hides on login success — showing chat after
+  login needs the panel re-summonable), instant messages,
+  first run on a Quest.
+- [ ] First run on a Quest.
+
 ## Explicitly NOT in this repo
 
 - PC VR (Rift, or Quest-over-Link) — that is `linkpoint-oculus`.

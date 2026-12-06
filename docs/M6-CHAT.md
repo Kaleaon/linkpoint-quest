@@ -364,7 +364,7 @@ still owed.
 
 ## Step 6 — the group view + reply composer + the group-name resolution
 
-Landed Dec 5, 2026 (remote TBD). The wearer can pick a
+Landed Dec 5, 2026 (remote 8f984491). The wearer can pick a
 session and type a reply in VR now — the group data plane
 step 5 built gets its view, on the same panel the chat and IM
 views ride — and the sessions take their real names from the

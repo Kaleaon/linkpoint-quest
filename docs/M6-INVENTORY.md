@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -7,13 +7,123 @@ Step 16 landed Dec 6, 2026 (remote
 ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed Dec 6, 2026 (remote
 d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
 ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
-4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
-+ 38 host-verified by ProbeHarness sections 66 (11 checks) + 67
+4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Step 40 landed Dec 6, 2026 (remote
+—; the sha lands in the docs follow-up). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
++ 38 + 40 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
-(12 checks, harness 1478 total).
+(12 checks, harness 1478 total) + 94 (19 checks, harness 1509 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 40 — moving inventory items from the view
+
+The inventory view could wear, detach, play, activate and
+delete — but never file anything away: moving a cluttered
+item into its folder meant leaving VR for the flat viewer.
+This step is the move. Moving is not destructive — the grid
+reparents the item on `MoveInventoryItem` (Low 268) — so
+the view still never moves on a single tap: MOVE latches
+an arm, a tap on an item row picks it up, and a tap on a
+folder in the picker that opens sends the move.
+
+- **The wire (vendored trunk — one bool corrected)** —
+  `Messages.moveInventoryItem` (Low 268) was already in
+  the vendored trunk, carrying agent + session + Stamp +
+  count 1 + the item id + the folder id + the new name
+  (empty here — the move keeps the item's name, so a
+  rename between the pick and the tap cannot move the
+  wrong item). It is the flat viewer's own move route:
+  the base's `UdpInventoryDataSource.moveItem` sends
+  exactly this message, and the flat viewer's
+  `InventoryRepository.moveItem` falls back to it
+  whenever the AIS capability is absent — so the move
+  stands on the flat viewer too and across logins. The
+  trunk's builder sent Stamp=true; the template's own
+  comment on the field ("should the server
+  re-timestamp?"), linkpoint-base's port and
+  LibreMetaverse's `InventoryManager.MoveItem` all send
+  false — the server does not re-timestamp moved items —
+  so this step corrects that one bool to false, a
+  one-bool divergence from the android trunk pin recorded
+  in docs/SEAM.md. The rename wire
+  (`UpdateInventoryItem`, Low 266) is still unported and
+  belongs to a rename step.
+- **The model** — `app/linkpoint/quest/xr/VrInventoryMove.kt`:
+  `InventoryMove` is the arm (latched or not, and the
+  picked item id, if any) with its transitions: MOVE
+  toggles the arm and clears the picked mark, a tap while
+  disarmed is not a move tap, a tap on an item picks it
+  up, a tap on a different item re-targets instead of
+  moving the first one, BACK or opening a folder clears
+  the picked mark, and closing the view or a fresh login
+  disarms outright. The pick is by item id, never by
+  name: two items sharing a name are distinct moves. The
+  picker list is `moveFolders` — every folder the shell
+  knows (the skeleton's plus every fetched one's, and the
+  root as "INVENTORY"), sorted by name case-insensitively,
+  never the item's own folder (a tap there would send a
+  move to where the item already is), with a folder name
+  shared by two folders disambiguated by its parent's
+  name ("NAME — in PARENT") — paged at nine rows
+  (`moveFolderPageCount` / `moveFolderPageRows`, clamped).
+  `VrInventory.withMoved` moves one item's local record
+  to another folder, sorted by name like the fetch sorts
+  them — but only when the destination's contents were
+  already fetched: an unfetched destination gains nothing
+  here, so its list never reads as a partial one (the item
+  shows there when the folder is fetched, which replaces
+  the contents wholesale anyway); an unknown item, an
+  unknown destination, or a move into the folder it
+  already sits in changes nothing.
+- **The connect** — `RegionConnect.moveInventoryItem`
+  (reliable `MoveInventoryItem`, false + nothing sent
+  when not CONNECTED or with no circuit). The caller owns
+  the local record — and like a delete, the local move
+  waits for this send: a failed send keeps the item where
+  it was (and the picker open, so the wearer retries from
+  the same row), because the grid would still hold it
+  there and a row that silently returns reads as broken.
+  A re-fetch of either folder would move the item anyway
+  (the trunk's wholesale rule), so the local move is only
+  the immediate echo of the send.
+- **The activity** — the `inventoryMove` loop-thread var
+  (a fresh login disarms it — it names an item from the
+  old account's inventory — and closes the picker) +
+  the `moveFolderOpen` / `moveFolderPage` / `moveFolderStatus`
+  picker state + the pixels provider's picker branch (the
+  rows read from the live inventory each frame, so a fetch
+  landing while the view is open fills its rows at once)
+  + the MOVE branch in the click dispatch (latch / drop,
+  with the status reading "MOVE ARMED — TAP AN ITEM"
+  while armed; arming MOVE disarms DELETE and vice versa
+  — the two arms are a radio, so a row tap is never both
+  a move and a delete) + the armed row branch (a folder
+  opens and clears the picked mark; an item row picks it
+  up — "PICK THE DESTINATION FOLDER" on the status line —
+  and opens the picker; a disarmed tap wears as before)
+  + the picker branch (a folder row moves, PREV / NEXT
+  walk the pages, BACK returns to the inventory view with
+  the pick standing) + `moveInventoryItem` (send-first;
+  on success the item moves in the local record and the
+  picker closes; "MOVED <name> TO <folder>" on the
+  inventory status line, "NOT CONNECTED" in red on the
+  picker's when the send fails).
+- **The view** — the MOVE button, the band between the
+  rows and the bottom row (the bottom row is full —
+  MUTED / BACK / DELETE — and the band is empty in this
+  view: the rows end at the thread area's bottom and the
+  bottom row starts below it), centred, the same size as
+  BACK, teal, lit while armed; the picked row reads
+  " (MOVE?)" after its name, so the pick the wearer is
+  about to complete is visible on the row itself, not
+  only on the status line. The button draws even when
+  disarmed, so the wearer arms it to move, not only to
+  check the arm. The picker is the landmark picker's
+  shape — title "MOVE TO" carrying the page past the
+  first, nine bright folder rows, PREV / BACK / NEXT in
+  the footer (dimmed past either end), "NO FOLDERS YET"
+  when the inventory holds nothing to move into.
 
 ## Step 38 — deleting inventory items from the view
 

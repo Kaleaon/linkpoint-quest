@@ -159,6 +159,15 @@ import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
+import app.linkpoint.quest.xr.InventoryMove
+import app.linkpoint.quest.xr.InventoryMoveTap
+import app.linkpoint.quest.xr.MoveFolderHit
+import app.linkpoint.quest.xr.MoveFolderPanelLayout
+import app.linkpoint.quest.xr.MoveFolderPanelState
+import app.linkpoint.quest.xr.moveFolderPageCount
+import app.linkpoint.quest.xr.moveFolderPageRows
+import app.linkpoint.quest.xr.moveFolders
+import app.linkpoint.quest.xr.renderMoveFolderPanelPixels
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
@@ -1379,6 +1388,46 @@ class QuestVrActivity : Activity() {
     private var inventoryDelete: InventoryDelete = InventoryDelete.EMPTY
 
     /**
+     * The inventory move arm (M6 step 40 —
+     * docs/M6-INVENTORY.md): whether MOVE is latched and
+     * which item id is picked for its destination folder.
+     * Loop-thread only, like the view flags above — the
+     * pixels provider reads it, panel clicks step it, a
+     * fresh login disarms it.
+     */
+    private var inventoryMove: InventoryMove = InventoryMove.EMPTY
+
+    /**
+     * Whether the panel shows the move-folder picker
+     * instead of the inventory view (M6 step 40) — the
+     * destination folders for the picked item. A sub-view
+     * of the inventory view: the inventory stays open
+     * underneath (the pixels provider checks this flag
+     * first, the click dispatch too), and BACK from the
+     * picker returns to it with the pick standing. Volatile:
+     * the frame loop thread reads it (the pixels provider)
+     * while the loop thread writes it (a panel click, an
+     * item row tap while the move arm is latched).
+     */
+    @Volatile
+    var moveFolderOpen: Boolean = false
+        private set
+    private var moveFolderPage: Int = 0
+
+    /** The move-folder picker's status line (M6 step 40) — loop-thread only, like the view flags above. */
+    private var moveFolderStatus: String = ""
+    private var moveFolderStatusError: Boolean = false
+
+    /**
+     * The last move-folder pixels rendered for the panel +
+     * the state they were rendered from (M6 step 40) —
+     * loop-thread only, the move-folder half of the
+     * inventory's cache above.
+     */
+    private var lastMoveFolderPixels: ByteArray? = null
+    private var lastMoveFolderState: MoveFolderPanelState? = null
+
+    /**
      * The folder whose contents a fetch is in flight for, or
      * null when none is (M6 step 14) — written by the loop
      * thread when it launches a fetch and by the region scope
@@ -2297,6 +2346,36 @@ class QuestVrActivity : Activity() {
             lastMuteListState = state
             return pixels
         }
+        if (moveFolderOpen) {
+            // The move-folder picker (M6 step 40): the
+            // destination folders for the picked item, read
+            // live each frame, so a fetch landing while the
+            // view is open fills its rows at once. The page
+            // clamps against the live list, so a fetch that
+            // shrank it never reads past the end. The pick
+            // stands underneath — BACK returns to the
+            // inventory view with the picked row still marked.
+            val pendingId = inventoryMove.pendingId
+            val all = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
+            val count = moveFolderPageCount(all)
+            val page = moveFolderPage.coerceIn(0, count - 1)
+            val state = MoveFolderPanelState(
+                rows = moveFolderPageRows(all, page),
+                page = page,
+                pageCount = count,
+                hover = hover,
+                status = moveFolderStatus,
+                statusError = moveFolderStatusError,
+            )
+            val cached = lastMoveFolderPixels
+            if (cached != null && lastMoveFolderState == state) return cached
+            val pixels = renderMoveFolderPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastMoveFolderPixels = pixels
+            lastMoveFolderState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -2326,6 +2405,8 @@ class QuestVrActivity : Activity() {
                 mutedCount = mutedObjects.mutedObjectIds.size,
                 deleteArmed = inventoryDelete.armed,
                 pendingDeleteId = inventoryDelete.pendingId,
+                moveArmed = inventoryMove.armed,
+                pendingMoveId = inventoryMove.pendingId,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2805,6 +2886,44 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The move-folder picker (M6 step 40): the
+        // destination folders for the picked item — but only
+        // when the keyboard is not up from it (the view opens
+        // no keyboard, so this is the whole branch). A folder
+        // row moves the picked item there; PREV / NEXT walk
+        // the pages; BACK returns to the inventory view with
+        // the pick standing, so the wearer can pick a
+        // different folder instead of starting over.
+        if (moveFolderOpen && keyboardField == null) {
+            val pendingId = inventoryMove.pendingId
+            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MoveFolderHit.Back -> {
+                    moveFolderOpen = false
+                    moveFolderStatus = ""
+                    moveFolderStatusError = false
+                }
+                MoveFolderHit.Prev -> {
+                    moveFolderPage = (moveFolderPage - 1).coerceAtLeast(0)
+                }
+                MoveFolderHit.Next -> {
+                    val rows = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
+                    moveFolderPage = (moveFolderPage + 1)
+                        .coerceAtMost(moveFolderPageCount(rows) - 1)
+                }
+                is MoveFolderHit.FolderRow -> {
+                    val rows = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
+                    val count = moveFolderPageCount(rows)
+                    val page = moveFolderPage.coerceIn(0, count - 1)
+                    val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
+                    val item = pendingId?.let { id ->
+                        inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                    } ?: return
+                    moveInventoryItem(item, row.folderId, row.label)
+                }
+            }
+            return
+        }
         // The inventory view (M6 step 14): one folder's
         // entries — the click goes to its hits instead, and
         // never to the keyboard (the inventory view has no
@@ -2835,10 +2954,30 @@ class QuestVrActivity : Activity() {
                     // (M6 step 38). Arming clears any pending
                     // mark, so a re-arm never carries a stale
                     // confirm; disarming clears the status, so
-                    // a stale "TAP AGAIN" never stands.
+                    // a stale "TAP AGAIN" never stands. Arming
+                    // DELETE disarms MOVE (M6 step 40) — the two
+                    // arms are a radio, so a row tap is never
+                    // both a delete and a move.
                     inventoryDelete = inventoryDelete.toggleArmed()
+                    inventoryMove = inventoryMove.disarm()
+                    moveFolderOpen = false
                     inventoryStatus =
                         if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
+                    inventoryStatusError = false
+                }
+                InventoryPanelHit.Move -> {
+                    // MOVE: latch — or drop — the move arm
+                    // (M6 step 40). Arming clears any picked
+                    // mark, so a re-arm never carries a stale
+                    // pick; disarming clears the status, so a
+                    // stale "PICK THE DESTINATION" never stands.
+                    // Arming MOVE disarms DELETE — the two arms
+                    // are a radio, so a row tap is never both
+                    // a move and a delete.
+                    inventoryMove = inventoryMove.toggleArmed()
+                    inventoryDelete = inventoryDelete.disarm()
+                    inventoryStatus =
+                        if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
                 }
                 InventoryPanelHit.Back -> {
@@ -2852,12 +2991,15 @@ class QuestVrActivity : Activity() {
                     // another folder — and leaving the view
                     // disarms outright.
                     inventoryDelete = inventoryDelete.clearPending()
+                    inventoryMove = inventoryMove.clearPending()
                     val parent = folderId?.let { inventory.folders[it]?.parentId }
                     if (parent == null) {
                         inventoryOpen = false
                         inventoryFolderId = null
                         closePointPicker()
                         inventoryDelete = inventoryDelete.disarm()
+                        inventoryMove = inventoryMove.disarm()
+                        moveFolderOpen = false
                         inventoryStatus = ""
                     } else {
                         openInventoryFolder(parent)
@@ -2872,23 +3014,40 @@ class QuestVrActivity : Activity() {
                     // 38): then a folder opens and clears the
                     // pending mark, and an item row marks
                     // pending on its first tap and deletes on
-                    // its confirming second.
+                    // its confirming second — or the move arm
+                    // is latched (M6 step 40): then a folder
+                    // opens and clears the picked mark, and an
+                    // item row picks it up and opens the folder
+                    // picker for its destination.
                     when (entry) {
                         is InventoryEntry.Folder -> {
                             inventoryDelete = inventoryDelete.clearPending()
+                            inventoryMove = inventoryMove.clearPending()
                             openInventoryFolder(entry.folder.id)
                         }
                         is InventoryEntry.Item -> {
-                            val (next, tap) = inventoryDelete.tap(entry.item.id)
-                            inventoryDelete = next
-                            when (tap) {
-                                InventoryDeleteTap.NotArmed -> wearItem(entry.item)
-                                is InventoryDeleteTap.FirstTap -> {
-                                    inventoryStatus =
-                                        "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
-                                    inventoryStatusError = false
+                            val (nextMove, moveTap) = inventoryMove.tap(entry.item.id)
+                            inventoryMove = nextMove
+                            when (moveTap) {
+                                InventoryMoveTap.NotArmed -> {
+                                    val (next, tap) = inventoryDelete.tap(entry.item.id)
+                                    inventoryDelete = next
+                                    when (tap) {
+                                        InventoryDeleteTap.NotArmed -> wearItem(entry.item)
+                                        is InventoryDeleteTap.FirstTap -> {
+                                            inventoryStatus =
+                                                "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
+                                            inventoryStatusError = false
+                                        }
+                                        is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
+                                    }
                                 }
-                                is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
+                                is InventoryMoveTap.Picked -> {
+                                    moveFolderOpen = true
+                                    moveFolderPage = 0
+                                    moveFolderStatus = "PICK THE DESTINATION FOLDER"
+                                    moveFolderStatusError = false
+                                }
                             }
                         }
                     }
@@ -4521,6 +4680,41 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Moves one inventory item to another folder from the
+     * inventory view (M6 step 40 —
+     * docs/M6-INVENTORY.md), loop thread. The move goes
+     * out through the region connect's `moveInventoryItem`
+     * (reliable MoveInventoryItem, Low 268, carrying the
+     * item's id and the destination folder's id). The status
+     * names the move ("MOVED <name> TO <folder>") the moment
+     * the send succeeds — the same request-side wording the
+     * wear path uses — and a send with nowhere to go says
+     * "NOT CONNECTED", red, and sends nothing, leaving the
+     * picker open so the wearer retries from the same row.
+     * The local record moves only when the send returns true
+     * (the step-38 delete rule), the picked mark clears, and
+     * the picker closes — the inventory view underneath
+     * shows the move at once when the destination's
+     * contents were already fetched.
+     */
+    private fun moveInventoryItem(item: InventoryItem, folderId: UUID, folderLabel: String) {
+        val name = wearDisplayName(item)
+        val sent = regionConnect?.moveInventoryItem(item.id, folderId) ?: false
+        if (!sent) {
+            moveFolderStatus = "NOT CONNECTED"
+            moveFolderStatusError = true
+            return
+        }
+        inventory = inventory.withMoved(item.id, folderId)
+        inventoryMove = inventoryMove.clearPending()
+        moveFolderOpen = false
+        moveFolderStatus = ""
+        moveFolderStatusError = false
+        inventoryStatus = "MOVED $name TO $folderLabel"
+        inventoryStatusError = false
+    }
+
+    /**
      * Plays — or stops — one inventory animation from the
      * inventory view (M6 step 33 —
      * docs/M6-ANIMATIONS.md), loop thread. The tap toggles
@@ -4690,6 +4884,12 @@ class QuestVrActivity : Activity() {
         inventoryFolderId = null
         closePointPicker()
         inventoryStatus = ""
+        // The move-folder picker goes with it too (M6
+        // step 40) — it is a sub-view of the inventory
+        // view, so it closes with the chat panel; the pick
+        // itself stands until the inventory view re-arms.
+        moveFolderOpen = false
+        moveFolderStatus = ""
         panelController?.hide()
     }
 
@@ -5982,6 +6182,16 @@ class QuestVrActivity : Activity() {
                         // login disarms it instead of offering
                         // the old item's confirm.
                         inventoryDelete = InventoryDelete.EMPTY
+                        // The move arm goes with it too (M6,
+                        // step 40): it names an item from the
+                        // old account's inventory, so a fresh
+                        // login disarms it instead of offering
+                        // the old item's pick — and the picker
+                        // closes with it.
+                        inventoryMove = InventoryMove.EMPTY
+                        moveFolderOpen = false
+                        moveFolderStatus = ""
+                        moveFolderStatusError = false
                         // The playing animations go with it (M6,
                         // step 33): the set belongs to the old
                         // session — the grid re-sends it when the

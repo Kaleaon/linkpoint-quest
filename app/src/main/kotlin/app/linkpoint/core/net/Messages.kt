@@ -1223,9 +1223,21 @@ object Messages {
         true,
     )
 
+    /**
+     * MoveInventoryItem (Low 268): reparent one item, each
+     * optionally renamed by the same message. Stamp is false
+     * — the template's own comment ("should the server
+     * re-timestamp?"), linkpoint-base's port and
+     * LibreMetaverse's `InventoryManager.MoveItem` all send
+     * false: the server does not re-timestamp moved items.
+     * This file previously sent true here — a one-bool
+     * divergence from the android trunk pin, recorded in
+     * docs/SEAM.md (M6 step 40, Dec 6, 2026) — so a move
+     * never re-dates the item.
+     */
     fun moveInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID, newFolderId: UUID, newName: String = "") = Outgoing(
         Msg.MoveInventoryItem,
-        agentData(agentId, sessionId).bool(true).u8(1).uuid(itemId).uuid(newFolderId).str1(newName.take(63)).toByteArray(),
+        agentData(agentId, sessionId).bool(false).u8(1).uuid(itemId).uuid(newFolderId).str1(newName.take(63)).toByteArray(),
         true,
     )
 

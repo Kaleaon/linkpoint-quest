@@ -1179,6 +1179,33 @@ section, docs/M2-RIG-PLACEMENT.md.
   never messaged). Host-verified by ProbeHarness
   section 93 (14 checks, harness 1492 total). Still
   owed: first run on a Quest.
+- [x] Move inventory items from VR, step 40 (landed Dec 6,
+  2026 — docs/M6-INVENTORY.md): the pure-Kotlin
+  `InventoryMove` arm (MOVE latches it, a tap on an item
+  row picks it up, a tap on a different row re-targets, a
+  folder tap or BACK clears the picked mark, closing the
+  view or a fresh login disarms it — arming MOVE disarms
+  DELETE and vice versa, so a row tap is never both) +
+  the move-folder picker (`moveFolders`, every folder the
+  shell knows sorted by name, never the item's own
+  folder, duplicate names disambiguated by the parent)
+  + `VrInventory.withMoved` (the item's local record
+  moves, sorted by name — only into a fetched folder, so
+  an unfetched destination never reads as a partial list)
+  + the region connect's `moveInventoryItem` (reliable
+  `MoveInventoryItem`, Low 268 — the flat viewer's own
+  move route) + the activity's send-first move (the
+  local record moves only when the send returns true) +
+  the MOVE button in the band between the rows and the
+  bottom row (the bottom row is full), lit while armed,
+  with the picked row reading " (MOVE?)" + the picker
+  view (title "MOVE TO", PREV / BACK / NEXT). The
+  trunk's `moveInventoryItem` builder sent Stamp=true;
+  the template, linkpoint-base and LibreMetaverse all
+  send false, so this step corrects that one bool
+  (docs/SEAM.md). Host-verified by ProbeHarness section
+  94 (19 checks, harness 1509 total). Still owed: first
+  run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

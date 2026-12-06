@@ -1976,6 +1976,34 @@ class RegionConnect(
     }
 
     /**
+     * Move one inventory item to another folder on the grid
+     * (M6 step 40 — docs/M6-INVENTORY.md): a reliable
+     * MoveInventoryItem (Low 268) carrying the item's id
+     * and the destination folder's id — the flat viewer's
+     * own move route (the base's
+     * `UdpInventoryDataSource.moveItem` sends exactly this
+     * message, and the flat viewer's `InventoryRepository`
+     * falls back to it whenever the AIS capability is
+     * absent), so the move stands on the flat viewer too
+     * and across logins. The name never rides the message:
+     * the move keeps the item's name, so a rename between
+     * the pick and the tap cannot move the wrong item.
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit. The caller owns the
+     * local record — and like a delete, the local move
+     * waits for this send: a failed send keeps the item
+     * where it was, because the grid would still hold it
+     * there and a row that silently returns reads as
+     * broken.
+     */
+    fun moveInventoryItem(itemId: UUID, folderId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.moveInventoryItem(agentId(), sessionId(), itemId, folderId))
+        return true
+    }
+
+    /**
      * Ask the simulator for the resident's mute list (M6
      * step 36 — docs/M6-MUTE-SEED.md): a reliable
      * `MuteListRequest` (Low 262) carrying the CRC of

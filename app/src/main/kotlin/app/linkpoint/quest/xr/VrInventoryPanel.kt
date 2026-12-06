@@ -184,9 +184,20 @@ data class InventoryPanelState(
      */
     val deleteArmed: Boolean = false,
     val pendingDeleteId: UUID? = null,
+    /**
+     * The move arm (M6, step 40 —
+     * docs/M6-INVENTORY.md): [moveArmed] says MOVE is
+     * latched, and [pendingMoveId] is the item id picked
+     * for its destination folder, if any. The picked row
+     * reads " (MOVE?)" after its name, so the pick the
+     * wearer is about to complete is visible on the row
+     * itself, not only on the status line.
+     */
+    val moveArmed: Boolean = false,
+    val pendingMoveId: UUID? = null,
 )
 
-/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, or BACK. */
+/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, or BACK. */
 sealed interface InventoryPanelHit {
     /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
@@ -206,6 +217,15 @@ sealed interface InventoryPanelHit {
      * check the arm.
      */
     object Delete : InventoryPanelHit
+    /**
+     * The MOVE button (M6 step 40, docs/M6-INVENTORY.md)
+     * — latches the move arm; a tap on an item row then
+     * picks it up, and the folder picker opens for its
+     * destination. The button draws even when nothing is
+     * armed — the wearer arms it to move, not only to
+     * check the arm.
+     */
+    object Move : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
 }
@@ -240,15 +260,28 @@ object InventoryPanelLayout {
     val deleteButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
+     * MOVE — the band between the rows and the bottom row
+     * (M6 step 40, docs/M6-INVENTORY.md): latches the move
+     * arm. The bottom row is full (MUTED / BACK / DELETE),
+     * and the band is empty in this view — the rows end at
+     * the thread area's bottom (0.5860) and the bottom row
+     * starts at 0.7656 — so the button sits centred there,
+     * the same size as BACK, without moving anything the
+     * wearer's hand already knows.
+     */
+    val moveButton = PanelRect(0.3828f, 0.6600f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
-     * lands on no hit (title, gaps, status line). MUTED and
-     * DELETE win over a row — the rects do not overlap, so
-     * the order is only a guard. A non-finite UV is no hit, never a crash.
+     * lands on no hit (title, gaps, status line). MUTED,
+     * DELETE and MOVE win over a row — the rects do not
+     * overlap, so the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): InventoryPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (mutedButton.contains(u, v)) return InventoryPanelHit.Muted
         if (deleteButton.contains(u, v)) return InventoryPanelHit.Delete
+        if (moveButton.contains(u, v)) return InventoryPanelHit.Move
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> InventoryPanelHit.Back
@@ -281,7 +314,10 @@ object InventoryPanelLayout {
  * while the delete arm waits for its confirming second tap
  * on it (M6 step 38). DELETE latches the arm from the
  * bottom row, right of BACK; MUTED opens the mute list
- * from the bottom row, left of BACK. Or the empty hint when
+ * from the bottom row, left of BACK; MOVE latches the move
+ * arm from the band between the rows and the bottom row,
+ * and a picked item's row reads " (MOVE?)" while the folder
+ * picker waits for its destination (M6 step 40). Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -357,13 +393,18 @@ fun renderInventoryPanelPixels(
             // its name while the arm waits for its confirming
             // second tap (M6 step 38) — the confirm the wearer
             // is about to give is visible on the row itself.
+            // A picked move's row reads " (MOVE?)" after its
+            // name while the arm waits for its destination
+            // folder (M6 step 40) — the pick the wearer is
+            // about to complete is visible on the row itself.
             val text = entry.describe() +
                 if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.assetId != null &&
                     entry.item.assetId in state.playingAnimationIds
                 ) " (PLAYING)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else "" +
-                if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else ""
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else ""
             drawText(
                 pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,
@@ -429,6 +470,27 @@ fun renderInventoryPanelPixels(
     }
     val deleteY = dy + (dh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "DELETE", valueScale, dx + dw / 2, deleteY, BUTTON_TEXT)
+
+    // MOVE: teal, the band between the rows and the bottom
+    // row — latches the move arm (M6 step 40,
+    // docs/M6-INVENTORY.md); lit while armed, so the wearer
+    // sees the arm is live before tapping a row. It draws
+    // even when disarmed, so the wearer arms it to move,
+    // not only to check the arm.
+    val (vx, vy, vw, vh) = intArrayOf(
+        (InventoryPanelLayout.moveButton.x * width).toInt(),
+        (InventoryPanelLayout.moveButton.y * height).toInt(),
+        (InventoryPanelLayout.moveButton.w * width).toInt(),
+        (InventoryPanelLayout.moveButton.h * height).toInt(),
+    )
+    val moveHovered = state.hover?.let { InventoryPanelLayout.moveButton.contains(it.u, it.v) } ?: false
+    val moveFill = if (state.moveArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, vx, vy, vw, vh, if (moveHovered) BUTTON_FILL_HOVER else moveFill)
+    if (moveHovered) {
+        drawRectOutline(pixels, width, height, vx, vy, vw, vh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val moveY = vy + (vh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "MOVE", valueScale, vx + vw / 2, moveY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

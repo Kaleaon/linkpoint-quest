@@ -1,0 +1,226 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 40 — the move-folder picker view
+ * (docs/M6-INVENTORY.md).
+ *
+ * Pure Kotlin, no Android imports: the inventory view's
+ * MOVE button arms the move ([InventoryMove]) and a tap on
+ * an item row picks it up — this picker opens, and the
+ * wearer picks the destination folder: tapping a row moves
+ * the item there through the region connect's
+ * `moveInventoryItem` (reliable MoveInventoryItem, Low 268,
+ * carrying the picked item's id and the row's folder id —
+ * the name never rides the message, so a rename between
+ * the pick and the tap moves the right item) and the
+ * view's status reports the send. BACK closes it back to
+ * the inventory view without moving — the pick stands, so
+ * the wearer can pick a different folder instead of
+ * starting over.
+ *
+ * The list is every folder the inventory knows
+ * ([moveFolders]) over the list layout's nine rows a page,
+ * so PREV / NEXT walk them; a page past either end
+ * clamps, never reads past the list, and a disabled PREV /
+ * NEXT draws dimmed ([BUTTON_FILL_BUSY], the offer view's
+ * dimmed-button idiom) so the wearer sees it does nothing
+ * before tapping it. The title carries the page ("MOVE TO
+ * (2/3)") because the status line belongs to the move
+ * result, not the paging. A picker with no folders at all
+ * reads "NO FOLDERS YET" — an inventory with a root but no
+ * folders to move into is a state the wearer can tell
+ * apart from a broken panel. A send with nowhere to go
+ * ("NOT CONNECTED") leaves the picker open with the
+ * refusal on its status line, so the wearer retries from
+ * the same row instead of losing it.
+ *
+ * Honesty rules: the picker lists destination folders and
+ * nothing else — the item's own folder never appears as a
+ * row, and a tap sends the tapped row's folder id, never a
+ * guessed one; the rows are read from the live inventory
+ * each frame, so a fetch landing while the view is open
+ * fills its rows at once.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One snapshot of the move-folder picker, as the panel
+ * draws it. [rows] is the visible slice of the folder
+ * list ([moveFolderPageRows]); [page] / [pageCount] drive
+ * the PREV / NEXT dimming; [hover] is the loop thread's
+ * live hover; [status] is the one-line confirmation /
+ * refusal shown at the bottom.
+ */
+data class MoveFolderPanelState(
+    val rows: List<MoveFolderRow> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the move-folder picker — a folder row (by visible index) or a footer button. */
+sealed interface MoveFolderHit {
+    /** A tap on the [index]-th visible folder row — moves the picked item there. */
+    data class FolderRow(val index: Int) : MoveFolderHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : MoveFolderHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : MoveFolderHit
+    /** BACK — closes the picker back to the inventory view. */
+    object Back : MoveFolderHit
+}
+
+/**
+ * The picker's hit test — the landmark picker's layout,
+ * shared by design: the same 1024×512 panel, the same
+ * nine rows at 28 px pitch, the same BACK rect, so the
+ * lists can never drift. PREV and NEXT flank BACK in the
+ * same footer band. The hit type is the picker's own
+ * ([MoveFolderHit]) so the activity's `when` reads as a
+ * move, not a landmark.
+ */
+object MoveFolderPanelLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): MoveFolderHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return MoveFolderHit.Back
+        if (prevButton.contains(u, v)) return MoveFolderHit.Prev
+        if (nextButton.contains(u, v)) return MoveFolderHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return MoveFolderHit.FolderRow(row)
+    }
+}
+
+/**
+ * Renders the move-folder picker into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view, the inventory
+ * view, the point picker and the landmark picker, so the
+ * upload swizzles R↔B for a BGRA runtime exactly like the
+ * copy does. [width] / [height] must be positive (a
+ * programming error throws); any size works — the layout
+ * is fractional, the font scales with the height.
+ *
+ * One row per folder — the folder's label, bright, because
+ * every row moves when tapped. The footer carries PREV /
+ * BACK / NEXT: PREV draws dimmed on the first page and
+ * NEXT on the last, so a button that does nothing says so
+ * before it is tapped. A row longer than the list area
+ * clips to its prefix; a status longer than the panel
+ * clips to its centred prefix.
+ */
+fun renderMoveFolderPanelPixels(
+    state: MoveFolderPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred — "MOVE TO", with the page when there
+    // is more than one, clipped to the panel like the status
+    // line, so a long title never draws off the panel's edge.
+    val title = if (state.pageCount > 1) {
+        "MOVE TO (${state.page + 1}/${state.pageCount})"
+    } else {
+        "MOVE TO"
+    }
+    val maxTitleChars = max(1, width / (6 * titleScale))
+    drawTextCentred(
+        pixels, width, height, title.take(maxTitleChars), titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The folder rows: one row each, all bright — every row
+    // moves when tapped. A picker with no folders reads "NO
+    // FOLDERS YET" — an inventory with nothing to move into
+    // is a state, not a broken panel.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    val maxChars = max(1, lw / (6 * lineScale))
+    if (state.rows.isEmpty()) {
+        drawText(
+            pixels, width, height, "NO FOLDERS YET", lineScale,
+            lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        state.rows.take(MOVE_FOLDER_PICKER_VISIBLE_ROWS).forEachIndexed { i, row ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, row.label.take(maxChars),
+                lineScale, lx, y, VALUE_TEXT,
+            )
+        }
+    }
+
+    // The footer: PREV / BACK / NEXT. A button past its end
+    // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
+    // dimmed-button idiom); a hovered live button wears the
+    // hover fill + outline.
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+        val (bx, by, bw, bh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx, by, bw, bh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+    }
+    drawFooterButton(MoveFolderPanelLayout.prevButton, "PREV", state.page <= 0)
+    drawFooterButton(MoveFolderPanelLayout.backButton, "BACK", false)
+    drawFooterButton(MoveFolderPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

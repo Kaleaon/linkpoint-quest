@@ -375,7 +375,7 @@ Dec 4, 2026 — the remote main head read this run).
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `a6d03770e152677fb506284c21af00274a9e42a9`
+  — blob `1e2567bd081c742e8b372fd47087b304da91ae64`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
@@ -393,6 +393,14 @@ Dec 4, 2026 — the remote main head read this run).
   carries no builder for it — and `objectGrab` takes the real
   grab offset (default zero, so the touch's call is
   unchanged); same divergence class as the step-16 port.
+  The blob moved again Dec 6, 2026 (M6 step 40): the file's
+  `moveInventoryItem` (Low 268) now sends Stamp=false —
+  the trunk's builder sent true, and the template's own
+  comment ("should the server re-timestamp?"),
+  linkpoint-base's port and LibreMetaverse's
+  `InventoryManager.MoveItem` all send false — a one-bool
+  correction, same divergence class, until a trunk
+  re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

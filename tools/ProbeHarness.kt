@@ -352,6 +352,16 @@ import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
+import app.linkpoint.quest.xr.InventoryMove
+import app.linkpoint.quest.xr.InventoryMoveTap
+import app.linkpoint.quest.xr.MOVE_FOLDER_PICKER_VISIBLE_ROWS
+import app.linkpoint.quest.xr.MoveFolderHit
+import app.linkpoint.quest.xr.MoveFolderPanelLayout
+import app.linkpoint.quest.xr.MoveFolderPanelState
+import app.linkpoint.quest.xr.moveFolderPageCount
+import app.linkpoint.quest.xr.moveFolderPageRows
+import app.linkpoint.quest.xr.moveFolders
+import app.linkpoint.quest.xr.renderMoveFolderPanelPixels
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
@@ -3056,7 +3066,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "a6d03770e152677fb506284c21af00274a9e42a9"
+        gitBlobSha(bytes) == "1e2567bd081c742e8b372fd47087b304da91ae64"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -18761,6 +18771,190 @@ fun main(args: Array<String>) {
         loggedIn.buddies.size == 1 &&
             list.entries.size == 1 &&
             list.entries[chatOther] == FriendEntry(chatOther, 1, 0, online = false)
+    }
+
+    // --- 94. M6, step 40 — move inventory items from VR
+    // (docs/M6-INVENTORY.md): MOVE on the inventory view
+    // (the band between the rows and the bottom row) latches
+    // the move arm; a tap on an item row picks it up and
+    // opens the folder picker; a tap on a folder there moves
+    // it through a reliable MoveInventoryItem (Low 268 — the
+    // flat viewer's own move route), and the local record
+    // moves only when the send returns true. The trunk's
+    // builder sent Stamp=true; the template, linkpoint-base
+    // and LibreMetaverse all send false, so this step
+    // corrects that one bool (docs/SEAM.md). BACK from the
+    // picker returns with the pick standing, a folder tap or
+    // BACK in the inventory view clears it, and a fresh login
+    // disarms outright.
+    check("move arm starts disarmed with nothing picked") {
+        val arm = InventoryMove.EMPTY
+        !arm.armed && arm.pendingId == null
+    }
+    check("MOVE toggles the arm and a re-arm clears the picked mark") {
+        val armed = InventoryMove.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val rearmed = picked.toggleArmed()
+        val disarmed = rearmed.toggleArmed()
+        armed.armed && picked.pendingId == invItemZebra &&
+            !rearmed.armed && rearmed.pendingId == null &&
+            disarmed.armed && disarmed.pendingId == null
+    }
+    check("a tap while disarmed is not a move tap") {
+        val (next, tap) = InventoryMove.EMPTY.tap(invItemZebra)
+        tap is InventoryMoveTap.NotArmed && next == InventoryMove.EMPTY
+    }
+    check("a tap picks the item and a tap on a different item re-targets the pick") {
+        val armed = InventoryMove.EMPTY.toggleArmed()
+        val (picked, first) = armed.tap(invItemZebra)
+        val (retargeted, second) = picked.tap(invItemApple)
+        val (_, third) = retargeted.tap(invItemZebra)
+        first is InventoryMoveTap.Picked &&
+            (first as InventoryMoveTap.Picked).itemId == invItemZebra &&
+            picked.pendingId == invItemZebra &&
+            second is InventoryMoveTap.Picked &&
+            (second as InventoryMoveTap.Picked).itemId == invItemApple &&
+            retargeted.pendingId == invItemApple &&
+            third is InventoryMoveTap.Picked &&
+            (third as InventoryMoveTap.Picked).itemId == invItemZebra
+    }
+    check("BACK clears the picked mark but keeps the arm; disarm clears both") {
+        val armed = InventoryMove.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val backed = picked.clearPending()
+        backed.armed && backed.pendingId == null &&
+            picked.disarm() == InventoryMove.EMPTY
+    }
+    check("moveFolders lists every folder sorted by name, never the item's own folder") {
+        val rows = moveFolders(invMerged(), invItemZebra)
+        rows.map { it.label } == listOf(
+            "Calling Cards", "Notecards", "Objects", "Textures", "Trash",
+        ) &&
+            rows.none { it.folderId == invRoot } &&
+            rows.map { it.folderId }.toSet().size == 5
+    }
+    check("moveFolders disambiguates two folders sharing a name with the parent") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(
+                InventoryFolder(dialogId(11), invRoot, "Stuff", -1, 1),
+                InventoryFolder(dialogId(12), invCards, "Stuff", -1, 1),
+                invFolder(invCards, "Calling Cards", 2),
+            ),
+        )
+        val rows = moveFolders(inv, dialogId(9))
+        rows.map { it.label } == listOf("Calling Cards", "INVENTORY", "Stuff", "Stuff — in Calling Cards")
+    }
+    check("moveFolders on an unknown item lists every folder, the root as INVENTORY") {
+        val rows = moveFolders(invMerged(), dialogId(9))
+        rows.size == 6 && rows.firstOrNull { it.folderId == invRoot }?.label == "INVENTORY"
+    }
+    check("moveFolderPageCount pages at nine and moveFolderPageRows clamps") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            (1..10).map { InventoryFolder(dialogId(it), invRoot, "Folder $it", -1, 1) },
+        )
+        val rows = moveFolders(inv, dialogId(9))
+        moveFolderPageCount(rows) == 2 &&
+            moveFolderPageRows(rows, 0).size == 9 &&
+            moveFolderPageRows(rows, 1).size == 2 &&
+            moveFolderPageRows(rows, 5) == moveFolderPageRows(rows, 1) &&
+            moveFolderPageRows(rows, -1) == moveFolderPageRows(rows, 0)
+    }
+    check("withMoved moves the item between two loaded folders, sorted by name") {
+        val banana = InventoryItem(dialogId(7), invObjects, "Banana", 0, 0, "", null)
+        val twoLoaded = invMerged().withContents(FolderContents(invObjects, emptyList(), listOf(banana)))
+        val moved = twoLoaded.withMoved(invItemZebra, invObjects)
+        moved.state.items[invRoot]?.map { it.id } == listOf(invItemApple) &&
+            moved.state.items[invObjects]?.map { it.name } == listOf("Banana", "Zebra") &&
+            invObjects in moved.state.loaded && invRoot in moved.state.loaded
+    }
+    check("withMoved to an unfetched folder drops it from the old folder only") {
+        val moved = invMerged().withMoved(invItemZebra, invTextures)
+        moved.state.items[invRoot]?.map { it.id } == listOf(invItemApple) &&
+            moved.state.items[invTextures] == null
+    }
+    check("withMoved with an unknown item or into its own folder changes nothing") {
+        val merged = invMerged()
+        merged.withMoved(dialogId(9), invObjects) == merged &&
+            merged.withMoved(invItemZebra, invRoot) == merged
+    }
+    check("inventory layout: MOVE hits the band between the rows and the bottom row") {
+        InventoryPanelLayout.hitAt(0.5f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.8360f, 0.8086f) == InventoryPanelHit.Delete &&
+            InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
+            InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back &&
+            InventoryPanelLayout.hitAt(0.5f, 0.1211f) == InventoryPanelHit.EntryRow(0) &&
+            InventoryPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            InventoryPanelLayout.hitAt(0.5f, 0.75f) == null
+    }
+    check("inventory render draws MOVE teal in the band, lit while armed") {
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val armed = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, moveArmed = true), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 512, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 512, 360), 94, 234, 212)
+    }
+    check("move-folder picker hit: row, footer, and misses") {
+        MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0) &&
+            MoveFolderPanelLayout.hitAt(0.1641f, 0.8086f) == MoveFolderHit.Prev &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.8086f) == MoveFolderHit.Back &&
+            MoveFolderPanelLayout.hitAt(0.8360f, 0.8086f) == MoveFolderHit.Next &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.05f) == null
+    }
+    check("move-folder picker render draws BACK teal and needs a positive size") {
+        val pixels = renderMoveFolderPanelPixels(MoveFolderPanelState(), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 512, 414), 45, 212, 191) &&
+            runCatching {
+                renderMoveFolderPanelPixels(MoveFolderPanelState(), 0, 512)
+            }.isFailure &&
+            runCatching {
+                renderMoveFolderPanelPixels(MoveFolderPanelState(), 1024, 0)
+            }.isFailure
+    }
+    check("moveInventoryItem sends a reliable MoveInventoryItem with Stamp false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.moveInventoryItem(dialogId(1), invCards)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.MoveInventoryItem }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), Stamp 0, count 1,
+        // the item id, the folder id, an empty new name
+        // (str1 writes the length + the NUL, so 1 byte of
+        // length for the empty name).
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 0 && r?.u8() == 1 && r?.uuid() == dialogId(1) &&
+            r?.uuid() == invCards && r?.u8() == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("moveInventoryItem before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.moveInventoryItem(dialogId(1), invCards) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("Messages.moveInventoryItem writes Stamp false at the template's byte") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moveInventoryItem(agent, session, dialogId(1), invCards)
+        // 16 + 16 agent/session, 1 Stamp, 1 count, 16 + 16
+        // item/folder, 2 for the empty name (str1 length + NUL).
+        out.id == Msg.MoveInventoryItem && out.reliable &&
+            out.body.size == 68 && out.body[32] == 0.toByte()
     }
 
     println()

@@ -140,6 +140,41 @@ data class VrInventory(
     }
 
     /**
+     * Move one item's local record to another folder (M6,
+     * step 40 — docs/M6-INVENTORY.md): the folder holding
+     * it lists one item fewer and the destination lists one
+     * more, sorted by name like the fetch sorts them — but
+     * only when the destination's contents were already
+     * fetched: an unfetched destination gains nothing here,
+     * so its list never reads as a partial one — the item
+     * shows there when the folder is fetched, which replaces
+     * the contents wholesale anyway. An unknown item, an
+     * unknown destination, or a move into the folder it
+     * already sits in changes nothing. The folders stay in
+     * `loaded` as they were. This is only the immediate echo
+     * of a move send that already returned true.
+     */
+    fun withMoved(itemId: UUID, folderId: UUID): VrInventory {
+        val holder = state.items.entries.firstOrNull { (_, items) ->
+            items.any { it.id == itemId }
+        } ?: return this
+        if (holder.key == folderId) return this
+        val item = holder.value.first { it.id == itemId }
+        val dest = state.items[folderId] ?: return VrInventory(
+            state.copy(
+                items = state.items + (holder.key to holder.value.filter { it.id != itemId }),
+            ),
+        )
+        return VrInventory(
+            state.copy(
+                items = state.items +
+                    (holder.key to holder.value.filter { it.id != itemId }) +
+                    (folderId to (dest + item).sortedBy { it.name.lowercase() }),
+            ),
+        )
+    }
+
+    /**
      * The folder a friendship accept files the calling card
      * in — the flat viewer's chain: the folder with
      * `typeDefault == 2`, then the inventory root, then the

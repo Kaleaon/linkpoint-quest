@@ -135,6 +135,8 @@ the decode in the doc is the corrected one.
 
 ## Step 32 — the AvatarAnimation echo (Dec 6, 2026)
 
+Landed Dec 6, 2026 — remote: d4ca71f433b9d2de6a27aa300a81c953d3813e10 (UNVERIFIED-ON-DEVICE).
+
 Step 31 recorded the *requested* pose: the view said sitting
 as soon as the pulse went out, and if the simulator refused
 the sit (no sit target, a no-sit parcel) the view still said

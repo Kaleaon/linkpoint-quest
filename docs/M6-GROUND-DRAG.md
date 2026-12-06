@@ -1,6 +1,6 @@
 # M6 ground-plane modifier drag — step 26 (Dec 6, 2026)
 
-Step 26 landed Dec 6, 2026 (remote —).
+Step 26 landed Dec 6, 2026 (remote d101ebe0a6a86b3b82be76a24e0ded22fb0e1686).
 
 Dragging a world object with a modifier — the official
 viewer's other drag mode, rebuilt for VR. The flat viewer

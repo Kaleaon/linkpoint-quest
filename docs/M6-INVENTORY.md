@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -9,15 +9,129 @@ d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
 ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
 4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Step 40 landed Dec 6, 2026 (remote
 b8e0d7facd4835a07566b5494de2385fd407082a). Step 41 landed Dec 6, 2026 (remote
-8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote f87cb17be7bbc6b6bdcaad261e8c7bb8d71c36f4). Step 43 landed Dec 6, 2026 (remote bb6afa3aa5d2ac2e717c382c5caf100ab971af42). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
-+ 38 + 40 + 41 + 42 + 43 host-verified by ProbeHarness sections 66 (11 checks) + 67
+8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote f87cb17be7bbc6b6bdcaad261e8c7bb8d71c36f4). Step 43 landed Dec 6, 2026 (remote bb6afa3aa5d2ac2e717c382c5caf100ab971af42). Step 44 landed Dec 6, 2026 (remote TBD — filled in by the docs follow-up). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
++ 38 + 40 + 41 + 42 + 43 + 44 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 (12 checks, harness 1478 total) + 94 (19 checks, harness 1509 total) + 95
 (17 checks, harness 1528 total) + 96 (14 checks, harness 1542 total) + 97
-(12 checks, harness 1554 total).
+(12 checks, harness 1554 total) + 98 (15 checks, harness 1569 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 44 — copying inventory items from the view
+
+The inventory view could move, rename and delete items
+and create and rename folders — but never copy an item: a
+second copy of a texture or a gesture meant leaving VR
+for the flat viewer. This step is the item copy. Copying
+an item is not destructive — the grid duplicates the item
+on `CopyInventoryItem` (Low 269) — but the copy is a new
+item with a new id the shell only learns from the grid,
+so the view still never copies on a single tap: COPY
+latches the copy arm; a tap on an item row picks it up
+and opens the folder picker — the move picker's shape
+with a "COPY TO" title; a tap on a folder there sends
+the copy. The copy keeps the item's name (no rename rides
+the message), and the destination folder is re-fetched
+after a successful send so the copy lands under its real
+id.
+
+- **The wire (linkpoint-base port — docs/SEAM.md)**
+  — `Msg.CopyInventoryItem` (Low 269) +
+  `Messages.copyInventoryItem`, ported field-for-field
+  from linkpoint-base: agent + session + one
+  InventoryData block + CallbackID 0 (no async-response
+  correlation) + old agent id + old item id + new folder
+  id + new name (variable-length; empty here, so the copy
+  keeps the item's name). The template agrees
+  field-for-field and the base's builder writes the same
+  bytes — verified against both, and against the base's
+  `InventoryMessagesTest.copyInventoryItemCarriesOldAndNew`
+  golden shape (count 1, CallbackID 0, the old ids, the
+  folder, the name, nothing left). The android trunk
+  carries no 269 id and no builder, so both are a SEAM
+  divergence until a trunk re-vendor brings them in. The
+  copy is the flat viewer's own route: the base's
+  `UdpInventoryDataSource.copyItem` sends exactly this
+  message, and the flat viewer's `InventoryRepository`
+  always copies over UDP — so the copy stands on the flat
+  viewer too and across logins. The shell has no AIS3
+  client, so this is UDP-only. (Low 269, zerocoded in the
+  template.)
+- **The model** — new
+  `app/linkpoint/quest/xr/VrInventoryCopy.kt`:
+  `InventoryCopy` (armed + pendingId — the move arm's
+  shape: toggleArmed / disarm / clearPending / tap) +
+  `InventoryCopyTap` (NotArmed / Picked). `copyFolders`
+  lists every folder the shell knows, sorted by name —
+  including the item's own folder, because a copy there
+  is a legitimate duplicate with a new id, where the move
+  picker drops it as a no-op — so the function takes no
+  item id: nothing is ever excluded. The listing itself
+  is shared with the move picker now:
+  `folderPickerRows(inventory, excludeFolderId)` in
+  `VrInventoryMove.kt`, with `moveFolders` delegating with
+  the item's own folder excluded and `copyFolders`
+  delegating with null — the move list is unchanged
+  (harness section 94 re-checks it, and section 98
+  re-checks the exclusion). A folder name shared by two
+  folders reads with its parent's name ("NAME — in
+  PARENT"); the root reads as "INVENTORY"; a blank name
+  as "Folder". No local echo: `VrInventory` gains no
+  `withCopied` — the copy's new id comes from the grid,
+  and the shell never invents one.
+- **The connect** — `RegionConnect.copyInventoryItem`
+  (reliable `CopyInventoryItem`, false + nothing sent
+  when not CONNECTED or with no circuit — carrying our
+  own agent id as the old agent id, the item's id and the
+  destination folder's id, the new name empty). The
+  caller owns the local record — and unlike a move, the
+  local record takes no echo: the copy's new id comes
+  from the grid, so the caller re-fetches the destination
+  folder after a successful send instead of inventing an
+  id.
+- **The activity** — the copy arm rides the
+  `inventoryCopy` loop-thread var, and the five arms are
+  a radio now: arming COPY disarms DELETE, MOVE, RENAME
+  and NEW FOLDER, and arming any of those disarms COPY —
+  so a row tap is never both a copy and something else.
+  The item-row tap chain tries the copy tap after the
+  rename tap and before the move tap (the arms are a
+  radio, so only one can be latched — the order is only a
+  guard); a picked item opens the copy-folder picker
+  ("PICK THE DESTINATION FOLDER"). The picker branch
+  mirrors the move picker's (same layout and hit test,
+  PREV / NEXT / BACK), dispatching a folder row to
+  `copyInventoryItem`. The copy helper is the move
+  helper's twin (send-first; "NOT CONNECTED" leaves the
+  picker open so the wearer retries from the same row;
+  "COPIED <name> TO <folder>" on success, the picked
+  mark clearing and the picker closing with it) plus
+  `refetchInventoryFolder`: a fetch that runs even when
+  the folder is already loaded — `openInventoryFolder`
+  returns early for a loaded folder, so the copy path has
+  its own fetch — and the wholesale merge lands the copy
+  under its real id when the reply arrives. A fetch whose
+  reply predates the grid processing the copy simply
+  lands the old list; the copy appears on the next open.
+  Every disarm site (the four other arms, BACK, opening
+  a folder, closing the view, a fresh login) clears the
+  copy arm and closes the copy picker with the move
+  picker's.
+- **The view** — the band holds four arms now: RENAME /
+  MOVE / COPY / NEW FOLDER. The three existing buttons
+  shifted sideways to make room (each 0.2188 wide on
+  0.0234 gaps — "NEW FOLDER" still fits, ten characters
+  at the value scale are 180 px of a 224 px button),
+  keeping their order; the bottom row is untouched. COPY
+  draws teal in the band, lit while armed. A picked
+  item's row reads " (COPY?)" after its name, the move
+  mark's mirror. The picker reuses the move picker's
+  shape — the same layout, the same hit test, the same
+  nine rows a page — with the title "COPY TO" (the state
+  carries the title now, defaulting to "MOVE TO"), and
+  the item's own folder is a row in it.
 
 ## Step 43 — renaming inventory folders from the view
 
@@ -1329,7 +1443,8 @@ two skeleton folders — Calling Cards (type 2) and Trash
   send-first create (the local folder appears only when the send
   returns true, under the open folder, type -1, version 0) +
   the NEW FOLDER button in the band right of MOVE, lit while
-  armed — and the DELETE/MOVE/RENAME/NEW FOLDER four-way radio.
+  armed — and the DELETE/MOVE/RENAME/NEW FOLDER four-way radio
+  (five-way since step 44, with COPY).
 - Renaming inventory folders from the view — LANDED as step
   43 above (Dec 6, 2026): the step-41 rename arm extended to
   folder rows (a tap on a folder row while RENAME is latched
@@ -1343,4 +1458,19 @@ two skeleton folders — Calling Cards (type 2) and Trash
   new name only when the send returns true) + a system
   folder or the inventory root refused, never offered the
   keyboard, with the pending folder row reading " (RENAME?)".
+- Copying inventory items from the view — LANDED as step
+  44 above (Dec 6, 2026): the pure-Kotlin copy arm
+  (COPY latches, a tap on an item row picks it up, a tap
+  on a folder in the picker sends the copy) + the region
+  connect's `copyInventoryItem` (reliable
+  `CopyInventoryItem`, Low 269 — the flat viewer's own
+  copy route, ported field-for-field from linkpoint-base)
+  + the activity's send-first copy (no local echo — the
+  copy's new id comes from the grid, so the destination
+  folder is re-fetched after a successful send) + the
+  COPY button in the band right of MOVE, lit while armed,
+  with the picked row reading " (COPY?)" and the folder
+  picker ("COPY TO", the move picker's shape, nine rows a
+  page) — and the DELETE/MOVE/COPY/RENAME/NEW FOLDER
+  five-way radio.
 - First run on a Quest.

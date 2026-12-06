@@ -2005,6 +2005,32 @@ class RegionConnect(
     }
 
     /**
+     * Copy one inventory item into another folder on the grid
+     * (M6 step 44 — docs/M6-INVENTORY.md): a reliable
+     * CopyInventoryItem (Low 269) carrying the item's id and
+     * the destination folder's id — the flat viewer's own copy
+     * route (the base's `UdpInventoryDataSource.copyItem`
+     * sends exactly this message, and the flat viewer's
+     * `InventoryRepository` always copies over UDP), so the
+     * copy stands on the flat viewer too and across logins.
+     * The old agent id is our own (only our own items are
+     * ever copied) and the new name is empty, so the copy
+     * keeps the item's name. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit. The
+     * caller owns the local record — and unlike a move, the
+     * local record takes no echo here: the copy's new id
+     * comes from the grid, so the caller re-fetches the
+     * destination folder after a successful send instead
+     * of inventing an id.
+     */
+    fun copyInventoryItem(itemId: UUID, folderId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.copyInventoryItem(agentId(), sessionId(), agentId(), itemId, folderId))
+        return true
+    }
+
+    /**
      * Rename one inventory item on the grid (M6 step 41 —
      * docs/M6-INVENTORY.md): a reliable UpdateInventoryItem
      * (Low 266) carrying the item's full record with the new

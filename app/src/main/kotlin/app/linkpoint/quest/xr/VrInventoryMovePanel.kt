@@ -52,9 +52,14 @@ import kotlin.math.max
  * list ([moveFolderPageRows]); [page] / [pageCount] drive
  * the PREV / NEXT dimming; [hover] is the loop thread's
  * live hover; [status] is the one-line confirmation /
- * refusal shown at the bottom.
+ * refusal shown at the bottom. [title] is the picker's
+ * title — "MOVE TO" for the move picker (M6 step 40),
+ * "COPY TO" for the copy picker (M6 step 44), which reuses
+ * this shape: the same layout, the same hit test, the same
+ * nine rows a page, only the verb changes.
  */
 data class MoveFolderPanelState(
+    val title: String = "MOVE TO",
     val rows: List<MoveFolderRow> = emptyList(),
     val page: Int = 0,
     val pageCount: Int = 1,
@@ -143,13 +148,14 @@ fun renderMoveFolderPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred — "MOVE TO", with the page when there
+    // Title, centred — the picker's title ("MOVE TO" or
+    // "COPY TO", M6 step 44), with the page when there
     // is more than one, clipped to the panel like the status
     // line, so a long title never draws off the panel's edge.
     val title = if (state.pageCount > 1) {
-        "MOVE TO (${state.page + 1}/${state.pageCount})"
+        "${state.title} (${state.page + 1}/${state.pageCount})"
     } else {
-        "MOVE TO"
+        state.title
     }
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(

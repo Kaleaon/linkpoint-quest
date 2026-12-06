@@ -1310,6 +1310,28 @@ object Messages {
         true,
     )
 
+    /**
+     * CopyInventoryItem (Low 269, zerocoded in the template):
+     * copy one item into a destination folder, optionally
+     * under a new name. CallbackID is 0 (no async-response
+     * correlation). Ported field-for-field from
+     * linkpoint-base (M6 step 44, Dec 6, 2026) — the
+     * android trunk carries no builder for it.
+     */
+    fun copyInventoryItem(
+        agentId: UUID,
+        sessionId: UUID,
+        oldAgentId: UUID,
+        oldItemId: UUID,
+        newFolderId: UUID,
+        newName: String = "",
+    ) = Outgoing(
+        Msg.CopyInventoryItem,
+        agentData(agentId, sessionId).u8(1).u32(0).uuid(oldAgentId)
+            .uuid(oldItemId).uuid(newFolderId).str1(newName).toByteArray(),
+        true,
+    )
+
     fun purgeInventoryDescendents(agentId: UUID, sessionId: UUID, folderId: UUID) = Outgoing(
         Msg.PurgeInventoryDescendents,
         agentData(agentId, sessionId).uuid(folderId).toByteArray(),

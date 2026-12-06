@@ -1261,6 +1261,24 @@ section, docs/M2-RIG-PLACEMENT.md.
   " (RENAME?)". Host-verified by ProbeHarness section 97 (12
   checks, harness 1554 total). Still owed: first run on a
   Quest.
+- [x] Copy inventory items from VR, step 44 (landed Dec 6,
+  2026 — docs/M6-INVENTORY.md): the pure-Kotlin
+  `InventoryCopy` arm (COPY latches it, a tap on an item
+  row picks it up, a tap on a folder in the picker sends
+  the copy — the picker reuses the move-folder picker shape
+  with a "COPY TO" title, and the item's own folder is a row
+  in it, because a copy there is a legitimate duplicate) +
+  the region connect's `copyInventoryItem` (reliable
+  `CopyInventoryItem`, Low 269 — the flat viewer's own copy
+  route, ported field-for-field from linkpoint-base, docs/
+  SEAM.md) + the activity's send-first copy (no local echo —
+  the copy's new id comes from the grid, so the destination
+  folder is re-fetched after a successful send) + the COPY
+  button in the band right of MOVE (the band holds four
+  arms now: RENAME / MOVE / COPY / NEW FOLDER), lit while
+  armed, with the picked row reading " (COPY?)". Host-verified
+  by ProbeHarness section 98 (15 checks, harness 1569 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

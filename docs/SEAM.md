@@ -369,7 +369,7 @@ Dec 4, 2026 — the remote main head read this run).
   (`AttachmentPoint.fromState` — the state-byte → point map
   the decoder applies)
 - `core/src/main/kotlin/app/linkpoint/core/net/Wire.kt`
-  — blob `0c4d0c4072fcca2af32bbe49c72496e8bf56b01b`
+  — blob `5a5bb98453f81452fc1f1b5a769aedd6b74ccff9`
   (`Msg` ids, `Packet` / `PacketCodec` / `PacketFlags`,
   `WireReader` / `WireWriter`, `AgentControl`). The blob
   moved from the trunk's `ba88bf43…` Dec 5, 2026 (M6 step
@@ -380,14 +380,18 @@ Dec 4, 2026 — the remote main head read this run).
   The blob moved again Dec 6, 2026 (M6 step 41): the file
   now also carries `Msg.UpdateInventoryItem` (Low 266),
   ported from linkpoint-base — the android trunk has no 266
-  id — same divergence class as the step-16 port.
+  id — same divergence class as the step-16 port. The blob
+  moved again Dec 6, 2026 (M6 step 44): the file now also
+  carries `Msg.CopyInventoryItem` (Low 269), ported from
+  linkpoint-base — the android trunk has no 269 id — same
+  divergence class as the step-16 port.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `04e9dcd490f6091c9918e1ddcb97b4ef9fd8033d`
+  — blob `a0eabb918c71d306ce85a13875754a5e82c4d639`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
@@ -417,7 +421,11 @@ Dec 4, 2026 — the remote main head read this run).
   `itemCrc` + `updateInventoryItem` (Low 266), ported
   field-for-field from linkpoint-base — the android trunk
   carries no builder for it — same divergence class as the
-  step-16 port.
+  step-16 port. The blob moved again Dec 6, 2026 (M6 step
+  44): the file now also carries `copyInventoryItem` (Low
+  269), ported field-for-field from linkpoint-base — the
+  android trunk carries no builder for it — same divergence
+  class as the step-16 port.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

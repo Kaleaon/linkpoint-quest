@@ -138,6 +138,26 @@ data class MoveFolderRow(
 fun moveFolders(inventory: VrInventory, itemId: UUID): List<MoveFolderRow> {
     val ownFolder = inventory.state.items.entries
         .firstOrNull { (_, items) -> items.any { it.id == itemId } }?.key
+    return folderPickerRows(inventory, ownFolder)
+}
+
+/**
+ * The folder-picker rows shared by the move and copy
+ * pickers ([moveFolders], [copyFolders]): every folder
+ * the shell knows — the skeleton's plus every fetched
+ * one's — and the root, sorted by name case-insensitively
+ * (then by id, so the order is stable across fetches),
+ * minus [excludeFolderId] when one is given. The move
+ * picker excludes the item's own folder (a move there is
+ * a no-op); the copy picker excludes nothing (a copy into
+ * the same folder is a legitimate duplicate — the grid
+ * assigns the copy a new id). A folder the inventory does
+ * not know is never listed, and an unknown item lists
+ * every folder, because the model cannot tell which one
+ * it already sits in. A blank folder name reads as
+ * "Folder"; the root reads as "INVENTORY".
+ */
+fun folderPickerRows(inventory: VrInventory, excludeFolderId: UUID?): List<MoveFolderRow> {
     val all = LinkedHashMap<UUID, InventoryFolder>()
     inventory.state.folders.values.forEach { all.putIfAbsent(it.id, it) }
     inventory.rootId?.let { root ->
@@ -147,7 +167,7 @@ fun moveFolders(inventory: VrInventory, itemId: UUID): List<MoveFolderRow> {
     }
     val names = all.values.groupingBy { it.name.lowercase() }.eachCount()
     return all.values
-        .filter { it.id != ownFolder }
+        .filter { it.id != excludeFolderId }
         .sortedWith(compareBy({ it.name.lowercase() }, { it.id.toString() }))
         .map { folder ->
             val name = folder.name.ifBlank { "Folder" }

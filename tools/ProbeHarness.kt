@@ -350,6 +350,9 @@ import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.CALLING_CARD_FOLDER_TYPE
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
+import app.linkpoint.quest.xr.InventoryCopy
+import app.linkpoint.quest.xr.InventoryCopyTap
+import app.linkpoint.quest.xr.copyFolders
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryMove
@@ -3067,7 +3070,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "0c4d0c4072fcca2af32bbe49c72496e8bf56b01b"
+        gitBlobSha(bytes) == "5a5bb98453f81452fc1f1b5a769aedd6b74ccff9"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3075,7 +3078,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "04e9dcd490f6091c9918e1ddcb97b4ef9fd8033d"
+        gitBlobSha(bytes) == "a0eabb918c71d306ce85a13875754a5e82c4d639"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -18889,7 +18892,7 @@ fun main(args: Array<String>) {
             merged.withMoved(invItemZebra, invRoot) == merged
     }
     check("inventory layout: MOVE hits the band between the rows and the bottom row") {
-        InventoryPanelLayout.hitAt(0.5f, 0.7029f) == InventoryPanelHit.Move &&
+        InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
             InventoryPanelLayout.hitAt(0.8360f, 0.8086f) == InventoryPanelHit.Delete &&
             InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
             InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back &&
@@ -18905,8 +18908,8 @@ fun main(args: Array<String>) {
             InventoryPanelState(hasInventory = true, moveArmed = true), 1024, 512,
         )
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 512, 360), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 512, 360), 94, 234, 212)
+            formIs(formPx(plain, 1024, 392, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 392, 360), 94, 234, 212)
     }
     check("move-folder picker hit: row, footer, and misses") {
         MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0) &&
@@ -19133,8 +19136,8 @@ fun main(args: Array<String>) {
     }
     check("inventory layout: RENAME hits the band left of MOVE") {
         InventoryPanelLayout.hitAt(0.1641f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.5f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.33f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.2617f, 0.7030f) == null &&
             InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
             InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back
     }
@@ -19270,9 +19273,9 @@ fun main(args: Array<String>) {
     }
     check("inventory layout: NEW FOLDER hits the band right of MOVE") {
         InventoryPanelLayout.hitAt(0.8360f, 0.7030f) == InventoryPanelHit.NewFolder &&
-            InventoryPanelLayout.hitAt(0.5f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
             InventoryPanelLayout.hitAt(0.1641f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.67f, 0.7030f) == null
+            InventoryPanelLayout.hitAt(0.5039f, 0.7030f) == null
     }
     check("inventory render draws NEW FOLDER teal in the band, lit while armed") {
         val plain = renderInventoryPanelPixels(
@@ -19484,6 +19487,180 @@ fun main(args: Array<String>) {
             UUID.fromString("44444444-4444-4444-4444-444444444444"), "Props", -1, 1,
         )
         val ok = !rc.renameInventoryFolder(folder, "Renamed Props") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+
+    // --- 98. M6, step 44 — copy inventory items from VR
+    // (docs/M6-INVENTORY.md): COPY on the inventory view
+    // (the band between the rows and the bottom row, now
+    // four arms: RENAME / MOVE / COPY / NEW FOLDER) latches
+    // the copy arm; a tap on an item row picks it up and
+    // opens the folder picker — the move picker's shape
+    // with a "COPY TO" title; a tap on a folder there
+    // copies it through a reliable CopyInventoryItem (Low
+    // 269 — the flat viewer's own copy route, the builder
+    // ported field-for-field from linkpoint-base, docs/
+    // SEAM.md), and the destination folder is re-fetched
+    // after a successful send because the copy's new id
+    // comes from the grid. The item's own folder is a row
+    // in the copy picker — a copy there is a legitimate
+    // duplicate — where the move picker drops it as a
+    // no-op. BACK from the picker returns with the pick
+    // standing, a folder tap or BACK in the inventory view
+    // clears it, and a fresh login disarms outright.
+    check("copy arm starts disarmed with nothing picked") {
+        val arm = InventoryCopy.EMPTY
+        !arm.armed && arm.pendingId == null
+    }
+    check("COPY toggles the arm and a re-arm clears the picked mark") {
+        val armed = InventoryCopy.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val rearmed = picked.toggleArmed()
+        val disarmed = rearmed.toggleArmed()
+        armed.armed && picked.pendingId == invItemZebra &&
+            !rearmed.armed && rearmed.pendingId == null &&
+            disarmed.armed && disarmed.pendingId == null
+    }
+    check("a tap while disarmed is not a copy tap") {
+        val (next, tap) = InventoryCopy.EMPTY.tap(invItemZebra)
+        tap is InventoryCopyTap.NotArmed && next == InventoryCopy.EMPTY
+    }
+    check("a tap picks the item and a tap on a different item re-targets the pick") {
+        val armed = InventoryCopy.EMPTY.toggleArmed()
+        val (picked, first) = armed.tap(invItemZebra)
+        val (retargeted, second) = picked.tap(invItemApple)
+        val (_, third) = retargeted.tap(invItemZebra)
+        first is InventoryCopyTap.Picked &&
+            (first as InventoryCopyTap.Picked).itemId == invItemZebra &&
+            picked.pendingId == invItemZebra &&
+            second is InventoryCopyTap.Picked &&
+            (second as InventoryCopyTap.Picked).itemId == invItemApple &&
+            retargeted.pendingId == invItemApple &&
+            third is InventoryCopyTap.Picked &&
+            (third as InventoryCopyTap.Picked).itemId == invItemZebra
+    }
+    check("BACK clears the picked mark but keeps the arm; disarm clears both") {
+        val armed = InventoryCopy.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val backed = picked.clearPending()
+        backed.armed && backed.pendingId == null &&
+            picked.disarm() == InventoryCopy.EMPTY
+    }
+    check("copyFolders lists every folder sorted by name, including the item's own folder") {
+        val rows = copyFolders(invMerged())
+        rows.map { it.label } == listOf(
+            "Calling Cards", "INVENTORY", "Notecards", "Objects", "Textures", "Trash",
+        ) &&
+            rows.firstOrNull { it.folderId == invRoot }?.label == "INVENTORY" &&
+            rows.map { it.folderId }.toSet().size == 6
+    }
+    check("copyFolders disambiguates two folders sharing a name with the parent") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(
+                InventoryFolder(dialogId(11), invRoot, "Stuff", -1, 1),
+                InventoryFolder(dialogId(12), invCards, "Stuff", -1, 1),
+                invFolder(invCards, "Calling Cards", 2),
+            ),
+        )
+        val rows = copyFolders(inv)
+        rows.map { it.label } == listOf("Calling Cards", "INVENTORY", "Stuff", "Stuff — in Calling Cards")
+    }
+    check("moveFolders still excludes the item's own folder after the shared listing") {
+        val rows = moveFolders(invMerged(), invItemZebra)
+        rows.map { it.label } == listOf(
+            "Calling Cards", "Notecards", "Objects", "Textures", "Trash",
+        ) &&
+            rows.none { it.folderId == invRoot } &&
+            rows.map { it.folderId }.toSet().size == 5
+    }
+    check("inventory layout: COPY hits the band right of MOVE, the four arms in order") {
+        InventoryPanelLayout.hitAt(0.1406f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.6250f, 0.7029f) == InventoryPanelHit.Copy &&
+            InventoryPanelLayout.hitAt(0.8672f, 0.7030f) == InventoryPanelHit.NewFolder &&
+            InventoryPanelLayout.hitAt(0.2617f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.5039f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.7461f, 0.7030f) == null
+    }
+    check("inventory render draws COPY teal in the band, lit while armed") {
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val armed = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, copyArmed = true), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 640, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 640, 360), 94, 234, 212)
+    }
+    check("copy-folder picker render titles COPY TO, not MOVE TO") {
+        val move = renderMoveFolderPanelPixels(MoveFolderPanelState(), 1024, 512)
+        val copy = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "COPY TO"), 1024, 512,
+        )
+        val movePaged = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(pageCount = 2, page = 1), 1024, 512,
+        )
+        val copyPaged = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "COPY TO", pageCount = 2, page = 1), 1024, 512,
+        )
+        move.size == 1024 * 512 * 4 && copy.size == 1024 * 512 * 4 &&
+            !move.contentEquals(copy) && !movePaged.contentEquals(copyPaged)
+    }
+    check("inventory render marks a picked copy on its row") {
+        val entries = invMerged().listedEntries(invRoot)
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, entries = entries), 1024, 512,
+        )
+        val marked = renderInventoryPanelPixels(
+            InventoryPanelState(
+                hasInventory = true, entries = entries, pendingCopyId = invItemZebra,
+            ),
+            1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && marked.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(marked)
+    }
+    check("Messages.copyInventoryItem writes the callback, the old ids, the folder and the name") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.copyInventoryItem(agent, session, agent, dialogId(1), invCards, "Copy of")
+        val r = WireReader(out.body)
+        // 16 + 16 agent/session, 1 count, 4 CallbackID, 16 +
+        // 16 + 16 old agent/item/folder, 9 for "Copy of"
+        // (str1 length + 7 chars + NUL).
+        out.id == Msg.CopyInventoryItem && out.reliable && out.body.size == 94 &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.u8() == 1 && r.u32() == 0L &&
+            r.uuid() == agent && r.uuid() == dialogId(1) &&
+            r.uuid() == invCards && r.str1() == "Copy of" && r.remaining == 0
+    }
+    check("copyInventoryItem sends a reliable CopyInventoryItem with the ids and name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.copyInventoryItem(dialogId(1), invCards)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.CopyInventoryItem }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 1 && r?.u32() == 0L &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == dialogId(1) && r?.uuid() == invCards &&
+            r?.str1() == "" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("copyInventoryItem before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.copyInventoryItem(dialogId(1), invCards) && created.isEmpty()
         scope.cancel()
         ok
     }

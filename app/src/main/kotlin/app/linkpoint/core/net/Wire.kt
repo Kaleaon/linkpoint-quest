@@ -165,6 +165,7 @@ object Msg {
     val UpdateMuteListEntry = low(263)
     val RemoveMuteListEntry = low(264)
     val UpdateInventoryItem = low(266)
+    val CopyInventoryItem = low(269)
     val MoveInventoryItem = low(268)
     val RemoveInventoryItem = low(270)
     val CreateInventoryFolder = low(273)

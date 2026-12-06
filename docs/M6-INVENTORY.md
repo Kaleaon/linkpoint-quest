@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -9,14 +9,133 @@ d5f757c6bc2c67397b0e407559036b7d74ee43a6). Step 18 landed Dec 6, 2026 (remote
 ca9d5346a18d1115db2e9b5c95a62f4d4b136671). Step 38 landed Dec 6, 2026 (remote
 4769eadc6c4fc3af48dece88991a26f8dc5d07b7). Step 40 landed Dec 6, 2026 (remote
 b8e0d7facd4835a07566b5494de2385fd407082a). Step 41 landed Dec 6, 2026 (remote
-8f00c5b788b325be5d6b477819291971e68f6dda). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
-+ 38 + 40 + 41 host-verified by ProbeHarness sections 66 (11 checks) + 67
+8f00c5b788b325be5d6b477819291971e68f6dda). Step 42 landed Dec 6, 2026 (remote
+—). Steps 12 + 13 + 14 + 15 + 16 + 17 + 18
++ 38 + 40 + 41 + 42 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 (12 checks, harness 1478 total) + 94 (19 checks, harness 1509 total) + 95
-(17 checks, harness 1528 total).
+(17 checks, harness 1528 total) + 96 (14 checks, harness 1542 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 42 — creating a new inventory folder from the view
+
+The inventory view could wear, detach, play, activate,
+delete, move and rename — but never organise anything: a
+new folder for a haul meant leaving VR for the flat
+viewer. This step is the create. Creating a folder is not
+destructive — the grid creates it on `CreateInventoryFolder`
+(Low 273) — but the folder is born under the open folder
+with a name the wearer typed, so the view still never
+creates on a single tap: NEW FOLDER latches an arm and
+opens the VR keyboard for the name, DONE returns with the
+draft standing, and a tap on NEW FOLDER applies it.
+
+- **The wire (vendored trunk — nothing re-derived)**
+  — `Messages.createInventoryFolder` (Low 273) was already
+  in the vendored trunk (blob `04e9dcd4…`, the step-41 pin —
+  the local android-seed is simply at an older trunk head,
+  and the harness pins the blob, so the builder is the
+  trunk's own, not a port): agent + session + folder id +
+  parent id + type (one byte, -1 as 0xFF — no system type)
+  + name (variable-length, truncated to 63). `Msg
+  .CreateInventoryFolder` (Low 273) is in the trunk's `Msg`
+  enum the same way. The create is the flat viewer's own
+  route: the base's `UdpInventoryDataSource.createFolder`
+  sends exactly this message — generating the folder id
+  client-side (`Uuid.random()`) and dispatching it — and
+  the flat viewer's `InventoryRepository` falls back to it
+  whenever the AIS capability is absent — so the folder
+  stands on the flat viewer too and across logins. The
+  shell has no AIS3 client, so this is UDP-only; AIS3
+  assigns ids server-side instead, and the base would try
+  it first.
+- **The model** — `app/linkpoint/quest/xr/VrInventoryFolderCreate.kt`:
+  `InventoryFolderCreate` is the arm (latched or not)
+  with its transitions: NEW FOLDER toggles the arm, and
+  closing the view or a fresh login disarms outright. The
+  draft itself lives on the activity with the keyboard
+  cursor (the rename draft's pattern), so the keyboard can
+  type it while the arm says the view is creating.
+  `validateNewFolderName` refuses a blank draft (\"NAME
+  CANNOT BE BLANK\") and allows anything else — a name
+  that duplicates a sibling folder's is NOT refused: the
+  grid permits same-name folders, and inventing a refusal
+  would lie about the grid. The draft never exceeds the
+  viewer's 63-character name cap
+  (`NEW_FOLDER_NAME_MAX_LENGTH` — the create builder takes
+  63, and the rename takes the same): the activity trims it
+  as it is typed, so the name the wearer sees is the name
+  the grid gets — and the trunk builder truncates to 63 as
+  well, so a long name can never overrun the packet either
+  way. `VrInventory.withFolder` adds one folder to the
+  local record, keyed by id — a duplicate id keeps the
+  first entry, like `fromLogin` — so it lists under its
+  parent in name order the moment it is added; the folder
+  does NOT join `loaded`, so opening it fetches its
+  contents on demand like any other folder; an unknown
+  parent stores it all the same, and it appears when that
+  parent opens.
+- **The connect** — `RegionConnect.createInventoryFolder`
+  (reliable `CreateInventoryFolder`, false + nothing sent
+  when not CONNECTED or with no circuit). The caller owns
+  the local record — and like a delete, the local folder
+  waits for this send: a failed send creates nothing (and
+  the draft standing, so the wearer retries from the same
+  name), because the grid would still hold no folder and
+  a row that appears then vanishes reads as broken. A
+  re-fetch of the parent would list it anyway (the trunk's
+  wholesale rule), so the local folder is only the
+  immediate echo of the send.
+- **The activity** — the `inventoryFolderCreate`
+  loop-thread var (a fresh login disarms it — it names a
+  folder from the old account's inventory — and the draft
+  goes with it) + the `newFolderDraft` / `newFolderCursor`
+  draft state (the rename draft's pattern, pure loop-thread
+  state) + the pixels provider's new-folder arm in the
+  inventory state + the keyboard provider's NEW_FOLDER
+  value / cursor + the keyboard's DONE branch (with the
+  draft standing, the status names the folder to create —
+  \"CREATE FOLDER <name>\" — or the refusal when the draft
+  cannot be sent) + the keyboard's NEW_FOLDER edit branch
+  (the edit applies on the loop thread, trimmed to 63
+  characters as it is typed) + the NEW FOLDER branch in
+  the click dispatch (with the arm latched and a valid
+  draft, the tap is the confirm and the folder goes out;
+  with a blank draft it re-opens the keyboard, prefilled
+  with the draft, so a blank name can be fixed in place;
+  without the arm it latches it — arming NEW FOLDER
+  disarms DELETE, MOVE and RENAME, and arming any of
+  them disarms NEW FOLDER, so the four arms are one radio
+  and a row tap is never both a create and a delete, a
+  move or a rename) + the armed row branches (a folder
+  opens and clears the draft — the arm stays latched, so
+  a tap on NEW FOLDER re-opens the keyboard: the re-edit
+  path — while an item row abandons the create, disarming
+  it and clearing the draft, then proceeds as a wear /
+  delete / move tap, so a standing draft can never fire
+  later by surprise) + BACK (clears the draft, keeps the
+  arm) + `createInventoryFolder` (send-first; a blank
+  draft is refused with the reason, \"NO INVENTORY\" in
+  red when login carried none, \"NOT CONNECTED\" in red on
+  a failed send, \"CREATED <name>\" on the inventory status
+  line on success, the arm dropping with it — the folder
+  id is generated client-side at apply time, the same id
+  riding the packet and the local echo, type -1 and
+  version 0, the fetch's own default for an unknown
+  version). `LoginFormField.NEW_FOLDER` joins the keyboard
+  fields with a zero rect, the CHAT discipline — the
+  keyboard opens on it from the inventory view, never from
+  a form tap.
+- **The view** — the NEW FOLDER button, the band between
+  the rows and the bottom row, right of MOVE (the bottom
+  row is full — MUTED / BACK / DELETE — and the band held
+  RENAME and MOVE: NEW FOLDER takes the mirror of
+  DELETE's slot, and the band is full now), the same size
+  as BACK, teal, lit while armed. The button draws even
+  when disarmed, so the wearer arms it to create, not only
+  to check the arm.
 
 ## Step 41 — renaming inventory items from the view
 
@@ -1089,4 +1208,15 @@ two skeleton folders — Calling Cards (type 2) and Trash
   unchanged apart from its name + the RENAME button in
   the band left of MOVE, lit while armed, with the
   pending row reading " (RENAME?)".
+- Creating a new inventory folder from the view — LANDED as step
+  42 above (Dec 6, 2026): the pure-Kotlin new-folder arm
+  (NEW FOLDER latches, the VR keyboard takes the name, DONE
+  returns with the draft standing, a tap on NEW FOLDER applies
+  it) + the region connect's `createInventoryFolder` (reliable
+  `CreateInventoryFolder`, Low 273 — the flat viewer's own
+  create route, already in the vendored trunk) + the activity's
+  send-first create (the local folder appears only when the send
+  returns true, under the open folder, type -1, version 0) +
+  the NEW FOLDER button in the band right of MOVE, lit while
+  armed — and the DELETE/MOVE/RENAME/NEW FOLDER four-way radio.
 - First run on a Quest.

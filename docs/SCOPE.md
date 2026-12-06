@@ -1229,6 +1229,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   ported / extended here (docs/SEAM.md). Host-verified by
   ProbeHarness section 95 (17 checks, harness 1528 total).
   Still owed: first run on a Quest.
+- [x] Create a new inventory folder from VR, step 42 (landed Dec 6,
+  2026 — docs/M6-INVENTORY.md): the pure-Kotlin
+  `InventoryFolderCreate` arm (NEW FOLDER latches it, the VR
+  keyboard takes the folder's name, DONE returns with the draft
+  standing, a tap on NEW FOLDER applies it — a blank draft is
+  refused, and the draft never exceeds the 63-character name
+  cap) + the region connect's `createInventoryFolder` (reliable
+  `CreateInventoryFolder`, Low 273 — the flat viewer's own
+  create route, the base's `UdpInventoryDataSource.createFolder`,
+  already in the vendored trunk) + `VrInventory.withFolder`
+  (the local record gains the folder under the open folder,
+  type -1, version 0, unfetched until opened) + the NEW FOLDER
+  button in the band right of MOVE, lit while armed — and the
+  DELETE/MOVE/RENAME/NEW FOLDER four-way radio. Host-verified
+  by ProbeHarness section 96 (14 checks, harness 1542 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

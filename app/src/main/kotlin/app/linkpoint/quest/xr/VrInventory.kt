@@ -200,6 +200,28 @@ data class VrInventory(
     }
 
     /**
+     * Add one folder to the local record (M6, step 42 —
+     * docs/M6-INVENTORY.md): the folder joins the skeleton
+     * keyed by id, so it lists under its parent in name
+     * order the moment it is added — a duplicate id keeps
+     * the first entry, like [fromLogin], so a re-created
+     * folder never overwrites the one the grid already sent.
+     * The folder does NOT join `loaded` — its contents were
+     * never fetched, so opening it fetches them on demand
+     * like any other folder. An unknown parent changes
+     * nothing about the folders already listed: the folder
+     * is stored under its parent id and appears when that
+     * parent opens. This is only the immediate echo of a
+     * create send that already returned true.
+     */
+    fun withFolder(folder: InventoryFolder): VrInventory {
+        if (folder.id in state.folders) return this
+        return VrInventory(
+            state.copy(folders = state.folders + (folder.id to folder)),
+        )
+    }
+
+    /**
      * The folder a friendship accept files the calling card
      * in — the flat viewer's chain: the folder with
      * `typeDefault == 2`, then the inventory root, then the

@@ -165,6 +165,10 @@ import app.linkpoint.quest.xr.InventoryRename
 import app.linkpoint.quest.xr.InventoryRenameTap
 import app.linkpoint.quest.xr.RENAME_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.validateRename
+import app.linkpoint.quest.xr.InventoryFolderCreate
+import app.linkpoint.quest.xr.NEW_FOLDER_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.validateNewFolderName
+import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.quest.xr.MoveFolderHit
 import app.linkpoint.quest.xr.MoveFolderPanelLayout
 import app.linkpoint.quest.xr.MoveFolderPanelState
@@ -1423,6 +1427,26 @@ class QuestVrActivity : Activity() {
     private var renameCursor: Int = 0
 
     /**
+     * The inventory new-folder arm (M6 step 42 —
+     * docs/M6-INVENTORY.md): whether NEW FOLDER is latched.
+     * Loop-thread only, like the view flags above — the
+     * pixels provider reads it, panel clicks step it, a
+     * fresh login disarms it.
+     */
+    private var inventoryFolderCreate: InventoryFolderCreate = InventoryFolderCreate.EMPTY
+
+    /**
+     * The new-folder draft (M6 step 42): the name the VR
+     * keyboard is typing for the folder to create, with its
+     * caret — the rename draft's pattern, pure loop-thread
+     * state (no EditText behind it). The draft never
+     * exceeds the 63-character name cap: the keyboard
+     * branch trims it as it is typed.
+     */
+    private var newFolderDraft: String = ""
+    private var newFolderCursor: Int = 0
+
+    /**
      * Whether the panel shows the move-folder picker
      * instead of the inventory view (M6 step 40) — the
      * destination folders for the picked item. A sub-view
@@ -2025,6 +2049,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP -> groupDraft
                     LoginFormField.DIALOG -> dialogDraft
                     LoginFormField.RENAME -> renameDraft
+                    LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
                     LoginFormField.TELEPORT_X -> teleportForm.x
                     LoginFormField.TELEPORT_Y -> teleportForm.y
@@ -2037,6 +2062,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP -> groupCursor
                     LoginFormField.DIALOG -> dialogCursor
                     LoginFormField.RENAME -> renameCursor
+                    LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
                     LoginFormField.TELEPORT_X -> teleportForm.xCursor
                     LoginFormField.TELEPORT_Y -> teleportForm.yCursor
@@ -2436,6 +2462,7 @@ class QuestVrActivity : Activity() {
                 pendingMoveId = inventoryMove.pendingId,
                 renameArmed = inventoryRename.armed,
                 pendingRenameId = inventoryRename.pendingId,
+                newFolderArmed = inventoryFolderCreate.armed,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -2984,15 +3011,19 @@ class QuestVrActivity : Activity() {
                     // mark, so a re-arm never carries a stale
                     // confirm; disarming clears the status, so
                     // a stale "TAP AGAIN" never stands. Arming
-                    // DELETE disarms MOVE (M6 step 40) and RENAME
-                    // (M6 step 41) — the three arms are a radio,
-                    // so a row tap is never both a delete and a
-                    // move or a rename.
+                    // DELETE disarms MOVE (M6 step 40), RENAME
+                    // (M6 step 41) and NEW FOLDER (M6 step 42)
+                    // — the four arms are a radio, so a row tap
+                    // is never both a delete and a move, a
+                    // rename or a create.
                     inventoryDelete = inventoryDelete.toggleArmed()
                     inventoryMove = inventoryMove.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
                     renameCursor = 0
+                    inventoryFolderCreate = inventoryFolderCreate.disarm()
+                    newFolderDraft = ""
+                    newFolderCursor = 0
                     moveFolderOpen = false
                     inventoryStatus =
                         if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
@@ -3004,15 +3035,19 @@ class QuestVrActivity : Activity() {
                     // mark, so a re-arm never carries a stale
                     // pick; disarming clears the status, so a
                     // stale "PICK THE DESTINATION" never stands.
-                    // Arming MOVE disarms DELETE and RENAME (M6
-                    // step 41) — the three arms are a radio, so
-                    // a row tap is never both a move and a delete
-                    // or a rename.
+                    // Arming MOVE disarms DELETE, RENAME (M6
+                    // step 41) and NEW FOLDER (M6 step 42) — the
+                    // four arms are a radio, so a row tap is
+                    // never both a move and a delete, a rename
+                    // or a create.
                     inventoryMove = inventoryMove.toggleArmed()
                     inventoryDelete = inventoryDelete.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
                     renameCursor = 0
+                    inventoryFolderCreate = inventoryFolderCreate.disarm()
+                    newFolderDraft = ""
+                    newFolderCursor = 0
                     inventoryStatus =
                         if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
@@ -3024,10 +3059,11 @@ class QuestVrActivity : Activity() {
                     // the confirm: the rename goes out, and
                     // the arm drops with it. Without a pending
                     // draft it toggles the arm, clearing any
-                    // stale draft; arming RENAME disarms DELETE
-                    // and MOVE — the three arms are a radio, so
-                    // a row tap is never both a rename and a
-                    // delete or a move.
+                    // stale draft; arming RENAME disarms DELETE,
+                    // MOVE and NEW FOLDER (M6 step 42) — the four
+                    // arms are a radio, so a row tap is never
+                    // both a rename and a delete, a move or a
+                    // create.
                     val pendingId = inventoryRename.pendingId
                     if (inventoryRename.armed && pendingId != null) {
                         val item = inventory.state.items.values.flatten()
@@ -3048,8 +3084,43 @@ class QuestVrActivity : Activity() {
                         moveFolderOpen = false
                         renameDraft = ""
                         renameCursor = 0
+                        inventoryFolderCreate = inventoryFolderCreate.disarm()
+                        newFolderDraft = ""
+                        newFolderCursor = 0
                         inventoryStatus =
                             if (inventoryRename.armed) "RENAME ARMED — TAP AN ITEM" else ""
+                        inventoryStatusError = false
+                    }
+                }
+                InventoryPanelHit.NewFolder -> {
+                    // NEW FOLDER: apply the standing draft — or
+                    // open the keyboard for the name (M6 step
+                    // 42). With the arm latched and a valid
+                    // draft, this tap is the confirm: the folder
+                    // goes out, and the arm drops with it. With
+                    // a blank draft it re-opens the keyboard,
+                    // prefilled with the draft, so a blank name
+                    // can be fixed in place instead of sending a
+                    // packet the grid would reject. Without the
+                    // arm it latches it — disarming DELETE, MOVE
+                    // and RENAME, the four arms are a radio —
+                    // and opens the keyboard on an empty draft.
+                    val refusal = validateNewFolderName(newFolderDraft)
+                    if (inventoryFolderCreate.armed && refusal == null) {
+                        createInventoryFolder(newFolderDraft)
+                    } else {
+                        if (!inventoryFolderCreate.armed) {
+                            inventoryFolderCreate = inventoryFolderCreate.toggleArmed()
+                            inventoryDelete = inventoryDelete.disarm()
+                            inventoryMove = inventoryMove.disarm()
+                            inventoryRename = inventoryRename.disarm()
+                            renameDraft = ""
+                            renameCursor = 0
+                            moveFolderOpen = false
+                        }
+                        this.keyboardField = LoginFormField.NEW_FOLDER
+                        keyboard.reset()
+                        inventoryStatus = "TYPE THE FOLDER NAME"
                         inventoryStatusError = false
                     }
                 }
@@ -3062,12 +3133,19 @@ class QuestVrActivity : Activity() {
                     // clears with the step up. The pending mark
                     // clears too — a confirm never rides into
                     // another folder — and leaving the view
-                    // disarms outright.
+                    // disarms outright. The new-folder draft
+                    // clears with the step up as well (a name
+                    // typed for one folder never creates in
+                    // another), while the arm stays latched, so
+                    // a tap on NEW FOLDER re-opens the keyboard:
+                    // the re-edit path.
                     inventoryDelete = inventoryDelete.clearPending()
                     inventoryMove = inventoryMove.clearPending()
                     inventoryRename = inventoryRename.clearPending()
                     renameDraft = ""
                     renameCursor = 0
+                    newFolderDraft = ""
+                    newFolderCursor = 0
                     val parent = folderId?.let { inventory.folders[it]?.parentId }
                     if (parent == null) {
                         inventoryOpen = false
@@ -3078,6 +3156,9 @@ class QuestVrActivity : Activity() {
                         inventoryRename = inventoryRename.disarm()
                         renameDraft = ""
                         renameCursor = 0
+                        inventoryFolderCreate = inventoryFolderCreate.disarm()
+                        newFolderDraft = ""
+                        newFolderCursor = 0
                         moveFolderOpen = false
                         inventoryStatus = ""
                     } else {
@@ -3101,7 +3182,10 @@ class QuestVrActivity : Activity() {
                     // arm is latched (M6 step 41): then a folder
                     // opens and clears the draft, and an item
                     // row opens the VR keyboard prefilled with
-                    // that item's name.
+                    // that item's name — or the new-folder arm
+                    // is latched (M6 step 42): then a folder
+                    // opens and clears the draft, and an item
+                    // row abandons the create and wears.
                     when (entry) {
                         is InventoryEntry.Folder -> {
                             inventoryDelete = inventoryDelete.clearPending()
@@ -3109,9 +3193,23 @@ class QuestVrActivity : Activity() {
                             inventoryRename = inventoryRename.clearPending()
                             renameDraft = ""
                             renameCursor = 0
+                            newFolderDraft = ""
+                            newFolderCursor = 0
                             openInventoryFolder(entry.folder.id)
                         }
                         is InventoryEntry.Item -> {
+                            // A tap on an item row while NEW
+                            // FOLDER is latched abandons the
+                            // create: the arm drops and the draft
+                            // clears, so a standing draft can
+                            // never fire later by surprise — then
+                            // the tap proceeds as a wear / delete
+                            // / move tap.
+                            if (inventoryFolderCreate.armed) {
+                                inventoryFolderCreate = inventoryFolderCreate.disarm()
+                                newFolderDraft = ""
+                                newFolderCursor = 0
+                            }
                             val (nextRename, renameTap) = inventoryRename.tap(entry.item.id)
                             inventoryRename = nextRename
                             if (renameTap is InventoryRenameTap.OpenKeyboard) {
@@ -3673,6 +3771,20 @@ class QuestVrActivity : Activity() {
                         }
                         inventoryStatusError = item == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.NEW_FOLDER) {
+                        // DONE on the new-folder keyboard returns
+                        // to the inventory view with the draft
+                        // standing: the status names the folder to
+                        // create, so the wearer sees the name
+                        // before tapping NEW FOLDER — or the
+                        // refusal, when the draft cannot be sent.
+                        val refusal = validateNewFolderName(newFolderDraft)
+                        inventoryStatus = when {
+                            refusal != null -> refusal
+                            else -> "CREATE FOLDER $newFolderDraft"
+                        }
+                        inventoryStatusError = refusal != null
+                    }
                     this.keyboardField = null
                     keyboard.reset()
                 }
@@ -3736,6 +3848,21 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(renameDraft, renameCursor, edit) ?: return
                         renameDraft = result.text.take(RENAME_NAME_MAX_LENGTH)
                         renameCursor = result.cursor.coerceAtMost(renameDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.NEW_FOLDER) {
+                        // The new-folder draft is the same, on the
+                        // NEW_FOLDER field (M6 step 42): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the inventory view, not the
+                        // form. The draft is trimmed to the
+                        // 63-character name cap as it is typed,
+                        // so the name the wearer sees is the name
+                        // the grid gets.
+                        val result = applyKeyboardEdit(newFolderDraft, newFolderCursor, edit) ?: return
+                        newFolderDraft = result.text.take(NEW_FOLDER_NAME_MAX_LENGTH)
+                        newFolderCursor = result.cursor.coerceAtMost(newFolderDraft.length)
                         return
                     }
                     if (
@@ -3823,6 +3950,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the inventory
                 // view, never from a form tap.
                 LoginFormField.RENAME -> {}
+                // NEW FOLDER is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 42):
+                // the keyboard opens on it from the inventory
+                // view, never from a form tap.
+                LoginFormField.NEW_FOLDER -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -4893,6 +5025,57 @@ class QuestVrActivity : Activity() {
         renameDraft = ""
         renameCursor = 0
         inventoryStatus = "RENAMED $applied"
+        inventoryStatusError = false
+    }
+
+    /**
+     * Creates one inventory folder from the inventory view (M6
+     * step 42 — docs/M6-INVENTORY.md), loop thread. The folder
+     * goes out through the region connect's `createInventoryFolder`
+     * (reliable CreateInventoryFolder, Low 273, carrying the
+     * client-generated folder id, the open folder's id as the
+     * parent, and the name). A blank draft is refused with the
+     * reason on the status line — no packet goes out — and a
+     * send with nowhere to go says "NOT CONNECTED", red, and
+     * sends nothing, leaving the draft standing so the wearer
+     * retries from the same name. The local record gains the
+     * folder only when the send returns true (the step-38
+     * delete rule), the arm drops with it, and the status
+     * names the folder ("CREATED <name>") the moment the send
+     * succeeds — the same request-side wording the wear path
+     * uses. The name is trimmed to the 63-character cap here
+     * as well as while typing, so the grid never sees a longer
+     * one. The folder is type -1 (no system type) and version
+     * 0 (the fetch's own default for an unknown version) — the
+     * first fetch of its parent replaces the record wholesale
+     * anyway.
+     */
+    private fun createInventoryFolder(name: String) {
+        val applied = name.take(NEW_FOLDER_NAME_MAX_LENGTH)
+        val refusal = validateNewFolderName(applied)
+        if (refusal != null) {
+            inventoryStatus = refusal
+            inventoryStatusError = true
+            return
+        }
+        val parentId = inventoryFolderId ?: inventory.rootId
+        if (parentId == null) {
+            inventoryStatus = "NO INVENTORY"
+            inventoryStatusError = true
+            return
+        }
+        val folderId = UUID.randomUUID()
+        val sent = regionConnect?.createInventoryFolder(folderId, parentId, applied) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        inventory = inventory.withFolder(InventoryFolder(folderId, parentId, applied, -1, 0))
+        inventoryFolderCreate = inventoryFolderCreate.disarm()
+        newFolderDraft = ""
+        newFolderCursor = 0
+        inventoryStatus = "CREATED $applied"
         inventoryStatusError = false
     }
 
@@ -6383,6 +6566,15 @@ class QuestVrActivity : Activity() {
                         inventoryRename = InventoryRename.EMPTY
                         renameDraft = ""
                         renameCursor = 0
+                        // The new-folder arm goes with it too (M6,
+                        // step 42): it names a folder from the
+                        // old account's inventory, so a fresh
+                        // login disarms it instead of offering
+                        // the old folder's create — and the draft
+                        // goes with it.
+                        inventoryFolderCreate = InventoryFolderCreate.EMPTY
+                        newFolderDraft = ""
+                        newFolderCursor = 0
                         // The playing animations go with it (M6,
                         // step 33): the set belongs to the old
                         // session — the grid re-sends it when the

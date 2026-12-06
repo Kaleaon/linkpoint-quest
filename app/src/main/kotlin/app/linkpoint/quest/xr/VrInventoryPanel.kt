@@ -206,9 +206,18 @@ data class InventoryPanelState(
      */
     val renameArmed: Boolean = false,
     val pendingRenameId: UUID? = null,
+    /**
+     * The new-folder arm (M6, step 42 —
+     * docs/M6-INVENTORY.md): [newFolderArmed] says NEW
+     * FOLDER is latched — the keyboard has been opened for
+     * the name, or a draft stands waiting to be applied.
+     * The button draws lit while armed, so the wearer sees
+     * the arm is live before tapping it to apply.
+     */
+    val newFolderArmed: Boolean = false,
 )
 
-/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the RENAME button, or BACK. */
+/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the RENAME button, the NEW FOLDER button, or BACK. */
 sealed interface InventoryPanelHit {
     /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
@@ -247,6 +256,14 @@ sealed interface InventoryPanelHit {
      * arm.
      */
     object Rename : InventoryPanelHit
+    /**
+     * The NEW FOLDER button (M6 step 42, docs/M6-INVENTORY.md)
+     * — opens the VR keyboard for the new folder's name, or
+     * applies the standing draft when one is pending. The
+     * button draws even when nothing is armed — the wearer
+     * arms it to create, not only to check the arm.
+     */
+    object NewFolder : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
 }
@@ -303,9 +320,21 @@ object InventoryPanelLayout {
     val renameButton = PanelRect(0.0469f, 0.6600f, 0.2344f, 0.0859f)
 
     /**
+     * NEW FOLDER — the band between the rows and the bottom
+     * row (M6 step 42, docs/M6-INVENTORY.md): opens the VR
+     * keyboard for the new folder's name, or applies the
+     * standing draft when one is pending. It sits right of
+     * MOVE in the band — the mirror of DELETE's slot on the
+     * bottom row — the same size as BACK, without moving
+     * anything the wearer's hand already knows. The band is
+     * full now: RENAME / MOVE / NEW FOLDER.
+     */
+    val newFolderButton = PanelRect(0.7188f, 0.6600f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). MUTED,
-     * DELETE, MOVE and RENAME win over a row — the rects do not
+     * DELETE, MOVE, RENAME and NEW FOLDER win over a row — the rects do not
      * overlap, so the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): InventoryPanelHit? {
@@ -314,6 +343,7 @@ object InventoryPanelLayout {
         if (deleteButton.contains(u, v)) return InventoryPanelHit.Delete
         if (moveButton.contains(u, v)) return InventoryPanelHit.Move
         if (renameButton.contains(u, v)) return InventoryPanelHit.Rename
+        if (newFolderButton.contains(u, v)) return InventoryPanelHit.NewFolder
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> InventoryPanelHit.Back
@@ -352,7 +382,10 @@ object InventoryPanelLayout {
  * picker waits for its destination (M6 step 40); RENAME
  * latches the rename arm from the same band, left of MOVE,
  * and a pending rename's row reads " (RENAME?)" while the
- * new name waits to be applied (M6 step 41). Or the empty hint when
+ * new name waits to be applied (M6 step 41); NEW FOLDER
+ * opens the VR keyboard for the new folder's name from the
+ * same band, right of MOVE, and a tap on it applies the
+ * standing draft (M6 step 42). Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -553,6 +586,29 @@ fun renderInventoryPanelPixels(
     }
     val renameY = ry + (rh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "RENAME", valueScale, rx + rw / 2, renameY, BUTTON_TEXT)
+
+    // NEW FOLDER: teal, the band between the rows and the
+    // bottom row, right of MOVE — opens the VR keyboard for
+    // the new folder's name, or applies the standing draft
+    // when one is pending (M6 step 42,
+    // docs/M6-INVENTORY.md); lit while armed, so the wearer
+    // sees the arm is live before tapping it to apply. It
+    // draws even when disarmed, so the wearer arms it to
+    // create, not only to check the arm.
+    val (nx, ny, nw, nh) = intArrayOf(
+        (InventoryPanelLayout.newFolderButton.x * width).toInt(),
+        (InventoryPanelLayout.newFolderButton.y * height).toInt(),
+        (InventoryPanelLayout.newFolderButton.w * width).toInt(),
+        (InventoryPanelLayout.newFolderButton.h * height).toInt(),
+    )
+    val newFolderHovered = state.hover?.let { InventoryPanelLayout.newFolderButton.contains(it.u, it.v) } ?: false
+    val newFolderFill = if (state.newFolderArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, nx, ny, nw, nh, if (newFolderHovered) BUTTON_FILL_HOVER else newFolderFill)
+    if (newFolderHovered) {
+        drawRectOutline(pixels, width, height, nx, ny, nw, nh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val newFolderY = ny + (nh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "NEW FOLDER", valueScale, nx + nw / 2, newFolderY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

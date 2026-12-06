@@ -357,6 +357,9 @@ import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
 import app.linkpoint.quest.xr.InventoryRenameTap
 import app.linkpoint.quest.xr.validateRename
+import app.linkpoint.quest.xr.InventoryFolderCreate
+import app.linkpoint.quest.xr.NEW_FOLDER_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.validateNewFolderName
 import app.linkpoint.quest.xr.MOVE_FOLDER_PICKER_VISIBLE_ROWS
 import app.linkpoint.quest.xr.MoveFolderHit
 import app.linkpoint.quest.xr.MoveFolderPanelLayout
@@ -19186,6 +19189,130 @@ fun main(args: Array<String>) {
         val rc = RegionConnect(feedSession(), scope, connectFactory(created))
         val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "Zebra (mock)", invItemAsset)
         val ok = !rc.renameInventoryItem(item, "Zebra 2") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+
+    // --- 96. M6, step 42 — create a new inventory folder from VR
+    // (docs/M6-INVENTORY.md): NEW FOLDER on the inventory view
+    // (the band between the rows and the bottom row, right of
+    // MOVE) latches the new-folder arm and opens the VR keyboard
+    // for the name; DONE returns with the draft standing, and a
+    // tap on NEW FOLDER applies it through a reliable
+    // CreateInventoryFolder (Low 273 — the flat viewer's own
+    // create route, the base's UdpInventoryDataSource
+    // .createFolder), carrying the client-generated folder id,
+    // the open folder as the parent, and the name, type -1. The
+    // local record gains the folder only when the send returns
+    // true, and the folder lists under its parent in name order.
+    check("new-folder arm starts disarmed") {
+        !InventoryFolderCreate.EMPTY.armed
+    }
+    check("NEW FOLDER toggles the arm; disarm clears it") {
+        val armed = InventoryFolderCreate.EMPTY.toggleArmed()
+        val dropped = armed.toggleArmed()
+        armed.armed && !dropped.armed && armed.disarm() == InventoryFolderCreate.EMPTY
+    }
+    check("validateNewFolderName refuses a blank draft and allows a name") {
+        validateNewFolderName("") == "NAME CANNOT BE BLANK" &&
+            validateNewFolderName("   ") == "NAME CANNOT BE BLANK" &&
+            validateNewFolderName("Props") == null
+    }
+    check("withFolder adds the folder under its parent, sorted by name") {
+        val merged = invMerged()
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val added = merged.withFolder(InventoryFolder(folderId, invRoot, "Banana", -1, 0))
+        added.listedEntries(invRoot).take(6).map { (it as InventoryEntry.Folder).folder.name } ==
+            listOf("Banana", "Calling Cards", "Notecards", "Objects", "Textures", "Trash")
+    }
+    check("withFolder keeps the first folder on a duplicate id") {
+        val merged = invMerged()
+        merged.withFolder(InventoryFolder(invTextures, invRoot, "Renamed", -1, 0))
+            .folderTitle(invTextures) == "Textures"
+    }
+    check("withFolder stores a folder under an unknown parent; it lists when that parent opens") {
+        val merged = invMerged()
+        val deep = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val stored = merged.withFolder(InventoryFolder(folderId, deep, "Deep", -1, 0))
+        stored.listedEntries(deep).map { (it as InventoryEntry.Folder).folder.name } == listOf("Deep") &&
+            stored.listedEntries(invRoot).size == merged.listedEntries(invRoot).size
+    }
+    check("withFolder leaves the folder unfetched") {
+        val folderId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val added = invMerged().withFolder(InventoryFolder(folderId, invRoot, "Banana", -1, 0))
+        folderId !in added.state.loaded
+    }
+    check("createInventoryFolder writes AgentData + ids + type 0xFF + the name") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val parentId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val out = Messages.createInventoryFolder(agent, session, folderId, parentId, "Props")
+        val r = WireReader(out.body)
+        out.id == Msg.CreateInventoryFolder && out.reliable &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == folderId && r.uuid() == parentId &&
+            r.u8() == 0xFF && r.str1() == "Props" && r.remaining == 0
+    }
+    check("createInventoryFolder truncates a long name to 63") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val parentId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val out = Messages.createInventoryFolder(agent, session, folderId, parentId, "A".repeat(70))
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.uuid(); r.uuid(); r.u8()
+        r.str1().length == NEW_FOLDER_NAME_MAX_LENGTH && r.remaining == 0
+    }
+    check("inventory layout: NEW FOLDER hits the band right of MOVE") {
+        InventoryPanelLayout.hitAt(0.8360f, 0.7030f) == InventoryPanelHit.NewFolder &&
+            InventoryPanelLayout.hitAt(0.5f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.1641f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.67f, 0.7030f) == null
+    }
+    check("inventory render draws NEW FOLDER teal in the band, lit while armed") {
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val armed = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, newFolderArmed = true), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 856, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 856, 360), 94, 234, 212)
+    }
+    check("new-folder field has no form rect, so fieldAt never returns it") {
+        LoginFormLayout.rect(LoginFormField.NEW_FOLDER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NEW_FOLDER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NEW_FOLDER) == "NEW FOLDER"
+    }
+    check("createInventoryFolder sends a reliable CreateInventoryFolder with the ids and name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val parentId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val sent = rc.createInventoryFolder(folderId, parentId, "Props")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.CreateInventoryFolder }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == folderId && r?.uuid() == parentId &&
+            r?.u8() == 0xFF && r?.str1() == "Props" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("createInventoryFolder before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val folderId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val parentId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val ok = !rc.createInventoryFolder(folderId, parentId, "Props") && created.isEmpty()
         scope.cancel()
         ok
     }

@@ -407,6 +407,8 @@ import app.linkpoint.quest.xr.GESTURE_ASSET_TYPE
 import app.linkpoint.quest.xr.GestureEntry
 import app.linkpoint.quest.xr.gestureEntryOf
 import app.linkpoint.quest.xr.gestures
+import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
+import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -17946,6 +17948,122 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         plain.size == active.size && areaDiffers && plain.contentEquals(unrelated)
+    }
+
+    // --- 89. M6, step 35 — mute objects from script
+    // dialogs / permission requests (docs/M6-MUTE.md): the
+    // MUTE button on either view mutes the object the
+    // current entry comes from — this login's mute set,
+    // plus a reliable UpdateMuteListEntry (Low 263,
+    // muteType 2) so the grid records it — and a muted
+    // object's later dialogs and requests never enqueue.
+    // Muting from the permission view denies the current
+    // request first (a reply, not silence); muting from
+    // the dialog view dismisses without answering (the
+    // dialog ignore path). The mute is by object id,
+    // never by name; the local set clears on a fresh
+    // login, and the seed fetch that would re-seed it
+    // from the grid's list is the named follow-up.
+    check("mute type for an object is 2, the trunk builder's table") {
+        MUTE_TYPE_OBJECT == 2
+    }
+    check("mute starts empty and muting one object mutes only it") {
+        val muted = VrMute.EMPTY.mute(dialogId(1))
+        VrMute.EMPTY.mutedObjectIds.isEmpty() &&
+            !VrMute.EMPTY.isMuted(dialogId(1)) &&
+            muted.isMuted(dialogId(1)) &&
+            !muted.isMuted(dialogId(2))
+    }
+    check("muting twice keeps one entry and unmuting removes it") {
+        val muted = VrMute.EMPTY.mute(dialogId(1)).mute(dialogId(1))
+        val unmuted = muted.unmute(dialogId(1))
+        muted.mutedObjectIds.size == 1 &&
+            unmuted.mutedObjectIds.isEmpty() &&
+            unmuted.unmute(dialogId(2)) == unmuted
+    }
+    check("dialog withoutObject drops every dialog from that object and keeps the rest") {
+        val queue = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes")), 1)
+            .add(dialogIncoming(2, listOf("OK")), 2)
+            .add(dialogIncoming(1, listOf("No")), 3)
+        val after = queue.withoutObject(dialogId(1))
+        after.totalWaiting == 1 && after.current?.objectName == "Vendor 2" &&
+            after.current?.seq == 2L
+    }
+    check("dialog withoutObject on an absent object changes nothing") {
+        val queue = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes")), 1)
+        queue.withoutObject(dialogId(9)) == queue
+    }
+    check("question withoutObject drops every request from that object and keeps the rest") {
+        val queue = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1)
+            .add(questionIncoming(2, 0x0002), 2)
+            .add(questionIncoming(1, 0x0010), 3)
+        val after = queue.withoutObject(questionId(1))
+        after.totalWaiting == 1 && after.current?.objectName == "Vendor 2" &&
+            after.current?.seq == 2L
+    }
+    check("question withoutObject on an absent object changes nothing") {
+        val queue = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1)
+        queue.withoutObject(questionId(9)) == queue
+    }
+    check("dialog layout: MUTE hits, IGNORE still hits, the gap between them misses") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No")), 1).current!!
+        ScriptDialogPanelLayout.hitAt(0.7930f, 0.0547f, entry) == ScriptDialogPanelHit.Mute &&
+            ScriptDialogPanelLayout.hitAt(0.918f, 0.0547f, entry) == ScriptDialogPanelHit.Ignore &&
+            ScriptDialogPanelLayout.hitAt(0.8555f, 0.0547f, entry) == null
+    }
+    check("question layout: MUTE hits and GRANT / DENY still hit") {
+        val entry = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1).current!!
+        ScriptQuestionPanelLayout.hitAt(0.7930f, 0.0547f, entry) == ScriptQuestionPanelHit.Mute &&
+            ScriptQuestionPanelLayout.hitAt(0.2f, 0.675f, entry) == ScriptQuestionPanelHit.Grant &&
+            ScriptQuestionPanelLayout.hitAt(0.8f, 0.675f, entry) == ScriptQuestionPanelHit.Deny &&
+            ScriptQuestionPanelLayout.hitAt(0.5f, 0.0547f, entry) == null
+    }
+    check("muteObject sends a reliable UpdateMuteListEntry with muteType 2 and the object id + name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.muteObject(dialogId(1), "Vendor 1")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.UpdateMuteListEntry }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the muted id,
+        // the name, s32 muteType, u32 flags.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == dialogId(1) && r?.str1() == "Vendor 1" &&
+            r?.s32() == 2 && r?.u32() == 0L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("muteObject before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.muteObject(dialogId(1), "Vendor 1") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("dialog render draws MUTE teal in the top row") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("YES", "NO")), 1).current!!
+        val pixels = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = entry), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 758, 18), 45, 212, 191)
+    }
+    check("question render draws MUTE teal in the top row") {
+        val entry = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0406), 1).current!!
+        val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = entry), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 758, 18), 45, 212, 191)
     }
 
     println()

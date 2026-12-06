@@ -183,6 +183,18 @@ data class VrScriptQuestions(
         copy(entries = entries.filterNot { it.seq == entry.seq })
 
     /**
+     * Drops every queued request from one object — the mute
+     * path (M6 step 35, docs/M6-MUTE.md): muting an object
+     * silences the requests it already sent as well as the
+     * ones it would send next. A request's object id is its
+     * `taskId`. Entries from other objects are untouched;
+     * dropping from an object with nothing queued changes
+     * nothing.
+     */
+    fun withoutObject(objectId: UUID): VrScriptQuestions =
+        copy(entries = entries.filterNot { it.taskId == objectId })
+
+    /**
      * The grant answer for a request: the full requested
      * permission set, the base's all-or-nothing rule.
      */

@@ -82,6 +82,13 @@ sealed interface ScriptDialogPanelHit {
     object Send : ScriptDialogPanelHit
     /** Dismisses the dialog — sends nothing, shows the next queued dialog or falls back. */
     object Ignore : ScriptDialogPanelHit
+    /**
+     * Mutes the dialog's object (M6 step 35, docs/M6-MUTE.md):
+     * the object joins this login's mute set, its queued
+     * dialogs drop, and the grid records the mute — future
+     * dialogs from it never enqueue.
+     */
+    object Mute : ScriptDialogPanelHit
 }
 
 /**
@@ -104,6 +111,13 @@ object ScriptDialogPanelLayout {
     val messageArea = PanelRect(0.0469f, 0.1484f, 0.9062f, 0.4375f)
     /** IGNORE — top-right, clear of the centred title; dismisses the dialog, sends nothing. */
     val ignoreButton = PanelRect(0.8594f, 0.0234f, 0.1172f, 0.0625f)
+    /**
+     * MUTE — top row, left of IGNORE, the same size; mutes
+     * the dialog's object (M6 step 35, docs/M6-MUTE.md).
+     * The question view wears the same rect, so the wearer's
+     * hand finds the mute in the same place on both views.
+     */
+    val muteButton = PanelRect(0.7344f, 0.0234f, 0.1172f, 0.0625f)
 
     /** One button cell of the three-column grid — twelve cells, row-major. */
     fun buttonRect(index: Int): PanelRect? {
@@ -125,6 +139,7 @@ object ScriptDialogPanelLayout {
      */
     fun hitAt(u: Float, v: Float, entry: ScriptDialogEntry): ScriptDialogPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (muteButton.contains(u, v)) return ScriptDialogPanelHit.Mute
         if (ignoreButton.contains(u, v)) return ScriptDialogPanelHit.Ignore
         if (entry.isTextBox) {
             if (ChatPanelLayout.composerBox.contains(u, v)) return ScriptDialogPanelHit.Composer
@@ -200,6 +215,22 @@ fun renderScriptDialogPanelPixels(
     }
     val ignoreY = iy + (ih - 7 * lineScale) / 2
     drawTextCentred(pixels, width, height, "IGNORE", lineScale, ix + iw / 2, ignoreY, BUTTON_TEXT)
+
+    // MUTE: teal, top row left of IGNORE — mutes the
+    // dialog's object (M6 step 35, docs/M6-MUTE.md).
+    val (mx0, my0, mw0, mh0) = intArrayOf(
+        (ScriptDialogPanelLayout.muteButton.x * width).toInt(),
+        (ScriptDialogPanelLayout.muteButton.y * height).toInt(),
+        (ScriptDialogPanelLayout.muteButton.w * width).toInt(),
+        (ScriptDialogPanelLayout.muteButton.h * height).toInt(),
+    )
+    val muteHovered = state.hover?.let { ScriptDialogPanelLayout.muteButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, mx0, my0, mw0, mh0, if (muteHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (muteHovered) {
+        drawRectOutline(pixels, width, height, mx0, my0, mw0, mh0, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val muteY = my0 + (mh0 - 7 * lineScale) / 2
+    drawTextCentred(pixels, width, height, "MUTE", lineScale, mx0 + mw0 / 2, muteY, BUTTON_TEXT)
 
     val entry = state.entry
     if (entry == null) {

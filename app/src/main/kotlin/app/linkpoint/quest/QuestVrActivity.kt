@@ -120,6 +120,7 @@ import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
 import app.linkpoint.quest.xr.ScriptQuestionPanelState
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
+import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -1180,6 +1181,25 @@ class QuestVrActivity : Activity() {
      */
     private var lastQuestionPixels: ByteArray? = null
     private var lastQuestionState: ScriptQuestionPanelState? = null
+
+    /**
+     * The objects muted this login (M6 step 35 —
+     * docs/M6-MUTE.md): the object ids the wearer muted
+     * from the dialog or question view. The region scope
+     * reads it (the dialog / question listeners drop a
+     * muted object's arrivals before they enqueue) while
+     * the loop thread writes it (a MUTE tap), so one
+     * volatile write swaps the whole set — the same
+     * discipline as the dialog and question queues. A
+     * fresh login starts unmuted; a region crossing
+     * keeps the set (it belongs to the account, not the
+     * region).
+     */
+    @Volatile
+    private var mutedObjects: VrMute = VrMute.EMPTY
+
+    /** The last object muted this login, for the flat status line (M6 step 35) — loop-thread only. */
+    private var muteStatus: String = ""
 
     /**
      * Whether the panel shows the inventory view instead of
@@ -2313,7 +2333,8 @@ class QuestVrActivity : Activity() {
         // SEND sends the draft on the dialog's channel, IGNORE
         // dismisses it and shows the next queued dialog (or
         // falls back to whatever was open before the dialog
-        // arrived). The dialog is a layer over the other views,
+        // arrived), and MUTE (M6 step 35) mutes the dialog's
+        // object and drops its queued dialogs. The dialog is a layer over the other views,
         // so its branch runs first: while a dialog is up, no
         // click reaches the view underneath it. An answer tap
         // sends the answer and removes the dialog from the queue
@@ -2329,6 +2350,7 @@ class QuestVrActivity : Activity() {
                 when (val hit = ScriptDialogPanelLayout.hitAt(click.u, click.v, entry)) {
                     null -> return
                     ScriptDialogPanelHit.Ignore -> dismissDialog(entry)
+                    ScriptDialogPanelHit.Mute -> muteDialog(entry)
                     is ScriptDialogPanelHit.Button -> answerDialogButton(entry, hit.index)
                     ScriptDialogPanelHit.Composer -> {
                         this.keyboardField = LoginFormField.DIALOG
@@ -2343,7 +2365,8 @@ class QuestVrActivity : Activity() {
         // current request — GRANT answers it with the full
         // requested permission set, DENY answers it with none
         // (a reply, not silence — the script hears the
-        // refusal). The question is a layer over the other
+        // refusal), and MUTE (M6 step 35) denies it first and
+        // then mutes the object. The question is a layer over the other
         // views, so its branch runs after the dialog's: while
         // a dialog is up, no click reaches the question
         // underneath it. An answer tap sends the answer and
@@ -2360,6 +2383,7 @@ class QuestVrActivity : Activity() {
                     null -> return
                     ScriptQuestionPanelHit.Grant -> answerQuestion(entry, grant = true)
                     ScriptQuestionPanelHit.Deny -> answerQuestion(entry, grant = false)
+                    ScriptQuestionPanelHit.Mute -> muteQuestion(entry)
                 }
             }
             return
@@ -3225,6 +3249,38 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Mutes a script dialog's object (M6 step 35 — loop
+     * thread): the object joins this login's mute set, its
+     * queued dialogs — and any queued permission requests
+     * from the same object — drop at once, and the grid
+     * records the mute (reliable UpdateMuteListEntry,
+     * muteType 2) so it stands on the flat viewer too. The
+     * mute dismisses the dialog without answering — the
+     * dialog ignore path, the same silence a dismiss
+     * sends. The local mute applies even when the grid
+     * send fails (the suppression is local and immediate);
+     * then the status names the unsynced mute ("NOT
+     * SYNCED"), never silently. Muting the last queued
+     * dialog closes the view (and hides the panel again
+     * when the dialog opened it itself); otherwise the
+     * next queued dialog shows. A draft for the muted
+     * dialog dies with it.
+     */
+    private fun muteDialog(entry: ScriptDialogEntry) {
+        mutedObjects = mutedObjects.mute(entry.objectId)
+        scriptDialogs = scriptDialogs.withoutObject(entry.objectId)
+        scriptQuestions = scriptQuestions.withoutObject(entry.objectId)
+        val synced = regionConnect?.muteObject(entry.objectId, entry.objectName) ?: false
+        muteStatus = entry.describe()
+        dialogDraft = ""
+        dialogCursor = 0
+        dialogStatus = if (synced) "MUTED ${entry.describe().uppercase()}"
+            else "MUTED ${entry.describe().uppercase()} (NOT SYNCED)"
+        dialogStatusError = false
+        closeDialogViewIfEmpty()
+    }
+
+    /**
      * Sends a textbox dialog's draft (M6 step 29 — loop
      * thread): the text rides the region connect's `sendChat`
      * on the dialog's channel (chatType 1 — the base's rule:
@@ -3293,6 +3349,45 @@ class QuestVrActivity : Activity() {
         }
         scriptQuestions = scriptQuestions.dismiss(entry)
         questionStatus = if (grant) "GRANTED" else "DENIED"
+        questionStatusError = false
+        closeQuestionViewIfEmpty()
+    }
+
+    /**
+     * Mutes a script permission request's object (M6 step
+     * 35 — loop thread): the request is denied FIRST
+     * (ScriptAnswerYes carrying no permissions — the
+     * step-30 rule, a denial is a reply, not silence), so
+     * the script hears the refusal before it goes quiet.
+     * Only then does the object join this login's mute
+     * set, its queued requests — and any queued dialogs
+     * from the same object — drop at once, and the grid
+     * records the mute (reliable UpdateMuteListEntry,
+     * muteType 2). A failed denial sends nothing and
+     * mutes nothing — a mute must never swallow the
+     * refusal. The local mute applies even when the grid
+     * send fails; then the status names the unsynced
+     * mute ("NOT SYNCED"), never silently. Answering
+     * the last queued request closes the view (and hides
+     * the panel again when the question opened it
+     * itself); otherwise the next queued request shows.
+     */
+    private fun muteQuestion(entry: ScriptQuestionEntry) {
+        val answer = scriptQuestions.denyFor(entry)
+        val sent = regionConnect?.answerScriptQuestion(answer) ?: false
+        if (!sent) {
+            questionStatus = "NOT CONNECTED"
+            questionStatusError = true
+            return
+        }
+        scriptQuestions = scriptQuestions.dismiss(entry)
+        mutedObjects = mutedObjects.mute(entry.taskId)
+        scriptDialogs = scriptDialogs.withoutObject(entry.taskId)
+        scriptQuestions = scriptQuestions.withoutObject(entry.taskId)
+        val synced = regionConnect?.muteObject(entry.taskId, entry.objectName) ?: false
+        muteStatus = entry.describe()
+        questionStatus = if (synced) "MUTED ${entry.describe().uppercase()}"
+            else "MUTED ${entry.describe().uppercase()} (NOT SYNCED)"
         questionStatusError = false
         closeQuestionViewIfEmpty()
     }
@@ -4372,6 +4467,7 @@ class QuestVrActivity : Activity() {
             friendLine() +
             dialogLine() +
             questionLine() +
+            muteLine() +
             teleportLine()
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
@@ -4618,6 +4714,19 @@ class QuestVrActivity : Activity() {
         val current = scriptQuestions.current ?: return ""
         return " — Permission: ${current.describe()}" +
             if (scriptQuestions.totalWaiting > 1) " (${scriptQuestions.totalWaiting} waiting)" else ""
+    }
+
+    /**
+     * " — Muted: <object>" naming the last object muted
+     * this login (M6 step 35), or "" before the first mute
+     * — the flat status line's mute half. The line stands
+     * after the mute (like the teleport line's last
+     * result) so the wearer can read what went quiet
+     * without reopening a view; a fresh login clears it.
+     */
+    private fun muteLine(): String {
+        if (muteStatus.isEmpty()) return ""
+        return " — Muted: $muteStatus"
     }
 
     /**
@@ -5278,6 +5387,17 @@ class QuestVrActivity : Activity() {
                         questionOpen = false
                         questionOpenedPanel = false
                         questionStatus = ""
+                        // The mute set goes with it (M6 step 35):
+                        // the record belongs to the login — what
+                        // this login muted — so a fresh login
+                        // starts unmuted, the same rule as the
+                        // worn set and the gesture record. The
+                        // grid keeps its own record (the
+                        // UpdateMuteListEntry the MUTE tap sent),
+                        // and the seed fetch — when it lands —
+                        // re-seeds this set from it.
+                        mutedObjects = VrMute.EMPTY
+                        muteStatus = ""
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.
@@ -5648,13 +5768,25 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onScriptDialog = { dialog ->
-                                    scriptDialogs = scriptDialogs.add(dialog, dialogSeq++)
-                                    if (!dialogOpen) {
-                                        dialogOpenedPanel = panelController?.visible != true
-                                        dialogOpen = true
-                                        panelController?.show()
+                                    // A muted object's dialog never
+                                    // enqueues (M6 step 35,
+                                    // docs/M6-MUTE.md): the object
+                                    // went quiet when the wearer
+                                    // muted it, so its arrivals are
+                                    // dropped here — no queue entry,
+                                    // no view opening, no status
+                                    // line. The callback fires on
+                                    // the region scope, so the
+                                    // rewrite posts to the UI thread.
+                                    if (!mutedObjects.isMuted(dialog.objectId)) {
+                                        scriptDialogs = scriptDialogs.add(dialog, dialogSeq++)
+                                        if (!dialogOpen) {
+                                            dialogOpenedPanel = panelController?.visible != true
+                                            dialogOpen = true
+                                            panelController?.show()
+                                        }
+                                        runOnUiThread { renderStatus() }
                                     }
-                                    runOnUiThread { renderStatus() }
                                 },
                                 // The script permission requests
                                 // (M6 step 30 —
@@ -5671,13 +5803,23 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onScriptQuestion = { question ->
-                                    scriptQuestions = scriptQuestions.add(question, questionSeq++)
-                                    if (!questionOpen) {
-                                        questionOpenedPanel = panelController?.visible != true
-                                        questionOpen = true
-                                        panelController?.show()
+                                    // A muted object's request never
+                                    // enqueues (M6 step 35,
+                                    // docs/M6-MUTE.md) — the same
+                                    // drop as the dialog listener,
+                                    // on the request's task id (its
+                                    // object id). The callback fires
+                                    // on the region scope, so the
+                                    // rewrite posts to the UI thread.
+                                    if (!mutedObjects.isMuted(question.taskId)) {
+                                        scriptQuestions = scriptQuestions.add(question, questionSeq++)
+                                        if (!questionOpen) {
+                                            questionOpenedPanel = panelController?.visible != true
+                                            questionOpen = true
+                                            panelController?.show()
+                                        }
+                                        runOnUiThread { renderStatus() }
                                     }
-                                    runOnUiThread { renderStatus() }
                                 },
                                 // The wearer's clothing / body parts
                                 // (M6 inventory, step 16): the

@@ -1074,6 +1074,25 @@ section, docs/M2-RIG-PLACEMENT.md.
   never answers "NOT WEARABLE"). Host-verified by
   ProbeHarness section 88 (11 checks, harness 1422 total).
   Still owed: first run on a Quest.
+- [x] Mute objects from script dialogs / permission
+  requests, step 35 (landed Dec 6, 2026 —
+  docs/M6-MUTE.md): the pure-Kotlin `VrMute` model (the
+  muted object ids this login, by object id — a dialog's
+  `objectId`, a request's `taskId`) + the region connect's
+  `muteObject` (reliable `UpdateMuteListEntry`, Low 263,
+  muteType 2, so the grid records the mute) + the MUTE
+  button on both views (top row, the same rect on each)
+  + the listeners dropping a muted object's arrivals
+  before they enqueue + `withoutObject` dropping the
+  entries it already sent from both queues. Muting from
+  the permission view denies the current request first
+  (a reply, not silence); muting from the dialog view
+  dismisses without answering (the ignore path). The
+  local set clears on a fresh login; the grid seed fetch
+  (`MuteListRequest` → Xfer) and a mute-list view
+  (unmute from VR) are the named follow-ups. Host-verified
+  by ProbeHarness section 89 (13 checks, harness 1435
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

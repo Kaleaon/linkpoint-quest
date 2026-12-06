@@ -137,6 +137,17 @@ data class VrScriptDialogs(
         copy(entries = entries.filterNot { it.seq == entry.seq })
 
     /**
+     * Drops every queued dialog from one object — the mute
+     * path (M6 step 35, docs/M6-MUTE.md): muting an object
+     * silences the dialogs it already sent as well as the
+     * ones it would send next. Entries from other objects
+     * are untouched; dropping from an object with nothing
+     * queued changes nothing.
+     */
+    fun withoutObject(objectId: UUID): VrScriptDialogs =
+        copy(entries = entries.filterNot { it.objectId == objectId })
+
+    /**
      * The button answer for a dialog's [buttonIndex] — the
      * button's label in wire order — or null when the index
      * names no button (a tap on an empty grid cell, or a stale

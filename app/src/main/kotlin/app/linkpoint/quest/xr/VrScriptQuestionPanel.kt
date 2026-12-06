@@ -63,12 +63,20 @@ data class ScriptQuestionPanelState(
     val statusError: Boolean = false,
 )
 
-/** One hit of the script permission view — GRANT or DENY. */
+/** One hit of the script permission view — GRANT, DENY, or MUTE. */
 sealed interface ScriptQuestionPanelHit {
     /** GRANT — answers the request with the full requested permission set. */
     object Grant : ScriptQuestionPanelHit
     /** DENY — answers the request with no permissions (a reply, not silence). */
     object Deny : ScriptQuestionPanelHit
+    /**
+     * MUTE — denies the request first (a reply, not
+     * silence — the step-30 rule) and then mutes the
+     * object (M6 step 35, docs/M6-MUTE.md): the object
+     * joins this login's mute set, its queued requests
+     * drop, and the grid records the mute.
+     */
+    object Mute : ScriptQuestionPanelHit
 }
 
 /**
@@ -96,16 +104,23 @@ object ScriptQuestionPanelLayout {
     val grantButton = OfferDetailLayout.acceptButton
     /** DENY — right half of the answer row (the offer detail's DECLINE rect). */
     val denyButton = OfferDetailLayout.declineButton
+    /**
+     * MUTE — top-right, the dialog view's rect
+     * ([ScriptDialogPanelLayout.muteButton]): the wearer's
+     * hand finds the mute in the same place on both views.
+     */
+    val muteButton = ScriptDialogPanelLayout.muteButton
 
     /**
      * The question hit at a click's UV, or null when the
      * click lands on no hit (title, FROM, the permission
-     * list, gaps, status line). GRANT wins over DENY — the
-     * rects do not overlap, so the order is only a guard.
-     * A non-finite UV is no hit, never a crash.
+     * list, gaps, status line). MUTE wins over GRANT / DENY
+     * — the rects do not overlap, so the order is only a
+     * guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float, entry: ScriptQuestionEntry): ScriptQuestionPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (muteButton.contains(u, v)) return ScriptQuestionPanelHit.Mute
         if (grantButton.contains(u, v)) return ScriptQuestionPanelHit.Grant
         if (denyButton.contains(u, v)) return ScriptQuestionPanelHit.Deny
         return null
@@ -155,6 +170,25 @@ fun renderScriptQuestionPanelPixels(
         pixels, width, height, "SCRIPT PERMISSION", titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
+
+    // MUTE: teal, top-right — denies this request first
+    // and then mutes the object (M6 step 35,
+    // docs/M6-MUTE.md). Drawn before the entry check, like
+    // the dialog view's MUTE and IGNORE — the view's
+    // chrome, not the entry's.
+    val (mx0, my0, mw0, mh0) = intArrayOf(
+        (ScriptQuestionPanelLayout.muteButton.x * width).toInt(),
+        (ScriptQuestionPanelLayout.muteButton.y * height).toInt(),
+        (ScriptQuestionPanelLayout.muteButton.w * width).toInt(),
+        (ScriptQuestionPanelLayout.muteButton.h * height).toInt(),
+    )
+    val muteHovered = state.hover?.let { ScriptQuestionPanelLayout.muteButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, mx0, my0, mw0, mh0, if (muteHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (muteHovered) {
+        drawRectOutline(pixels, width, height, mx0, my0, mw0, mh0, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val muteY = my0 + (mh0 - 7 * lineScale) / 2
+    drawTextCentred(pixels, width, height, "MUTE", lineScale, mx0 + mw0 / 2, muteY, BUTTON_TEXT)
 
     val entry = state.entry
     if (entry == null) {

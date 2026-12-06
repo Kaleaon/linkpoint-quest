@@ -24,6 +24,7 @@ import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
+import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
@@ -1773,6 +1774,34 @@ class RegionConnect(
             Messages.scriptAnswerYes(
                 agentId(), sessionId(), answer.taskId, answer.itemId,
                 answer.questions,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Mute one object on the grid (M6 step 35 —
+     * docs/M6-MUTE.md): a reliable UpdateMuteListEntry
+     * (Low 263) with muteType 2 (object — the trunk
+     * builder's table), carrying the object's id + name
+     * as the grid sent it. The simulator keeps the
+     * record, so the mute stands on the flat viewer too
+     * and across logins; the shell's local set
+     * ([VrMute]) is what suppresses the dialogs and
+     * questions in VR this login. Returns false — and
+     * sends nothing — when not CONNECTED or with no
+     * circuit. The caller owns the local record (the
+     * activity mutes locally even when this returns
+     * false — the suppression is local and immediate —
+     * and the view's status names the unsynced mute).
+     */
+    fun muteObject(objectId: UUID, objectName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.updateMuteListEntry(
+                agentId(), sessionId(), objectId, objectName,
+                muteType = MUTE_TYPE_OBJECT,
             ),
         )
         return true

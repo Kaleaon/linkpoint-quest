@@ -65,6 +65,11 @@ enum class ImPanelMode {
  * 7) — a list row reads "(typing)" while its peer types.
  * [typingLine] is "Pyn is typing..." for the open thread's
  * peer, or blank — the thread view's status line (M6 step 7).
+ * [showFriendsButton] draws the FRIENDS button under the rows
+ * (M6 step 39) — bottom-left of BACK, badged with the online
+ * count in [friendsOnline] while any friend is online — that
+ * opens the friends list; the button is list-only, never drawn
+ * on the thread view.
  */
 data class ImPanelState(
     val mode: ImPanelMode,
@@ -78,6 +83,8 @@ data class ImPanelState(
     val statusError: Boolean = false,
     val typingPeers: Set<UUID> = emptySet(),
     val typingLine: String = "",
+    val showFriendsButton: Boolean = false,
+    val friendsOnline: Int = 0,
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -122,6 +129,17 @@ object ImPanelLayout {
     val threadArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
     /** BACK — centred under the rows, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FRIENDS — bottom-left of BACK, the form's button rect
+     * (M6 step 39): the friends list lives here, not on the
+     * chat view — the chat view is full, and the IM view is
+     * where a friend becomes a conversation. The hit test
+     * does NOT cover it ([hitAt] is shared by the group,
+     * offer, friend, inventory and mute-list panels, whose
+     * `when` would need a new arm) — the activity checks
+     * this rect first, before [hitAt], on the IM list only.
+     */
+    val friendsButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The visible row index at a click's UV, or null when the
@@ -273,6 +291,29 @@ fun renderImPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // FRIENDS (M6 step 39): the friends list lives under the
+    // rows, bottom-left of BACK — badged with the online count
+    // while any friend is online, so the wearer sees at a
+    // glance whether anyone is reachable. List-only: the
+    // thread view never draws it.
+    if (state.showFriendsButton) {
+        val (fx, fy, fw, fh) = intArrayOf(
+            (ImPanelLayout.friendsButton.x * width).toInt(),
+            (ImPanelLayout.friendsButton.y * height).toInt(),
+            (ImPanelLayout.friendsButton.w * width).toInt(),
+            (ImPanelLayout.friendsButton.h * height).toInt(),
+        )
+        val friendsHovered = state.hover?.let { ImPanelLayout.friendsButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, fx, fy, fw, fh, if (friendsHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (friendsHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val friendsCount = if (state.friendsOnline > 99) "99+" else state.friendsOnline.toString()
+        val friendsLabel = if (state.friendsOnline > 0) "FRIENDS ($friendsCount)" else "FRIENDS"
+        val friendsY = fy + (fh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, friendsLabel, valueScale, fx + fw / 2, friendsY, BUTTON_TEXT)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

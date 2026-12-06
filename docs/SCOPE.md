@@ -1157,6 +1157,28 @@ section, docs/M2-RIG-PLACEMENT.md.
   Host-verified by ProbeHarness section 92 (12
   checks, harness 1478 total). Still owed: first run
   on a Quest.
+- [x] The friends list view, step 39 (landed Dec 6,
+  2026 — docs/M6-FRIENDS-LIST.md): the pure-Kotlin
+  `VrFriends` (the login reply's buddy list — ids +
+  rights, no names — merged with the simulator's
+  OnlineNotification / OfflineNotification, Low
+  322/323, through the region connect's
+  `onOnlineStatus` listener; a friend reads offline
+  until a notice names them, a stranger's notice is
+  ignored) + `CoreLoginResult.LoggedIn.buddies`
+  (threaded from the trunk's `LoginResult` the step-12
+  way) + the friends list view on the same quad panel
+  (the list reusing the IM thread list's layout, rows
+  online first then by name, names from the region's
+  GetDisplayNames lookup, "Resident" until resolved),
+  reached from the IM list's FRIENDS button
+  (bottom-left of BACK, badged with the online count —
+  the chat view is full, and the IM view is where a
+  friend becomes a conversation) + a row opening that
+  friend's IM thread (created empty when they have
+  never messaged). Host-verified by ProbeHarness
+  section 93 (14 checks, harness 1492 total). Still
+  owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

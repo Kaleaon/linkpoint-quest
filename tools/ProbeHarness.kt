@@ -119,6 +119,7 @@ import app.linkpoint.quest.session.WornMeshAttachments
 import app.linkpoint.quest.session.WornMeshEntry
 import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.session.WornMeshStatus
+import app.linkpoint.core.login.Buddy
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.LoginRegionFacts
@@ -425,6 +426,13 @@ import app.linkpoint.quest.xr.MuteListPanelState
 import app.linkpoint.quest.xr.MutedObjectRow
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
+import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.FriendEntry
+import app.linkpoint.quest.xr.FriendListPanelHit
+import app.linkpoint.quest.xr.FriendListPanelLayout
+import app.linkpoint.quest.xr.FriendListPanelState
+import app.linkpoint.quest.xr.VrFriends
+import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -1117,6 +1125,9 @@ fun main(args: Array<String>) {
                 InventoryFolder(UUID.fromString("66666666-6666-6666-6666-666666666666"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Trash", 14, 1),
                 InventoryFolder(UUID.fromString("13131313-1313-1313-1313-131313131313"), UUID.fromString("44444444-4444-4444-4444-444444444444"), "Current Outfit", 46, 1),
             ),
+            // The buddy list rides the same reply (M6 step 39):
+            // one buddy, rights given 1, rights has 0.
+            buddies = listOf(Buddy("33333333-3333-3333-3333-333333333333", 1, 0)),
         ) &&
             http.lastUrl == "https://login.agni.lindenlab.com/cgi-bin/login.cgi" &&
             savedHash == "mfa-hash-abc" &&
@@ -18592,6 +18603,166 @@ fun main(args: Array<String>) {
         ok
     }
 
+    // --- 93. M6, step 39 — the friends list view
+    // (docs/M6-FRIENDS-LIST.md): the login reply's buddy
+    // list becomes a readable list with each friend's online
+    // state from OnlineNotification / OfflineNotification,
+    // names from the display-name cache, and a tap opening
+    // that friend's IM thread — reached from the IM list's
+    // FRIENDS button, bottom-left of BACK.
+    check("friends fromLogin starts every buddy offline with the reply's rights") {
+        val list = VrFriends.fromLogin(
+            listOf(Buddy(chatOther.toString(), 1, 0), Buddy(chatOwn.toString(), 0, 3)),
+        )
+        list.entries.size == 2 &&
+            list.entries[chatOther] == FriendEntry(chatOther, 1, 0, online = false) &&
+            list.entries[chatOwn] == FriendEntry(chatOwn, 0, 3, online = false) &&
+            list.onlineCount == 0
+    }
+    check("friends fromLogin of an empty list is EMPTY") {
+        VrFriends.fromLogin(emptyList()) == VrFriends.EMPTY
+    }
+    check("friends fromLogin drops a malformed id and keeps the first of a repeat") {
+        val list = VrFriends.fromLogin(
+            listOf(
+                Buddy("not-a-uuid", 1, 0),
+                Buddy(chatOther.toString(), 1, 0),
+                Buddy(chatOther.toString(), 7, 7),
+            ),
+        )
+        list.entries.size == 1 &&
+            list.entries[chatOther] == FriendEntry(chatOther, 1, 0, online = false)
+    }
+    check("friends online notice sets only the named buddy online") {
+        val list = VrFriends.fromLogin(
+            listOf(Buddy(chatOther.toString(), 1, 0), Buddy(chatOwn.toString(), 0, 0)),
+        )
+        val online = list.withOnlineStatus(Incoming.OnlineStatus(listOf(chatOther), true))
+        online.entries[chatOther]?.online == true &&
+            online.entries[chatOwn]?.online == false && online.onlineCount == 1
+    }
+    check("friends offline notice clears the named buddy and a stranger's notice changes nothing") {
+        val list = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 1, 0)))
+        val online = list.withOnlineStatus(Incoming.OnlineStatus(listOf(chatOther), true))
+        val off = online.withOnlineStatus(Incoming.OnlineStatus(listOf(chatOther), false))
+        val stranger = off.withOnlineStatus(Incoming.OnlineStatus(listOf(dialogId(9)), true))
+        off.entries[chatOther]?.online == false && off.onlineCount == 0 &&
+            stranger === off && stranger.entries.size == 1
+    }
+    check("friends listedFriends sorts online first then by name, unresolved reads Resident") {
+        val list = VrFriends.fromLogin(
+            listOf(
+                Buddy(chatOther.toString(), 0, 0),
+                Buddy(chatOwn.toString(), 0, 0),
+                Buddy(dialogId(5).toString(), 0, 0),
+            ),
+        ).withOnlineStatus(Incoming.OnlineStatus(listOf(dialogId(5)), true))
+        val names = mapOf(chatOther to "Zebra", chatOwn to "Apple")
+        val rows = list.listedFriends(names)
+        rows.map { it.name } == listOf("Resident", "Apple", "Zebra") &&
+            rows[0].online && !rows[1].online && !rows[2].online &&
+            rows[0].id == dialogId(5)
+    }
+    check("friends list hit: row, BACK, and misses") {
+        FriendListPanelLayout.hitAt(0.5f, 0.1211f) == FriendListPanelHit.Row(0) &&
+            FriendListPanelLayout.hitAt(0.5f, 0.8086f) == FriendListPanelHit.Back &&
+            FriendListPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            FriendListPanelLayout.hitAt(0.5f, 0.05f) == null
+    }
+    check("friends list render draws BACK teal and needs a positive size") {
+        val pixels = renderFriendListPanelPixels(FriendListPanelState(), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 400, 396), 45, 212, 191) &&
+            runCatching {
+                renderFriendListPanelPixels(FriendListPanelState(), 0, 512)
+            }.isFailure &&
+            runCatching {
+                renderFriendListPanelPixels(FriendListPanelState(), 1024, 0)
+            }.isFailure
+    }
+    check("IM list render draws the FRIENDS button teal bottom-left of BACK") {
+        val withButton = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.LIST, showFriendsButton = true, friendsOnline = 2),
+            1024, 512,
+        )
+        val withoutButton = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.LIST),
+            1024, 512,
+        )
+        withButton.size == 1024 * 512 * 4 &&
+            formIs(formPx(withButton, 1024, 56, 396), 45, 212, 191) &&
+            !formIs(formPx(withoutButton, 1024, 56, 396), 45, 212, 191)
+    }
+    check("IM layout friends button sits bottom-left of BACK without overlapping it") {
+        ImPanelLayout.friendsButton.contains(0.1641f, 0.8086f) &&
+            !ImPanelLayout.friendsButton.contains(0.5f, 0.8086f) &&
+            !ImPanelLayout.backButton.contains(0.1641f, 0.8086f)
+    }
+    check("connect delivers OnlineNotification to onOnlineStatus") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.OnlineStatus>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onOnlineStatus = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.OnlineNotification,
+            WireWriter().u8(1).uuid(chatOther).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].online && heard[0].ids == listOf(chatOther)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect delivers OfflineNotification to onOnlineStatus as offline") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.OnlineStatus>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onOnlineStatus = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.OfflineNotification,
+            WireWriter().u8(2).uuid(chatOther).uuid(chatOwn).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && !heard[0].online &&
+            heard[0].ids == listOf(chatOther, chatOwn)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onOnlineStatus drops presence silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.OnlineNotification,
+            WireWriter().u8(1).uuid(chatOther).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("login reply carries the buddy list to the friends model end to end") {
+        val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))
+        val binding = TrunkCoreLogin(http, "device-1", "0.1.0-M1")
+        val result = binding.login(QuestLoginRequest("agni", "Test Resident", "pw-9", "last", true, true))
+        val loggedIn = result as? CoreLoginResult.LoggedIn ?: return@check false
+        val list = VrFriends.fromLogin(loggedIn.buddies)
+        loggedIn.buddies.size == 1 &&
+            list.entries.size == 1 &&
+            list.entries[chatOther] == FriendEntry(chatOther, 1, 0, online = false)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -19568,7 +19739,11 @@ private const val SUCCESS_XML = """<?xml version="1.0"?><methodResponse><params>
 <member><name>type_default</name><value><i4>46</i4></value></member>
 <member><name>version</name><value><i4>1</i4></value></member>
 </struct></value></data></array></value></member>
-<member><name>buddy-list</name><value><array><data></data></array></value></member>
+<member><name>buddy-list</name><value><array><data><value><struct>
+<member><name>buddy_id</name><value><string>33333333-3333-3333-3333-333333333333</string></value></member>
+<member><name>buddy_rights_given</name><value><i4>1</i4></value></member>
+<member><name>buddy_rights_has</name><value><i4>0</i4></value></member>
+</struct></value></data></array></value></member>
 <member><name>mfa_hash</name><value><string>mfa-hash-abc</string></value></member>
 </struct></value></param></params></methodResponse>"""
 

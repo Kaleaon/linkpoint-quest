@@ -1,5 +1,6 @@
 package app.linkpoint.quest.login
 
+import app.linkpoint.core.login.Buddy
 import app.linkpoint.core.model.InventoryFolder
 
 /**
@@ -71,6 +72,14 @@ sealed interface CoreLoginResult {
          * docs/M6-INVENTORY.md).
          */
         val inventorySkeleton: List<InventoryFolder> = emptyList(),
+        /**
+         * The buddy list from the login reply — ids + rights,
+         * no names (M6 step 39, docs/M6-FRIENDS-LIST.md).
+         * Empty when the reply carried none; the activity
+         * builds the friends list from it, and the names
+         * come from the region's GetDisplayNames lookup.
+         */
+        val buddies: List<Buddy> = emptyList(),
     ) : CoreLoginResult
     data class Refused(val code: String, val message: String, val mfaRequired: Boolean) : CoreLoginResult
     data object NotLinked : CoreLoginResult

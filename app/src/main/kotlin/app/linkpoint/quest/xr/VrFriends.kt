@@ -1,0 +1,152 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.login.Buddy
+import app.linkpoint.core.net.Incoming
+import java.util.UUID
+
+/**
+ * M6 parity, step 39 — the friends list (docs/M6-FRIENDS-LIST.md).
+ *
+ * Pure Kotlin, no Android imports: the buddy list the login
+ * reply already carries ([Buddy] in the trunk's `LoginResult`,
+ * parsed from the reply's `buddy-list` — ids + rights, no
+ * names) becomes something the wearer can read while
+ * in-world, with each friend's online state from the
+ * simulator's `OnlineNotification` / `OfflineNotification`
+ * ([Incoming.OnlineStatus], Low 322/323 — the trunk decodes
+ * both already). A tap on a friend opens their IM thread
+ * (created empty when they have never messaged — the same
+ * [VrImLog.ensureThread] the radar's tap-to-IM uses, M6 step
+ * 27), so the wearer can write first instead of waiting for
+ * a friend to message.
+ *
+ * Names come from the region's GetDisplayNames lookup (the
+ * same [DisplayNameCache] the presence listener drives, M5
+ * part 2) — the login reply carries no names, so an
+ * unresolved friend reads "Resident", the same fallback the
+ * chat log and the nameplates use, never a UUID fragment,
+ * never a name the grid did not give us.
+ *
+ * Honesty rules, all harness-checked:
+ * - A friend reads offline until an OnlineNotification
+ *   names them. The grid sends one per online friend after
+ *   login; no notice means offline as far as the viewer
+ *   knows — the list never claims a friend is online on
+ *   the strength of the login reply alone, because the
+ *   reply carries no presence.
+ * - An OnlineStatus naming ids that are not on the buddy
+ *   list changes nothing — a stranger's presence is never
+ *   invented into a friend.
+ * - The list is the login's record: a fresh login replaces
+ *   it wholesale (a new account is a new friends list), and
+ *   a disconnect clears it with the session.
+ * - The rows sort online first, then by display name
+ *   (case-insensitive) — the eye finds who is reachable
+ *   first, and the order is stable while names resolve.
+ *
+ * NOT in this step: adding / removing friends (no wire in
+ * the vendored trunk yet — the flat viewer's friend
+ * add/remove rides its own dialogs), or the friends'
+ * rights (the reply's rightsGiven / rightsHas are kept on
+ * the entry for a later step, not shown — the list shows
+ * presence, not permissions).
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** One friend: the login reply's buddy, plus the online state the grid has reported. */
+data class FriendEntry(
+    val id: UUID,
+    /** The rights we gave this friend (login reply `buddy_rights_given`) — kept, not shown. */
+    val rightsGiven: Int,
+    /** The rights this friend gave us (login reply `buddy_rights_has`) — kept, not shown. */
+    val rightsHas: Int,
+    /** True once an OnlineNotification named this friend (and no OfflineNotification since). */
+    val online: Boolean = false,
+)
+
+/** One row of the friends view: the friend's id, the name to show, and whether they are online. */
+data class FriendRow(
+    val id: UUID,
+    val name: String,
+    val online: Boolean,
+)
+
+/**
+ * The friends list: one entry per buddy from the login
+ * reply, keyed by agent id. Immutable value — every merge
+ * returns the new list, so the activity can hold it in one
+ * @Volatile var across the region scope and the UI thread.
+ */
+data class VrFriends(
+    val entries: Map<UUID, FriendEntry> = emptyMap(),
+) {
+    /** How many friends are online right now. */
+    val onlineCount: Int get() = entries.values.count { it.online }
+
+    /** All buddy ids, for the display-name lookup the view drives. */
+    val ids: Set<UUID> get() = entries.keys
+
+    /**
+     * The list from a login reply's buddies: one entry per
+     * buddy, all offline until the grid's OnlineNotification
+     * says otherwise. A buddy whose id does not parse is
+     * dropped — a malformed id is never a friend — and a
+     * repeated id keeps its first entry.
+     */
+    companion object {
+        val EMPTY = VrFriends()
+
+        fun fromLogin(buddies: List<Buddy>): VrFriends {
+            val entries = LinkedHashMap<UUID, FriendEntry>()
+            for (buddy in buddies) {
+                val id = runCatching { UUID.fromString(buddy.id) }.getOrNull() ?: continue
+                if (id !in entries) {
+                    entries[id] = FriendEntry(id, buddy.rightsGiven, buddy.rightsHas, online = false)
+                }
+            }
+            return VrFriends(entries)
+        }
+    }
+
+    /**
+     * One OnlineStatus applied: the named ids that are on
+     * the list take the notice's online state; ids that are
+     * not on the list are ignored, never invented into
+     * friends. Returns this list unchanged when no entry
+     * actually changes — an offline notice for friends
+     * already offline is a no-op, not a new value.
+     */
+    fun withOnlineStatus(status: Incoming.OnlineStatus): VrFriends {
+        var changed = false
+        val merged = entries.mapValues { (id, entry) ->
+            if (id in status.ids && entry.online != status.online) {
+                changed = true
+                entry.copy(online = status.online)
+            } else {
+                entry
+            }
+        }
+        return if (changed) copy(entries = merged) else this
+    }
+
+    /**
+     * The rows the friends view draws, in view order: online
+     * first, then by display name (case-insensitive, then by
+     * the name itself so the order is total). [names] is the
+     * region's display-name cache — an unresolved id reads
+     * "Resident", the same fallback the chat log uses.
+     */
+    fun listedFriends(names: Map<UUID, String> = emptyMap()): List<FriendRow> {
+        return entries.values
+            .map { FriendRow(it.id, names[it.id]?.ifBlank { CHAT_FALLBACK_SENDER } ?: CHAT_FALLBACK_SENDER, it.online) }
+            .sortedWith(
+                compareByDescending<FriendRow> { it.online }
+                    .thenBy { it.name.lowercase() }
+                    .thenBy { it.name },
+            )
+    }
+
+    /** The list emptied (a disconnect clears it — a new region is a new friends list). */
+    fun clear(): VrFriends = EMPTY
+}

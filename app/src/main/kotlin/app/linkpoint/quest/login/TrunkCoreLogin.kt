@@ -75,6 +75,12 @@ class TrunkCoreLogin(
                 // in the real folder instead of the zero UUID.
                 inventoryRootId = result.inventoryRootId,
                 inventorySkeleton = result.inventorySkeleton,
+                // The buddy list, straight from the login
+                // reply too (M6 step 39,
+                // docs/M6-FRIENDS-LIST.md) — the activity
+                // builds the friends list from it, and the
+                // names come from the GetDisplayNames lookup.
+                buddies = result.buddies,
             )
         } catch (e: LoginFailure) {
             CoreLoginResult.Refused(e.code, e.message, e.mfaRequired)

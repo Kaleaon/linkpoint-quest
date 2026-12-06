@@ -136,6 +136,12 @@ import app.linkpoint.quest.xr.MuteListPanelState
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
+import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.FriendListPanelHit
+import app.linkpoint.quest.xr.FriendListPanelLayout
+import app.linkpoint.quest.xr.FriendListPanelState
+import app.linkpoint.quest.xr.VrFriends
+import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -663,6 +669,22 @@ class QuestVrActivity : Activity() {
     private var imLog: VrImLog = VrImLog.EMPTY
 
     /**
+     * The friends list (M6 friends list, step 39 —
+     * docs/M6-FRIENDS-LIST.md): one entry per buddy from the
+     * login reply, fed by the region connect's
+     * onOnlineStatus listener (OnlineNotification /
+     * OfflineNotification). Volatile, like imLog: the region
+     * scope writes it while the UI thread reads it (the
+     * status line) and the loop thread reads it (the pixels
+     * provider), and the list is an immutable value, so one
+     * volatile write swaps the whole list — no torn reads. A
+     * fresh login starts a fresh list (a new account is a new
+     * friends list); a disconnect clears it with the session.
+     */
+    @Volatile
+    private var friends: VrFriends = VrFriends.EMPTY
+
+    /**
      * The typing presence (M6 chat, step 7 —
      * docs/M6-CHAT.md): which correspondents are typing right
      * now, fed by the region connect's onTyping listener
@@ -946,6 +968,34 @@ class QuestVrActivity : Activity() {
      */
     private var lastImPixels: ByteArray? = null
     private var lastImState: ImPanelState? = null
+
+    /**
+     * Whether the panel shows the friends list instead of
+     * the IM thread list (M6 friends list, step 39 —
+     * docs/M6-FRIENDS-LIST.md) — a sub-view of the IM view,
+     * so [imOpen] stays true while it is up. Volatile: the
+     * frame loop thread reads it (the pixels provider) while
+     * the loop thread writes it (a panel click, the IM
+     * list's FRIENDS button); the loop thread also writes it
+     * so the next frame's pixels switch at once. The list
+     * itself ([friends]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var friendsOpen: Boolean = false
+        private set
+
+    /** The friends list view's status line (M6 step 39) — loop-thread only, like the view flag above. */
+    private var friendListStatus: String = ""
+    private var friendListStatusError: Boolean = false
+
+    /**
+     * The last friends-list pixels rendered for the panel +
+     * the state they were rendered from (M6 step 39) —
+     * loop-thread only, the friends half of the IM cache
+     * above.
+     */
+    private var lastFriendListPixels: ByteArray? = null
+    private var lastFriendListState: FriendListPanelState? = null
 
     /**
      * Whether the panel shows the group view instead of the
@@ -2103,6 +2153,30 @@ class QuestVrActivity : Activity() {
             lastGroupState = state
             return pixels
         }
+        if (friendsOpen) {
+            // The friends list (M6 step 39): the rows are read
+            // from the live friends value each frame, so a name
+            // resolving or a friend coming online while the view
+            // is open re-sorts them at once. The names come from
+            // the region connect's display-name cache — an
+            // unresolved friend reads "Resident" until the
+            // lookup answers, never a UUID.
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val state = FriendListPanelState(
+                rows = friends.listedFriends(names).take(FRIEND_LIST_PANEL_VISIBLE_ROWS),
+                hover = hover,
+                status = friendListStatus,
+                statusError = friendListStatusError,
+            )
+            val cached = lastFriendListPixels
+            if (cached != null && lastFriendListState == state) return cached
+            val pixels = renderFriendListPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastFriendListPixels = pixels
+            lastFriendListState = state
+            return pixels
+        }
         if (imOpen) {
             // The IM view (M6 step 4): the thread list, or one
             // thread when a peer is open — the thread is read
@@ -2140,6 +2214,11 @@ class QuestVrActivity : Activity() {
                     status = imStatus,
                     statusError = imStatusError,
                     typingPeers = liveTyping.entries.keys,
+                    // The FRIENDS button (M6 step 39) — list-only:
+                    // it opens the friends list, badged with the
+                    // online count while any friend is online.
+                    showFriendsButton = true,
+                    friendsOnline = friends.onlineCount,
                 )
             }
             val cached = lastImPixels
@@ -2886,6 +2965,37 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The friends list (M6 step 39): a row opens that
+        // friend's IM thread — created empty when they have
+        // never messaged, so the composer works at once — and
+        // closes the list with it; BACK returns to the IM
+        // thread list. The rows are computed the pixels
+        // provider's way, so the rows the hit-test reads are
+        // the rows the panel drew. A tap on an empty row (past
+        // the last friend on the page) does nothing — the row
+        // index resolves against the visible entries, never
+        // past them.
+        if (friendsOpen && keyboardField == null) {
+            when (val hit = FriendListPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                FriendListPanelHit.Back -> {
+                    friendsOpen = false
+                    friendListStatus = ""
+                }
+                is FriendListPanelHit.Row -> {
+                    val names = regionConnect?.displayNames?.names ?: emptyMap()
+                    val rows = friends.listedFriends(names).take(FRIEND_LIST_PANEL_VISIBLE_ROWS)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    imLog = imLog.ensureThread(row.id, row.name)
+                    imOpen = true
+                    imPeer = row.id
+                    imLog = imLog.markRead(row.id)
+                    friendsOpen = false
+                    imStatus = ""
+                }
+            }
+            return
+        }
         // The IM view (M6 step 4): the thread list, or one
         // thread's log + composer — but only when the keyboard
         // is not up from it (the keyboard's keys are panel
@@ -2933,6 +3043,27 @@ class QuestVrActivity : Activity() {
                     // The TELEPORT button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
                     ChatPanelItem.TELEPORT -> return
+                }
+                return
+            }
+            // The FRIENDS button (M6 step 39) — list-only: it
+            // opens the friends list. The rect is checked
+            // before hitAt, which the group, offer, friend,
+            // inventory and mute-list panels share and must not
+            // gain a new arm. Opening the list asks for the
+            // friends' names now — the caps are landed by the
+            // time the wearer is in-world, and the lookup
+            // dedups, so opening the list twice costs one
+            // request.
+            if (ImPanelLayout.friendsButton.contains(click.u, click.v)) {
+                friendsOpen = true
+                friendListStatus = ""
+                friendListStatusError = false
+                val unresolved = friends.ids
+                    .filter { regionConnect?.displayNames?.names?.get(it) == null }
+                    .toSet()
+                if (unresolved.isNotEmpty()) {
+                    regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
                 }
                 return
             }
@@ -4541,6 +4672,12 @@ class QuestVrActivity : Activity() {
         offerSessionId = null
         friendOpen = false
         friendSessionId = null
+        // The friends list goes with it too (M6 step 39) — it
+        // is a sub-view of the IM view, so it closes with the
+        // chat panel; the list itself stands, and the wearer
+        // opens it again from the IM list's FRIENDS button.
+        friendsOpen = false
+        friendListStatus = ""
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -5798,6 +5935,14 @@ class QuestVrActivity : Activity() {
                         // account is a new inventory, so a fresh
                         // login replaces the whole skeleton.
                         inventory = VrInventory.fromLogin(result.inventoryRootId, result.inventorySkeleton)
+                        // The friends list goes with it (M6,
+                        // step 39 — docs/M6-FRIENDS-LIST.md): the
+                        // login reply's buddy list — ids + rights,
+                        // no names, all offline until the grid's
+                        // OnlineNotification says otherwise. A new
+                        // account is a new friends list, so a fresh
+                        // login replaces the whole list.
+                        friends = VrFriends.fromLogin(result.buddies)
                         // The worn set goes with it (M6, step 15):
                         // the record belongs to the login — what
                         // this login rezzed — so a fresh login
@@ -5874,6 +6019,14 @@ class QuestVrActivity : Activity() {
                         imDraft = ""
                         imCursor = 0
                         imStatus = ""
+                        // The friends list view goes with it (M6
+                        // step 39): it is a sub-view of the IM
+                        // view, so it closes with the thread list
+                        // — the list itself is replaced above, from
+                        // the new login's buddies.
+                        friendsOpen = false
+                        friendListStatus = ""
+                        friendListStatusError = false
                         groupOpen = false
                         groupSessionId = null
                         groupDraft = ""
@@ -6142,6 +6295,30 @@ class QuestVrActivity : Activity() {
                                 // the UI thread.
                                 onFriendshipOffer = { im ->
                                     friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Friends presence (M6 friends list,
+                                // step 39 — docs/M6-FRIENDS-LIST.md):
+                                // each OnlineNotification /
+                                // OfflineNotification merges into
+                                // the buddy list (ids that are not
+                                // buddies are ignored there, never
+                                // invented into friends), and a
+                                // notice may name friends whose
+                                // names the cache never resolved —
+                                // the lookup is asked for them now
+                                // (it dedups, so a repeated notice
+                                // costs nothing). The callback fires
+                                // on the region scope, so the
+                                // rewrite posts to the UI thread.
+                                onOnlineStatus = { status ->
+                                    friends = friends.withOnlineStatus(status)
+                                    val unresolved = friends.ids
+                                        .filter { regionConnect?.displayNames?.names?.get(it) == null }
+                                        .toSet()
+                                    if (unresolved.isNotEmpty()) {
+                                        regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                                    }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Script dialogs (M6 step 29 —

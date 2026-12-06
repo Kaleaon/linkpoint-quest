@@ -474,6 +474,22 @@ class RegionConnect(
      */
     private val onScriptQuestion: ((Incoming.ScriptQuestion) -> Unit)? = null,
     /**
+     * Called with each friends-presence notice (M6 friends
+     * list, step 39 — docs/M6-FRIENDS-LIST.md): the decoded
+     * `Incoming.OnlineStatus` (OnlineNotification, Low 322, /
+     * OfflineNotification, Low 323), as the circuit delivers
+     * it. The simulator sends one per online friend after
+     * login, and one per friend who comes online / goes
+     * offline afterwards — the listener's model merges the
+     * named ids into the buddy list, and ids that are not
+     * buddies are ignored there, never invented into
+     * friends. Null means nobody listens: the notice is
+     * dropped, the connect itself is unaffected. Invoked on
+     * the circuit's collection scope — the activity posts to
+     * the UI thread itself.
+     */
+    private val onOnlineStatus: ((Incoming.OnlineStatus) -> Unit)? = null,
+    /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
      * (AgentGroupDataUpdate), as the circuit delivers it. The
@@ -1358,6 +1374,15 @@ class RegionConnect(
                 // drops the request without affecting the
                 // connection.
                 onScriptQuestion?.invoke(m)
+            }
+            is Incoming.OnlineStatus -> {
+                // Friends presence (M6 step 39 —
+                // docs/M6-FRIENDS-LIST.md): the notice goes to
+                // the listener (the activity's friends list);
+                // the connect itself never answers a presence
+                // notice, and a missing listener drops it
+                // without affecting the connection.
+                onOnlineStatus?.invoke(m)
             }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file

@@ -1,5 +1,9 @@
 # M6, step 39 — the friends list view (Dec 6, 2026)
 
+Landed Dec 6, 2026 (remote
+e2f868fc425f2db64eb7e1612129bf454318b844). Still
+UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+
 The flat viewer has a friends list: who is on it, who is
 online, and a way to start a conversation with one of them.
 VR had none of that — the wearer could only reply to friends

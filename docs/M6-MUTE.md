@@ -1,5 +1,7 @@
 # M6, step 35 — mute objects from script dialogs / permission requests (Dec 6, 2026)
 
+Remote: eba83915f9d27d0bf076d2c983bd581070c754ba (tree 6cc92da0e40b3d30fd506291ea5447a615223fb0, parent b0ee21c32fbf05e140f1d88ca7b91a89f6e77c5e).
+
 A spammy script goes quiet: the MUTE button on the
 script dialog view and on the script permission view
 mutes the object the current entry comes from — this

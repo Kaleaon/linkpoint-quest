@@ -1,6 +1,6 @@
 # M6 grab-and-hold / drag — step 24 (Dec 6, 2026)
 
-Step 24 landed Dec 6, 2026 (remote TBD).
+Step 24 landed Dec 6, 2026 (remote dad75433faa29c405387a6f83bdb52098c23dc93).
 
 Grabbing a world object with the laser pointer and moving it —
 the flat viewer's click-drag, rebuilt for VR. The pointer's

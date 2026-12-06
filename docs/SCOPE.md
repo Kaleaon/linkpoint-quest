@@ -719,6 +719,28 @@ for VR one at a time.
   from the root. Host-verified by ProbeHarness section 68
   (13 checks, harness 1146 total). Still owed: wearing items
   from the view, first run on a Quest.
+- [x] Wear items from the inventory view, step 15 (landed
+  Dec 5, 2026 — docs/M6-INVENTORY.md): the pure-Kotlin
+  `VrWear` model (`wearKindOf` — an object is attachable by
+  its inventory type `invType == 6`, mesh included; clothing
+  / body parts are the later wearables flow; anything else
+  unwearable — plus the worn set, this login's record only,
+  item id → attachment point) + the region connect's
+  `wearAttachment` (reliable RezSingleAttachmentFromInv, Low
+  395, at the item's default point 0) / `detachAttachment`
+  (reliable DetachAttachmentIntoInv, Low 397, by item id) +
+  the activity's `wearItem` tap (wear → "WEARING <name>",
+  tap again → "DETACHED <name>", clothing → "WEARABLES
+  LATER", anything else → "NOT WEARABLE", no circuit →
+  "NOT CONNECTED") + the worn " (WORN)" row mark. The worn
+  mesh follows through the existing WornMeshAttachments
+  resolver when the grid's appearance update lands. Host-
+  verified by ProbeHarness section 69 (14 checks, harness
+  1160 total). Still owed: wearing clothing / body parts
+  (the wearables flow — needs the inbound AgentWearablesUpdate
+  parse the vendored trunk lacks), an attachment-point picker,
+  detaching attachments worn before this login, first run on
+  a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -1,12 +1,126 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, and the inventory view, step 14
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
-bf0cd7a2 for step 13; remote 0b117959 for step 14). Steps 12 + 13 +
-14 host-verified by ProbeHarness
-sections 66 (11 checks) + 67 (17 checks) + 68 (13 checks,
-harness 1146 total).
+bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
+TBD for step 15). Steps 12 + 13 + 14 + 15 host-verified by
+ProbeHarness sections 66 (11 checks) + 67 (17 checks) + 68
+(13 checks) + 69 (14 checks, harness 1160 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 15 — wearing items from the inventory view
+
+Step 14 left items read-only — a tap did nothing instead
+of pretending to wear one. This step is the wear action:
+a tap on an attachable object rezzes it at its default
+point, and a tap on one this login already rezzed detaches
+it back into inventory. Clothing and body parts are not
+worn here — they ride the wearables flow, a later step —
+and anything else unwearable says so on the status line.
+
+- **The kind** — `app/linkpoint/quest/xr/VrWear.kt`:
+  `wearKindOf(item)` reads the inventory type first — an
+  object is an object whatever its asset type says (`invType
+  == 6`, so a mesh object with asset type 49 is attachable
+  too) — then the asset type for wearables (clothing 5 /
+  body part 13, the trunk's `InventoryItem.wearableType`
+  rule), and everything else is `OTHER`. An item whose fetch
+  reply carried no inventory type (`-1`, the fetch's default
+  for a missing `inv_type`) is never an attachment — a
+  malformed reply never invents a wear action.
+- **The worn set** — `VrWear` (same file): the attachments
+  this login rezzed, as item id → the attachment point they
+  were rezzed at (`withWorn` / `withoutWorn` / `isWorn` /
+  `pointFor`; a re-wear keeps one entry, at the new point;
+  detaching one never worn is a no-op). It is this login's
+  record only: the simulator never sends the inventory item
+  id back (the base's ViewerSession doc says the same — the
+  appearance echo carries the object id, never the item id),
+  so an attachment worn before this login shows unworn until
+  it is re-worn, or until the shell tracks the inbound
+  appearance state. A fresh login clears it, like the logs.
+  The point rides along from the start (`DEFAULT_ATTACHMENT
+  _POINT` = 0 — the item's default point: its last point,
+  or the right hand when it has none, per the base's
+  ViewerSession.rezAttachment doc) so an attachment-point
+  picker is a later fill-in, not a reshape.
+- **The sends** — `RegionConnect.wearAttachment(item,
+  attachmentPt = 0)` (a reliable RezSingleAttachmentFromInv,
+  Low 395, carrying the item id at the point — the trunk's
+  `Messages.rezSingleAttachmentFromInv`, never re-derived)
+  and `RegionConnect.detachAttachment(itemId)` (a reliable
+  DetachAttachmentIntoInv, Low 397, by inventory item id —
+  the id this login rezzed, because the simulator never
+  sends it back). Both return false — and send nothing —
+  when not CONNECTED or with no circuit, like the other
+  sends. The caller owns the kind and the worn record: the
+  activity marks the item only after the send returns true,
+  so a send with nowhere to go never reads as worn.
+- **The activity** — `wearItem(item)` on the loop thread
+  (the same shape as `answerOffer` / `answerFriend`): an
+  attachable object not worn this login rezzes ("WEARING
+  <name>"), one worn this login detaches ("DETACHED
+  <name>"), a clothing / body-part item says "WEARABLES
+  LATER" and anything else unwearable says "NOT WEARABLE"
+  (both refusals, red, sending nothing), and a send with
+  nowhere to go says "NOT CONNECTED" (red). The view stays
+  open — the row gains (or loses) its " (WORN)" mark on the
+  next frame, and the worn mesh follows through the existing
+  WornMeshAttachments resolver (M3 mesh fetch) when the
+  grid's appearance update lands — no new mesh code rides
+  this step. The `wear` volatile clears on a fresh login,
+  next to the inventory skeleton.
+- **The row mark** — `InventoryPanelState.wornItemIds` (the
+  ids this login rezzed, read off `wear` by the pixels
+  provider each frame): a worn item's row reads " (WORN)"
+  after its name, still dim — it is an item, not a folder —
+  so the wearer sees what is on. The pixel cache keys on
+  the state, so a wear flips the pixels the same frame.
+
+## The wire (vendored trunk — nothing re-derived)
+
+No new wire code: `Messages.rezSingleAttachmentFromInv`
+(Low 395 — AgentData + item id + owner id + attachment
+point + masks + name + description, reliable) and
+`Messages.detachAttachmentIntoInv` (Low 397 — agent id +
+item id, reliable) were already in the vendored trunk's
+`Messages.kt`. The wearables flow stays unwritten here:
+`Messages.agentIsNowWearing` (Low 383) is the viewer-to-sim
+wearables message — `AgentWearablesUpdate` (Low 382) is
+"NEVER from viewer to sim" (the base's OwnAppearance doc,
+following the message template) — and it carries the FULL
+worn set, so it needs the current set first, which arrives
+inbound as `AgentWearablesUpdate` (serial-guarded, the
+dataserver stating what we wear). The vendored trunk parses
+no inbound `AgentWearablesUpdate` yet (its `Wire.kt` carries
+only `AgentWearablesRequest` 381 and `AgentIsNowWearing`
+383), so the clothing step waits on that parse landing —
+either a trunk re-vendor or a port from base, which has it
+(`Incoming.AgentWearablesUpdate` + `OwnAppearance`).
+
+## Honesty rules (all harness-checked)
+
+- An object is attachable by its inventory type, not its
+  asset type: a mesh object (asset type 49) wears exactly
+  like an object (asset type 6), because both carry
+  `invType == 6`. The inventory type is checked before the
+  asset type, so a malformed item claiming the object
+  inventory type wears, and one claiming the object asset
+  type with another inventory type does not.
+- A missing inventory type never wears: the fetch defaults
+  a missing `inv_type` to -1, and -1 is `OTHER`.
+- The worn mark is this login's record: an attachment worn
+  before this login is not marked, and the row says so only
+  by omission — the shell cannot know the item id, and does
+  not guess it.
+- The wear is marked only after the send returns true; a
+  failed send leaves the row unmarked and says
+  "NOT CONNECTED".
+- A tap on a clothing / body-part item never sends: it says
+  "WEARABLES LATER" — the wearables flow is a named later
+  step, not a silent no-op.
+- The status name is the item's own name, or its type label
+  when blank — never a blank status.
 
 ## Step 14 — the inventory view in VR
 
@@ -216,7 +330,19 @@ two skeleton folders — Calling Cards (type 2) and Trash
 
 ## Still owed
 
-- Wearing items from the inventory view (tap an item to
-  wear / attach it) — a later M6 step, not this one. The view
-  deliberately leaves items read-only until then.
+- Wearing clothing / body parts from the inventory view
+  (the wearables flow: the full worn set reported with
+  AgentIsNowWearing, Low 383, from the inbound
+  AgentWearablesUpdate state — the vendored trunk parses no
+  inbound AgentWearablesUpdate yet, so that parse lands
+  first, either a trunk re-vendor or a port from base) — a
+  later M6 step, not this one. The view says "WEARABLES
+  LATER" on a tap until then.
+- An attachment-point picker (wear at a chosen point
+  instead of the item's default point 0) — the worn map
+  already carries the point, so this is a UI fill-in.
+- Detaching an attachment worn before this login (the
+  item id from the inventory — the base's ViewerSession
+  doc names the invType-17 route) — the worn set only
+  records what this login rezzed.
 - First run on a Quest.

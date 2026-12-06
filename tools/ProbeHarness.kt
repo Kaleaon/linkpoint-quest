@@ -344,6 +344,11 @@ import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
+import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
+import app.linkpoint.quest.xr.VrWear
+import app.linkpoint.quest.xr.WearKind
+import app.linkpoint.quest.xr.wearDisplayName
+import app.linkpoint.quest.xr.wearKindOf
 import app.linkpoint.quest.xr.folderTitle
 import app.linkpoint.quest.xr.listedEntries
 import app.linkpoint.quest.xr.renderInventoryPanelPixels
@@ -14046,6 +14051,193 @@ fun main(args: Array<String>) {
             formCount(error, 1024, 0, y, 1024, 14, 203, 213, 225) == 0 &&
             formCount(info, 1024, 0, y, 1024, 14, 248, 113, 113) == 0 &&
             formCount(info, 1024, 0, y, 1024, 14, 203, 213, 225) > 0
+    }
+
+    // --- 69. M6, step 15 — wearing items from the
+    // inventory view (docs/M6-INVENTORY.md): a tap on an
+    // attachable object rezzes it at its default point
+    // (RezSingleAttachmentFromInv, Low 395) and a tap on
+    // one this login rezzed detaches it (DetachAttachment-
+    // IntoInv, Low 397); clothing / body parts wait for the
+    // wearables flow and anything else unwearable says so.
+    // The worn set is this login's record only — the grid
+    // never sends the item id back — and the row reads
+    // " (WORN)" while it stands.
+    fun wearItem(id: UUID, name: String, assetType: Int, invType: Int) =
+        InventoryItem(id, invRoot, name, assetType, invType, "", null)
+    val wearObject = wearItem(invItemZebra, "Zebra", 6, 6)
+    val wearMesh = wearItem(invItemApple, "apple", 49, 6)
+    val wearShirt = wearItem(invItemZebra, "Shirt", 5, 20)
+    val wearSkin = wearItem(invItemApple, "Skin", 13, 20)
+    val wearTexture = wearItem(invItemZebra, "Zebra", 0, 0)
+    check("wear kindOf calls an object attachable by inventory type, mesh included") {
+        wearKindOf(wearObject) == WearKind.ATTACHMENT &&
+            wearKindOf(wearMesh) == WearKind.ATTACHMENT &&
+            wearKindOf(wearTexture) == WearKind.OTHER
+    }
+    check("wear kindOf checks the inventory type before the asset type") {
+        wearKindOf(wearItem(invItemZebra, "Odd", 0, 6)) == WearKind.ATTACHMENT &&
+            wearKindOf(wearItem(invItemZebra, "Odd", 6, 0)) == WearKind.OTHER
+    }
+    check("wear kindOf never calls a typeless item attachable") {
+        wearKindOf(wearItem(invItemZebra, "Zebra", 6, -1)) == WearKind.OTHER &&
+            wearKindOf(wearItem(invItemApple, "apple", 49, -1)) == WearKind.OTHER
+    }
+    check("wear kindOf calls clothing and body parts wearable") {
+        wearKindOf(wearShirt) == WearKind.WEARABLE &&
+            wearKindOf(wearSkin) == WearKind.WEARABLE
+    }
+    check("wear kindOf calls the rest unwearable") {
+        listOf(
+            wearItem(invItemZebra, "Sound", 1, 1),
+            wearItem(invItemZebra, "Landmark", 3, 3),
+            wearItem(invItemZebra, "Note", 7, 7),
+            wearItem(invItemZebra, "Script", 10, 10),
+            wearItem(invItemZebra, "Anim", 20, 20),
+            wearItem(invItemZebra, "Gesture", 21, 21),
+        ).all { wearKindOf(it) == WearKind.OTHER }
+    }
+    check("wear displayName falls back to the type label on a blank name") {
+        wearDisplayName(wearObject) == "Zebra" &&
+            wearDisplayName(wearItem(invItemZebra, "", 6, 6)) == "Object" &&
+            wearDisplayName(wearItem(invItemApple, "", 49, 6)) == "Mesh" &&
+            wearDisplayName(wearItem(invItemZebra, "", 5, 20)) == "Clothing"
+    }
+    check("VrWear wear records the item at its point, default 0") {
+        val wear = VrWear.EMPTY.withWorn(invItemZebra)
+        wear.isWorn(invItemZebra) && wear.pointFor(invItemZebra) == 0 &&
+            wear.pointFor(invItemZebra) == DEFAULT_ATTACHMENT_POINT &&
+            !VrWear.EMPTY.isWorn(invItemZebra) && VrWear.EMPTY.pointFor(invItemZebra) == null
+    }
+    check("VrWear wear at an explicit point keeps it, and a re-wear keeps one entry") {
+        val wear = VrWear.EMPTY.withWorn(invItemZebra, 2).withWorn(invItemZebra, 5)
+        wear.pointFor(invItemZebra) == 5 && wear.worn.size == 1 &&
+            VrWear.EMPTY.withWorn(invItemZebra, 2).pointFor(invItemZebra) == 2
+    }
+    check("VrWear detach removes, and detaching one never worn is a no-op") {
+        val wear = VrWear.EMPTY.withWorn(invItemZebra)
+        !wear.withoutWorn(invItemZebra).isWorn(invItemZebra) &&
+            wear.withoutWorn(invItemZebra).worn.isEmpty() &&
+            wear.withoutWorn(invItemApple) == wear &&
+            VrWear.EMPTY.withoutWorn(invItemZebra) == VrWear.EMPTY
+    }
+    check("wearAttachment sends a reliable RezSingleAttachmentFromInv at point 0") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.wearAttachment(wearObject)
+        val rez = created[0].sent.filter { it.id == Msg.RezSingleAttachmentFromInv }
+        fun agentOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            return r.uuid()
+        }
+        fun sessionOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid()
+            return r.uuid()
+        }
+        fun itemOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid()
+            return r.uuid()
+        }
+        fun ownerOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.uuid()
+            return r.uuid()
+        }
+        fun pointOf(out: Outgoing): Int {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.uuid(); r.uuid()
+            return r.u8()
+        }
+        val ok = result is RegionConnectResult.Connected && sent && rez.size == 1 &&
+            rez[0].reliable &&
+            agentOf(rez[0]) == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            sessionOf(rez[0]) == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            itemOf(rez[0]) == invItemZebra &&
+            ownerOf(rez[0]) == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            pointOf(rez[0]) == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("wearAttachment at an explicit point carries it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.wearAttachment(wearObject, 2)
+        val rez = created[0].sent.filter { it.id == Msg.RezSingleAttachmentFromInv }
+        fun pointOf(out: Outgoing): Int {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.uuid(); r.uuid()
+            return r.u8()
+        }
+        val ok = result is RegionConnectResult.Connected && sent && rez.size == 1 &&
+            rez[0].reliable && pointOf(rez[0]) == 2
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("detachAttachment sends a reliable DetachAttachmentIntoInv by item id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.detachAttachment(invItemZebra)
+        val detach = created[0].sent.filter { it.id == Msg.DetachAttachmentIntoInv }
+        fun agentOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            return r.uuid()
+        }
+        fun itemOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid()
+            return r.uuid()
+        }
+        val ok = result is RegionConnectResult.Connected && sent && detach.size == 1 &&
+            detach[0].reliable &&
+            agentOf(detach[0]) == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            itemOf(detach[0]) == invItemZebra
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("wear and detach before connect and after disconnect send nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val beforeWear = rc.wearAttachment(wearObject)
+        val beforeDetach = rc.detachAttachment(invItemZebra)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val afterWear = rc.wearAttachment(wearObject)
+        val afterDetach = rc.detachAttachment(invItemZebra)
+        val ok = !beforeWear && !beforeDetach && result is RegionConnectResult.Connected &&
+            !afterWear && !afterDetach &&
+            created[0].sent.none { it.id == Msg.RezSingleAttachmentFromInv } &&
+            created[0].sent.none { it.id == Msg.DetachAttachmentIntoInv }
+        scope.cancel()
+        ok
+    }
+    check("inventory list render marks a worn item row and draws more of it") {
+        val entries = invMerged().listedEntries(invRoot)
+        val unworn = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "INVENTORY", entries = entries, hasInventory = true,
+            ),
+            1024, 512,
+        )
+        val worn = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "INVENTORY", entries = entries, hasInventory = true,
+                wornItemIds = setOf(invItemZebra),
+            ),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        !worn.contentEquals(unworn) &&
+            formCount(worn, 1024, lx, ly, lw, lh, 203, 213, 225) >
+                formCount(unworn, 1024, lx, ly, lw, lh, 203, 213, 225)
     }
 
     println()

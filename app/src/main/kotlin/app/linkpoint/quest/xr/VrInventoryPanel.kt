@@ -36,16 +36,21 @@ import kotlin.math.max
  * asset-type label, [PendingOffer.assetTypeLabelFor]).
  *
  * Honesty rules: a folder row is bright — tapping it opens
- * the folder — and an item row is dim, because items are
- * read-only here for now: wearing an item is a later M6 step,
- * not this one, so a tap on an item does nothing instead of
- * pretending to wear it. A folder whose contents have not
- * loaded yet still lists the subfolders the skeleton already
- * knows, with "LOADING..." on the status line until the fetch
- * lands — the pixels provider reads the live inventory each
- * frame, so the items appear the frame the merge lands. A
- * folder with no inventory at all reads "NO INVENTORY", never
- * a pretend root; an empty folder reads "EMPTY FOLDER". The
+ * the folder — and an item row is dim, because an item is
+ * not a folder; a tap on an attachable object wears it
+ * (M6 step 15 — RezSingleAttachmentFromInv at the item's
+ * default point), and a tap on one this login already
+ * rezzed detaches it — while a tap on clothing / a body
+ * part says the wearables flow comes later and a tap on
+ * anything else unwearable says so, instead of pretending
+ * to wear it. A worn item's row reads " (WORN)" after its
+ * name. A folder whose contents have not loaded yet still
+ * lists the subfolders the skeleton already knows, with
+ * "LOADING..." on the status line until the fetch lands —
+ * the pixels provider reads the live inventory each frame,
+ * so the items appear the frame the merge lands. A folder
+ * with no inventory at all reads "NO INVENTORY", never a
+ * pretend root; an empty folder reads "EMPTY FOLDER". The
  * inventory is per-account, so the view stands across region
  * crossings and a fresh login replaces it with the new
  * account's (the view closes with the panel, like the other
@@ -59,14 +64,17 @@ const val INVENTORY_PANEL_VISIBLE_ENTRIES: Int = 9
 
 /**
  * One row of the inventory list — a subfolder, or an item.
- * Folders open when tapped; items are read-only for now
- * (wearing is a later M6 step), so the rasterizer draws them
- * dim and the activity ignores a tap on one.
+ * Folders open when tapped; items wear on tap (M6 step 15):
+ * an attachable object rezzes at its default point, one
+ * this login already rezzed detaches, and anything else
+ * unwearable says so on the status line — so the rasterizer
+ * draws them dim and the activity never pretends a tap wore
+ * one.
  */
 sealed interface InventoryEntry {
     /** A subfolder — tapping it opens the folder. */
     data class Folder(val folder: InventoryFolder) : InventoryEntry
-    /** An item — read-only for now, wearing is a later step. */
+    /** An item — tap to wear it (attachments) or detach it (worn this login). */
     data class Item(val item: InventoryItem) : InventoryEntry
 
     /**
@@ -123,6 +131,10 @@ fun VrInventory.folderTitle(folderId: UUID?): String {
  * view reads "NO INVENTORY" instead of a pretend root.
  * [hover] is the loop thread's live hover. [status] is the
  * one-line confirmation / refusal shown at the bottom.
+ * [wornItemIds] is the ids this login rezzed ([VrWear]) —
+ * their rows read " (WORN)" after the name, so the wearer
+ * sees what is on; an attachment worn before this login
+ * is not in the set (the grid never sends the item id back).
  */
 data class InventoryPanelState(
     val folderTitle: String = "INVENTORY",
@@ -132,11 +144,12 @@ data class InventoryPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val wornItemIds: Set<UUID> = emptySet(),
 )
 
 /** One hit of the inventory list — an entry row (by visible index) or BACK. */
 sealed interface InventoryPanelHit {
-    /** A tap on the [index]-th visible entry row — opens that folder, or nothing for an item. */
+    /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
@@ -179,8 +192,9 @@ object InventoryPanelLayout {
  * One row per entry — folders first, then items: a folder row
  * reads "NAME /" and draws bright (tapping it opens the
  * folder), an item row reads "NAME (TYPE)" and draws dim (an
- * item is read-only for now — wearing is a later M6 step, so
- * it never reads as openable). Or the empty hint when the
+ * item is not a folder — a tap wears it, or detaches it when
+ * this login already rezzed it, and the row reads " (WORN)"
+ * after the name then). Or the empty hint when the
  * folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -240,10 +254,14 @@ fun renderInventoryPanelPixels(
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             // A folder row draws bright — tapping it opens the
             // folder — and an item row draws dim, because an
-            // item is read-only here for now and never reads as
-            // openable.
+            // item is not a folder. A worn item's row reads
+            // " (WORN)" after its name, so the wearer sees
+            // what is on (this login's record only — an
+            // attachment worn before this login is not marked).
+            val text = entry.describe() +
+                if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else ""
             drawText(
-                pixels, width, height, entry.describe().take(maxChars),
+                pixels, width, height, text.take(maxChars),
                 lineScale, lx, y,
                 if (entry is InventoryEntry.Folder) VALUE_TEXT else LABEL_TEXT,
             )

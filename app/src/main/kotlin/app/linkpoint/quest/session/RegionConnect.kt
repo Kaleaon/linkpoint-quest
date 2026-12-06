@@ -10,6 +10,7 @@ import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.image.TextureFetcher
+import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
@@ -1130,6 +1131,47 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(FriendSend(offer, accept, callingCardFolder).toOutgoing(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * Wear one inventory object as an attachment (M6
+     * inventory, step 15 — docs/M6-INVENTORY.md): a reliable
+     * RezSingleAttachmentFromInv (Low 395) carrying the item
+     * id at [attachmentPt] — 0, the item's default point (its
+     * last point, or the right hand when it has none — the
+     * base's ViewerSession.rezAttachment doc; the trunk's
+     * builder default). The caller owns the kind (only an
+     * attachable object, `invType == 6` — [WearKind]) and the
+     * worn record (the activity marks the item only after
+     * this returns true, so a failed send never reads as
+     * worn). Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a wear before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go.
+     */
+    fun wearAttachment(item: InventoryItem, attachmentPt: Int = 0): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.rezSingleAttachmentFromInv(agentId(), sessionId(), item.id, attachmentPt = attachmentPt))
+        return true
+    }
+
+    /**
+     * Detach one of our attachments back into inventory (M6
+     * inventory, step 15 — docs/M6-INVENTORY.md): a reliable
+     * DetachAttachmentIntoInv (Low 397) by inventory item id
+     * — the id this login rezzed ([VrWear]), because the
+     * simulator never sends the item id back (the base's
+     * ViewerSession.detachAttachment doc). The caller owns the
+     * worn record (the activity clears the item only after
+     * this returns true). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit.
+     */
+    fun detachAttachment(itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.detachAttachmentIntoInv(agentId(), itemId))
         return true
     }
 

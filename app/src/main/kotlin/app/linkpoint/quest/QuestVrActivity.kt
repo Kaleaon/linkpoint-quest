@@ -15,6 +15,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
@@ -133,6 +134,10 @@ import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrOfferLog
+import app.linkpoint.quest.xr.VrWear
+import app.linkpoint.quest.xr.WearKind
+import app.linkpoint.quest.xr.wearDisplayName
+import app.linkpoint.quest.xr.wearKindOf
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
@@ -651,6 +656,22 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var inventory: VrInventory = VrInventory.EMPTY
+
+    /**
+     * The attachments this login rezzed (M6, step 15 —
+     * docs/M6-INVENTORY.md), as [VrWear]: item id → the
+     * attachment point they were rezzed at. Volatile, like
+     * [inventory]: written on the loop thread (a panel tap
+     * wears / detaches) and once per login on the UI thread
+     * (a fresh login clears it — the record belongs to the
+     * login, not the account), read on the loop thread (the
+     * pixels provider marks the worn rows). The simulator
+     * never sends the item id back, so this is the only
+     * record of what the wearer wore from the view; an
+     * attachment worn before this login is not in it.
+     */
+    @Volatile
+    private var wear: VrWear = VrWear.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -1452,6 +1473,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = inventoryStatus,
                 statusError = inventoryStatusError,
+                wornItemIds = wear.worn.keys,
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -1661,9 +1683,10 @@ class QuestVrActivity : Activity() {
         // never to the keyboard (the inventory view has no
         // composer, so no keyboard ever opens from it). A folder
         // row opens that folder (fetching its contents when they
-        // are not loaded yet); an item row does nothing — items
-        // are read-only here for now, wearing is a later M6
-        // step, so a tap never pretends to wear one. BACK walks
+        // are not loaded yet); an item row wears it (M6 step 15
+        // — an attachable object rezzes at its default point, one
+        // this login already rezzed detaches, anything else
+        // unwearable says so on the status line). BACK walks
         // back up: to the parent folder from a subfolder, to
         // the chat view from the root.
         if (inventoryOpen && keyboardField == null) {
@@ -1689,10 +1712,11 @@ class QuestVrActivity : Activity() {
                 is InventoryPanelHit.EntryRow -> {
                     val entries = folderId?.let { inventory.listedEntries(it) } ?: emptyList()
                     val entry = entries.getOrNull(hit.index) ?: return
-                    // A folder opens; an item is read, not
-                    // pressed — wearing is a later step.
-                    if (entry is InventoryEntry.Folder) {
-                        openInventoryFolder(entry.folder.id)
+                    // A folder opens; an item wears (or
+                    // detaches, when this login rezzed it).
+                    when (entry) {
+                        is InventoryEntry.Folder -> openInventoryFolder(entry.folder.id)
+                        is InventoryEntry.Item -> wearItem(entry.item)
                     }
                 }
             }
@@ -2339,6 +2363,69 @@ class QuestVrActivity : Activity() {
         friendLog = friendLog.markAnswered(sessionId, accept)
         friendStatus = if (accept) "ACCEPTED" else "DECLINED"
         friendStatusError = false
+    }
+
+    /**
+     * Wears — or detaches — one inventory item from the
+     * inventory view (M6 step 15 — docs/M6-INVENTORY.md),
+     * loop thread. An attachable object (`invType == 6`)
+     * rezzes at its default point through the region
+     * connect's `wearAttachment` (RezSingleAttachmentFromInv,
+     * Low 395); one this login already rezzed detaches
+     * through `detachAttachment` (DetachAttachmentIntoInv,
+     * Low 397) instead — the same tap toggles it off, so
+     * the wearer takes off what they put on from the same
+     * row. A clothing / body-part item says "WEARABLES
+     * LATER" (the wearables flow is a later step) and
+     * anything else unwearable says "NOT WEARABLE" — both
+     * refusals, red — and neither sends anything. The worn
+     * record is marked only after the send returns true, so
+     * a send with nowhere to go ("NOT CONNECTED", red) never
+     * reads as worn or detached. The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread may
+     * call it; the worn write is one volatile swap, like the
+     * region scope's own appends. The view stays open — the
+     * wearer sees the row gain (or lose) its " (WORN)"
+     * mark on the next frame, and the worn mesh follows
+     * through the existing WornMeshAttachments resolver
+     * when the grid's appearance update lands.
+     */
+    private fun wearItem(item: InventoryItem) {
+        when (wearKindOf(item)) {
+            WearKind.WEARABLE -> {
+                inventoryStatus = "WEARABLES LATER"
+                inventoryStatusError = true
+                return
+            }
+            WearKind.OTHER -> {
+                inventoryStatus = "NOT WEARABLE"
+                inventoryStatusError = true
+                return
+            }
+            WearKind.ATTACHMENT -> Unit
+        }
+        val name = wearDisplayName(item)
+        if (wear.isWorn(item.id)) {
+            val sent = regionConnect?.detachAttachment(item.id) ?: false
+            if (!sent) {
+                inventoryStatus = "NOT CONNECTED"
+                inventoryStatusError = true
+                return
+            }
+            wear = wear.withoutWorn(item.id)
+            inventoryStatus = "DETACHED $name"
+            inventoryStatusError = false
+            return
+        }
+        val sent = regionConnect?.wearAttachment(item) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        wear = wear.withWorn(item.id)
+        inventoryStatus = "WEARING $name"
+        inventoryStatusError = false
     }
 
     /**
@@ -3317,6 +3404,14 @@ class QuestVrActivity : Activity() {
                         // account is a new inventory, so a fresh
                         // login replaces the whole skeleton.
                         inventory = VrInventory.fromLogin(result.inventoryRootId, result.inventorySkeleton)
+                        // The worn set goes with it (M6, step 15):
+                        // the record belongs to the login — what
+                        // this login rezzed — so a fresh login
+                        // starts unworn, even when the grid still
+                        // has the attachment on (the grid never
+                        // sends the item id back, so the shell
+                        // cannot re-derive it).
+                        wear = VrWear.EMPTY
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the

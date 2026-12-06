@@ -314,8 +314,16 @@ import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.IM_MAX_LINES_PER_THREAD
+import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_LINES
+import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
+import app.linkpoint.quest.xr.ImPanelHit
+import app.linkpoint.quest.xr.ImPanelLayout
+import app.linkpoint.quest.xr.ImPanelMode
+import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
 import app.linkpoint.quest.xr.VrImLog
+import app.linkpoint.quest.xr.listedThreads
+import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
@@ -11467,6 +11475,244 @@ fun main(args: Array<String>) {
             created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
         scope.cancel()
         ok
+    }
+
+    // --- 58. M6 chat, step 4 — the IM thread view + reply
+    // composer (docs/M6-CHAT.md, step 4): the thread list + one
+    // thread's log + composer on the same quad panel, reached
+    // from the chat view's IMS button, the VR keyboard typing
+    // the IM draft.
+    val imJorge = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    check("im list layout rects are inside the panel and do not overlap") {
+        val rects = listOf(ImPanelLayout.threadArea, ImPanelLayout.backButton)
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        val a = rects[0]
+        val b = rects[1]
+        val overlap = a.x < b.x + b.w && b.x < a.x + a.w &&
+            a.y < b.y + b.h && b.y < a.y + a.h
+        inside && !overlap
+    }
+    check("im list rowAt hits each row centre and misses the gaps, title, status line, and edges") {
+        val area = ImPanelLayout.threadArea
+        val rows = (0 until IM_PANEL_VISIBLE_THREADS).all { i ->
+            val u = area.x + area.w / 2f
+            val v = area.y + (i + 0.5f) * area.h / IM_PANEL_VISIBLE_THREADS
+            ImPanelLayout.rowAt(u, v) == i
+        }
+        rows &&
+            ImPanelLayout.rowAt(0.5f, 0.05f) == null &&
+            ImPanelLayout.rowAt(0.5f, 0.60f) == null &&
+            ImPanelLayout.rowAt(0.5f, 0.74f) == null &&
+            ImPanelLayout.rowAt(0.5f, 0.95f) == null &&
+            ImPanelLayout.rowAt(0.9f, 0.80f) == null &&
+            ImPanelLayout.rowAt(0.01f, 0.01f) == null &&
+            ImPanelLayout.rowAt(-0.1f, 0.5f) == null &&
+            ImPanelLayout.rowAt(1.2f, 0.5f) == null &&
+            ImPanelLayout.rowAt(Float.NaN, 0.5f) == null
+    }
+    check("im list rowAt clamps the last row at the area's bottom edge") {
+        val area = ImPanelLayout.threadArea
+        ImPanelLayout.rowAt(0.5f, area.y + area.h - 0.0001f) == IM_PANEL_VISIBLE_THREADS - 1 &&
+            ImPanelLayout.rowAt(0.5f, area.y + area.h) == null
+    }
+    check("im list hitAt returns the row, BACK, and nothing for the gaps") {
+        val area = ImPanelLayout.threadArea
+        val back = ImPanelLayout.backButton
+        val row = ImPanelLayout.hitAt(
+            area.x + area.w / 2f,
+            area.y + 2.5f * area.h / IM_PANEL_VISIBLE_THREADS,
+        )
+        val backHit = ImPanelLayout.hitAt(
+            back.x + back.w / 2f, back.y + back.h / 2f,
+        )
+        row == ImPanelHit.ThreadRow(2) && backHit == ImPanelHit.Back &&
+            ImPanelLayout.hitAt(0.5f, 0.60f) == null &&
+            ImPanelLayout.hitAt(0.5f, 0.05f) == null &&
+            ImPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("im listedThreads puts the latest thread first, then newest-created first") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "one"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hey"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Jorge", imJorge, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "yo"), chatOwn,
+            )
+        val listed = log.listedThreads().map { it.peerId }
+        val reSpoken = log.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "again"), chatOwn,
+        ).listedThreads().map { it.peerId }
+        listed == listOf(imJorge, imSen, chatOther) &&
+            reSpoken == listOf(chatOther, imJorge, imSen)
+    }
+    check("im listedThreads is empty for an empty log and caps at 9 visible") {
+        var log = VrImLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(
+                imIncoming("Peer $i", UUID(0, i.toLong()), chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hi"),
+                chatOwn,
+            )
+        }
+        VrImLog.EMPTY.listedThreads().isEmpty() &&
+            log.listedThreads().size == 12 &&
+            log.listedThreads().take(IM_PANEL_VISIBLE_THREADS).size == IM_PANEL_VISIBLE_THREADS &&
+            log.listedThreads().first().peerId == UUID(0, 11)
+    }
+    check("im thread panelLines shows the newest 9, oldest first") {
+        var log = VrImLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "line $i"), chatOwn,
+            )
+        }
+        val shown = log.thread(chatOther)?.panelLines() ?: emptyList()
+        shown.size == IM_PANEL_VISIBLE_LINES &&
+            shown.first().text == "line 3" &&
+            shown.last().text == "line 11" &&
+            VrImLog.EMPTY.thread(chatOther)?.panelLines() == null
+    }
+    check("im thread view shows only its own thread's lines") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "for pyn"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "for sen"), chatOwn,
+            )
+        val pyn = log.thread(chatOther)?.panelLines() ?: emptyList()
+        val sen = log.thread(imSen)?.panelLines() ?: emptyList()
+        pyn.size == 1 && pyn[0].text == "for pyn" &&
+            sen.size == 1 && sen[0].text == "for sen"
+    }
+    check("im keyboard field IM labels IM and is never a form hit") {
+        LoginFormLayout.label(LoginFormField.IM) == "IM" &&
+            LoginFormLayout.rect(LoginFormField.IM).let { it.w == 0f && it.h == 0f } &&
+            LoginFormLayout.fieldAt(0.5f, 0.5f) != LoginFormField.IM &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.IM
+    }
+    check("chat panel itemAt hits the IMS button centre and the button sits clear of the other rects") {
+        val button = ChatPanelLayout.imButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.logArea, ChatPanelLayout.composerBox,
+            ChatPanelLayout.sendButton, ChatPanelLayout.doneButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        ChatPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == ChatPanelItem.IMS &&
+            inside && !overlap
+    }
+    check("chat panel render draws the IMS button, teal, top-right") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.imButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("chat panel render badges the IMS button with the unread count") {
+        val plain = renderChatPanelPixels(ChatPanelState(imUnread = 0), 1024, 512)
+        val badged = renderChatPanelPixels(ChatPanelState(imUnread = 2), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.imButton, 1024, 512)
+        formCount(badged, 1024, x, y, w, h, 13, 17, 23) >
+            formCount(plain, 1024, x, y, w, h, 13, 17, 23)
+    }
+    check("im list render draws the rows, unread bright, read dim") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "one"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hey"), chatOwn,
+            )
+            .markRead(imSen)
+        val pixels = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.LIST, threads = log.listedThreads()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("im list render shows NO IMS YET for an empty log and not for a full one") {
+        val empty = renderImPanelPixels(ImPanelState(mode = ImPanelMode.LIST), 1024, 512)
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val full = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.LIST, threads = log.listedThreads()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("im thread render draws the peer title, the lines, and BACK, and hides the IMS button") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hey"), chatOwn,
+            )
+        val thread = log.thread(chatOther)!!
+        val pixels = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines()),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ChatPanelLayout.logArea, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(ChatPanelLayout.doneButton, 1024, 512)
+        val (ix, iy, iw, ih) = formRectPx(ChatPanelLayout.imButton, 1024, 512)
+        formCount(pixels, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ix, iy, iw, ih, 45, 212, 191) == 0
+    }
+    check("im thread render dims SEND while the draft is blank") {
+        val blank = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = "Pyn", draft = ""), 1024, 512,
+        )
+        val typed = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = "Pyn", draft = "hi"), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.sendButton, 1024, 512)
+        formIs(formPx(blank, 1024, x + 3, y + 2), 24, 90, 84) &&
+            formIs(formPx(typed, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(typed, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("im thread render draws the draft and the caret in the composer") {
+        val empty = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = "Pyn", draft = ""), 1024, 512,
+        )
+        val typed = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = "Pyn", draft = "HELLO", cursor = 5),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.composerBox, 1024, 512)
+        formCount(typed, 1024, x, y, w, h, 235, 240, 245) >
+            formCount(empty, 1024, x, y, w, h, 235, 240, 245) &&
+            formCount(empty, 1024, x, y, w, h, 203, 213, 225) > 0
+    }
+    check("im list render draws BACK and the status line") {
+        val pixels = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.LIST, status = "SENT"), 1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ImPanelLayout.backButton, 1024, 512)
+        formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, 0, 478, 1024, 34, 203, 213, 225) > 0
+    }
+    check("im panel render requires a positive size") {
+        runCatching {
+            renderImPanelPixels(ImPanelState(mode = ImPanelMode.LIST), 0, 512)
+        }.isFailure &&
+            runCatching {
+                renderImPanelPixels(ImPanelState(mode = ImPanelMode.LIST), 1024, 0)
+            }.isFailure
     }
 
     println()

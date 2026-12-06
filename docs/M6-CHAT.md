@@ -1,9 +1,10 @@
-# M6 parity — in-world chat, steps 1–3: receive + log + send + panel view + composer + instant messages
+# M6 parity — in-world chat, steps 1–4: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
 (15 checks, harness 957 total); step 3 by section 57 (19 checks,
-harness 976 total). Still UNVERIFIED-ON-DEVICE:
+harness 976 total); step 4 by section 58 (19 checks, harness 995
+total). Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
 ## What landed
@@ -115,10 +116,11 @@ re-summonable after login, which is what step 1 owed.
 
 The IM thread view + reply composer — the wearer cannot pick
 a thread or type a reply in VR yet; that is step 4, on the same
-panel the chat view rides. Group sessions, inventory offers,
-friendship offers and typing notices are not 1:1 chat and are
-never logged as such — each gets its own model when its step
-comes. First run on a Quest is still owed.
+panel the chat view rides (landed Dec 5, 2026 — see below).
+Group sessions, inventory offers, friendship offers and typing
+notices are not 1:1 chat and are never logged as such — each
+gets its own model when its step comes. First run on a Quest is
+still owed.
 
 ## Also in this chunk
 
@@ -199,3 +201,67 @@ no wire code — only the shell-side shape around it.
   goes out verbatim as the text "/shout hello", which is what
   the wearer typed (unlike public chat, where the composer
   interprets /shout, /whisper and /me).
+
+## Step 4 — the IM thread view + reply composer
+
+Landed Dec 5, 2026 (remote — see STATE.md). The wearer can
+pick a thread and type a reply in VR now — the IM data plane
+step 3 built gets its view, on the same panel the chat view
+rides.
+
+- **The pure model** — `app/linkpoint/quest/xr/VrImPanel.kt`:
+  `ImPanelMode` (LIST / THREAD), `ImPanelState`,
+  `ImPanelLayout` (the thread rows + BACK on the same 1024×512
+  panel), `ImPanelHit` (ThreadRow / Back),
+  `VrImLog.listedThreads()` (the latest thread first, then the
+  rest newest-created first), `ImThread.panelLines()` (the
+  newest 9 lines), and `renderImPanelPixels` (the list view;
+  the thread view reuses the chat view's rasterizer with the
+  peer's name as the title and BACK for DONE, and no IMS
+  button — the thread view is already inside the IMs).
+- **The binding** — the chat view's IMS button (top-right,
+  `ChatPanelItem.IMS`, its label badged "IMS (n)" while any
+  thread is unread, capped at 99+) opens the thread list; a row
+  opens that thread (and marks it read — the wearer is looking
+  at it); BACK returns to the chat view from the list, or to the
+  list from a thread. The thread's composer opens the VR
+  keyboard on the IM draft (`LoginFormField.IM`, zero rect,
+  never a form hit — the same discipline as CHAT); SEND parses
+  via `ImSend.parse` and sends through
+  `RegionConnect.sendInstantMessage`; DONE on the keyboard
+  returns to the thread view. The draft stands across close; it
+  clears on login success / Exit VR with the log.
+- **Read state** — opening a thread marks it read, and lines
+  arriving while it is open are marked read at once (in the
+  `onInstantMessage` listener). Opening the list marks nothing
+  read: the wearer has not read any thread yet. The flat status
+  line keeps naming the latest IM + the total unread count; the
+  count clears thread by thread as the wearer opens them. The
+  chat view's IMS badge is the same count, so the wearer sees
+  it before opening the panel.
+
+## Honesty rules (all harness-checked)
+
+- A thread row shows the peer's name, the unread count while
+  any, and the latest line as its preview — never a name the
+  grid did not give us (the "Resident" fallback, upgraded when
+  named, rides the log from step 3).
+- Unread rows draw bright, read rows dim — the eye finds the
+  unread first, and a read row never shouts.
+- The list shows at most 9 threads, the thread view at most 9
+  lines — the newest, oldest first.
+- A tap on an empty row opens nothing; a tap on BACK always
+  goes back; a blank draft sends nothing ("NOTHING TO SEND");
+  a send with nowhere to go says "NOT CONNECTED".
+- A peer whose thread vanished (the log cleared under it)
+  falls back to the list, never a dead view.
+- The IMS button never overlaps the chat view's other rects,
+  and the thread view never draws it: a hit on its rect there
+  is a tap on an empty title row, never a navigation.
+
+## NOT in this step (after step 4)
+
+Group sessions, inventory offers, friendship offers and typing
+notices are still not 1:1 chat and are never logged as such —
+each gets its own model when its step comes. First run on a
+Quest is still owed.

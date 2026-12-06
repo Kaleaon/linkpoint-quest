@@ -541,8 +541,23 @@ for VR one at a time.
   dialog 0, the deterministic XOR session id, false when not
   CONNECTED), and the latest IM on the flat status line with the
   total unread count. Host-verified by ProbeHarness section 57
-  (19 checks, harness 976 total). Still owed: the IM thread view
-  + reply composer (step 4), first run on a Quest.
+  (19 checks, harness 976 total). Still owed: first run on a
+  Quest.
+- [x] Instant messages, step 4 — thread view + reply composer
+  (landed Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin
+  `VrImPanel` (thread list + one thread's log + composer on the
+  same quad panel, latest thread first then newest-created
+  first, newest 9 threads / 9 lines, unread rows bright and
+  read rows dim, "NO IMS YET" when empty) reached from the chat
+  view's IMS button (badged with the total unread count), the
+  thread's composer opening the VR keyboard on the IM field
+  (zero rect, never a form hit), SEND parsing via `ImSend.parse`
+  through `RegionConnect.sendInstantMessage`, the draft standing
+  across close and clearing on login success / Exit VR, opening
+  a thread marking it read and lines arriving while it is open
+  marked read at once. Host-verified by ProbeHarness section 58
+  (19 checks, harness 995 total). Still owed: first run on a
+  Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

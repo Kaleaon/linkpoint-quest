@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.UUID
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CapturePermissions
@@ -66,6 +67,13 @@ import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
+import app.linkpoint.quest.xr.ImPanelHit
+import app.linkpoint.quest.xr.ImPanelLayout
+import app.linkpoint.quest.xr.ImPanelMode
+import app.linkpoint.quest.xr.ImPanelState
+import app.linkpoint.quest.xr.ImSend
+import app.linkpoint.quest.xr.listedThreads
 import app.linkpoint.quest.xr.EYE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FACE_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.FaceSampler
@@ -98,6 +106,7 @@ import app.linkpoint.quest.xr.cursorOf
 import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderChatPanelPixels
+import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.toggleEyeBones
@@ -554,6 +563,48 @@ class QuestVrActivity : Activity() {
     private var lastChatState: ChatPanelState? = null
 
     /**
+     * Whether the panel shows the IM view instead of the chat
+     * view (M6 step 4 — docs/M6-CHAT.md) — the thread list, or
+     * one thread when [imPeer] is set. Volatile: the frame loop
+     * thread reads it (the pixels provider) while the loop
+     * thread writes it (a panel click, the chat view's IMS
+     * button); the loop thread also writes it so the next
+     * frame's pixels switch at once. The IM view's own state
+     * (the open thread, the draft) is stepped on the loop
+     * thread (panel clicks) and read on the loop thread (the
+     * pixels provider) — the same thread, so no cross-thread
+     * write races it. The log itself ([imLog]) is the region
+     * scope's volatile swap.
+     */
+    @Volatile
+    var imOpen: Boolean = false
+        private set
+
+    /**
+     * The peer whose thread the IM view shows, or null for the
+     * thread list (M6 step 4) — loop-thread only, like [imOpen].
+     */
+    @Volatile
+    var imPeer: UUID? = null
+        private set
+
+    /** The IM composer's unsent draft (M6 step 4) — loop-thread only, like the chat draft. */
+    private var imDraft: String = ""
+    private var imCursor: Int = 0
+
+    /** The IM view's status line (M6 step 4) — loop-thread only, like the view flags above. */
+    private var imStatus: String = ""
+    private var imStatusError: Boolean = false
+
+    /**
+     * The last IM pixels rendered for the panel + the state
+     * they were rendered from (M6 step 4) — loop-thread only,
+     * the IM half of the chat's cache above.
+     */
+    private var lastImPixels: ByteArray? = null
+    private var lastImState: ImPanelState? = null
+
+    /**
      * The last capture pixels rendered for the panel + the state
      * they were rendered from (M5 step 4) — loop-thread only, the
      * capture half of the form's cache above.
@@ -854,6 +905,10 @@ class QuestVrActivity : Activity() {
      * chat view is up (M6 step 2) it shows the chat log + the
      * composer's pixels instead, with their own cache — the
      * keyboard, opened from the composer's box, types the chat
+     * draft instead of a form field while it is up. While the IM
+     * view is up (M6 step 4) it shows the thread list's or one
+     * thread's pixels instead, with their own cache — the
+     * keyboard, opened from the thread's composer, types the IM
      * draft instead of a form field while it is up.
      */
     private fun formPixelsForFrame(): ByteArray? {
@@ -891,11 +946,20 @@ class QuestVrActivity : Activity() {
             // The chat draft (M6 step 2) is pure loop-thread
             // state, not a form field: the keyboard types it when
             // its field is CHAT, and the form snapshot's value is
-            // never read for it.
+            // never read for it. The IM draft (M6 step 4) is the
+            // same, on the IM field.
             val state = VrKeyboardState(
                 field = keyboardField,
-                value = if (keyboardField == LoginFormField.CHAT) chatDraft else snapshot.valueOf(keyboardField),
-                cursor = if (keyboardField == LoginFormField.CHAT) chatCursor else snapshot.cursorOf(keyboardField),
+                value = when (keyboardField) {
+                    LoginFormField.CHAT -> chatDraft
+                    LoginFormField.IM -> imDraft
+                    else -> snapshot.valueOf(keyboardField)
+                },
+                cursor = when (keyboardField) {
+                    LoginFormField.CHAT -> chatCursor
+                    LoginFormField.IM -> imCursor
+                    else -> snapshot.cursorOf(keyboardField)
+                },
                 shift = keyboard.shift,
                 symbols = keyboard.symbols,
                 hover = hover,
@@ -911,6 +975,44 @@ class QuestVrActivity : Activity() {
             lastKeyboardState = state
             return pixels
         }
+        if (imOpen) {
+            // The IM view (M6 step 4): the thread list, or one
+            // thread when a peer is open — the thread is read
+            // from the live log each frame, so a line arriving
+            // while the view is open shows at once. A peer whose
+            // thread vanished (the log cleared under it) falls
+            // back to the list, never a dead view.
+            val peer = imPeer
+            val thread = peer?.let { imLog.thread(it) }
+            val state = if (thread != null) {
+                ImPanelState(
+                    mode = ImPanelMode.THREAD,
+                    peerName = thread.peerName,
+                    lines = thread.panelLines(),
+                    draft = imDraft,
+                    cursor = imCursor,
+                    hover = hover,
+                    status = imStatus,
+                    statusError = imStatusError,
+                )
+            } else {
+                ImPanelState(
+                    mode = ImPanelMode.LIST,
+                    threads = imLog.listedThreads().take(IM_PANEL_VISIBLE_THREADS),
+                    hover = hover,
+                    status = imStatus,
+                    statusError = imStatusError,
+                )
+            }
+            val cached = lastImPixels
+            if (cached != null && lastImState == state) return cached
+            val pixels = renderImPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastImPixels = pixels
+            lastImState = state
+            return pixels
+        }
         if (chatOpen) {
             val state = ChatPanelState(
                 lines = chatLog.panelLines(),
@@ -919,6 +1021,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = chatStatus,
                 statusError = chatStatusError,
+                imUnread = imLog.totalUnread,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -968,10 +1071,72 @@ class QuestVrActivity : Activity() {
      * its items instead — but only when the keyboard is not up
      * from it: the composer opens the VR keyboard on the draft
      * (DONE on the keyboard returns to the chat view), SEND sends
-     * the draft, DONE closes the view and hides the panel, and a
-     * tap on the log itself does nothing.
+     * the draft, DONE closes the view and hides the panel, IMS
+     * opens the IM thread list (M6 step 4), and a tap on the log
+     * itself does nothing. While the IM view is up (M6 step 4),
+     * the click goes to its items instead — but only when the
+     * keyboard is not up from it: a thread row opens that
+     * thread (and marks it read), BACK returns to the chat view
+     * from the list or to the list from a thread, the thread's
+     * composer opens the VR keyboard on the IM draft, SEND sends
+     * the reply, and a tap on the log itself does nothing.
      */
     private fun onPanelClick(click: PanelClick) {
+        // The IM view (M6 step 4): the thread list, or one
+        // thread's log + composer — but only when the keyboard
+        // is not up from it (the keyboard's keys are panel
+        // clicks too, and they belong to the keyboard block
+        // below, which types the draft).
+        if (imOpen && keyboardField == null) {
+            val peer = imPeer
+            if (peer != null) {
+                // One thread: the chat view's shape — the log,
+                // the composer, SEND, and BACK (its DONE slot).
+                val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
+                when (item) {
+                    ChatPanelItem.LOG -> return // the log is read, not pressed
+                    ChatPanelItem.COMPOSER -> {
+                        // The composer opens the VR keyboard on
+                        // the draft — DONE on the keyboard
+                        // returns here.
+                        this.keyboardField = LoginFormField.IM
+                        keyboard.reset()
+                    }
+                    ChatPanelItem.SEND -> sendImDraft()
+                    ChatPanelItem.DONE -> {
+                        // BACK to the thread list — the draft
+                        // stands, like the chat draft across
+                        // close.
+                        imPeer = null
+                        imStatus = ""
+                    }
+                    // The IMS button is the chat view's, not the
+                    // thread's — it does not draw here, so a hit
+                    // on its rect is a tap on empty title row.
+                    ChatPanelItem.IMS -> return
+                }
+                return
+            }
+            when (val hit = ImPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                ImPanelHit.Back -> {
+                    // BACK to the chat view — the draft stands.
+                    imOpen = false
+                    imPeer = null
+                    imStatus = ""
+                }
+                is ImPanelHit.ThreadRow -> {
+                    val threads = imLog.listedThreads().take(IM_PANEL_VISIBLE_THREADS)
+                    val thread = threads.getOrNull(hit.index) ?: return
+                    // Opening a thread marks it read — the
+                    // wearer is looking at it.
+                    imPeer = thread.peerId
+                    imLog = imLog.markRead(thread.peerId)
+                    imStatus = ""
+                }
+            }
+            return
+        }
         // The chat view (M6 step 2): the log, the composer, SEND,
         // DONE — but only when the keyboard is not up from it (the
         // keyboard's keys are panel clicks too, and they belong to
@@ -988,6 +1153,16 @@ class QuestVrActivity : Activity() {
                 }
                 ChatPanelItem.SEND -> sendChatDraft()
                 ChatPanelItem.DONE -> closeChatPanel()
+                ChatPanelItem.IMS -> {
+                    // The IM thread list (M6 step 4) — the panel
+                    // switches from the chat view to the threads;
+                    // BACK returns here. Opening the list marks
+                    // nothing read: the wearer has not read any
+                    // thread yet.
+                    imOpen = true
+                    imPeer = null
+                    imStatus = ""
+                }
             }
             return
         }
@@ -1083,6 +1258,17 @@ class QuestVrActivity : Activity() {
                         chatCursor = result.cursor
                         return
                     }
+                    if (keyboardField == LoginFormField.IM) {
+                        // The IM draft is the same, on the IM
+                        // field (M6 step 4): the edit applies
+                        // here, on the loop thread, and the next
+                        // frame's pixels show it. DONE returns to
+                        // the thread view, not the form.
+                        val result = applyKeyboardEdit(imDraft, imCursor, edit) ?: return
+                        imDraft = result.text
+                        imCursor = result.cursor
+                        return
+                    }
                     val field = fieldForTyping(keyboardField) ?: return
                     runOnUiThread {
                         val current = field.text.toString()
@@ -1126,6 +1312,9 @@ class QuestVrActivity : Activity() {
                 // it (zero rect, not a form hit) — but the enum
                 // exhaustive `when` needs the branch.
                 LoginFormField.CHAT -> {}
+                // IM is unreachable here too — the same zero-rect
+                // discipline as CHAT (M6 step 4).
+                LoginFormField.IM -> {}
             }
             refreshFormSnapshot()
         }
@@ -1180,15 +1369,55 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Sends the IM draft (M6 step 4) — loop thread. The draft
+     * parses to a send ([ImSend.parse]); a blank draft sends
+     * nothing and says so on the view's status line; a send with
+     * nowhere to go (not connected) says so too. A sent line is
+     * logged at once in the peer's thread (the simulator does
+     * not echo IMs back) and the draft clears — the wearer sees
+     * the line in the thread, which is the confirmation. The
+     * send itself rides the circuit's thread-safe `send` (atomic
+     * sequence + channel), so the loop thread may call it; the
+     * log write is one volatile swap, like the region scope's
+     * own appends.
+     */
+    private fun sendImDraft() {
+        val peer = imPeer ?: return
+        val thread = imLog.thread(peer) ?: return
+        val send = ImSend.parse(peer, thread.peerName, imDraft)
+        if (send == null) {
+            imStatus = "NOTHING TO SEND"
+            imStatusError = false
+            return
+        }
+        val sent = regionConnect?.sendInstantMessage(
+            send.toId, send.text, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            imStatus = "NOT CONNECTED"
+            imStatusError = true
+            return
+        }
+        imLog = imLog.appendOwn(send.toId, send.toName, send.text, viewerSession?.avatarName ?: "")
+        imDraft = ""
+        imCursor = 0
+        imStatus = ""
+        imStatusError = false
+    }
+
+    /**
      * Closes the chat view and hides the panel (M6 step 2) —
      * loop thread. The draft stands: closing the panel is not
      * discarding unsent text (it clears on the next login
-     * instead, with the log).
+     * instead, with the log). The IM view goes with it (M6 step
+     * 4) — its draft stands the same way.
      */
     private fun closeChatPanel() {
         chatOpen = false
         keyboardField = null
         keyboard.reset()
+        imOpen = false
+        imPeer = null
         panelController?.hide()
     }
 
@@ -1492,9 +1721,10 @@ class QuestVrActivity : Activity() {
      * " — IM: Pyn: hello" while any IM thread holds a line, or
      * "" before the first IM arrives — plus " (2 unread)" while
      * lines arrived since the log was last read (the IM thread
-     * view is the reader, step 4 — until it lands, the count
-     * means "unread since login", and opening the chat panel
-     * does not clear it: an IM is not public chat).
+     * view is the reader, step 4 — opening a thread marks it
+     * read, and lines arriving while it is open are read at
+     * once; opening the chat panel does not clear it: an IM is
+     * not public chat).
      */
     private fun imLine(): String {
         val latest = imLog.latestLine ?: return ""
@@ -1665,11 +1895,18 @@ class QuestVrActivity : Activity() {
                     // The chat view goes with the panel too (M6
                     // step 2) — the draft is unsent text from the
                     // old VR session, so it clears; the log stands
-                    // (it clears on the next login).
+                    // (it clears on the next login). The IM view
+                    // goes with it (M6 step 4) — its draft clears
+                    // the same way, its log stands the same way.
                     chatOpen = false
                     chatDraft = ""
                     chatCursor = 0
                     chatStatus = ""
+                    imOpen = false
+                    imPeer = null
+                    imDraft = ""
+                    imCursor = 0
+                    imStatus = ""
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -2041,11 +2278,17 @@ class QuestVrActivity : Activity() {
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
-                        // log.
+                        // log. The IM view goes with it (M6 step
+                        // 4) — its draft clears with its log.
                         chatOpen = false
                         chatDraft = ""
                         chatCursor = 0
                         chatStatus = ""
+                        imOpen = false
+                        imPeer = null
+                        imDraft = ""
+                        imCursor = 0
+                        imStatus = ""
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +
@@ -2119,8 +2362,22 @@ class QuestVrActivity : Activity() {
                                 // re-renders. The callback fires
                                 // on the region scope, so the
                                 // rewrite posts to the UI thread.
+                                // Lines that arrive while their
+                                // thread is open are read at once
+                                // (M6 step 4) — the wearer is
+                                // looking at them, so they never
+                                // count as unread. The list is not
+                                // a reader: opening it marks
+                                // nothing.
                                 onInstantMessage = { im ->
-                                    imLog = imLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    val ownId = viewerSession?.agentUuid
+                                    val peerId = if (ownId != null && im.fromAgentId == ownId) {
+                                        im.toAgentId
+                                    } else {
+                                        im.fromAgentId
+                                    }
+                                    imLog = imLog.appendIncoming(im, ownId)
+                                        .let { if (imOpen && imPeer == peerId) it.markRead(peerId) else it }
                                     runOnUiThread { renderStatus() }
                                 },
                             )

@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, or DONE. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, or IMS. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -53,6 +53,13 @@ enum class ChatPanelItem {
     SEND,
     /** Closes the chat view and hides the panel. */
     DONE,
+    /**
+     * Opens the IM thread list (M6 step 4) — the wearer reads
+     * and replies to 1:1 messages from there; BACK returns
+     * here. The label carries the total unread count while any
+     * thread is unread.
+     */
+    IMS,
 }
 
 /**
@@ -73,12 +80,15 @@ object ChatPanelLayout {
     val sendButton = PanelRect(0.7578f, 0.625f, 0.1953f, 0.1016f)
     /** DONE — centred under the composer row, the form's button rect. */
     val doneButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+    /** IMS — top-right, clear of the centred title; opens the IM thread list (M6 step 4). */
+    val imButton = PanelRect(0.8281f, 0.0195f, 0.125f, 0.0586f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
         ChatPanelItem.COMPOSER -> composerBox
         ChatPanelItem.SEND -> sendButton
         ChatPanelItem.DONE -> doneButton
+        ChatPanelItem.IMS -> imButton
     }
 
     /**
@@ -109,6 +119,8 @@ data class ChatPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /** Total unread IMs across threads — the IMS button's count badge (M6 step 4). */
+    val imUnread: Int = 0,
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -158,11 +170,21 @@ class ChatPanelToggle {
  * composer box windows to the cursor (the window follows the
  * caret so it stays visible); a status longer than the panel
  * clips to its centred prefix.
+ *
+ * [title] is the centred title ("CHAT" — the IM thread view
+ * passes its peer's name, M6 step 4), [doneLabel] the bottom
+ * button's label ("DONE" — the thread view passes "BACK"), and
+ * [showImButton] whether the IMS button draws (the thread view
+ * is already inside the IMs, so it hides it). The defaults are
+ * the chat view itself, so existing callers are unchanged.
  */
 fun renderChatPanelPixels(
     state: ChatPanelState,
     width: Int,
     height: Int,
+    title: String = "CHAT",
+    doneLabel: String = "DONE",
+    showImButton: Boolean = true,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -177,9 +199,32 @@ fun renderChatPanelPixels(
 
     // Title, centred.
     drawTextCentred(
-        pixels, width, height, "CHAT", titleScale,
+        pixels, width, height, title, titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
+
+    // IMS — top-right, opens the IM thread list (M6 step 4);
+    // the label carries the total unread count while any
+    // thread is unread ("IMS (2)"), capped at 99+ so it fits
+    // the button. The thread view hides it: it is already
+    // inside the IMs.
+    if (showImButton) {
+        val (ix, iy, iw, ih) = intArrayOf(
+            (ChatPanelLayout.imButton.x * width).toInt(),
+            (ChatPanelLayout.imButton.y * height).toInt(),
+            (ChatPanelLayout.imButton.w * width).toInt(),
+            (ChatPanelLayout.imButton.h * height).toInt(),
+        )
+        val imHovered = state.hover?.let { ChatPanelLayout.imButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, ix, iy, iw, ih, if (imHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (imHovered) {
+            drawRectOutline(pixels, width, height, ix, iy, iw, ih, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val count = if (state.imUnread > 99) "99+" else state.imUnread.toString()
+        val imLabel = if (state.imUnread > 0) "IMS ($count)" else "IMS"
+        val imY = iy + (ih - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, imLabel, lineScale, ix + iw / 2, imY, BUTTON_TEXT)
+    }
 
     // The log: the newest lines, oldest first, newest at the
     // bottom — or the empty hint when nothing has arrived yet,
@@ -279,7 +324,7 @@ fun renderChatPanelPixels(
         drawRectOutline(pixels, width, height, dx, dy, dw, dh, pxScale(2, height), HOVER_OUTLINE)
     }
     val doneY = dy + (dh - 7 * valueScale) / 2
-    drawTextCentred(pixels, width, height, "DONE", valueScale, dx + dw / 2, doneY, BUTTON_TEXT)
+    drawTextCentred(pixels, width, height, doneLabel, valueScale, dx + dw / 2, doneY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

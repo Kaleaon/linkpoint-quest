@@ -458,7 +458,7 @@ gaze→LookAt surface yet). First run on a Quest is still owed.
 
 ## Step 7 — typing notices as presence in the IM thread view
 
-Landed Dec 5, 2026 (remote — see below). A typing notice is
+Landed Dec 5, 2026 (remote cffca0d9). A typing notice is
 presence, not text: the wearer sees that a correspondent is
 typing, in the thread where the message will land — the list
 row reads "Pyn (2): hello (typing)" while they type, and the

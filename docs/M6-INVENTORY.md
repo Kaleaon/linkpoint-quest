@@ -4,9 +4,8 @@ Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
 9030934ffa82801ed3eed531c36496b0096b63d1 for step 15).
 Step 16 landed Dec 6, 2026 (remote
-ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed
-Dec 6, 2026 (remote TBD — filled in by the follow-up docs
-commit after landing). Steps 12 + 13 + 14 + 15 + 16 + 17
+ba74ae881e36c36a87cf66568af245e3adafb922). Step 17 landed Dec 6, 2026 (remote
+d5f757c6bc2c67397b0e407559036b7d74ee43a6). Steps 12 + 13 + 14 + 15 + 16 + 17
 host-verified by ProbeHarness sections 66 (11 checks) + 67
 (17 checks) + 68 (13 checks) + 69 (14 checks) + 70 (15
 checks) + 71 (16 checks, harness 1191 total).

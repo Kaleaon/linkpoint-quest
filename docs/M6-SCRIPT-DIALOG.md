@@ -1,6 +1,6 @@
 # M6 parity, step 29 — script dialogs (llDialog / llTextBox)
 
-Landed Dec 6, 2026 — remote: TBD (UNVERIFIED-ON-DEVICE).
+Landed Dec 6, 2026 — remote: 5991888d (UNVERIFIED-ON-DEVICE).
 
 ## Why this step
 

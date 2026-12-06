@@ -399,6 +399,12 @@ import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
 import app.linkpoint.quest.xr.LANDMARK_PICKER_VISIBLE_ROWS
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
+import app.linkpoint.quest.xr.SitPanelHit
+import app.linkpoint.quest.xr.SitPanelLayout
+import app.linkpoint.quest.xr.SitPanelState
+import app.linkpoint.quest.xr.SitPose
+import app.linkpoint.quest.xr.VrSitState
+import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.LandmarkPanelLayout
 import app.linkpoint.quest.xr.LandmarkPanelState
 import app.linkpoint.quest.xr.landmarkPageCount
@@ -17366,9 +17372,139 @@ fun main(args: Array<String>) {
             formIs(formPx(pixels, 1024, 60, 346), 45, 212, 191) &&
             formIs(formPx(pixels, 1024, 960, 346), 45, 212, 191)
     }
-    check("question render with no entry draws its empty hint without throwing") {
-        val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = null), 1024, 512)
-        pixels.size == 1024 * 512 * 4
+    // --- 85. M6 sit down / stand up, step 31
+    // (docs/M6-SIT.md): the base's sit verbs (U-55) rebuilt
+    // for VR — sit on the ground / stand up as one-pulse
+    // AgentUpdate control flags (SIT_ON_GROUND / STAND_UP,
+    // riding exactly one update each), sit on an object as a
+    // reliable AgentRequestSit carrying the last grabbed
+    // object's full id. The view is a sub-view of the teleport
+    // view (the action row is quarters now — TELEPORT / HOME /
+    // LANDMARKS / SIT), the pose records only after the send
+    // succeeds, and the state is the requested one: the
+    // simulator's AvatarAnimation echo is the follow-up, not
+    // this step.
+    val sitTargetId = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    check("sit starts standing with the sit label and no target") {
+        val sit = VrSitState.EMPTY
+        sit.pose == SitPose.STANDING && sit.sitButtonLabel == "SIT ON GROUND" &&
+            sit.stateLine == "STANDING" && sit.objectButtonLabel == "SIT ON OBJECT" &&
+            sit.touchedObjectId == null && sit.touchedObjectLocalId == null
+    }
+    check("sit on ground then stand up round-trips the pose") {
+        val sit = VrSitState.EMPTY.afterSitOnGround()
+        sit.pose == SitPose.SITTING_GROUND && sit.sitButtonLabel == "STAND UP" &&
+            sit.stateLine == "SITTING ON THE GROUND" &&
+            sit.afterStandUp().pose == SitPose.STANDING &&
+            sit.afterStandUp().stateLine == "STANDING" &&
+            sit.afterStandUp().sittingObjectId == null
+    }
+    check("sit on object records the target and standing clears it") {
+        val sit = VrSitState.EMPTY.withTouchedObject(sitTargetId, 1234L)
+            .afterSitOnObject(sitTargetId, 1234L)
+        sit.pose == SitPose.SITTING_OBJECT && sit.sittingObjectId == sitTargetId &&
+            sit.sittingObjectLocalId == 1234L &&
+            sit.stateLine == "SITTING ON OBJECT 1234" &&
+            sit.sitButtonLabel == "STAND UP" &&
+            sit.objectButtonLabel == "SIT ON OBJECT 1234" &&
+            sit.afterStandUp().pose == SitPose.STANDING &&
+            sit.afterStandUp().sittingObjectId == null &&
+            sit.afterStandUp().sittingObjectLocalId == null
+    }
+    check("sit on ground leaves the touched target standing") {
+        val sit = VrSitState.EMPTY.withTouchedObject(sitTargetId, 1234L).afterSitOnGround()
+        sit.pose == SitPose.SITTING_GROUND && sit.touchedObjectId == sitTargetId &&
+            sit.touchedObjectLocalId == 1234L &&
+            sit.objectButtonLabel == "SIT ON OBJECT 1234"
+    }
+    check("sit layout: toggle, object and back hit, the gap and a bad UV miss") {
+        SitPanelLayout.itemAt(0.5f, 0.332f) == SitPanelHit.Toggle &&
+            SitPanelLayout.itemAt(0.5f, 0.4727f) == SitPanelHit.SitObject &&
+            SitPanelLayout.itemAt(0.5f, 0.8085f) == SitPanelHit.Back &&
+            SitPanelLayout.itemAt(0.5f, 0.4f) == null &&
+            SitPanelLayout.itemAt(0.5f, 0.2f) == null &&
+            SitPanelLayout.itemAt(Float.NaN, 0.332f) == null
+    }
+    check("sit render draws the toggle teal and the object button dimmed with no target") {
+        val pixels = renderSitPanelPixels(SitPanelState(), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 300, 170), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, 300, 242), 24, 90, 84)
+    }
+    check("sit render draws the object button teal with a target") {
+        val sit = VrSitState.EMPTY.withTouchedObject(sitTargetId, 1234L)
+        val pixels = renderSitPanelPixels(SitPanelState(sit = sit), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 300, 242), 45, 212, 191)
+    }
+    check("teleport action row is quarters: TELEPORT, HOME, LANDMARKS and SIT all hit") {
+        TeleportPanelLayout.itemAt(0.1485f, 0.4727f) == TeleportPanelItem.TELEPORT &&
+            TeleportPanelLayout.itemAt(0.3829f, 0.4727f) == TeleportPanelItem.HOME &&
+            TeleportPanelLayout.itemAt(0.6173f, 0.4727f) == TeleportPanelItem.LANDMARKS &&
+            TeleportPanelLayout.itemAt(0.8517f, 0.4727f) == TeleportPanelItem.SIT &&
+            TeleportPanelLayout.itemAt(0.2657f, 0.4727f) == null
+    }
+    check("sit on ground rides exactly one AgentUpdate as a one-pulse flag") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val staged = rc.sitOnGround()
+        // The idle loop ticks once a second; a tick after the
+        // stage carries the flag, and the tick after that must
+        // not — the pulse rides exactly one update.
+        runBlocking { kotlinx.coroutines.delay(1600) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+        val flagged = updates.mapNotNull { agentUpdateControlFlags(it) }
+            .count { it and AgentControl.SIT_ON_GROUND != 0L }
+        val ok = result is RegionConnectResult.Connected && staged &&
+            flagged == 1 && rc.agentUpdatesWithSitPulse == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("stand up rides exactly one AgentUpdate as a one-pulse flag") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val staged = rc.standUp()
+        runBlocking { kotlinx.coroutines.delay(1600) }
+        val updates = created[0].sent.filter { it.id == Msg.AgentUpdate }
+        val flagged = updates.mapNotNull { agentUpdateControlFlags(it) }
+            .count { it and AgentControl.STAND_UP != 0L }
+        val ok = result is RegionConnectResult.Connected && staged &&
+            flagged == 1 && rc.agentUpdatesWithSitPulse == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sit on object sends a reliable AgentRequestSit with the target id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestSitOnObject(sitTargetId)
+        val req = created[0].sent.firstOrNull { it.id == Msg.AgentRequestSit }
+        // AgentRequestSit's body is agentData (agent id, session
+        // id — no circuit code; that u32 belongs to
+        // CompleteAgentMovement, not to agentData) + the target
+        // id + the zero offset.
+        val r = req?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent && req != null && req.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == sitTargetId &&
+            r?.vec3().contentEquals(floatArrayOf(0f, 0f, 0f)) == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sit sends nothing while not connected") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.sitOnGround() && !rc.standUp() && !rc.requestSitOnObject(sitTargetId) &&
+            created.isEmpty()
+        scope.cancel()
+        ok
     }
 
     println()

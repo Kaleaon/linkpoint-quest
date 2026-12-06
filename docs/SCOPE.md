@@ -1008,6 +1008,25 @@ section, docs/M2-RIG-PLACEMENT.md.
   flat status line's question line). Host-verified by
   ProbeHarness section 84 (10 checks, harness 1380 total).
   Still owed: first run on a Quest.
+- [x] Sit down / stand up, step 31 (landed
+  Dec 6, 2026 — docs/M6-SIT.md): the base's sit verbs (U-55)
+  rebuilt for VR — sit on the ground / stand up as one-pulse
+  AgentUpdate control flags (SIT_ON_GROUND / STAND_UP, riding
+  exactly one update each — the simulator latches the
+  transition on receipt, a lost unreliable packet means the
+  sit did not happen, so a tap re-sends the pulse) + sit on
+  an object as a reliable AgentRequestSit carrying the last
+  grabbed object's full id + the pure-Kotlin `VrSitState`
+  model (the requested pose + the touched target, the toggle
+  SIT ON GROUND / STAND UP, the state line) + the `SitPanel`
+  view (the pose as a state line, the toggle, SIT ON OBJECT
+  dimmed while nothing is touched, BACK) as a sub-view of
+  the teleport view — the teleport action row is quarters now
+  (TELEPORT / HOME / LANDMARKS / SIT), the chat view being
+  full — + the activity wiring (the grab recording the sit
+  target, the flat status line's sit line). Host-verified by
+  ProbeHarness section 85 (11 checks, harness 1391 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

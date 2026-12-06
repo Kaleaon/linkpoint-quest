@@ -190,6 +190,12 @@ import app.linkpoint.quest.xr.TeleportPanelLayout
 import app.linkpoint.quest.xr.TeleportPanelState
 import app.linkpoint.quest.xr.isCrossRegion
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
+import app.linkpoint.quest.xr.SitPanelHit
+import app.linkpoint.quest.xr.SitPanelLayout
+import app.linkpoint.quest.xr.SitPanelState
+import app.linkpoint.quest.xr.SitPose
+import app.linkpoint.quest.xr.VrSitState
+import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.wearableTypeCodeOf
@@ -1271,6 +1277,31 @@ class QuestVrActivity : Activity() {
     private var lastLandmarkState: LandmarkPanelState? = null
 
     /**
+     * The sit view (M6 step 31 — docs/M6-SIT.md): a sub-view
+     * of the teleport view — it replaces the form while open,
+     * and BACK returns to it. [sitOpen] is volatile because the
+     * pixels provider reads it on the loop thread while panel
+     * clicks write it on the same thread and the login / Exit
+     * VR paths write it from the UI thread; the pose + the
+     * pixel cache are loop-thread only, except the pose is
+     * also read by the flat status line ([sitLine]) from the UI
+     * thread, so it is volatile too. The status is written by
+     * the loop thread only (a panel click) — never by the
+     * region scope, since the sit sends answer at once.
+     */
+    @Volatile
+    var sitOpen: Boolean = false
+        private set
+    @Volatile
+    private var sitState: VrSitState = VrSitState.EMPTY
+    private var sitStatus: String = ""
+    private var sitStatusError: Boolean = false
+
+    /** The last sit pixels rendered + the state they were rendered from (M6 step 31). */
+    private var lastSitPixels: ByteArray? = null
+    private var lastSitState: SitPanelState? = null
+
+    /**
      * Writes a teleport result (M6 step 21) to the view that
      * is open: the landmark picker's status while it is open,
      * the teleport view's otherwise. The teleport listeners
@@ -2035,6 +2066,28 @@ class QuestVrActivity : Activity() {
             lastLandmarkState = state
             return pixels
         }
+        if (sitOpen) {
+            // The sit view (M6 step 31): the requested pose +
+            // the last touched object, read live each frame, so
+            // a grab landing while the view is open names its
+            // target at once, and a sit tap rewrites the state
+            // line on the next frame. The status is the view's
+            // own — the last send's result.
+            val state = SitPanelState(
+                sit = sitState,
+                hover = hover,
+                status = sitStatus,
+                statusError = sitStatusError,
+            )
+            val cached = lastSitPixels
+            if (cached != null && lastSitState == state) return cached
+            val pixels = renderSitPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastSitPixels = pixels
+            lastSitState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -2617,11 +2670,34 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The sit view (M6 step 31): the toggle sits or stands,
+        // SIT ON OBJECT sits on the last grabbed object, BACK
+        // returns to the teleport view. A tap sends first and
+        // records the pose only after the send succeeds, so a
+        // failed send never reads as sitting — and a tap on
+        // SIT ON OBJECT with nothing touched says so instead
+        // of sending. The sit view is a sub-view of the
+        // teleport view, so its branch runs before the
+        // teleport's: while it is up, no click reaches the form
+        // underneath it.
+        if (sitOpen && keyboardField == null) {
+            when (val hit = SitPanelLayout.itemAt(click.u, click.v)) {
+                null -> return
+                SitPanelHit.Toggle -> toggleSit()
+                SitPanelHit.SitObject -> sitOnTouchedObject()
+                SitPanelHit.Back -> {
+                    sitOpen = false
+                    sitStatus = ""
+                }
+            }
+            return
+        }
         // keyboard on that field — DONE on the keyboard returns
         // here; TELEPORT sends the parsed form (the region
         // lookup, then the request); HOME sends the
         // teleport-home request with no form; LANDMARKS opens
-        // the landmark picker (M6 step 21); BACK returns to
+        // the landmark picker (M6 step 21); SIT opens the sit
+        // view (M6 step 31); BACK returns to
         // the chat view (the form + the status stand, so the
         // wearer can read the last result without retyping).
         if (teleportOpen && keyboardField == null) {
@@ -2646,6 +2722,16 @@ class QuestVrActivity : Activity() {
                 TeleportPanelItem.TELEPORT -> sendTeleport()
                 TeleportPanelItem.HOME -> sendTeleportHome()
                 TeleportPanelItem.LANDMARKS -> openLandmarkPicker()
+                TeleportPanelItem.SIT -> {
+                    // The sit view (M6 step 31) — the panel
+                    // switches from the teleport view to the sit
+                    // controls; BACK returns here. The status
+                    // clears on open so a stale result never
+                    // reads as this visit's.
+                    sitOpen = true
+                    sitStatus = ""
+                    sitStatusError = false
+                }
                 TeleportPanelItem.BACK -> teleportOpen = false
             }
             return
@@ -3335,6 +3421,65 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The sit toggle (M6 step 31) — loop thread. Standing
+     * stages the SIT_ON_GROUND pulse, sitting stages
+     * STAND_UP — one AgentUpdate each, through the region
+     * connect (the base's one-pulse rule: the simulator
+     * latches the transition on receipt, and a lost
+     * unreliable packet means the sit did not happen, so a
+     * tap while the pulse is in flight re-sends it). The pose
+     * records only after the stage succeeds, so a failed
+     * stage (not connected) never reads as sitting — and the
+     * flat status line follows the pose through [sitLine].
+     */
+    private fun toggleSit() {
+        val rc = regionConnect
+        val sitting = sitState.pose != SitPose.STANDING
+        val sent = if (sitting) rc?.standUp() ?: false else rc?.sitOnGround() ?: false
+        if (!sent) {
+            sitStatus = "NOT CONNECTED"
+            sitStatusError = true
+        } else {
+            sitState = if (sitting) sitState.afterStandUp() else sitState.afterSitOnGround()
+            sitStatus = if (sitting) "STANDING" else "SITTING ON THE GROUND"
+            sitStatusError = false
+        }
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * Sit on the last touched object (M6 step 31) — loop
+     * thread. The request rides the region connect's
+     * `requestSitOnObject` (a reliable AgentRequestSit
+     * carrying the grabbed object's full id — the base's
+     * rule). Nothing touched yet says TOUCH AN OBJECT FIRST
+     * instead of sending; a failed send (not connected) says
+     * so and leaves the target standing, so the wearer
+     * retries from the same view. The pose records only
+     * after the send succeeds.
+     */
+    private fun sitOnTouchedObject() {
+        val target = sitState.touchedObjectId
+        val localId = sitState.touchedObjectLocalId
+        if (target == null || localId == null) {
+            sitStatus = "TOUCH AN OBJECT FIRST"
+            sitStatusError = true
+            runOnUiThread { renderStatus() }
+            return
+        }
+        val sent = regionConnect?.requestSitOnObject(target) ?: false
+        if (!sent) {
+            sitStatus = "NOT CONNECTED"
+            sitStatusError = true
+        } else {
+            sitState = sitState.afterSitOnObject(target, localId)
+            sitStatus = "SITTING ON OBJECT $localId"
+            sitStatusError = false
+        }
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
      * Teleports to a landmark (M6 step 21) — loop thread.
      * The request rides the region connect's
      * `teleportLandmark` (reliable TeleportLandmarkRequest
@@ -3788,6 +3933,8 @@ class QuestVrActivity : Activity() {
         inventoryOpen = false
         teleportOpen = false
         landmarkOpen = false
+        sitOpen = false
+        sitStatus = ""
         inventoryFolderId = null
         closePointPicker()
         inventoryStatus = ""
@@ -3868,6 +4015,17 @@ class QuestVrActivity : Activity() {
         when (event) {
             is ObjectDragEvent.Grabbed -> {
                 val sent = regionConnect?.grabObject(event) ?: false
+                // The sit view's target (M6 sit, step 31): the
+                // last object a controller grabbed — its full id
+                // rides the sit request, its local id is the
+                // label. Recorded whether or not the grab sent:
+                // the target is what the wearer touched, and a
+                // failed grab still names it (the sit request
+                // says NOT CONNECTED itself when it has nowhere
+                // to go). A grab with no full id (the snapshot
+                // never carried one) names nothing — the sit
+                // target stands as it was.
+                event.objectId?.let { sitState = sitState.withTouchedObject(it, event.hit.localId) }
                 touchStatus = if (sent) {
                     "GRABBED ${event.hit.localId}"
                 } else {
@@ -4058,6 +4216,7 @@ class QuestVrActivity : Activity() {
             locomotionLine(loop) +
             pointerLine(loop) +
             touchLine(loop) +
+            sitLine() +
             indicatorLine(loop) +
             presenceLine() +
             chatLine() +
@@ -4158,6 +4317,24 @@ class QuestVrActivity : Activity() {
         }
         if (parts.isEmpty()) return ""
         return " — object " + parts.joinToString(", ")
+    }
+
+    /**
+     * " — sitting" while the wearer sits on the ground, " —
+     * sitting on object 1234" while seated on an object, or
+     * "" while standing (docs/M6-SIT.md). The pose is the
+     * requested one — the simulator answers a sit through the
+     * AvatarAnimation echo, which the shell does not listen
+     * for yet — so the line reads what the wearer asked for.
+     * The flat status line names the same state the sit view
+     * shows, so the wearer sees it with the panel hidden.
+     */
+    private fun sitLine(): String {
+        return when (sitState.pose) {
+            SitPose.STANDING -> ""
+            SitPose.SITTING_GROUND -> " — sitting"
+            SitPose.SITTING_OBJECT -> " — sitting on object ${sitState.sittingObjectLocalId ?: "?"}"
+        }
     }
 
     /**
@@ -4516,6 +4693,15 @@ class QuestVrActivity : Activity() {
                     landmarkStatus = ""
                     landmarkStatusError = false
                     landmarkLoading = false
+                    // The sit view goes with it too (M6 step 31)
+                    // — the view closes, and the pose resets: a
+                    // fresh login's avatar starts standing, and
+                    // the old login's touched object is not the
+                    // new one's target.
+                    sitOpen = false
+                    sitState = VrSitState.EMPTY
+                    sitStatus = ""
+                    sitStatusError = false
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -5061,6 +5247,15 @@ class QuestVrActivity : Activity() {
                         landmarkStatus = ""
                         landmarkStatusError = false
                         landmarkLoading = false
+                        // The sit pose goes with it too (M6 step
+                        // 31): a fresh login's avatar starts
+                        // standing, and the old login's touched
+                        // object is not the new one's target —
+                        // the view closes with the pose.
+                        sitOpen = false
+                        sitState = VrSitState.EMPTY
+                        sitStatus = ""
+                        sitStatusError = false
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +

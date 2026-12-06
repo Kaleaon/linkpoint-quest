@@ -1,5 +1,6 @@
 package app.linkpoint.quest.session
 
+import app.linkpoint.core.net.AgentControl
 import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.EventQueue
@@ -734,6 +735,24 @@ class RegionConnect(
     var agentUpdatesWithMovement: Int = 0
         private set
 
+    /**
+     * AgentUpdates sent carrying a one-pulse sit/stand flag
+     * (M6 sit, step 31 — docs/M6-SIT.md).
+     */
+    var agentUpdatesWithSitPulse: Int = 0
+        private set
+
+    /**
+     * A sit/stand flag waiting for the next AgentUpdate (M6
+     * sit, step 31): [sitOnGround] / [standUp] set it, the next
+     * [sendAgentUpdate] consumes it, so it rides exactly one
+     * update. Volatile: the activity sets it from the loop
+     * thread (a panel click) while the region scope's update
+     * loop reads it — a plain var would race the send.
+     */
+    @Volatile
+    private var pendingSitFlags: Long = 0L
+
     private var circuit: RegionCircuit? = null
     private var collectJob: Job? = null
     private var lostJob: Job? = null
@@ -913,6 +932,10 @@ class RegionConnect(
         queuedReenter = null
         pendingCrossing = null
         lastCrossingError = null
+        // A staged sit/stand pulse goes with it (M6 sit, step
+        // 31): the next login's first update must not carry a
+        // sit the wearer asked for in the old one.
+        pendingSitFlags = 0L
         closeCircuit()
         state = RegionConnectState.DISCONNECTED
     }
@@ -1374,7 +1397,16 @@ class RegionConnect(
         val frame = poseSource?.invoke()
         val intent = locomotionSource?.invoke()
         val freshIntent = intent?.takeIf { Locomotion.isFresh(it, poseClock()) }
-        val controlFlags = freshIntent?.controlFlags ?: 0L
+        // The one-pulse sit/stand flag (M6 sit, step 31):
+        // consumed here, so it rides exactly one AgentUpdate —
+        // the simulator latches the transition on receipt, and
+        // a lost unreliable packet means the sit did not happen
+        // (the wearer taps again to retry). Consumed only once
+        // a circuit exists to send on: with no circuit the flag
+        // stands for the next send instead of vanishing.
+        val onePulse = pendingSitFlags
+        pendingSitFlags = 0L
+        val controlFlags = (freshIntent?.controlFlags ?: 0L) or onePulse
         val yawOffset = intent?.yawOffsetRadians ?: 0f
         val calibration = calibrationSource?.invoke() ?: PoseCalibration.NONE
         val posed = if (frame != null && PoseAgentUpdate.isFresh(frame, poseClock())) {
@@ -1403,6 +1435,7 @@ class RegionConnect(
             agentUpdatesIdle++
         }
         if (controlFlags != 0L) agentUpdatesWithMovement++
+        if (onePulse != 0L) agentUpdatesWithSitPulse++
     }
 
     /**
@@ -1505,6 +1538,60 @@ class RegionConnect(
                 event.hit.objectLocalPoint, event.hit.uv, event.hit.st,
             ),
         )
+        return true
+    }
+
+    /**
+     * Sit on the ground (M6 sit, step 31 — docs/M6-SIT.md):
+     * the base's rule (ViewerSession.sitOnGround, U-55) — one
+     * AgentUpdate carrying SIT_ON_GROUND. The flag is staged
+     * here and rides the next update the idle loop sends (at
+     * most a second away), so the call itself sends nothing
+     * and returns true while CONNECTED even before the pulse
+     * goes out. Returns false — and stages nothing — when not
+     * CONNECTED or with no circuit: a sit before the movement
+     * completes, or after a disconnect, has nowhere to go. A
+     * tap while a pulse is already staged replaces it (the
+     * latest request wins), and a tap after the pulse went out
+     * re-stages it — the retry when a lost unreliable packet
+     * means the sit did not happen.
+     */
+    fun sitOnGround(): Boolean {
+        if (circuit == null) return false
+        if (state != RegionConnectState.CONNECTED) return false
+        pendingSitFlags = AgentControl.SIT_ON_GROUND
+        return true
+    }
+
+    /**
+     * Stand up (M6 sit, step 31): the base's rule
+     * (ViewerSession.standUp, U-55) — one AgentUpdate carrying
+     * STAND_UP, staged the same way as [sitOnGround] (one
+     * pulse, next update, latest request wins, re-tap retries).
+     * Returns false — and stages nothing — when not CONNECTED
+     * or with no circuit.
+     */
+    fun standUp(): Boolean {
+        if (circuit == null) return false
+        if (state != RegionConnectState.CONNECTED) return false
+        pendingSitFlags = AgentControl.STAND_UP
+        return true
+    }
+
+    /**
+     * Ask to sit on a specific object (M6 sit, step 31): the
+     * base's rule (ViewerSession.requestSitOnObject, U-55) — a
+     * reliable AgentRequestSit carrying the object's full id
+     * (the drag step's Grabbed event carries it), sent at once
+     * rather than staged on the idle update. Returns false —
+     * and sends nothing — when not CONNECTED or with no
+     * circuit: a sit request before the movement completes, or
+     * after a disconnect, has nowhere to go.
+     */
+    fun requestSitOnObject(targetId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.agentRequestSit(agentId(), sessionId(), targetId))
         return true
     }
 

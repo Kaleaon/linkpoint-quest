@@ -392,6 +392,17 @@ import app.linkpoint.quest.xr.isCrossRegion
 import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
+import app.linkpoint.quest.xr.LANDMARKS_FOLDER_TYPE
+import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
+import app.linkpoint.quest.xr.LANDMARK_PICKER_VISIBLE_ROWS
+import app.linkpoint.quest.xr.LandmarkEntry
+import app.linkpoint.quest.xr.LandmarkHit
+import app.linkpoint.quest.xr.LandmarkPanelLayout
+import app.linkpoint.quest.xr.LandmarkPanelState
+import app.linkpoint.quest.xr.landmarkPageCount
+import app.linkpoint.quest.xr.landmarkPageRows
+import app.linkpoint.quest.xr.landmarks
+import app.linkpoint.quest.xr.renderLandmarkPanelPixels
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
@@ -15351,6 +15362,219 @@ fun main(args: Array<String>) {
         val ok = result is RegionConnectResult.Connected &&
             !rc.eventQueueRunning && http.eqCalls == 0 && rc.capabilities.isEmpty()
         rc.disconnect(); scope.cancel()
+        ok
+    }
+
+    // --- 75. M6, step 21 — landmark teleport (docs/M6-TELEPORT.md):
+    // the Landmarks folder's landmark items, the picker view on
+    // the quad panel, and the TeleportLandmarkRequest carrying
+    // the tapped row's inventory item id (the base's rule).
+    check("landmarks folder type is FT_LANDMARK (3) and the landmark asset type is 3") {
+        LANDMARKS_FOLDER_TYPE == 3 && LANDMARK_ASSET_TYPE == 3
+    }
+    val lmFolder = UUID.fromString("41414141-4141-4141-4141-414141414141")
+    val lmHome = UUID.fromString("51515151-5151-5151-5151-515151515151")
+    val lmElse = UUID.fromString("61616161-6161-6161-6161-616161616161")
+    val lmTexture = UUID.fromString("71717171-7171-7171-7171-717171717171")
+    fun lmInventory() = VrInventory.fromLogin(
+        invRoot.toString(),
+        listOf(invFolder(lmFolder, "Landmarks", LANDMARKS_FOLDER_TYPE)),
+    ).withContents(
+        FolderContents(
+            lmFolder,
+            items = listOf(
+                InventoryItem(lmElse, lmFolder, "Elsewhere", 3, 3, "", null),
+                InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null),
+                InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null),
+            ),
+        ),
+    )
+    check("landmarks lists the Landmarks folder's landmark items, sorted by name") {
+        val found = landmarks(lmInventory())
+        found.size == 2 &&
+            found[0].itemId == lmElse && found[0].name == "Elsewhere" &&
+            found[1].itemId == lmHome && found[1].name == "Home"
+    }
+    check("landmarks is empty without a Landmarks folder in the skeleton") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2)),
+        )
+        landmarks(inv).isEmpty()
+    }
+    check("landmarks is empty until the folder's contents are fetched") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(lmFolder, "Landmarks", LANDMARKS_FOLDER_TYPE)),
+        )
+        landmarks(inv).isEmpty()
+    }
+    check("landmarks excludes non-landmark asset types in the folder") {
+        landmarks(lmInventory()).none { it.itemId == lmTexture }
+    }
+    check("landmark entry labels a blank name UNNAMED LANDMARK and keeps a real name") {
+        LandmarkEntry(lmHome, "").label == "UNNAMED LANDMARK" &&
+            LandmarkEntry(lmHome, "Home").label == "Home"
+    }
+    check("landmark paging counts pages and clamps the page into range") {
+        val ten = (0 until 10).map { LandmarkEntry(UUID(0, it.toLong()), "LM $it") }
+        landmarkPageCount(ten) == 2 &&
+            landmarkPageRows(ten, 0).size == 9 &&
+            landmarkPageRows(ten, 1).size == 1 &&
+            landmarkPageRows(ten, -1) == landmarkPageRows(ten, 0) &&
+            landmarkPageRows(ten, 99) == landmarkPageRows(ten, 1) &&
+            landmarkPageCount(emptyList()) == 1 &&
+            landmarkPageRows(emptyList(), 0).isEmpty()
+    }
+    check("landmark panel hitAt hits rows and the footer, and misses the title and gaps") {
+        val area = ImPanelLayout.threadArea
+        val rowH = area.h / LANDMARK_PICKER_VISIBLE_ROWS
+        LandmarkPanelLayout.hitAt(area.x + area.w / 2f, area.y + rowH / 2f) ==
+            LandmarkHit.LandmarkRow(0) &&
+            LandmarkPanelLayout.hitAt(area.x + area.w / 2f, area.y + 8.5f * rowH) ==
+                LandmarkHit.LandmarkRow(8) &&
+            LandmarkPanelLayout.hitAt(
+                LandmarkPanelLayout.prevButton.x + LandmarkPanelLayout.prevButton.w / 2f,
+                LandmarkPanelLayout.prevButton.y + LandmarkPanelLayout.prevButton.h / 2f,
+            ) == LandmarkHit.Prev &&
+            LandmarkPanelLayout.hitAt(
+                LandmarkPanelLayout.nextButton.x + LandmarkPanelLayout.nextButton.w / 2f,
+                LandmarkPanelLayout.nextButton.y + LandmarkPanelLayout.nextButton.h / 2f,
+            ) == LandmarkHit.Next &&
+            LandmarkPanelLayout.hitAt(
+                LandmarkPanelLayout.backButton.x + LandmarkPanelLayout.backButton.w / 2f,
+                LandmarkPanelLayout.backButton.y + LandmarkPanelLayout.backButton.h / 2f,
+            ) == LandmarkHit.Back &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.02f) == null &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.95f) == null &&
+            LandmarkPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("landmark panel layout rects are inside the panel and the rows end above the footer") {
+        val rects = listOf(
+            LandmarkPanelLayout.prevButton,
+            LandmarkPanelLayout.backButton,
+            LandmarkPanelLayout.nextButton,
+        )
+        val inside = rects.all { r ->
+            r.x >= 0f && r.y >= 0f && r.w > 0f && r.h > 0f &&
+                r.x + r.w <= 1f && r.y + r.h <= 1f
+        }
+        var overlap = false
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w &&
+                    a.y < b.y + b.h && b.y < a.y + a.h
+                ) overlap = true
+            }
+        }
+        inside && !overlap &&
+            ImPanelLayout.threadArea.y + ImPanelLayout.threadArea.h <=
+                LandmarkPanelLayout.prevButton.y
+    }
+    check("landmark panel render draws the title and the rows") {
+        val pixels = renderLandmarkPanelPixels(
+            LandmarkPanelState(entries = landmarks(lmInventory())),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formCount(pixels, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0
+    }
+    check("landmark panel render shows LOADING... while fetching and NO LANDMARKS YET when empty") {
+        val loading = renderLandmarkPanelPixels(
+            LandmarkPanelState(loading = true), 1024, 512,
+        )
+        val empty = renderLandmarkPanelPixels(
+            LandmarkPanelState(), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(loading, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            !loading.contentEquals(empty)
+    }
+    check("landmark panel render carries the page in the title past the first page") {
+        val nine = (0 until 9).map { LandmarkEntry(UUID(0, it.toLong()), "LM $it") }
+        val first = renderLandmarkPanelPixels(
+            LandmarkPanelState(entries = nine, page = 0, pageCount = 2),
+            1024, 512,
+        )
+        val second = renderLandmarkPanelPixels(
+            LandmarkPanelState(entries = nine, page = 1, pageCount = 2),
+            1024, 512,
+        )
+        // The rows are identical on both renders — only the title differs.
+        !first.contentEquals(second)
+    }
+    check("landmark panel render shows the status, red when an error") {
+        val ok = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = "ARRIVED IN ELSEWHERE"), 1024, 512,
+        )
+        val err = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = "TELEPORT FAILED", statusError = true), 1024, 512,
+        )
+        formCount(ok, 1024, 0, 478, 1024, 34, 203, 213, 225) > 0 &&
+            formCount(err, 1024, 0, 478, 1024, 34, 248, 113, 113) > 0 &&
+            formCount(ok, 1024, 0, 478, 1024, 34, 248, 113, 113) == 0
+    }
+    check("landmark panel render dims PREV on the first page and NEXT on the last") {
+        val ten = (0 until 10).map { LandmarkEntry(UUID(0, it.toLong()), "LM $it") }
+        val first = renderLandmarkPanelPixels(
+            LandmarkPanelState(entries = landmarkPageRows(ten, 0), page = 0, pageCount = 2),
+            1024, 512,
+        )
+        val last = renderLandmarkPanelPixels(
+            LandmarkPanelState(entries = landmarkPageRows(ten, 1), page = 1, pageCount = 2),
+            1024, 512,
+        )
+        val (px, py, pw, ph) = formRectPx(LandmarkPanelLayout.prevButton, 1024, 512)
+        val (nx, ny, nw, nh) = formRectPx(LandmarkPanelLayout.nextButton, 1024, 512)
+        formCount(first, 1024, px, py, pw, ph, 24, 90, 84) > 0 &&
+            formCount(first, 1024, nx, ny, nw, nh, 45, 212, 191) > 0 &&
+            formCount(last, 1024, px, py, pw, ph, 45, 212, 191) > 0 &&
+            formCount(last, 1024, nx, ny, nw, nh, 24, 90, 84) > 0
+    }
+    check("teleport panel LANDMARKS button sits right of HOME on the action row and hits") {
+        val rect = TeleportPanelLayout.rect(TeleportPanelItem.LANDMARKS)
+        val home = TeleportPanelLayout.rect(TeleportPanelItem.HOME)
+        val teleport = TeleportPanelLayout.rect(TeleportPanelItem.TELEPORT)
+        rect.x > home.x + home.w && rect.y == home.y &&
+            rect.w == home.w && rect.h == home.h &&
+            rect.x + rect.w <= 1f &&
+            teleport.w == home.w && home.w == rect.w &&
+            TeleportPanelLayout.itemAt(rect.x + rect.w / 2f, rect.y + rect.h / 2f) ==
+                TeleportPanelItem.LANDMARKS
+    }
+    check("teleport panel render draws the LANDMARKS button label") {
+        val pixels = renderTeleportPanelPixels(TeleportPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(TeleportPanelLayout.landmarksButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("teleportLandmark sends a reliable TeleportLandmarkRequest with the landmark item id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.teleportLandmark(lmHome)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.TeleportLandmarkRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == lmHome
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("teleportLandmark before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.teleportLandmark(lmHome) && created.isEmpty()
+        scope.cancel()
         ok
     }
 

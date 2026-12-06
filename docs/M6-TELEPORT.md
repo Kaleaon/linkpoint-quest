@@ -122,9 +122,138 @@ half waits on the event queue (the next step).
   (docs/M6-EVENT-QUEUE.md) — a cross-region teleport now
   reconnects instead of asking for a fresh login, while the
   queue runs.
-- Landmark teleport (`teleportLandmark` — the trunk builder exists,
-  the view has no landmark picker yet).
+- Landmark teleport landed as M6 step 21 (below).
 - First run on a Quest.
+
+## Step 21 — landmark teleport (Dec 6, 2026)
+
+Step 21 landed Dec 6, 2026 (remote —).
+
+Landmark teleport — the teleport view's LANDMARKS button opens
+a picker of the wearer's landmarks, and tapping one teleports
+to it. The request half existed since step 19 (the trunk
+builder + `teleportHome`'s null-landmark form); this step adds
+the picker, the list, and the send.
+
+## What landed
+
+- The pure-Kotlin `VrLandmarks` (`app/linkpoint/quest/xr/VrLandmarks.kt`):
+  the Landmarks system folder (`typeDefault == 3`, `FT_LANDMARK` —
+  linkpoint-base `InventoryOrphans`) resolved from the inventory
+  skeleton ([VrInventory.folderByType], the same lookup the
+  calling-card folder and the Current Outfit Folder use), and the
+  landmark items inside it (asset type 3, `AT_LANDMARK` — the
+  trunk's `InventoryItem` table), sorted by name like the
+  inventory view sorts its rows. A blank name reads as
+  "UNNAMED LANDMARK" on the row (the chat logs' "Resident"
+  discipline). Paging at nine rows, clamped like the
+  attachment-point picker.
+- The landmark picker view (`app/linkpoint/quest/xr/VrLandmarkPanel.kt`):
+  the `LandmarkPanelState` / `LandmarkPanelLayout` / `LandmarkHit` /
+  `renderLandmarkPanelPixels` quartet — the title carrying the page
+  ("LANDMARKS (2/3)"), one bright row per landmark, PREV / BACK /
+  NEXT in the footer band (dimmed past either end), "LOADING..."
+  while the folder's contents are still being fetched, "NO
+  LANDMARKS YET" for a fetched-but-empty folder — sharing the
+  list layout (`ImPanelLayout`) with the IM view and the
+  attachment-point picker, so the lists can never drift.
+- The region connect (`app/linkpoint/quest/session/RegionConnect.kt`):
+  `teleportLandmark` (reliable TeleportLandmarkRequest, Low 65),
+  false — and sending nothing — when not CONNECTED or with no
+  circuit, like `teleportTo` / `teleportHome`. The simulator
+  answers the same way: a landmark is almost always another
+  region, so its landing arrives as TeleportFinish over the event
+  queue (step 20) and reports through `onTeleportArrived`; a
+  same-region landmark lands with TeleportLocal instead.
+- The teleport view (`app/linkpoint/quest/xr/VrTeleportPanel.kt`):
+  the LANDMARKS button — the action row is now thirds
+  (TELEPORT / HOME / LANDMARKS), like the X / Y / Z row, instead
+  of halves.
+- The activity wiring (`QuestVrActivity.kt`): the `landmarkOpen` /
+  `landmarkPage` / `landmarkStatus` / `landmarkLoading` state +
+  pixel cache, `openLandmarkPicker` (fetches the Landmarks
+  folder's contents on open when they are not loaded yet — the
+  retry the inventory view promised, for this one folder; a
+  folder the skeleton never knew says "NO LANDMARKS FOLDER" at
+  once, a failed fetch says "COULD NOT LOAD" and re-opening
+  retries), `sendTeleportLandmark`, the click dispatch (a row
+  teleports, PREV / NEXT walk the pages, BACK returns to the
+  teleport view), and `setTeleportStatus` — the teleport
+  listeners (start / progress / failure / landing / arrival)
+  and the sends now write to the view that is open, so a
+  landmark teleport's arrival lands on the picker while it is
+  open and on the form when the wearer already went back; the
+  flat status line mirrors the open view the same way. A failed
+  re-enter says "TELEPORT FAILED" on the picker too. The picker
+  closes with the chat panel, on a fresh login, and on session
+  end — a picker from the old login never rides into the new one.
+
+## What the wearer sees
+
+- LANDMARKS on the teleport view opens the picker, listing the
+  wearer's landmarks by name (or "LOADING..." while the folder
+  loads, "NO LANDMARKS YET" when they have none).
+- Tapping a landmark sends the request: the status says
+  `TELEPORTING TO <name>...` (with the fresh-login warning
+  appended while no event queue runs), then `ARRIVED IN
+  <region>` when the arrival comes back, or `TELEPORT FAILED:
+  <the simulator's reason>`.
+- Not connected says `NOT CONNECTED` and leaves the picker open
+  on the same row, so the wearer retries from it.
+- No Landmarks folder in the login skeleton says `NO LANDMARKS
+  FOLDER` — an empty list would claim the wearer has no
+  landmarks when the shell simply does not know where they live.
+- The flat status line carries the same last result (`— Teleport:
+  ARRIVED IN <region>`) so the wearer can read it without
+  reopening the view.
+
+## Honesty rules (all harness-checked)
+
+- Which UUID the request carries: the landmark inventory item's
+  `id` — that is what the base sends, in two places:
+  `ViewerSession.teleportToLandmark` ("Teleports to a landmark
+  by its inventory item id") and the base's
+  `Messages.teleportLandmark` ("AgentData + the landmark item
+  id"), and the flat PC viewer calls it with `item.id`
+  (`pc-seed/.../TextMode.kt`). The vendored trunk copy's comment
+  says "landmark asset UUID" — loose wording on the same field,
+  not a different value; the base governs. If a simulator ever
+  answers that it wants the asset id instead, the fix is a
+  one-line change at the send site — the entry keeps the item id
+  and the model never invents one.
+- No Landmarks folder, or a folder whose contents were never
+  fetched, reads as no landmarks — never as a guessed folder or
+  a stale list from an earlier login (the inventory is
+  per-account and replaced on a fresh login, so the list follows
+  it).
+- Only asset-type-3 items are landmarks: a folder could hold
+  other kinds, and those never appear as rows — a tap on one
+  could never teleport anywhere.
+- A tap sends the tapped row's item id, never the first match
+  (two landmarks sharing a name keep their ids distinct).
+- "LOADING..." and "NO LANDMARKS YET" are different states, and
+  the wearer can tell which one they are in.
+- A failed send leaves the picker open with the refusal on its
+  status line, so the wearer retries from the same row instead
+  of losing it.
+
+## Verify
+
+Host-verified by ProbeHarness section 75 (18 checks, harness 1271
+total): the folder + asset types (FT_LANDMARK 3 / AT_LANDMARK 3),
+the list (sorted, landmark items only, empty without a folder /
+until fetched, non-landmark types excluded), the blank-name label,
+the paging (count + clamping), the picker layout (rows + footer
+hits / misses, rects inside, rows above the footer), the picker
+render (title + rows, LOADING... vs NO LANDMARKS YET, the page in
+the title, the status red on error, PREV / NEXT dimming), the
+teleport view's LANDMARKS button (thirds action row, hit, label),
+and the connect (TeleportLandmarkRequest bytes with the landmark
+item id, nothing before connect). Plus the android compile clean +
+NDK compile clean (real + stub) + the host probe / session /
+swapchain / copy / frame / sample / filament / quad / face checks
+the verify runs. Everything is UNVERIFIED-ON-DEVICE until a real
+Quest runs it.
 
 ## Verify
 

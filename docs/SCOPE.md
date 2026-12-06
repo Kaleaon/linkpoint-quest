@@ -821,8 +821,7 @@ for VR one at a time.
   the chat view's TELEPORT button (bottom row, right of DONE —
   the last free slot on the chat view) + the last result on the
   flat status line. Host-verified by ProbeHarness section 73
-  (29 checks, harness 1236 total). Still owed: landmark teleport,
-  first run on a Quest.
+  (29 checks, harness 1236 total). Still owed: first run on a Quest.
 - [x] Event queue + TeleportFinish arrival, step 20 (landed Dec 6,
   2026 — docs/M6-EVENT-QUEUE.md): the vendored trunk `EventQueue`
   long-polls the region's `EventQueueGet` capability once the caps
@@ -841,7 +840,23 @@ for VR one at a time.
   `eventQueueRunning` — `ARRIVED IN <region>` with the queue,
   the fresh-login warning without it. Host-verified by
   ProbeHarness section 74 (17 checks, harness 1253 total). Still
-  owed: landmark teleport, first run on a Quest.
+  owed: first run on a Quest.
+- [x] Landmark teleport, step 21 (landed Dec 6, 2026 —
+  docs/M6-TELEPORT.md): the pure-Kotlin `VrLandmarks` model (the
+  Landmarks folder, `typeDefault == 3`, resolved from the inventory
+  skeleton; its asset-type-3 items, sorted by name; a blank name
+  reads "UNNAMED LANDMARK") + the landmark picker view on the quad
+  panel (nine rows a page, PREV / BACK / NEXT, "LOADING..." while
+  the folder loads, "NO LANDMARKS YET" when empty) + the region
+  connect's `teleportLandmark` (reliable TeleportLandmarkRequest
+  carrying the row's inventory item id — the base's rule, see
+  docs/M6-TELEPORT.md — false when not CONNECTED) + the teleport
+  view's LANDMARKS button (the action row is now thirds) + the
+  activity's open / fetch / send + the shared teleport status
+  routing (`setTeleportStatus` writes to the view that is open, so
+  a landmark teleport's arrival lands on the picker while it is
+  open). Host-verified by ProbeHarness section 75 (18 checks,
+  harness 1271 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

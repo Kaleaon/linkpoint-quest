@@ -148,6 +148,15 @@ import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
+import app.linkpoint.quest.xr.LANDMARKS_FOLDER_TYPE
+import app.linkpoint.quest.xr.LandmarkEntry
+import app.linkpoint.quest.xr.LandmarkHit
+import app.linkpoint.quest.xr.LandmarkPanelLayout
+import app.linkpoint.quest.xr.LandmarkPanelState
+import app.linkpoint.quest.xr.landmarkPageCount
+import app.linkpoint.quest.xr.landmarkPageRows
+import app.linkpoint.quest.xr.landmarks
+import app.linkpoint.quest.xr.renderLandmarkPanelPixels
 import app.linkpoint.quest.xr.TeleportField
 import app.linkpoint.quest.xr.TeleportForm
 import app.linkpoint.quest.xr.TeleportPanelItem
@@ -1016,6 +1025,64 @@ class QuestVrActivity : Activity() {
     private var lastTeleportState: TeleportPanelState? = null
 
     /**
+     * The landmark picker (M6 step 21 —
+     * docs/M6-TELEPORT.md): a sub-view of the teleport view
+     * — it replaces the form while open, and BACK returns to
+     * it. [landmarkOpen] is volatile because the teleport
+     * listeners read it (through [setTeleportStatus]) from
+     * the region scope; the page + the pixel cache are
+     * loop-thread only, like the teleport form. The picker's
+     * status is its own pair ([landmarkStatus] /
+     * [landmarkStatusError]) — the loading + folder refusals
+     * belong to the picker, not the form — and the teleport
+     * listeners write whichever view is open, through
+     * [setTeleportStatus], so a landmark teleport's arrival
+     * lands on the picker when it is open and on the form
+     * when the wearer already went back.
+     */
+    @Volatile
+    var landmarkOpen: Boolean = false
+        private set
+    private var landmarkPage: Int = 0
+    @Volatile
+    private var landmarkStatus: String = ""
+    @Volatile
+    private var landmarkStatusError: Boolean = false
+
+    /**
+     * Whether the Landmarks folder's contents are being
+     * fetched (M6 step 21) — loop-thread + region scope, like
+     * the inventory's loading flag. While true the picker
+     * draws "LOADING..." instead of rows.
+     */
+    @Volatile
+    private var landmarkLoading: Boolean = false
+
+    /** The last landmark-picker pixels rendered + the state they were rendered from (M6 step 21). */
+    private var lastLandmarkPixels: ByteArray? = null
+    private var lastLandmarkState: LandmarkPanelState? = null
+
+    /**
+     * Writes a teleport result (M6 step 21) to the view that
+     * is open: the landmark picker's status while it is open,
+     * the teleport view's otherwise. The teleport listeners
+     * (start / progress / failure / landing / arrival) and
+     * the sends route through here, so a landmark teleport's
+     * arrival lands on the picker when the wearer is still
+     * looking at it and on the form when they already went
+     * back — never on a closed view.
+     */
+    private fun setTeleportStatus(status: String, error: Boolean) {
+        if (landmarkOpen) {
+            landmarkStatus = status
+            landmarkStatusError = error
+        } else {
+            teleportStatus = status
+            teleportStatusError = error
+        }
+    }
+
+    /**
      * The item the attachment-point picker is open for (M6
      * step 17 — docs/M6-INVENTORY.md), or null when closed.
      * Loop-thread only, like [inventoryOpen]: the picker is
@@ -1643,6 +1710,36 @@ class QuestVrActivity : Activity() {
             lastInventoryState = state
             return pixels
         }
+        if (landmarkOpen) {
+            // The landmark picker (M6 step 21): the wearer's
+            // landmarks from the Landmarks folder, read live
+            // each frame, so a fetch landing while the view is
+            // open fills its rows at once. The page clamps
+            // against the live list, so a fetch that shrank it
+            // never reads past the end. The status is the
+            // picker's own — the teleport listeners write it
+            // while this view is open, through setTeleportStatus.
+            val all = landmarks(inventory)
+            val count = landmarkPageCount(all)
+            val page = landmarkPage.coerceIn(0, count - 1)
+            val state = LandmarkPanelState(
+                entries = landmarkPageRows(all, page),
+                page = page,
+                pageCount = count,
+                loading = landmarkLoading,
+                hover = hover,
+                status = landmarkStatus,
+                statusError = landmarkStatusError,
+            )
+            val cached = lastLandmarkPixels
+            if (cached != null && lastLandmarkState == state) return cached
+            val pixels = renderLandmarkPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastLandmarkPixels = pixels
+            lastLandmarkState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -2092,10 +2189,37 @@ class QuestVrActivity : Activity() {
         // not up from it (the keyboard's keys are panel clicks
         // too, and they belong to the keyboard block below,
         // which types the field). A field tap opens the VR
+        // The landmark picker (M6 step 21): a row teleports
+        // to that landmark; PREV / NEXT walk the pages; BACK
+        // returns to the teleport view. A tap on an empty row
+        // (past the last landmark on the page) does nothing —
+        // the row index resolves against the visible entries,
+        // never past them.
+        if (landmarkOpen && keyboardField == null) {
+            val hit = LandmarkPanelLayout.hitAt(click.u, click.v) ?: return
+            when (hit) {
+                is LandmarkHit.LandmarkRow -> {
+                    val entries = landmarkPageRows(
+                        landmarks(inventory), landmarkPage,
+                    )
+                    entries.getOrNull(hit.index)?.let { sendTeleportLandmark(it) }
+                }
+                LandmarkHit.Prev -> {
+                    if (landmarkPage > 0) landmarkPage--
+                }
+                LandmarkHit.Next -> {
+                    val count = landmarkPageCount(landmarks(inventory))
+                    if (landmarkPage < count - 1) landmarkPage++
+                }
+                LandmarkHit.Back -> landmarkOpen = false
+            }
+            return
+        }
         // keyboard on that field — DONE on the keyboard returns
         // here; TELEPORT sends the parsed form (the region
         // lookup, then the request); HOME sends the
-        // teleport-home request with no form; BACK returns to
+        // teleport-home request with no form; LANDMARKS opens
+        // the landmark picker (M6 step 21); BACK returns to
         // the chat view (the form + the status stand, so the
         // wearer can read the last result without retyping).
         if (teleportOpen && keyboardField == null) {
@@ -2119,6 +2243,7 @@ class QuestVrActivity : Activity() {
                 }
                 TeleportPanelItem.TELEPORT -> sendTeleport()
                 TeleportPanelItem.HOME -> sendTeleportHome()
+                TeleportPanelItem.LANDMARKS -> openLandmarkPicker()
                 TeleportPanelItem.BACK -> teleportOpen = false
             }
             return
@@ -2482,37 +2607,31 @@ class QuestVrActivity : Activity() {
         val form = teleportForm
         val destination = form.parse()
         if (destination == null) {
-            teleportStatus = form.refusal() ?: "CANNOT TELEPORT"
-            teleportStatusError = true
+            setTeleportStatus(form.refusal() ?: "CANNOT TELEPORT", true)
             runOnUiThread { renderStatus() }
             return
         }
         val currentRegion = regionConnect?.region?.name ?: ""
         val crossRegion = isCrossRegion(destination.region, currentRegion)
-        teleportStatus = "TELEPORTING..."
-        teleportStatusError = false
+        setTeleportStatus("TELEPORTING...", false)
         runOnUiThread { renderStatus() }
         regionScope.launch {
             when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
                 null, RegionLookup.NotConnected -> {
-                    teleportStatus = "NOT CONNECTED"
-                    teleportStatusError = true
+                    setTeleportStatus("NOT CONNECTED", true)
                 }
                 RegionLookup.TimedOut -> {
-                    teleportStatus = "REGION LOOKUP TIMED OUT"
-                    teleportStatusError = true
+                    setTeleportStatus("REGION LOOKUP TIMED OUT", true)
                 }
                 RegionLookup.NoSuchRegion -> {
-                    teleportStatus = "NO REGION NAMED ${destination.region.uppercase()}"
-                    teleportStatusError = true
+                    setTeleportStatus("NO REGION NAMED ${destination.region.uppercase()}", true)
                 }
                 is RegionLookup.Found -> {
                     val sent = regionConnect?.teleportTo(
                         lookup.regionHandle, destination.x, destination.y, destination.z,
                     ) ?: false
                     if (!sent) {
-                        teleportStatus = "NOT CONNECTED"
-                        teleportStatusError = true
+                        setTeleportStatus("NOT CONNECTED", true)
                     } else if (crossRegion) {
                         // The arrival comes back over the event
                         // queue while it runs (M6 step 20); with
@@ -2520,16 +2639,17 @@ class QuestVrActivity : Activity() {
                         // again after the move — the status is the
                         // send-time read, and the arrival listener
                         // overwrites it when the re-enter lands.
-                        teleportStatus = if (regionConnect?.eventQueueRunning == true) {
-                            "TELEPORTING TO ${destination.region.uppercase()}..."
-                        } else {
-                            "TELEPORTING TO ${destination.region.uppercase()} - " +
-                                "LOG IN AGAIN AFTER THE MOVE"
-                        }
-                        teleportStatusError = false
+                        setTeleportStatus(
+                            if (regionConnect?.eventQueueRunning == true) {
+                                "TELEPORTING TO ${destination.region.uppercase()}..."
+                            } else {
+                                "TELEPORTING TO ${destination.region.uppercase()} - " +
+                                    "LOG IN AGAIN AFTER THE MOVE"
+                            },
+                            false,
+                        )
                     } else {
-                        teleportStatus = "TELEPORTING..."
-                        teleportStatusError = false
+                        setTeleportStatus("TELEPORTING...", false)
                     }
                 }
             }
@@ -2548,14 +2668,87 @@ class QuestVrActivity : Activity() {
     private fun sendTeleportHome() {
         val sent = regionConnect?.teleportHome() ?: false
         if (!sent) {
-            teleportStatus = "NOT CONNECTED"
-            teleportStatusError = true
+            setTeleportStatus("NOT CONNECTED", true)
         } else if (regionConnect?.eventQueueRunning == true) {
-            teleportStatus = "TELEPORTING HOME..."
-            teleportStatusError = false
+            setTeleportStatus("TELEPORTING HOME...", false)
         } else {
-            teleportStatus = "TELEPORTING HOME... - LOG IN AGAIN AFTER THE MOVE"
-            teleportStatusError = false
+            setTeleportStatus("TELEPORTING HOME... - LOG IN AGAIN AFTER THE MOVE", false)
+        }
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * Opens the landmark picker (M6 step 21) from the
+     * teleport view's LANDMARKS button — loop thread. The
+     * page resets to the first and the picker's status
+     * clears, so a stale result never reads as this visit's;
+     * then the Landmarks folder's contents are fetched when
+     * they are not loaded yet — the retry the inventory view
+     * promised on open, for this one folder. The fetch runs
+     * on the region scope, never the loop thread: while it
+     * is in flight the picker lists nothing and draws
+     * "LOADING...", and the merge lands the rows the frame
+     * it returns (the pixels provider reads the live
+     * inventory each frame). A folder the skeleton never
+     * knew says "NO LANDMARKS FOLDER" at once — an empty
+     * list would claim the wearer has no landmarks when the
+     * shell simply does not know where they live. A failed
+     * fetch says "COULD NOT LOAD" — re-opening the picker
+     * retries. The failure status only lands when the picker
+     * is still open: a fetch for a picker the wearer already
+     * left never writes on the form's view.
+     */
+    private fun openLandmarkPicker() {
+        landmarkOpen = true
+        landmarkPage = 0
+        landmarkStatus = ""
+        landmarkStatusError = false
+        val folder = inventory.folderByType(LANDMARKS_FOLDER_TYPE) ?: run {
+            setTeleportStatus("NO LANDMARKS FOLDER", true)
+            return
+        }
+        if (folder in inventory.state.loaded || landmarkLoading) return
+        val rc = regionConnect ?: return
+        landmarkLoading = true
+        regionScope.launch {
+            val contents = try {
+                rc.fetchInventoryFolder(folder)
+            } catch (_: Exception) {
+                landmarkLoading = false
+                if (landmarkOpen) setTeleportStatus("COULD NOT LOAD", true)
+                return@launch
+            }
+            landmarkLoading = false
+            if (contents != null) {
+                inventory = inventory.withContents(contents)
+            }
+        }
+    }
+
+    /**
+     * Teleports to a landmark (M6 step 21) — loop thread.
+     * The request rides the region connect's
+     * `teleportLandmark` (reliable TeleportLandmarkRequest
+     * carrying the row's inventory item id — the base's
+     * rule). A landmark is almost always another region, so
+     * the status says TELEPORTING TO <name>... while the
+     * event queue runs (M6 step 20 — the arrival comes back
+     * over it) and adds the fresh-login warning while it
+     * does not. A failed send (not connected) says so at
+     * once and leaves the picker open on the same row, so
+     * the wearer retries from it instead of losing it.
+     */
+    private fun sendTeleportLandmark(entry: LandmarkEntry) {
+        val sent = regionConnect?.teleportLandmark(entry.itemId) ?: false
+        if (!sent) {
+            setTeleportStatus("NOT CONNECTED", true)
+        } else if (regionConnect?.eventQueueRunning == true) {
+            setTeleportStatus("TELEPORTING TO ${entry.label.uppercase()}...", false)
+        } else {
+            setTeleportStatus(
+                "TELEPORTING TO ${entry.label.uppercase()} - LOG IN AGAIN AFTER THE MOVE",
+                false,
+            )
         }
         runOnUiThread { renderStatus() }
     }
@@ -2979,6 +3172,7 @@ class QuestVrActivity : Activity() {
         friendSessionId = null
         inventoryOpen = false
         teleportOpen = false
+        landmarkOpen = false
         inventoryFolderId = null
         closePointPicker()
         inventoryStatus = ""
@@ -3357,7 +3551,11 @@ class QuestVrActivity : Activity() {
      * the view.
      */
     private fun teleportLine(): String {
-        val status = teleportStatus
+        // The open view's status (M6 step 21): the landmark
+        // picker's while it is open, the teleport view's
+        // otherwise — the flat line mirrors the view the
+        // wearer is looking at, through setTeleportStatus.
+        val status = if (landmarkOpen) landmarkStatus else teleportStatus
         if (status.isEmpty()) return ""
         return " — Teleport: $status"
     }
@@ -3548,10 +3746,18 @@ class QuestVrActivity : Activity() {
                     // The teleport view goes with it too (M6 step
                     // 19) — its form resets to the defaults the
                     // same way, its status clears the same way.
+                    // The landmark picker goes with it as well
+                    // (M6 step 21) — a picker from the old login
+                    // never rides into the new one.
                     teleportOpen = false
                     teleportForm = TeleportForm()
                     teleportStatus = ""
                     teleportStatusError = false
+                    landmarkOpen = false
+                    landmarkPage = 0
+                    landmarkStatus = ""
+                    landmarkStatusError = false
+                    landmarkLoading = false
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall
@@ -4035,11 +4241,17 @@ class QuestVrActivity : Activity() {
                         // region + coordinates from the old login
                         // never rides into the new one — while the
                         // status clears with it, so a stale result
-                        // never reads as this login's.
+                        // never reads as this login's. The landmark
+                        // picker goes with it as well (M6 step 21).
                         teleportOpen = false
                         teleportForm = TeleportForm()
                         teleportStatus = ""
                         teleportStatusError = false
+                        landmarkOpen = false
+                        landmarkPage = 0
+                        landmarkStatus = ""
+                        landmarkStatusError = false
+                        landmarkLoading = false
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +
@@ -4085,15 +4297,18 @@ class QuestVrActivity : Activity() {
                                             regionChangeStatusText(result.avatarName, change)
                                         // A failed re-enter kills the
                                         // connection (M6 step 20): when
-                                        // the teleport view is open, its
-                                        // status says so too — otherwise
-                                        // a "TELEPORTING TO ..." line
-                                        // would stand forever with no
-                                        // arrival coming. The flat line
-                                        // already carries the reason.
-                                        if (teleportOpen && change is RegionChange.Failed) {
-                                            teleportStatus = "TELEPORT FAILED"
-                                            teleportStatusError = true
+                                        // the teleport view — or its
+                                        // landmark picker (M6 step 21)
+                                        // — is open, its status says so
+                                        // too — otherwise a "TELEPORTING
+                                        // TO ..." line would stand
+                                        // forever with no arrival coming.
+                                        // The flat line already carries
+                                        // the reason.
+                                        if ((teleportOpen || landmarkOpen) &&
+                                            change is RegionChange.Failed
+                                        ) {
+                                            setTeleportStatus("TELEPORT FAILED", true)
                                         }
                                         refreshFormSnapshot()
                                         renderStatus()
@@ -4262,24 +4477,25 @@ class QuestVrActivity : Activity() {
                                 // TELEPORTING... until the wearer logs in
                                 // again.
                                 onTeleportStart = {
-                                    teleportStatus = "TELEPORTING..."
-                                    teleportStatusError = false
+                                    setTeleportStatus("TELEPORTING...", false)
                                     runOnUiThread { renderStatus() }
                                 },
                                 onTeleportProgress = { progress ->
-                                    teleportStatus = progress.message.ifBlank { "TELEPORTING..." }
-                                    teleportStatusError = false
+                                    setTeleportStatus(
+                                        progress.message.ifBlank { "TELEPORTING..." }, false,
+                                    )
                                     runOnUiThread { renderStatus() }
                                 },
                                 onTeleportFailed = { failed ->
-                                    teleportStatus = "TELEPORT FAILED: " +
-                                        failed.reason.ifBlank { "UNKNOWN REASON" }
-                                    teleportStatusError = true
+                                    setTeleportStatus(
+                                        "TELEPORT FAILED: " +
+                                            failed.reason.ifBlank { "UNKNOWN REASON" },
+                                        true,
+                                    )
                                     runOnUiThread { renderStatus() }
                                 },
                                 onTeleportLocal = {
-                                    teleportStatus = "ARRIVED"
-                                    teleportStatusError = false
+                                    setTeleportStatus("ARRIVED", false)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // A cross-region teleport's arrival (M6
@@ -4293,9 +4509,11 @@ class QuestVrActivity : Activity() {
                                 // on the region scope, so the rewrite
                                 // posts to the UI thread.
                                 onTeleportArrived = { region ->
-                                    teleportStatus = "ARRIVED IN " +
-                                        region.name.ifBlank { "THE NEXT REGION" }.uppercase()
-                                    teleportStatusError = false
+                                    setTeleportStatus(
+                                        "ARRIVED IN " +
+                                            region.name.ifBlank { "THE NEXT REGION" }.uppercase(),
+                                        false,
+                                    )
                                     runOnUiThread {
                                         loginStatusView.text =
                                             teleportArrivedStatusText(result.avatarName, region)

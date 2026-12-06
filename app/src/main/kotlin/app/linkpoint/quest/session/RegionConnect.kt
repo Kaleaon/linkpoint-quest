@@ -1576,6 +1576,30 @@ class RegionConnect(
         return true
     }
 
+    /**
+     * Teleport to a landmark (M6 teleport, step 21 —
+     * docs/M6-TELEPORT.md): a reliable TeleportLandmarkRequest
+     * carrying the landmark's inventory item id (the base's
+     * rule — linkpoint-base `ViewerSession.teleportToLandmark`
+     * sends the item id, and the flat PC viewer calls it with
+     * `item.id`; the vendored trunk builder's "asset UUID"
+     * wording is loose, the base governs — see
+     * `app/linkpoint/quest/xr/VrLandmarks.kt`). Returns false
+     * — and sends nothing — when not CONNECTED or with no
+     * circuit. The simulator answers the same way as
+     * [teleportTo]: a landmark is almost always another
+     * region, so its landing arrives as TeleportFinish over
+     * the event queue, which re-enters on the destination and
+     * reports through [onTeleportArrived] (M6 step 20) — a
+     * same-region landmark lands with TeleportLocal instead.
+     */
+    fun teleportLandmark(landmarkItemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.teleportLandmark(agentId(), sessionId(), landmarkItemId))
+        return true
+    }
+
     /** The trunk's agentUpdateLoop: an idle update every second while connected. */
     private suspend fun agentUpdateLoop() {
         while (scope.isActive) {

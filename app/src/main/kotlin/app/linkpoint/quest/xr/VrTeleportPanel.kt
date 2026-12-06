@@ -15,7 +15,7 @@ import kotlin.math.max
  * and the other chat views — no native change rides this step.
  *
  * The view: a REGION field, X / Y / Z fields, TELEPORT + HOME
- * buttons, BACK. Tapping a field opens the VR keyboard
+ * + LANDMARKS buttons, BACK. Tapping a field opens the VR keyboard
  * ([VrKeyboard]) with that field as its field
  * ([LoginFormField.TELEPORT_REGION] / TELEPORT_X / TELEPORT_Y /
  * TELEPORT_Z) — the keyboard's edits land on the form, DONE on
@@ -34,7 +34,7 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, or BACK. */
+/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, or BACK. */
 enum class TeleportPanelItem {
     /** The region-name field — tapping it opens the VR keyboard on the region. */
     REGION,
@@ -48,6 +48,11 @@ enum class TeleportPanelItem {
     TELEPORT,
     /** Teleports home — no form, no lookup, the null-landmark request. */
     HOME,
+    /**
+     * Opens the landmark picker (M6 step 21) — the wearer's
+     * landmarks from the Landmarks folder, one tap each.
+     */
+    LANDMARKS,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -59,7 +64,8 @@ enum class TeleportPanelItem {
  * fractions are the 1024×512 pixel layout (title at y 20, the
  * REGION label at y 48 with its box at y 64..116, the X / Y / Z
  * labels at y 128 with their boxes at y 144..196, TELEPORT +
- * HOME at y 216..268, the cross-region hint at y 320, BACK at y
+ * HOME + LANDMARKS at y 216..268 — thirds, like the X / Y / Z
+ * row — the cross-region hint at y 320, BACK at y
  * 392..436 — the chat DONE's spot, so the close button sits in
  * the same place across views — and the status line at y 478),
  * so the layout survives any panel size.
@@ -73,10 +79,12 @@ object TeleportPanelLayout {
     val yBox = PanelRect(0.3594f, 0.2812f, 0.2812f, 0.1016f)
     /** The Z field — the right third of the coordinates row. */
     val zBox = PanelRect(0.6719f, 0.2812f, 0.2812f, 0.1016f)
-    /** TELEPORT — the left half of the action row. */
-    val teleportButton = PanelRect(0.0469f, 0.4219f, 0.4219f, 0.1016f)
-    /** HOME — the right half of the action row. */
-    val homeButton = PanelRect(0.5312f, 0.4219f, 0.4219f, 0.1016f)
+    /** TELEPORT — the left third of the action row. */
+    val teleportButton = PanelRect(0.0469f, 0.4219f, 0.2812f, 0.1016f)
+    /** HOME — the middle third of the action row. */
+    val homeButton = PanelRect(0.3594f, 0.4219f, 0.2812f, 0.1016f)
+    /** LANDMARKS — the right third of the action row (M6 step 21). */
+    val landmarksButton = PanelRect(0.6719f, 0.4219f, 0.2812f, 0.1016f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -87,6 +95,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.Z -> zBox
         TeleportPanelItem.TELEPORT -> teleportButton
         TeleportPanelItem.HOME -> homeButton
+        TeleportPanelItem.LANDMARKS -> landmarksButton
         TeleportPanelItem.BACK -> backButton
     }
 
@@ -165,7 +174,7 @@ fun renderTeleportPanelPixels(
     drawTeleportField(pixels, width, height, state, TeleportField.Y, "Y", valueScale)
     drawTeleportField(pixels, width, height, state, TeleportField.Z, "Z", valueScale)
 
-    // TELEPORT + HOME: teal, side by side on the action row.
+    // TELEPORT + HOME + LANDMARKS: teal, thirds on the action row.
     drawTeleportButton(
         pixels, width, height, state,
         TeleportPanelLayout.teleportButton, "TELEPORT", valueScale,
@@ -173,6 +182,10 @@ fun renderTeleportPanelPixels(
     drawTeleportButton(
         pixels, width, height, state,
         TeleportPanelLayout.homeButton, "HOME", valueScale,
+    )
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.landmarksButton, "LANDMARKS", valueScale,
     )
 
     // The cross-region hint, centred between the action row and
@@ -268,7 +281,7 @@ private fun drawTeleportField(
     fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
 }
 
-/** One teal button of the teleport view (TELEPORT, HOME, BACK). */
+/** One teal button of the teleport view (TELEPORT, HOME, LANDMARKS, BACK). */
 private fun drawTeleportButton(
     pixels: ByteArray,
     width: Int,

@@ -1,0 +1,240 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 21 — the landmark picker view
+ * (docs/M6-TELEPORT.md).
+ *
+ * Pure Kotlin, no Android imports: the teleport view's
+ * LANDMARKS button opens this picker — the same quad
+ * panel, the same list layout, the same laser +
+ * trigger-click pointer as the inventory list and the
+ * attachment-point picker — and the wearer picks a
+ * landmark: tapping a row teleports to it through the
+ * region connect's `teleportLandmark` (reliable
+ * TeleportLandmarkRequest, Low 65, carrying the row's
+ * inventory item id — the base's rule, see VrLandmarks.kt) and the view's status reports the
+ * send + the arrival the same way the teleport view's
+ * does (TeleportStart / Progress / Failed / Local, or
+ * TeleportFinish over the event queue for the usual
+ * cross-region landmark — a landmark is almost always
+ * another region). BACK closes it back to the teleport
+ * view without teleporting.
+ *
+ * The list is the wearer's landmarks ([landmarks]) over
+ * the list layout's nine rows a page, so PREV / NEXT walk
+ * them; a page past either end clamps, never reads past
+ * the list, and a disabled PREV / NEXT draws dimmed
+ * ([BUTTON_FILL_BUSY], the offer view's dimmed-button
+ * idiom) so the wearer sees it does nothing before
+ * tapping it. The title carries the page ("LANDMARKS
+ * (2/3)") because the status line belongs to the teleport
+ * result, not the paging. While the folder's contents are
+ * still being fetched the rows read "LOADING..."; a
+ * fetched-but-empty folder reads "NO LANDMARKS YET" —
+ * the two states are different, and the wearer can tell
+ * which one they are in. A folder the skeleton never knew
+ * is a status-line refusal ("NO LANDMARKS FOLDER"), not
+ * an empty list — an empty list would claim the wearer
+ * has no landmarks when the shell simply does not know
+ * where they live.
+ *
+ * Honesty rules: the picker lists the Landmarks folder's
+ * landmark items and nothing else — an item of another
+ * asset type never appears as a row, and a tap sends the
+ * tapped row's item id, never a guessed one; a send with
+ * nowhere to go ("NOT CONNECTED") leaves the picker open
+ * with the refusal on its status line, so the wearer
+ * retries from the same row instead of losing it.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One snapshot of the landmark picker, as the panel draws
+ * it. [entries] is the visible slice of the landmark list
+ * ([landmarkPageRows]); [page] / [pageCount] drive the
+ * PREV / NEXT dimming; [loading] is whether the folder's
+ * contents are still being fetched; [hover] is the loop
+ * thread's live hover; [status] is the one-line
+ * confirmation / refusal shown at the bottom.
+ */
+data class LandmarkPanelState(
+    val entries: List<LandmarkEntry> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val loading: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the landmark picker — a landmark row (by visible index) or a footer button. */
+sealed interface LandmarkHit {
+    /** A tap on the [index]-th visible landmark row — teleports to that landmark. */
+    data class LandmarkRow(val index: Int) : LandmarkHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : LandmarkHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : LandmarkHit
+    /** BACK — closes the picker back to the teleport view. */
+    object Back : LandmarkHit
+}
+
+/**
+ * The picker's hit test — the attachment-point picker's
+ * layout, shared by design: the same 1024×512 panel, the
+ * same nine rows at 28 px pitch, the same BACK rect, so
+ * the lists can never drift. PREV and NEXT flank BACK in
+ * the same footer band. The hit type is the picker's own
+ * ([LandmarkHit]) so the activity's `when` reads as
+ * landmark, not inventory.
+ */
+object LandmarkPanelLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit,
+     * never a crash.
+     */
+    fun hitAt(u: Float, v: Float): LandmarkHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return LandmarkHit.Back
+        if (prevButton.contains(u, v)) return LandmarkHit.Prev
+        if (nextButton.contains(u, v)) return LandmarkHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return LandmarkHit.LandmarkRow(row)
+    }
+}
+
+/**
+ * Renders the landmark picker into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view, the inventory
+ * view and the point picker, so the upload swizzles R↔B
+ * for a BGRA runtime exactly like the copy does. [width] /
+ * [height] must be positive (a programming error throws);
+ * any size works — the layout is fractional, the font
+ * scales with the height.
+ *
+ * One row per landmark — the landmark's name, bright,
+ * because every row teleports when tapped. The footer
+ * carries PREV / BACK / NEXT: PREV draws dimmed on the
+ * first page and NEXT on the last, so a button that does
+ * nothing says so before it is tapped. A row longer than
+ * the list area clips to its prefix; a status longer than
+ * the panel clips to its centred prefix.
+ */
+fun renderLandmarkPanelPixels(
+    state: LandmarkPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred — "LANDMARKS", with the page when there
+    // is more than one, clipped to the panel like the status
+    // line, so a long title never draws off the panel's edge.
+    val title = if (state.pageCount > 1) {
+        "LANDMARKS (${state.page + 1}/${state.pageCount})"
+    } else {
+        "LANDMARKS"
+    }
+    val maxTitleChars = max(1, width / (6 * titleScale))
+    drawTextCentred(
+        pixels, width, height, title.take(maxTitleChars), titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The landmark rows: one row each, all bright — every row
+    // teleports when tapped. While the folder is still being
+    // fetched the rows read "LOADING..."; a fetched-but-empty
+    // folder reads "NO LANDMARKS YET" — the two states are
+    // different, and the wearer can tell which one they are in.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    val maxChars = max(1, lw / (6 * lineScale))
+    if (state.loading) {
+        drawText(
+            pixels, width, height, "LOADING...", lineScale,
+            lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else if (state.entries.isEmpty()) {
+        drawText(
+            pixels, width, height, "NO LANDMARKS YET", lineScale,
+            lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        state.entries.take(LANDMARK_PICKER_VISIBLE_ROWS).forEachIndexed { i, entry ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, entry.label.take(maxChars),
+                lineScale, lx, y, VALUE_TEXT,
+            )
+        }
+    }
+
+    // The footer: PREV / BACK / NEXT. A button past its end
+    // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
+    // dimmed-button idiom); a hovered live button wears the
+    // hover fill + outline.
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+        val (bx, by, bw, bh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx, by, bw, bh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+    }
+    drawFooterButton(LandmarkPanelLayout.prevButton, "PREV", state.page <= 0)
+    drawFooterButton(LandmarkPanelLayout.backButton, "BACK", false)
+    drawFooterButton(LandmarkPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

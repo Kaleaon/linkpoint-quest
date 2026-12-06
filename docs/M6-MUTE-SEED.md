@@ -1,5 +1,7 @@
 # M6, step 36 — the grid mute-list seed fetch (Dec 6, 2026)
 
+Remote: c89eb5cc348051cfc7807a5acd9f1dc1d50fdf65 (tree 687c11a2b587523669a8752903a24a837f2a81a5, parent 019a69f4bb4b8b1f485de60943a5ed183396d5af).
+
 A mute made on the flat viewer now suppresses in VR
 too: on every connect the shell asks the simulator
 for the resident's mute list and merges its object

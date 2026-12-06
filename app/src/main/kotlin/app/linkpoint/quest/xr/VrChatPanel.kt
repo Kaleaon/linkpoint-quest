@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, or OFFERS. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, or FRIENDS. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -74,6 +74,13 @@ enum class ChatPanelItem {
      * waits for an answer.
      */
     OFFERS,
+    /**
+     * Opens the friend-request list (M6 step 11) — the wearer
+     * reads and answers requests from there; BACK returns
+     * here. The label carries the unanswered count while any
+     * request waits for an answer.
+     */
+    FRIENDS,
 }
 
 /**
@@ -109,6 +116,16 @@ object ChatPanelLayout {
      * ("OFFERS (99+)") still fits its rect.
      */
     val offerButton = PanelRect(0.2344f, 0.0195f, 0.1719f, 0.0586f)
+    /**
+     * FRIENDS — top row, right of the centred title and left
+     * of IMS; opens the friend-request list (M6 step 11).
+     * The same width as GROUPS so the badged label
+     * ("FRIENDS (99+)") still fits its rect. The centred
+     * title ("CHAT", 96 px at 1024 wide) ends at 0.5469 and
+     * IMS starts at 0.8281, so this rect (0.6094..0.7813) is
+     * clear of both.
+     */
+    val friendButton = PanelRect(0.6094f, 0.0195f, 0.1719f, 0.0586f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -118,6 +135,7 @@ object ChatPanelLayout {
         ChatPanelItem.IMS -> imButton
         ChatPanelItem.GROUPS -> groupButton
         ChatPanelItem.OFFERS -> offerButton
+        ChatPanelItem.FRIENDS -> friendButton
     }
 
     /**
@@ -154,6 +172,8 @@ data class ChatPanelState(
     val groupUnread: Int = 0,
     /** Offers still waiting for an answer — the OFFERS button's count badge (M6 step 9). */
     val offerUnanswered: Int = 0,
+    /** Friend requests still waiting for an answer — the FRIENDS button's count badge (M6 step 11). */
+    val friendUnanswered: Int = 0,
     /** "Pyn is typing..." — the IM thread view's presence line (M6 step 7); blank when nobody is typing. */
     val typingLine: String = "",
 )
@@ -210,11 +230,11 @@ class ChatPanelToggle {
  * passes its peer's name, M6 step 4, the group session view
  * its group's display name, M6 step 6), [doneLabel] the bottom
  * button's label ("DONE" — the thread / session views pass
- * "BACK"), and [showImButton] whether the IMS, GROUPS and
- * OFFERS buttons draw (the thread / session views are already
- * inside the IMs / groups, so they hide all three). The
- * defaults are the chat view itself, so existing callers are
- * unchanged.
+ * "BACK"), and [showImButton] whether the IMS, GROUPS,
+ * OFFERS and FRIENDS buttons draw (the thread / session views
+ * are already inside the IMs / groups, so they hide all four).
+ * The defaults are the chat view itself, so existing callers
+ * are unchanged.
  */
 fun renderChatPanelPixels(
     state: ChatPanelState,
@@ -305,6 +325,28 @@ fun renderChatPanelPixels(
         val offerLabel = if (state.offerUnanswered > 0) "OFFERS ($offerCount)" else "OFFERS"
         val offerY = oy + (oh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, offerLabel, lineScale, ox + ow / 2, offerY, BUTTON_TEXT)
+
+        // FRIENDS — top row, right of the centred title and
+        // left of IMS, opens the friend-request list (M6 step
+        // 11); the label carries the unanswered count while
+        // any request waits for an answer ("FRIENDS (2)"),
+        // capped at 99+ so it fits the button. The friend view
+        // hides it: it is already inside the requests.
+        val (fx, fy, fw, fh) = intArrayOf(
+            (ChatPanelLayout.friendButton.x * width).toInt(),
+            (ChatPanelLayout.friendButton.y * height).toInt(),
+            (ChatPanelLayout.friendButton.w * width).toInt(),
+            (ChatPanelLayout.friendButton.h * height).toInt(),
+        )
+        val friendHovered = state.hover?.let { ChatPanelLayout.friendButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, fx, fy, fw, fh, if (friendHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (friendHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val friendCount = if (state.friendUnanswered > 99) "99+" else state.friendUnanswered.toString()
+        val friendLabel = if (state.friendUnanswered > 0) "FRIENDS ($friendCount)" else "FRIENDS"
+        val friendY = fy + (fh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, friendLabel, lineScale, fx + fw / 2, friendY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

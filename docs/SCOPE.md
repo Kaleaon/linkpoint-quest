@@ -656,8 +656,21 @@ for VR one at a time.
   count. The answer is not an ImprovedInstantMessage: dialogs
   39/40 are what the grid sends the offerer. Host-verified by
   ProbeHarness section 64 (17 checks, harness 1094 total).
-  Still owed: the friend view + ACCEPT / DECLINE buttons,
-  first run on a Quest.
+  Still owed: the friend view + ACCEPT / DECLINE buttons (now
+  landed — see below), first run on a Quest.
+- [x] The friend view + ACCEPT / DECLINE buttons, step 11
+  (landed Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin
+  `VrFriendPanel` (the friend list + one request's details —
+  FROM / MESSAGE / STATUS — with ACCEPT and DECLINE on the
+  same quad panel, reached from the chat view's FRIENDS button,
+  badged with the unanswered count), the answer riding the
+  region connect's `answerFriendshipOffer` path (the entry
+  marked only after the send succeeds, an answered request's
+  buttons dimmed and inert so answering twice can never
+  befriend twice), and the unanswered count clearing request
+  by request as the wearer answers. Host-verified by
+  ProbeHarness section 65 (11 checks, harness 1105 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

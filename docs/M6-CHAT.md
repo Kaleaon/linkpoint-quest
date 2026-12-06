@@ -1,4 +1,4 @@
-# M6 parity — in-world chat, steps 1–10: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model + the offer view + ACCEPT / DECLINE buttons + friendship offers as their own accept/decline model
+# M6 parity — in-world chat, steps 1–11: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model + the offer view + ACCEPT / DECLINE buttons + friendship offers as their own accept/decline model + the friend view + ACCEPT / DECLINE buttons
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
@@ -8,7 +8,7 @@ total); step 5 by section 59 (20 checks, harness 1015 total);
 step 6 by section 60 (18 checks, harness 1033 total); step 7 by
 section 61 (16 checks, harness 1049 total); step 8 by section
 62 (17 checks, harness 1066 total); step 9 by section 63 (11 checks, harness 1077 total); step 10 by section
-64 (17 checks, harness 1094 total).
+64 (17 checks, harness 1094 total); step 11 by section 65 (11 checks, harness 1105 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
@@ -822,3 +822,85 @@ views ride. The face-driven social cues for others over Layer
 2 are still blocked on the base surface (linkpoint-base remote
 main unchanged at `f251ca87`, no gaze→LookAt surface yet).
 First run on a Quest is still owed.
+
+## Step 11 — the friend view + ACCEPT / DECLINE buttons
+
+Landed Dec 5, 2026. The friend log step 10 built becomes
+something the wearer can read and answer while in-world: the
+chat view gains a FRIENDS button that opens the friend list,
+and a row opens that request — its sender, message and answer
+state — with ACCEPT and DECLINE side by side and BACK under
+them. The answer rides the region connect's
+`answerFriendshipOffer` path step 10 built; this step adds no
+wire code — only the shell-side view around it.
+
+- **The pure panel** — `app/linkpoint/quest/xr/VrFriendPanel.kt`:
+  `FriendPanelMode` (LIST / FRIEND), `FriendPanelState` (the
+  visible slice of the log, or the open request, plus hover and
+  the status line), `VrFriendLog.listedFriends` (the latest
+  request first, then the rest newest-created first — the same
+  order the thread, session and offer lists use),
+  `FriendPanelLayout` (the list's hit test, shared with the IM
+  thread list's layout — the same nine rows at 28 px pitch, the
+  same BACK rect), and `FriendDetailLayout` (the detail's hit
+  test: ACCEPT / DECLINE on the composer row, BACK on the
+  form's button rect — the offer detail's rects, so the two
+  answer views can never drift). The list rows read "Pyn: be
+  my friend", with " (ACCEPTED)" / " (DECLINED)" while
+  answered — unanswered rows bright, answered rows dim, so the
+  eye finds the unanswered first. The detail shows FROM,
+  MESSAGE (the grid's own text, or "—" when the grid sent
+  none), and STATUS (PENDING / ACCEPTED / DECLINED).
+- **The chat view's FRIENDS button** — `VrChatPanel.kt`:
+  `ChatPanelItem.FRIENDS` + `ChatPanelLayout.friendButton` (top
+  row, right of the centred title and left of IMS, clear of
+  both — the centred title ends at 0.5469 and IMS starts at
+  0.8281) + the `friendUnanswered` badge on `ChatPanelState`,
+  drawn with the IMS / GROUPS / OFFERS buttons and hidden with
+  them in the thread / session views. The badge is the same
+  unanswered count the flat status line names, so the wearer
+  sees it before opening the panel.
+- **The activity** — `QuestVrActivity.kt`: `friendOpen` /
+  `friendSessionId` + the friend pixels provider (the request
+  is read from the live log each frame, so an answer landing
+  while the view is open dims its buttons the same frame; a
+  log cleared under an open request falls back to the list) +
+  the click dispatch (a row opens that request, BACK returns to
+  the chat view from the list or to the list from a request) +
+  `answerFriend` (the request + accept through
+  `RegionConnect.answerFriendshipOffer`, the entry marked only
+  after the send succeeds, "ACCEPTED" / "DECLINED" on the
+  view's status line, "NOT CONNECTED" when the send has
+  nowhere to go). The friend view closes with the chat panel
+  (`closeChatPanel`) and clears on a fresh login, like the IM,
+  group and offer views; an unanswered request stays
+  unanswered across a close.
+- **Status line** — the flat line keeps naming the latest
+  request + the unanswered count; the count clears request by
+  request as the wearer answers them, and the status line
+  itself never clears it.
+
+## Honesty rules (all harness-checked)
+
+- Opening a request marks nothing — only ACCEPT / DECLINE
+  answers it, and the unanswered count clears request by
+  request as the answers land. The list is not a reader.
+- An answered request still opens — the wearer can see what
+  they answered — but its buttons draw dimmed and are inert:
+  a tap on them sends nothing, so answering twice can never
+  befriend twice. The model refuses a second answer too
+  (`VrFriendLog.markAnswered` is a no-op on an answered
+  session).
+- A failed send never reads as answered: the entry is marked
+  only after `answerFriendshipOffer` returns true, and the
+  view says "NOT CONNECTED" instead.
+- The FRIENDS badge and the flat status line name the same
+  count — the log's `totalUnanswered` — so the panel and the
+  line can never disagree.
+
+## NOT in this step (after step 11)
+
+The face-driven social cues for others over Layer 2 are still
+blocked on the base surface (linkpoint-base remote main
+unchanged at `f251ca87`, no gaze→LookAt surface yet). First
+run on a Quest is still owed.

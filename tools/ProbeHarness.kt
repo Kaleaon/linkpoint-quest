@@ -342,6 +342,15 @@ import app.linkpoint.quest.xr.OfferPanelMode
 import app.linkpoint.quest.xr.OfferPanelState
 import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.renderOfferPanelPixels
+import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
+import app.linkpoint.quest.xr.FriendDetailHit
+import app.linkpoint.quest.xr.FriendDetailLayout
+import app.linkpoint.quest.xr.FriendPanelHit
+import app.linkpoint.quest.xr.FriendPanelLayout
+import app.linkpoint.quest.xr.FriendPanelMode
+import app.linkpoint.quest.xr.FriendPanelState
+import app.linkpoint.quest.xr.listedFriends
+import app.linkpoint.quest.xr.renderFriendPanelPixels
 import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_LINES
@@ -13374,6 +13383,157 @@ fun main(args: Array<String>) {
             created[0].sent.none { it.id == Msg.AcceptFriendship || it.id == Msg.DeclineFriendship }
         scope.cancel()
         ok
+    }
+
+    // --- 65. M6 chat, step 11 — the friend view + ACCEPT /
+    // DECLINE buttons (docs/M6-CHAT.md, step 11): the friend
+    // list + one request's details with ACCEPT / DECLINE on
+    // the same quad panel, reached from the chat view's
+    // FRIENDS button, the answer riding the region connect's
+    // answerFriendshipOffer path step 10 built.
+    check("friend listedFriends puts the latest first, then the rest newest-created first") {
+        var log = VrFriendLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend $i", UUID(0, i.toLong())),
+                chatOwn,
+            )
+        }
+        VrFriendLog.EMPTY.listedFriends().isEmpty() &&
+            log.listedFriends().size == 12 &&
+            log.listedFriends().take(FRIEND_PANEL_VISIBLE_FRIENDS).size == FRIEND_PANEL_VISIBLE_FRIENDS &&
+            log.listedFriends().first().sessionId == UUID(0, 11) &&
+            log.listedFriends()[1].sessionId == UUID(0, 10)
+    }
+    check("friend list hitAt maps rows and BACK, and no hit outside them") {
+        val row0 = FriendPanelLayout.hitAt(0.5f, 0.1211f)
+        val row8 = FriendPanelLayout.hitAt(0.5f, 0.5586f)
+        val back = FriendPanelLayout.hitAt(0.5f, 0.8086f)
+        row0 == FriendPanelHit.FriendRow(0) &&
+            row8 == FriendPanelHit.FriendRow(8) &&
+            back == FriendPanelHit.Back &&
+            FriendPanelLayout.hitAt(0.5f, 0.9f) == null &&
+            FriendPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            FriendPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("friend detail hitAt maps ACCEPT, DECLINE and BACK, and no hit outside them") {
+        val accept = FriendDetailLayout.hitAt(0.2618f, 0.6758f)
+        val decline = FriendDetailLayout.hitAt(0.7383f, 0.6758f)
+        val back = FriendDetailLayout.hitAt(0.5f, 0.8086f)
+        accept == FriendDetailHit.Accept &&
+            decline == FriendDetailHit.Decline &&
+            back == FriendDetailHit.Back &&
+            FriendDetailLayout.hitAt(0.5f, 0.3f) == null &&
+            FriendDetailLayout.hitAt(0.5f, 0.9f) == null &&
+            FriendDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            FriendDetailLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("chat panel itemAt hits the FRIENDS button centre and the button sits clear of the other rects") {
+        val button = ChatPanelLayout.friendButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.logArea, ChatPanelLayout.composerBox,
+            ChatPanelLayout.sendButton, ChatPanelLayout.doneButton,
+            ChatPanelLayout.imButton, ChatPanelLayout.groupButton,
+            ChatPanelLayout.offerButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        ChatPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == ChatPanelItem.FRIENDS &&
+            inside && !overlap
+    }
+    check("chat panel render draws the FRIENDS button, teal, top row") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.friendButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("chat panel render badges the FRIENDS button with the unanswered count") {
+        val plain = renderChatPanelPixels(ChatPanelState(friendUnanswered = 0), 1024, 512)
+        val badged = renderChatPanelPixels(ChatPanelState(friendUnanswered = 2), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.friendButton, 1024, 512)
+        formCount(badged, 1024, x, y, w, h, 13, 17, 23) >
+            formCount(plain, 1024, x, y, w, h, 13, 17, 23)
+    }
+    check("friend list render draws the rows, unanswered bright, answered dim") {
+        val log = VrFriendLog.EMPTY
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Sen", imSen, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hey", friendSession2),
+                chatOwn,
+            )
+            .markAnswered(friendSession2, true)
+        val pixels = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.LIST, friends = log.listedFriends()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("friend list render shows NO FRIEND REQUESTS YET for an empty log and not for a full one") {
+        val empty = renderFriendPanelPixels(FriendPanelState(mode = FriendPanelMode.LIST), 1024, 512)
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val full = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.LIST, friends = log.listedFriends()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("friend detail render draws the details and ACCEPT / DECLINE, teal while pending") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val entry = log.entry(friendSession)!!
+        val pixels = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = entry), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(FriendDetailLayout.detailArea, 1024, 512)
+        val (ax, ay, aw, ah) = formRectPx(FriendDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(FriendDetailLayout.declineButton, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formIs(formPx(pixels, 1024, ax + 3, ay + 2), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0 &&
+            formCount(pixels, 1024, dx, dy, dw, dh, 13, 17, 23) > 0
+    }
+    check("friend detail render dims ACCEPT / DECLINE once answered, and draws BACK teal") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).markAnswered(friendSession, true)
+        val entry = log.entry(friendSession)!!
+        val pixels = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = entry), 1024, 512,
+        )
+        val (ax, ay, aw, ah) = formRectPx(FriendDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(FriendDetailLayout.declineButton, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(FriendDetailLayout.backButton, 1024, 512)
+        formIs(formPx(pixels, 1024, ax + 3, ay + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0
+    }
+    check("friend panel render requires a positive size") {
+        runCatching {
+            renderFriendPanelPixels(FriendPanelState(mode = FriendPanelMode.LIST), 0, 512)
+        }.isFailure &&
+            runCatching {
+                renderFriendPanelPixels(FriendPanelState(mode = FriendPanelMode.LIST), 1024, 0)
+            }.isFailure &&
+            runCatching {
+                renderFriendPanelPixels(FriendPanelState(mode = FriendPanelMode.FRIEND), 0, 512)
+            }.isFailure
     }
 
     println()

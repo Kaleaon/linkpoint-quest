@@ -92,11 +92,10 @@ import java.util.UUID
  * belong to the typing presence step 7 built — so a typing
  * notice never reads as a friendship offer here.
  *
- * The friend view + ACCEPT / DECLINE buttons are the next
- * step (step 11), on the same panel the chat, IM, group and
- * offer views ride — the wearer answers in VR there, and
- * the unanswered count clears offer by offer as the answers
- * land. The flat status line names the latest offer
+ * The friend view + ACCEPT / DECLINE buttons landed as step
+ * 11 (docs/M6-CHAT.md) — the wearer answers in VR there,
+ * and the unanswered count clears request by request as the
+ * answers land. The flat status line names the latest offer
  * meanwhile (QuestVrActivity.friendLine). First run on a
  * Quest is still owed.
  *

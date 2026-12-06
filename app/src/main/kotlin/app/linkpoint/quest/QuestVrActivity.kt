@@ -87,6 +87,14 @@ import app.linkpoint.quest.xr.OfferPanelHit
 import app.linkpoint.quest.xr.OfferPanelLayout
 import app.linkpoint.quest.xr.OfferPanelMode
 import app.linkpoint.quest.xr.OfferPanelState
+import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
+import app.linkpoint.quest.xr.FriendDetailHit
+import app.linkpoint.quest.xr.FriendDetailLayout
+import app.linkpoint.quest.xr.FriendPanelHit
+import app.linkpoint.quest.xr.FriendPanelLayout
+import app.linkpoint.quest.xr.FriendPanelMode
+import app.linkpoint.quest.xr.FriendPanelState
+import app.linkpoint.quest.xr.listedFriends
 import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
@@ -128,6 +136,7 @@ import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderChatPanelPixels
 import app.linkpoint.quest.xr.renderGroupPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
+import app.linkpoint.quest.xr.renderFriendPanelPixels
 import app.linkpoint.quest.xr.renderOfferPanelPixels
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.renderLoginFormPixels
@@ -771,6 +780,44 @@ class QuestVrActivity : Activity() {
     private var lastOfferState: OfferPanelState? = null
 
     /**
+     * Whether the panel shows the friend view instead of the
+     * chat view (M6 step 11 — docs/M6-CHAT.md) — the friend
+     * list, or one request when [friendSessionId] is set.
+     * Volatile: the frame loop thread reads it (the pixels
+     * provider) while the loop thread writes it (a panel click,
+     * the chat view's FRIENDS button); the loop thread also
+     * writes it so the next frame's pixels switch at once. The
+     * friend view's own state (the open request) is stepped on
+     * the loop thread (panel clicks) and read on the loop
+     * thread (the pixels provider) — the same thread, so no
+     * cross-thread write races it. The log itself ([friendLog])
+     * is the region scope's volatile swap.
+     */
+    @Volatile
+    var friendOpen: Boolean = false
+        private set
+
+    /**
+     * The request the friend view shows, or null for the friend
+     * list (M6 step 11) — loop-thread only, like [friendOpen].
+     */
+    @Volatile
+    var friendSessionId: UUID? = null
+        private set
+
+    /** The friend view's status line (M6 step 11) — loop-thread only, like the view flags above. */
+    private var friendStatus: String = ""
+    private var friendStatusError: Boolean = false
+
+    /**
+     * The last friend pixels rendered for the panel + the state
+     * they were rendered from (M6 step 11) — loop-thread only,
+     * the friend half of the chat's cache above.
+     */
+    private var lastFriendPixels: ByteArray? = null
+    private var lastFriendState: FriendPanelState? = null
+
+    /**
      * The last capture pixels rendered for the panel + the state
      * they were rendered from (M5 step 4) — loop-thread only, the
      * capture half of the form's cache above.
@@ -1180,6 +1227,42 @@ class QuestVrActivity : Activity() {
             lastOfferState = state
             return pixels
         }
+        if (friendOpen) {
+            // The friend view (M6 step 11): the friend list, or
+            // one request when a request is open — the request
+            // is read from the live log each frame, so an answer
+            // landing while the view is open shows at once (its
+            // buttons dim the frame it is answered). A request
+            // whose log cleared under it falls back to the
+            // list, never a dead view.
+            val sessionId = friendSessionId
+            val entry = sessionId?.let { friendLog.entry(it) }
+            val state = if (entry != null) {
+                FriendPanelState(
+                    mode = FriendPanelMode.FRIEND,
+                    friend = entry,
+                    hover = hover,
+                    status = friendStatus,
+                    statusError = friendStatusError,
+                )
+            } else {
+                FriendPanelState(
+                    mode = FriendPanelMode.LIST,
+                    friends = friendLog.listedFriends().take(FRIEND_PANEL_VISIBLE_FRIENDS),
+                    hover = hover,
+                    status = friendStatus,
+                    statusError = friendStatusError,
+                )
+            }
+            val cached = lastFriendPixels
+            if (cached != null && lastFriendState == state) return cached
+            val pixels = renderFriendPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastFriendPixels = pixels
+            lastFriendState = state
+            return pixels
+        }
         if (groupOpen) {
             // The group view (M6 step 6): the session list, or
             // one session when a session is open — the session
@@ -1277,6 +1360,7 @@ class QuestVrActivity : Activity() {
                 imUnread = imLog.totalUnread,
                 groupUnread = groupLog.totalUnread,
                 offerUnanswered = offerLog.totalUnanswered,
+                friendUnanswered = friendLog.totalUnanswered,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -1347,7 +1431,13 @@ class QuestVrActivity : Activity() {
      * never opens from it: a row opens that offer, BACK returns
      * to the chat view from the list or to the list from an
      * offer, and ACCEPT / DECLINE answers it (a tap on an
-     * already-answered offer sends nothing).
+     * already-answered offer sends nothing). While the friend
+     * view is up (M6 step 11), the click goes to its hits
+     * instead — the friend view has no composer either: a row
+     * opens that request, BACK returns to the chat view from
+     * the list or to the list from a request, and ACCEPT /
+     * DECLINE answers it (a tap on an already-answered request
+     * sends nothing).
      */
     private fun onPanelClick(click: PanelClick) {
         // The offer view (M6 step 9): the offer list, or one
@@ -1398,6 +1488,54 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The friend view (M6 step 11): the friend list, or one
+        // request's ACCEPT / DECLINE — the click goes to its
+        // hits instead, and never to the keyboard (the friend
+        // view has no composer, so no keyboard ever opens from
+        // it). A row opens that request; BACK returns to the chat
+        // view from the list or to the list from a request; an
+        // answer tap sends the answer and marks the entry only
+        // after the send succeeds, so a failed send never reads
+        // as answered — and a tap on an already-answered request
+        // sends nothing at all.
+        if (friendOpen && keyboardField == null) {
+            val sessionId = friendSessionId
+            if (sessionId != null) {
+                // One request: ACCEPT, DECLINE, BACK.
+                when (FriendDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    FriendDetailHit.Back -> {
+                        // BACK to the friend list — the status
+                        // clears with the view.
+                        friendSessionId = null
+                        friendStatus = ""
+                    }
+                    FriendDetailHit.Accept -> answerFriend(sessionId, true)
+                    FriendDetailHit.Decline -> answerFriend(sessionId, false)
+                }
+                return
+            }
+            when (val hit = FriendPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                FriendPanelHit.Back -> {
+                    // BACK to the chat view — the status clears
+                    // with the view.
+                    friendOpen = false
+                    friendSessionId = null
+                    friendStatus = ""
+                }
+                is FriendPanelHit.FriendRow -> {
+                    val friends = friendLog.listedFriends().take(FRIEND_PANEL_VISIBLE_FRIENDS)
+                    val friend = friends.getOrNull(hit.index) ?: return
+                    // Opening a request marks nothing — only an
+                    // answer clears the unanswered count, request
+                    // by request.
+                    friendSessionId = friend.sessionId
+                    friendStatus = ""
+                }
+            }
+            return
+        }
         // The group view (M6 step 6): the session list, or one
         // session's log + composer — but only when the keyboard
         // is not up from it (the keyboard's keys are panel
@@ -1435,6 +1573,9 @@ class QuestVrActivity : Activity() {
                     // The OFFERS button is the chat view's too —
                     // same discipline as IMS / GROUPS (M6 step 9).
                     ChatPanelItem.OFFERS -> return
+                    // The FRIENDS button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS (M6 step 11).
+                    ChatPanelItem.FRIENDS -> return
                 }
                 return
             }
@@ -1496,6 +1637,9 @@ class QuestVrActivity : Activity() {
                     // The OFFERS button is the chat view's too —
                     // same discipline as IMS / GROUPS (M6 step 9).
                     ChatPanelItem.OFFERS -> return
+                    // The FRIENDS button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS (M6 step 11).
+                    ChatPanelItem.FRIENDS -> return
                 }
                 return
             }
@@ -1564,6 +1708,16 @@ class QuestVrActivity : Activity() {
                     offerOpen = true
                     offerSessionId = null
                     offerStatus = ""
+                }
+                ChatPanelItem.FRIENDS -> {
+                    // The friend-request list (M6 step 11) — the
+                    // panel switches from the chat view to the
+                    // requests; BACK returns here. Opening the
+                    // list answers nothing: only ACCEPT /
+                    // DECLINE on a request answers it.
+                    friendOpen = true
+                    friendSessionId = null
+                    friendStatus = ""
                 }
             }
             return
@@ -1894,6 +2048,39 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Answers one friend request (M6 step 11) — loop thread.
+     * The answer rides the region connect's
+     * `answerFriendshipOffer` (AcceptFriendship 297 carrying
+     * the calling-card folder — the zero UUID until the
+     * inventory skeleton lands — or DeclineFriendship 298, on
+     * the request's session id as the transaction id). An
+     * unknown session, an already-answered request, or a send
+     * with nowhere to go (not connected) sends nothing — the
+     * first two say nothing (the tap was on a dimmed button),
+     * the last says so on the view's status line. A sent answer
+     * is marked at once in the log, so the unanswered count
+     * drops request by request and the buttons dim — the wearer
+     * sees the answer in the request, which is the
+     * confirmation. The send itself rides the circuit's
+     * thread-safe `send` (atomic sequence + channel), so the
+     * loop thread may call it; the log write is one volatile
+     * swap, like the region scope's own appends.
+     */
+    private fun answerFriend(sessionId: UUID, accept: Boolean) {
+        val entry = friendLog.entry(sessionId) ?: return
+        if (entry.isAnswered) return
+        val sent = regionConnect?.answerFriendshipOffer(entry, accept) ?: false
+        if (!sent) {
+            friendStatus = "NOT CONNECTED"
+            friendStatusError = true
+            return
+        }
+        friendLog = friendLog.markAnswered(sessionId, accept)
+        friendStatus = if (accept) "ACCEPTED" else "DECLINED"
+        friendStatusError = false
+    }
+
+    /**
      * Closes the chat view and hides the panel (M6 step 2) —
      * loop thread. The draft stands: closing the panel is not
      * discarding unsent text (it clears on the next login
@@ -1902,7 +2089,10 @@ class QuestVrActivity : Activity() {
      * goes with it too (M6 step 6), its draft standing the same
      * way. The offer view goes with it too (M6 step 9) — an
      * unanswered offer stays unanswered, and the wearer answers
-     * it from the chat view's OFFERS button next time.
+     * it from the chat view's OFFERS button next time. The
+     * friend view goes with it too (M6 step 11) — an unanswered
+     * request stays unanswered, and the wearer answers it from
+     * the chat view's FRIENDS button next time.
      */
     private fun closeChatPanel() {
         chatOpen = false
@@ -1914,6 +2104,8 @@ class QuestVrActivity : Activity() {
         groupSessionId = null
         offerOpen = false
         offerSessionId = null
+        friendOpen = false
+        friendSessionId = null
         panelController?.hide()
     }
 
@@ -2879,6 +3071,15 @@ class QuestVrActivity : Activity() {
                         offerSessionId = null
                         offerStatus = ""
                         offerStatusError = false
+                        // The friend view goes with it too (M6
+                        // chat, step 11): the friend view closes
+                        // with the panel — an unanswered request
+                        // stays unanswered, and the log is fresh
+                        // with the region anyway.
+                        friendOpen = false
+                        friendSessionId = null
+                        friendStatus = ""
+                        friendStatusError = false
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +

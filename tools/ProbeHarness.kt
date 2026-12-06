@@ -325,6 +325,10 @@ import app.linkpoint.quest.xr.ImSend
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.TYPING_TIMEOUT_MS
 import app.linkpoint.quest.xr.VrTyping
+import app.linkpoint.quest.xr.OFFER_MAX_ENTRIES
+import app.linkpoint.quest.xr.OfferAnswerState
+import app.linkpoint.quest.xr.OfferSend
+import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_LINES
@@ -12544,6 +12548,347 @@ fun main(args: Array<String>) {
         formCount(typing, 1024, 100, 465, 824, 30, 45, 212, 191) > 0 &&
             formCount(plain, 1024, 100, 465, 824, 30, 45, 212, 191) == 0 &&
             formCount(statused, 1024, 100, 465, 824, 30, 45, 212, 191) == 0
+    }
+
+    // --- 62. M6 chat, step 8 — inventory offers as their own
+    // accept/decline model (docs/M6-CHAT.md, step 8): dialogs
+    // 4/9 feed a per-session offer log with the item's asset
+    // type + id from the bucket, the region connect delivering
+    // them to an onInventoryOffer listener, and the answer
+    // (dialog 5/6, or 10/11 for a task offer) echoing the
+    // offer's bucket back on its session id.
+    val offerItem = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    val offerSession = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    val offerSession2 = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    fun offerIncoming(
+        fromName: String,
+        fromAgentId: UUID,
+        toAgentId: UUID,
+        dialog: Int,
+        message: String,
+        assetType: Int,
+        objectId: UUID?,
+        sessionId: UUID,
+        bucket: ByteArray? = null,
+    ) = Incoming.InstantMessage(
+        false, fromAgentId, toAgentId, imRegion,
+        floatArrayOf(128f, 128f, 30f), 0, dialog,
+        sessionId, 0L,
+        fromName, message,
+        bucket ?: Messages.encodeInventoryOfferBucket(assetType, objectId ?: UUID(0, 0)),
+    )
+    /** A minimal ImprovedInstantMessage body carrying an offer bucket on the offer's session id. */
+    fun offerBody(
+        fromName: String,
+        fromAgentId: UUID,
+        dialog: Int,
+        message: String,
+        bucket: ByteArray,
+        sessionId: UUID,
+    ): ByteArray {
+        val toAgentId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        return WireWriter().uuid(fromAgentId).uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+            .bool(false).uuid(toAgentId).u32(0).uuid(UUID(0, 0))
+            .vec3(0f, 0f, 0f).u8(0).u8(dialog)
+            .uuid(sessionId).u32(0)
+            .str1(fromName).str2(message).bin2(bucket).u32(0).toByteArray()
+    }
+    check("offer dialog 4 appends with the item name and asset label") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val entry = log.entry(offerSession)
+        log.entries.size == 1 && log.latestSessionId == offerSession &&
+            entry?.fromId == chatOther && entry?.fromName == "Pyn" &&
+            entry?.text == "a gift" && entry?.assetType == 6 &&
+            entry?.objectId == offerItem && entry?.isTaskOffer == false &&
+            entry?.assetTypeLabel == "Object" && entry?.describe() == "Pyn: a gift" &&
+            entry?.answer == OfferAnswerState.PENDING && log.totalUnanswered == 1 &&
+            log.latestEntry == entry
+    }
+    check("offer dialog 9 appends as a task offer from the object") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Giver Box", chatOther, chatOwn, ImDialog.TASK_INVENTORY_OFFERED, "a prize", 10, offerItem, offerSession),
+            chatOwn,
+        )
+        val entry = log.entry(offerSession)
+        entry?.isTaskOffer == true && entry?.fromId == chatOther &&
+            entry?.assetTypeLabel == "Script" && entry?.describe() == "Giver Box: a prize" &&
+            log.totalUnanswered == 1
+    }
+    check("offer ignores every dialog that is not an inventory offer") {
+        val offered = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val others = listOf(
+            ImDialog.MESSAGE_FROM_AGENT, ImDialog.SESSION_SEND,
+            ImDialog.FRIENDSHIP_OFFERED, ImDialog.TYPING_START,
+        )
+        val after = others.fold(offered) { log, dialog ->
+            log.appendIncoming(
+                offerIncoming("Pyn", chatOther, chatOwn, dialog, "hello", 6, offerItem, offerSession2),
+                chatOwn,
+            )
+        }
+        after == offered && VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello", 6, offerItem, offerSession),
+            chatOwn,
+        ) == VrOfferLog.EMPTY
+    }
+    check("offer ignores our own offer") {
+        VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Test Resident", chatOwn, chatOther, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ) == VrOfferLog.EMPTY
+    }
+    check("offer blank sender reads Resident and upgrades on a re-offer, and a blank name never overwrites a real one") {
+        val log = VrOfferLog.EMPTY
+            .appendIncoming(
+                offerIncoming("", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                offerIncoming("", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+                chatOwn,
+            )
+        log.entries.size == 1 && log.entry(offerSession)?.fromName == "Pyn" &&
+            log.entry(offerSession)?.describe() == "Pyn: a gift"
+    }
+    check("offer blank item name falls back to the asset label, and the offer still stands") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "   ", 0, offerItem, offerSession),
+            chatOwn,
+        )
+        val entry = log.entry(offerSession)
+        log.entries.size == 1 && entry?.displayText() == "Texture" &&
+            entry?.describe() == "Pyn: Texture" && log.totalUnanswered == 1
+    }
+    check("offer re-offer of an unanswered session replaces it, and a re-offer of an answered session is ignored") {
+        val offered = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val refreshed = offered.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a better gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val answered = refreshed.markAnswered(offerSession, true)
+        val reoffered = answered.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift again", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        refreshed.entries.size == 1 &&
+            refreshed.entry(offerSession)?.text == "a better gift" &&
+            refreshed.entry(offerSession)?.answer == OfferAnswerState.PENDING &&
+            reoffered == answered &&
+            reoffered.entry(offerSession)?.text == "a better gift"
+    }
+    check("offer markAnswered accepts then a second answer is a no-op, and decline marks DECLINED") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val accepted = log.markAnswered(offerSession, true)
+        val again = accepted.markAnswered(offerSession, false)
+        val other = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Sen", imSen, chatOwn, ImDialog.INVENTORY_OFFERED, "no thanks", 7, offerItem, offerSession2),
+            chatOwn,
+        ).markAnswered(offerSession2, false)
+        accepted.entry(offerSession)?.answer == OfferAnswerState.ACCEPTED &&
+            accepted.totalUnanswered == 0 &&
+            again === accepted &&
+            log.markAnswered(offerSession2, true) === log &&
+            other.entry(offerSession2)?.answer == OfferAnswerState.DECLINED &&
+            other.totalUnanswered == 0
+    }
+    check("offer log caps at 20 entries, oldest dropped, latest kept") {
+        var log = VrOfferLog.EMPTY
+        repeat(OFFER_MAX_ENTRIES + 1) { i ->
+            log = log.appendIncoming(
+                offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "gift $i", 6, offerItem, UUID(0, i.toLong())),
+                chatOwn,
+            )
+        }
+        log.entries.size == OFFER_MAX_ENTRIES &&
+            log.entry(UUID(0, 0)) == null &&
+            log.entry(UUID(0, 1)) != null &&
+            log.latestSessionId == UUID(0, OFFER_MAX_ENTRIES.toLong()) &&
+            log.latestEntry?.text == "gift $OFFER_MAX_ENTRIES"
+    }
+    check("offer clear empties the log") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        log.clear() == VrOfferLog.EMPTY && log.totalUnanswered == 1
+    }
+    check("offer send builds a reliable ImprovedInstantMessage dialog 5 on the offer session with the bucket echoed") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).entry(offerSession)!!
+        val out = OfferSend(entry, true).toOutgoing(chatOwn, loginSession, "Test Resident")
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val fromGroup = r.bool()
+        val to = r.uuid()
+        val regionU32 = r.u32()
+        val region = r.uuid()
+        val pos = r.vec3()
+        val offline = r.u8()
+        val dialog = r.u8()
+        val imSession = r.uuid()
+        val timestamp = r.u32()
+        val name = r.str1()
+        val text = r.str2()
+        val bucket = r.bin2()
+        val estate = r.u32()
+        out.id == Msg.ImprovedInstantMessage && out.reliable &&
+            agent == chatOwn && sess == loginSession &&
+            !fromGroup && to == chatOther && regionU32 == 0L &&
+            region == UUID(0, 0) && pos.all { it == 0f } &&
+            offline == 0 && dialog == ImDialog.INVENTORY_ACCEPTED &&
+            imSession == offerSession &&
+            timestamp == 0L && name == "Test Resident" && text == "" &&
+            bucket.contentEquals(Messages.encodeInventoryOfferBucket(6, offerItem)) && estate == 0L
+    }
+    check("offer send decline builds dialog 6, and a task offer builds dialog 10 on accept and 11 on decline") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).entry(offerSession)!!
+        val task = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Giver Box", chatOther, chatOwn, ImDialog.TASK_INVENTORY_OFFERED, "a prize", 10, offerItem, offerSession2),
+            chatOwn,
+        ).entry(offerSession2)!!
+        fun dialogOf(out: Outgoing): Int {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8()
+            return r.u8()
+        }
+        dialogOf(OfferSend(entry, false).toOutgoing(chatOwn, loginSession, "Test Resident")) == ImDialog.INVENTORY_DECLINED &&
+            dialogOf(OfferSend(task, true).toOutgoing(chatOwn, loginSession, "Test Resident")) == ImDialog.TASK_INVENTORY_ACCEPTED &&
+            dialogOf(OfferSend(task, false).toOutgoing(chatOwn, loginSession, "Test Resident")) == ImDialog.TASK_INVENTORY_DECLINED
+    }
+    check("offer send with an empty bucket answers bucketless") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", -1, null, offerSession, bucket = ByteArray(0)),
+            chatOwn,
+        ).entry(offerSession)!!
+        val out = OfferSend(entry, true).toOutgoing(chatOwn, loginSession, "Test Resident")
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8(); r.u8(); r.uuid(); r.u32(); r.str1(); r.str2()
+        r.bin2().isEmpty() && entry.assetType == -1 && entry.objectId == null
+    }
+    check("connect delivers an inventory offer to onInventoryOffer and onInstantMessage still hears it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardOffer = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onInventoryOffer = { heardOffer += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            offerBody("Pyn", chatOther, ImDialog.INVENTORY_OFFERED, "a gift", Messages.encodeInventoryOfferBucket(6, offerItem), offerSession),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            offerBody("Giver Box", chatOther, ImDialog.TASK_INVENTORY_OFFERED, "a prize", Messages.encodeInventoryOfferBucket(10, offerItem), offerSession2),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardOffer.size == 2 &&
+            heardOffer[0].dialog == ImDialog.INVENTORY_OFFERED &&
+            heardOffer[0].sessionId == offerSession &&
+            heardOffer[0].fromAgentId == chatOther &&
+            Messages.parseInventoryOfferBucket(heardOffer[0].binaryBucket).assetType == 6 &&
+            Messages.parseInventoryOfferBucket(heardOffer[0].binaryBucket).objectId == offerItem &&
+            heardOffer[1].dialog == ImDialog.TASK_INVENTORY_OFFERED &&
+            heardIm.size == 2 &&
+            VrImLog.EMPTY.appendIncoming(heardOffer[0], chatOwn) == VrImLog.EMPTY
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onInventoryOffer drops offers silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            offerBody("Pyn", chatOther, ImDialog.INVENTORY_OFFERED, "a gift", Messages.encodeInventoryOfferBucket(6, offerItem), offerSession),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("answerInventoryOffer sends a reliable ImprovedInstantMessage dialog 5, and a decline sends dialog 6") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).entry(offerSession)!!
+        val other = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Sen", imSen, chatOwn, ImDialog.INVENTORY_OFFERED, "no thanks", 7, offerItem, offerSession2),
+            chatOwn,
+        ).entry(offerSession2)!!
+        val accepted = rc.answerInventoryOffer(entry, true, "Test Resident")
+        val declined = rc.answerInventoryOffer(other, false, "Test Resident")
+        val ims = created[0].sent.filter { it.id == Msg.ImprovedInstantMessage }
+        fun dialogOf(out: Outgoing): Int {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8()
+            return r.u8()
+        }
+        fun sessionOf(out: Outgoing): UUID {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8(); r.u8()
+            return r.uuid()
+        }
+        val ok = result is RegionConnectResult.Connected && accepted && declined &&
+            ims.size == 2 && ims.all { it.reliable } &&
+            dialogOf(ims[0]) == ImDialog.INVENTORY_ACCEPTED &&
+            sessionOf(ims[0]) == offerSession &&
+            dialogOf(ims[1]) == ImDialog.INVENTORY_DECLINED &&
+            sessionOf(ims[1]) == offerSession2
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("answerInventoryOffer before connect and after disconnect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val entry = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).entry(offerSession)!!
+        val before = rc.answerInventoryOffer(entry, true, "Test Resident")
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = rc.answerInventoryOffer(entry, true, "Test Resident")
+        val ok = !before && result is RegionConnectResult.Connected && !after &&
+            created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
+        scope.cancel()
+        ok
     }
 
     println()

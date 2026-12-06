@@ -14,8 +14,10 @@ import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
+import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
+import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.SolvedFrame
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -364,6 +366,23 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onTyping: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each inventory offer (M6 chat, step 8 —
+     * docs/M6-CHAT.md): the decoded `Incoming.InstantMessage`
+     * with dialog [ImDialog.INVENTORY_OFFERED] (4, from
+     * another resident) or [ImDialog.TASK_INVENTORY_OFFERED]
+     * (9, from a scripted object), as the circuit delivers it.
+     * The connect delivers every ImprovedInstantMessage to
+     * [onInstantMessage] as well — an offer reaches both
+     * listeners, and each log decides what counts (the 1:1 log
+     * ignores dialogs 4/9, the offer log ignores everything
+     * else). Null means nobody listens: the offer is dropped,
+     * the connect itself is unaffected, and the connect never
+     * answers an offer on its own. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onInventoryOffer: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
@@ -861,6 +880,14 @@ class RegionConnect(
                 if (m.dialog == ImDialog.TYPING_START || m.dialog == ImDialog.TYPING_STOP) {
                     onTyping?.invoke(m)
                 }
+                // Inventory offers (M6 chat, step 8): dialogs
+                // 4/9 go to the offer listener too — the 1:1
+                // log ignores them, the offer log ignores
+                // everything else, so each listener is the filter
+                // for its own model.
+                if (m.dialog == ImDialog.INVENTORY_OFFERED || m.dialog == ImDialog.TASK_INVENTORY_OFFERED) {
+                    onInventoryOffer?.invoke(m)
+                }
             }
             is Incoming.AgentGroupData -> {
                 // The wearer's group list (M6 chat, step 6 —
@@ -992,6 +1019,27 @@ class RegionConnect(
                 dialog = ImDialog.SESSION_SEND, sessionIdForIm = sessionId,
             ),
         )
+        return true
+    }
+
+    /**
+     * Answer one inventory offer (M6 chat, step 8 —
+     * docs/M6-CHAT.md): a reliable ImprovedInstantMessage to
+     * the offerer (the resident, or the object for a task
+     * offer) on the offer's session id, carrying the offer's
+     * own binary bucket back — dialog 5 / 6 for a resident
+     * offer, 10 / 11 for a task offer. Returns false — and
+     * sends nothing — when not CONNECTED or with no circuit:
+     * an answer before the movement completes, or after a
+     * disconnect, has nowhere to go. The caller owns the
+     * answer state (the activity marks the entry only after
+     * this returns true, so a failed send never reads as
+     * answered).
+     */
+    fun answerInventoryOffer(offer: InventoryOfferEntry, accept: Boolean, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(OfferSend(offer, accept).toOutgoing(agentId(), sessionId(), fromName))
         return true
     }
 

@@ -105,6 +105,7 @@ import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
+import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
@@ -573,6 +574,21 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupLog: VrGroupLog = VrGroupLog.EMPTY
+
+    /**
+     * The inventory-offer log (M6 chat, step 8 —
+     * docs/M6-CHAT.md): one entry per inventory offer, fed by
+     * the region connect's onInventoryOffer listener.
+     * Volatile, like imLog: the region scope writes it while
+     * the UI thread reads it (the status line), and the log is
+     * an immutable value, so one volatile write swaps the whole
+     * log — no torn reads. A fresh login starts a fresh log (a
+     * new region is a new conversation); a disconnect clears it
+     * with the session. The offer view (step 9) will be the
+     * reader that clears the unanswered count offer by offer.
+     */
+    @Volatile
+    private var offerLog: VrOfferLog = VrOfferLog.EMPTY
 
     /**
      * Whether the panel shows the chat view instead of the form
@@ -1887,6 +1903,7 @@ class QuestVrActivity : Activity() {
             chatLine() +
             imLine() +
             groupLine() +
+            offerLine() +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -2019,6 +2036,22 @@ class QuestVrActivity : Activity() {
         val latest = session.lastLine ?: return ""
         return " — Group ${session.displayName()}: ${latest.describe()}" +
             if (groupLog.totalUnread > 0) " (${groupLog.totalUnread} unread)" else ""
+    }
+
+    /**
+     * " — Offer: Pyn: a gift" while any inventory offer is
+     * logged, or "" before the first offer arrives — plus
+     * " (2 unanswered)" while offers wait for an answer (no
+     * offer view exists yet to answer them — step 9's panel
+     * will clear the count offer by offer; the status line is
+     * the only reader until then, and it does not clear it:
+     * an offer is not public chat, not a 1:1 IM, and not a
+     * group line).
+     */
+    private fun offerLine(): String {
+        val latest = offerLog.latestEntry ?: return ""
+        return " — Offer: ${latest.describe()}" +
+            if (offerLog.totalUnanswered > 0) " (${offerLog.totalUnanswered} unanswered)" else ""
     }
 
     /**
@@ -2581,6 +2614,11 @@ class QuestVrActivity : Activity() {
                         // step 5): same fresh-conversation rule,
                         // one session per group conversation.
                         groupLog = VrGroupLog.EMPTY
+                        // The offer log goes with it (M6 chat,
+                        // step 8): same fresh-conversation rule —
+                        // an offer from the old region is not
+                        // waiting in the new one.
+                        offerLog = VrOfferLog.EMPTY
                         // The chat view goes with the panel (M6
                         // step 2) — the draft is unsent text from
                         // the old session, so it clears with the
@@ -2749,6 +2787,19 @@ class QuestVrActivity : Activity() {
                                         groupLog = groupLog.applyGroupData(data.groups)
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // Inventory offers (M6 chat, step
+                                // 8): dialog-4/9 offers go to the
+                                // offer log (the 1:1 log ignores
+                                // them). The status line names the
+                                // latest offer meanwhile; the offer
+                                // view (step 9) will answer them.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onInventoryOffer = { im ->
+                                    offerLog = offerLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
                                 },
                             )
                             regionConnect = rc

@@ -610,6 +610,24 @@ for VR one at a time.
   time in the pixels provider and cleared on each fresh login.
   Host-verified by ProbeHarness section 61 (16 checks, harness
   1049 total). Still owed: first run on a Quest.
+- [x] Inventory offers, step 8 — receive + log + accept/decline
+  (landed Dec 5, 2026 — docs/M6-CHAT.md): the pure-Kotlin
+  `VrInventoryOffer` log (`VrOfferLog` + `InventoryOfferEntry`
+  + `OfferSend`, one entry per offer keyed by the wire session
+  id, capped at 20 entries, blank sender as "Resident" with
+  upgrade on a re-offer, blank item name falling back to the
+  trunk's asset-type label, a re-offer of an answered session
+  ignored so the answer stands) fed by the region connect's
+  `onInventoryOffer` listener (dialogs 4/9; the 1:1 listener
+  hears them too and its log is the filter), the
+  `answerInventoryOffer` path on the circuit (reliable
+  `ImprovedInstantMessage`, dialog 5/6 for a resident offer,
+  10/11 for a task offer, on the offer's session id, the
+  offer's own binary bucket echoed back, false when not
+  CONNECTED), and the latest offer on the flat status line with
+  the unanswered count. Host-verified by ProbeHarness section
+  62 (17 checks, harness 1066 total). Still owed: the offer
+  view + ACCEPT / DECLINE buttons, first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

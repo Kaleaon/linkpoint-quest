@@ -1,4 +1,4 @@
-# M6 parity — in-world chat, steps 1–7: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view
+# M6 parity — in-world chat, steps 1–8: receive + log + send + panel view + composer + instant messages + IM thread view + reply composer + group sessions + group view + reply composer + group-name resolution + typing notices as presence in the IM thread view + inventory offers as their own accept/decline model
 
 Landed Dec 5, 2026. Step 1 host-verified by ProbeHarness
 section 55 (20 checks, harness 942 total); step 2 by section 56
@@ -6,7 +6,8 @@ section 55 (20 checks, harness 942 total); step 2 by section 56
 harness 976 total); step 4 by section 58 (19 checks, harness 995
 total); step 5 by section 59 (20 checks, harness 1015 total);
 step 6 by section 60 (18 checks, harness 1033 total); step 7 by
-section 61 (16 checks, harness 1049 total).
+section 61 (16 checks, harness 1049 total); step 8 by section
+62 (17 checks, harness 1066 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
@@ -528,11 +529,129 @@ the model ignores our own notices outright.
 
 ## NOT in this step (after step 7)
 
-Inventory offers and friendship offers are still not chat and
-are never logged as such — each gets its own model when its
-step comes. Announcing our own typing has no send path and is
-not in this step; typing in group sessions is not a grid
-thing — the notices are 1:1. The face-driven social cues for
-others over Layer 2 are still blocked on the base surface
-(linkpoint-base remote main unchanged at `f251ca87`, no
-gaze→LookAt surface yet). First run on a Quest is still owed.
+Inventory offers have their own model now — step 8, below.
+Friendship offers are still not chat and are never logged as
+such — each gets its own model when its step comes. Announcing
+our own typing has no send path and is not in this step; typing
+in group sessions is not a grid thing — the notices are 1:1.
+The face-driven social cues for others over Layer 2 are still
+blocked on the base surface (linkpoint-base remote main
+unchanged at `f251ca87`, no gaze→LookAt surface yet). First run
+on a Quest is still owed.
+
+## Step 8 — inventory offers: receive + log + accept/decline
+
+Landed Dec 5, 2026 (remote TBD). An inventory offer is
+something another resident — or a scripted object — wants to
+give us, which needs an explicit answer. It is not chat and
+never lands in any chat log: the step-3 log ignores dialogs
+4/9, the group log ignores them, the typing presence ignores
+them, and this log ignores every other dialog. The offer data
+plane: simulator offers arrive, are logged per session, and
+the wearer can answer — but the offer view + ACCEPT / DECLINE
+buttons are the next step, not this one (see below).
+
+- **The pure model** — `app/linkpoint/quest/xr/VrInventoryOffer.kt`:
+  `VrOfferLog` (one `InventoryOfferEntry` per offer, keyed by
+  the wire session id, plus which offer arrived last),
+  `InventoryOfferEntry` (the session id, the offerer — a
+  resident's agent id, or the object's id for a task offer —
+  the sender name, the item name as the grid sent it, the
+  asset type + item id parsed from the binary bucket, the
+  task-offer flag, the raw bucket, and the answer state
+  PENDING / ACCEPTED / DECLINED), and `OfferSend` (the
+  answer command: the offer + accept). Each entry caps the
+  log at 20 offers, oldest dropped.
+- **Receive** — `RegionConnect` takes an `onInventoryOffer`
+  listener (the same shape as `onTyping`) and calls it with
+  each decoded `Incoming.InstantMessage` whose dialog is
+  `INVENTORY_OFFERED` (4) or `TASK_INVENTORY_OFFERED` (9).
+  The connect delivers every ImprovedInstantMessage to
+  `onInstantMessage` as well — an offer reaches both
+  listeners, and each log decides what counts (the 1:1 log
+  ignores dialogs 4/9, the offer log ignores everything
+  else). No listener means the offer is dropped — the connect
+  itself is unaffected, and the connect never answers an offer
+  on its own. The activity wires it to `offerLog` (appended on
+  the region scope, re-rendered on the UI thread) and resets
+  the log on each fresh login.
+- **Answer** — `RegionConnect.answerInventoryOffer(offer,
+  accept, fromName)` sends a reliable `Messages.instantMessage`
+  to the offerer on the offer's session id, carrying the
+  offer's own binary bucket back, byte for byte — dialog 5 /
+  6 for a resident offer, 10 / 11 for a task offer — with an
+  empty message text: the dialog and the bucket are the
+  answer. It returns false — and sends nothing — when not
+  CONNECTED or with no circuit: an answer before the movement
+  completes, or after a disconnect, has nowhere to go. The
+  activity marks the entry answered only after the send
+  succeeds, so a failed send never reads as answered.
+- **Status line** — the flat line names the latest offer
+  (`— Offer: Pyn: a gift`) while the log holds one, beside the
+  group line, plus the unanswered count. The count stands
+  until step 9's panel clears it offer by offer — the status
+  line is the only reader until then, and it does not clear
+  the count.
+
+## The offer wire (vendored trunk — nothing re-derived)
+
+`Messages.parse` already decoded `ImprovedInstantMessage`
+(fromAgentId, toAgentId, dialog, sessionId, fromName,
+message, binaryBucket), `Messages.parseInventoryOfferBucket`
+already read the offer bucket (`[S8 assetType][UUID itemId?]`
+— the trunk's `PendingOffer.InventoryOffer` carries the same
+fields), and `Messages.instantMessage` already built the
+send (dialog + session id + binary bucket carried as given).
+This step adds no wire code — only the shell-side shape
+around it: dialog 4 is an offer from a resident, dialog 9
+from a scripted object, keyed by the wire session id, and
+the answer is dialog 5 / 6 (resident) or 10 / 11 (task) on
+that same session id, to the offerer, with the offer's bucket
+echoed back — the standard viewer's accept/decline shape.
+
+## Honesty rules (all harness-checked)
+
+- Only dialogs 4 / 9 count. A 1:1 message, a group line, a
+  typing notice, a friendship offer — none of them is an
+  inventory offer, and none of them moves this log.
+- An offer from ourselves is ignored: we do not answer our
+  own offers, and one arriving back (a relay echo) is not a
+  pending gift.
+- A blank sender reads as "Resident" — the chat-log /
+  nameplate fallback — never a UUID fragment, never a name
+  the grid did not give us. A re-offer carrying a real name
+  upgrades a "Resident" entry; a blank name never overwrites
+  a real one.
+- The item's name is the message text the grid sent; when it
+  is blank the entry still stands — the offer is real, the
+  name is only missing — and the display falls back to the
+  asset-type label ("Texture", "Object", "Item", ... from the
+  trunk's `PendingOffer.assetTypeLabelFor`), never an invented
+  name.
+- An offer is keyed by its wire session id, never by the item
+  id alone: two offers of different items in one session are
+  one offer, and the session is what the simulator matches
+  the answer to.
+- A re-offer of an unanswered session replaces the entry
+  (same offer, possibly updated text); a re-offer of an
+  answered session is ignored — the answer stands, and
+  answering twice would give the item twice.
+- The answer echoes the offer's own binary bucket back, byte
+  for byte — the simulator matches the answer to the offer by
+  session id + bucket, so the shell never re-encodes what the
+  grid sent (a bucketless offer is answered bucketless, not
+  with a fabricated type byte).
+- An entry's answer moves once: PENDING → ACCEPTED or
+  DECLINED, and a second answer is a no-op in the model — the
+  connect's send is the only place an answer goes out.
+
+## NOT in this step (after step 8)
+
+The offer view + ACCEPT / DECLINE buttons (the wearer cannot
+answer in VR yet — that is step 9, on the same panel the chat,
+IM and group views ride). Friendship offers are still not chat
+and are never logged as such — each gets its own model when
+its step comes. The face-driven social cues for others over
+Layer 2 are still blocked on the base surface (linkpoint-base
+remote main unchanged at `f251ca87`, no gaze→LookAt surface
+yet). First run on a Quest is still owed.

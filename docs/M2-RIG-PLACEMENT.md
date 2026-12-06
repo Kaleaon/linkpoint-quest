@@ -116,5 +116,5 @@ placement is pure geometry verified against the harness, but the
 first live run is still owed, and it is the run that will show
 whether the world actually sits in front of the wearer.
 
-Remote head after landing: (filled in by the docs follow-up
-commit).
+Remote head after landing:
+`e231c10fd3c842b3bc8f377ec53b666050a2d822`.

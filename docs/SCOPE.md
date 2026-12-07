@@ -1875,6 +1875,32 @@ section, docs/M2-RIG-PLACEMENT.md.
   powers decision the rename never faces and reuses the
   step-71 powers picker; `MAX_ROLES = 10` (incl. Everyone)
   is its constraint.
+- [x] Create group roles from VR, step 74
+  (landed Dec 7, 2026 — docs/M6-GROUP-ROLE-CREATE.md): the
+  pure-Kotlin `VrGroupRoleCreate` model (`GROUP_MAX_ROLES`
+  10, Everyone included; the `RoleCreatePowers` draft
+  starting at zero powers; the toggleable picker over the
+  step-71 table — all 47 named powers under their 13
+  section headers, 60 lines, 7 pages) + `VrGroupRoles
+  .withCreated` (the record following the send) + the
+  region connect's `createGroupRole` (a reliable
+  GroupRoleUpdate, Low 378, RC_CREATE (4) with a fresh
+  random id, the typed name, empty description and title,
+  and the picked powers mask — the zero UUID refused
+  without sending) + the list's CREATE ROLE button (full
+  width in the free band between the rows and the footer,
+  dimmed while the list loads or the group holds ten
+  roles) + the composer (a name box on the VR keyboard's
+  new ROLE_CREATE_NAME field, POWERS (n) opening the
+  picker, CREATE lit exactly while a sendable draft
+  stands, the draft standing across BACK). No new wire —
+  the builder is step 73's, so no SEAM entry is owed.
+  Host-verified by ProbeHarness section 128 (12 checks,
+  harness 1982 total). Still owed: first run on a Quest.
+  Next: edit a role's description / title (step 75) — the
+  step-74 doc's named later chunk: the create carries
+  empty strings for both, and the rename edits the name
+  only.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

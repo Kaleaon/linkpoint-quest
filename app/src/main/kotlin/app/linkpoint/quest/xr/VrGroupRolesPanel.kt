@@ -35,6 +35,18 @@ import kotlin.math.max
  * not hits: a power opens nothing. No native change rides
  * this step either.
  *
+ * Step 74 (docs/M6-GROUP-ROLE-CREATE.md) creates roles:
+ * the list gains a CREATE ROLE button — full width in the
+ * free band between the rows and the footer, teal while a
+ * role can be created, dimmed while the list is still
+ * loading or the group already holds ten roles — opening
+ * a composer (a name box on the VR keyboard, a POWERS (n)
+ * button opening the step-71 powers table as a toggleable
+ * picker, CREATE lit exactly while a sendable draft
+ * stands) over GroupRoleUpdate's RC_CREATE (4) with a
+ * fresh random id. No native change rides this step
+ * either.
+ *
  * The list view reuses the IM thread list's layout
  * ([ImPanelLayout]: the rows at y 48..300, BACK at y
  * 392..436) and its row shape — one list shape, drawn
@@ -68,11 +80,13 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** Which group-roles view the panel shows — the role list, one role, or one role's powers. */
+/** Which group-roles view the panel shows — the role list, one role, one role's powers, the role-creation composer, or its powers picker. */
 enum class GroupRolesPanelMode {
     LIST,
     ROLE,
     POWERS,
+    CREATE,
+    PICK,
 }
 
 /**
@@ -130,9 +144,34 @@ data class GroupRolesPanelState(
     val deleteLabel: String = "DELETE",
     val deleteLit: Boolean = false,
     val renameLit: Boolean = false,
+    /**
+     * The role-creation composer's state (M6, step 74):
+     * [createName] / [createCursor] are the typed name and
+     * its caret, [createPowersMask] is the picked powers
+     * mask (zero until the wearer picks — a role is born
+     * with no powers), and [createLit] lights CREATE
+     * exactly while a sendable draft stands — the button's
+     * light is the honest affordance, so a tap on an unlit
+     * CREATE can only say why, never send a refused
+     * create. The picker's state: [pickLines] is the
+     * visible slice of the step-74 pick lines
+     * ([groupPowerPickLines], all 47 named powers under
+     * their section headers), [pickLineCount] the full
+     * line count, and [pickPage] / [pickPageCount] drive
+     * the PREV / NEXT dimming, so a role with more powers
+     * than one page still reaches every one.
+     */
+    val createName: String = "",
+    val createCursor: Int = 0,
+    val createPowersMask: Long = 0L,
+    val createLit: Boolean = false,
+    val pickLines: List<GroupPowerLine> = emptyList(),
+    val pickLineCount: Int = 0,
+    val pickPage: Int = 0,
+    val pickPageCount: Int = 1,
 )
 
-/** One hit of the roles list — a role row (by visible index) or a footer button. */
+/** One hit of the roles list — a role row (by visible index), a footer button, or CREATE ROLE. */
 sealed interface GroupRolesPanelHit {
     /** A tap on the [index]-th visible row — opens that role. */
     data class Row(val index: Int) : GroupRolesPanelHit
@@ -142,6 +181,8 @@ sealed interface GroupRolesPanelHit {
     object Next : GroupRolesPanelHit
     /** BACK — returns to the membership detail. */
     object Back : GroupRolesPanelHit
+    /** CREATE ROLE — opens the role-creation composer (M6, step 74). */
+    object Create : GroupRolesPanelHit
 }
 
 /**
@@ -161,6 +202,14 @@ object GroupRolesPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * CREATE ROLE — full width in the free band between the
+     * rows and the footer (M6, step 74), the POWERS /
+     * HISTORY button's shape: the rows end at y 300 px and
+     * the footer sits at y 392 px, so the button at y
+     * 340..384 px sits in the gap with room either side.
+     */
+    val createButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -173,6 +222,7 @@ object GroupRolesPanelLayout {
         if (backButton.contains(u, v)) return GroupRolesPanelHit.Back
         if (prevButton.contains(u, v)) return GroupRolesPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupRolesPanelHit.Next
+        if (createButton.contains(u, v)) return GroupRolesPanelHit.Create
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupRolesPanelHit.Row(row)
     }
@@ -236,6 +286,58 @@ object GroupRolesDetailLayout {
     }
 }
 
+/** One hit of the role-creation composer — the name box, the powers picker, CREATE, or BACK (M6, step 74). */
+sealed interface GroupRolesCreateHit {
+    /** NAME — opens the VR keyboard for the new role's name. */
+    object Name : GroupRolesCreateHit
+    /** POWERS — opens the powers picker. */
+    object Powers : GroupRolesCreateHit
+    /** CREATE — sends the create (a refused draft answers with its refusal). */
+    object Create : GroupRolesCreateHit
+    /** BACK — returns to the role list, the draft standing. */
+    object Back : GroupRolesCreateHit
+}
+
+/**
+ * The role-creation composer's layout in panel fractions —
+ * the one definition the rasterizer draws and [hitAt]
+ * hit-tests. The panel is 1024×512 by default
+ * (VrPanelGeometry.DEFAULT); the fractions are the
+ * 1024×512 pixel layout (the name box at y 64..116, the
+ * POWERS button at y 152..204, the preview at y 224..308,
+ * CREATE / BACK at y 320..372 — the notice composer's
+ * shape, so the views wrap alike — the status line at y
+ * 478), so the layout survives any panel size.
+ */
+object GroupRolesCreateLayout {
+    /** NAME — the full-width value box, the chat composer's shape. */
+    val nameBox = PanelRect(0.0469f, 0.1250f, 0.9062f, 0.1016f)
+    /** POWERS — full width under the name box, badged with the named count. */
+    val powersButton = PanelRect(0.0469f, 0.2969f, 0.9062f, 0.1016f)
+    /** The preview area — one dim line naming the role to create. */
+    val previewArea = PanelRect(0.0469f, 0.4375f, 0.9062f, 0.1641f)
+    /** CREATE — left half of the answer row, the offer detail's shape. */
+    val createButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
+    /** BACK — right half of the answer row, the offer detail's shape. */
+    val backButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
+
+    /**
+     * The composer hit at a click's UV, or null when the
+     * click lands on no hit (title, preview, gaps, status
+     * line). CREATE wins over BACK — the rects do not
+     * overlap, so the order is only a guard. A non-finite
+     * UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): GroupRolesCreateHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (createButton.contains(u, v)) return GroupRolesCreateHit.Create
+        if (backButton.contains(u, v)) return GroupRolesCreateHit.Back
+        if (powersButton.contains(u, v)) return GroupRolesCreateHit.Powers
+        if (nameBox.contains(u, v)) return GroupRolesCreateHit.Name
+        return null
+    }
+}
+
 /**
  * The roles list's title: "ROLES", carrying the grid's
  * total when one stands — "ROLES (12)" when the reply is
@@ -271,9 +373,13 @@ fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): S
  * .rowLine]) — all bright, because every row opens a
  * detail; or "LOADING..." while the reply is still on its
  * way, "NO ROLES YET" when the reply landed empty, so a
- * slow answer never reads as an empty group. ROLE: the
- * role's details — NAME, TITLE, DESCRIPTION (wrapped to
- * two lines, "..." on the cut), MEMBERS — plus RENAME /
+ * slow answer never reads as an empty group — plus CREATE
+ * ROLE, full width in the free band between the rows and
+ * the footer (M6, step 74: teal while a role can be
+ * created, dimmed while the list is still loading or the
+ * group already holds ten roles). ROLE: the role's
+ * details — NAME, TITLE, DESCRIPTION (wrapped to two
+ * lines, "..." on the cut), MEMBERS — plus RENAME /
  * DELETE halved below them (M6, step 73: RENAME lit while
  * a draft stands, DELETE "DELETE?" lit while its arm is
  * live, both dimmed for the Everyone role), POWERS, teal,
@@ -284,7 +390,18 @@ fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): S
  * bright, the unknown-bits line dim — or "NO POWERS
  * GRANTED" when the mask grants nothing, with PREV /
  * BACK / NEXT in the footer; the rows open nothing, the
- * view is a read. A row longer than the list area clips
+ * view is a read. CREATE (M6, step 74): the composer's
+ * name box (the draft windowed to the cursor with the
+ * caret, or "ROLE NAME - TAP TO TYPE" while empty),
+ * POWERS (n) opening the picker, a dim preview naming the
+ * role to create, and CREATE / BACK halved below — CREATE
+ * teal and lit exactly while a sendable draft stands,
+ * dimmed otherwise. PICK (M6, step 74): the 47 named
+ * powers under their section headers, nine lines a page —
+ * a granted power bright with "[X] ", an ungranted one
+ * dim with "[ ] ", a header dim — with PREV / BACK /
+ * NEXT in the footer; a row tap toggles that power, a
+ * header tap toggles nothing. A row longer than the list area clips
  * to its prefix; a status longer than the panel clips to its
  * centred prefix.
  */
@@ -495,6 +612,199 @@ fun renderGroupRolesPanelPixels(
         drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.powerPage <= 0)
         drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
         drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.powerPage >= state.powerPageCount - 1)
+    } else if (state.mode == GroupRolesPanelMode.CREATE) {
+        // Title, centred.
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, "CREATE ROLE".take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The name box: the draft, windowed to the cursor,
+        // with the caret — or the hint while empty, so the
+        // wearer can see the box is for typing. The chat
+        // composer's shape.
+        fun drawFieldBox(rect: PanelRect, draft: String, cursor: Int, hint: String) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            fillRect(pixels, width, height, bx, by, bw, bh, if (hovered) BOX_FILL_HOVER else BOX_FILL)
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(1, height), BOX_BORDER)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val padding = max(2, (8 * width + 512) / 1024)
+            val valueY = by + (bh - 7 * valueScale) / 2
+            val maxChars = max(0, (bw - 2 * padding) / (6 * valueScale))
+            val clampedCursor = cursor.coerceIn(0, draft.length)
+            val windowStart = if (maxChars > 0) max(0, clampedCursor - maxChars + 1) else 0
+            val shownDraft = draft.substring(
+                windowStart, minOf(draft.length, windowStart + maxChars),
+            )
+            if (shownDraft.isNotEmpty()) {
+                drawText(pixels, width, height, shownDraft.uppercase(), valueScale, bx + padding, valueY, VALUE_TEXT)
+            } else {
+                drawText(pixels, width, height, hint, valueScale, bx + padding, valueY, LABEL_TEXT)
+            }
+            // The caret: a vertical bar at the cursor's slot.
+            val caretX = bx + padding + (clampedCursor - windowStart) * 6 * valueScale
+            fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
+        }
+        drawFieldBox(
+            GroupRolesCreateLayout.nameBox, state.createName, state.createCursor,
+            "ROLE NAME - TAP TO TYPE",
+        )
+
+        // POWERS (n): teal, full width under the name box,
+        // badged with the named count — the teleport HISTORY
+        // button's shape — so a role with no picked powers
+        // still reads as "POWERS (0)" and opens a picker
+        // that says so, never a missing button.
+        val namedCount = namedPowerCount(state.createPowersMask)
+        val (px, py, pw, ph) = intArrayOf(
+            (GroupRolesCreateLayout.powersButton.x * width).toInt(),
+            (GroupRolesCreateLayout.powersButton.y * height).toInt(),
+            (GroupRolesCreateLayout.powersButton.w * width).toInt(),
+            (GroupRolesCreateLayout.powersButton.h * height).toInt(),
+        )
+        val powersHovered = state.hover?.let { GroupRolesCreateLayout.powersButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, px, py, pw, ph, if (powersHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (powersHovered) {
+            drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val powersLabel = "POWERS ($namedCount)"
+        val powersY = py + (ph - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, powersLabel, valueScale, px + pw / 2, powersY, BUTTON_TEXT)
+
+        // The preview: one dim line naming the role to
+        // create — or the hint while the name is blank, so
+        // an empty composer reads as empty, never as a role
+        // with no name.
+        val preview = if (state.createName.isBlank()) {
+            "NAME THE ROLE, PICK ITS POWERS"
+        } else {
+            val plural = if (namedCount == 1) "" else "S"
+            "ROLE '${state.createName}' - $namedCount POWER$plural"
+        }
+        val (vx, vy, vw) = intArrayOf(
+            (GroupRolesCreateLayout.previewArea.x * width).toInt(),
+            (GroupRolesCreateLayout.previewArea.y * height).toInt(),
+            (GroupRolesCreateLayout.previewArea.w * width).toInt(),
+        )
+        val previewMaxChars = max(1, vw / (6 * lineScale))
+        val previewY = vy + (pxScale(14, height) * 2 - 7 * lineScale) / 2
+        drawText(
+            pixels, width, height, preview.take(previewMaxChars),
+            lineScale, vx, previewY, LABEL_TEXT,
+        )
+
+        // CREATE / BACK — the offer detail's answer row.
+        // CREATE is teal and lit exactly while a sendable
+        // draft stands, dimmed otherwise; BACK is teal.
+        fun drawAnswerButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (ax, ay, aw, ah) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit -> BUTTON_FILL_HOVER
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, ax, ay, aw, ah, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, ax, ay, aw, ah, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ay + (ah - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, ax + aw / 2, labelY, BUTTON_TEXT)
+        }
+        drawAnswerButton(
+            GroupRolesCreateLayout.createButton, "CREATE",
+            state.createLit, !state.createLit,
+        )
+        drawAnswerButton(
+            GroupRolesCreateLayout.backButton, "BACK", false, false,
+        )
+    } else if (state.mode == GroupRolesPanelMode.PICK) {
+        // Title, centred — with the named count and the
+        // page, so a long list never reads as one page.
+        val title = groupPowersTitle(namedPowerCount(state.createPowersMask), state.pickPage, state.pickPageCount)
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The powers: one line each — a section header dim,
+        // a granted power bright with "[X] ", an ungranted
+        // one dim with "[ ] ". A row tap toggles that power;
+        // a header tap toggles nothing.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        val maxChars = max(1, lw / (6 * lineScale))
+        val shown = state.pickLines.take(GROUP_POWERS_PANEL_VISIBLE_ROWS)
+        shown.forEachIndexed { i, line ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            when (line) {
+                is GroupPowerLine.Section -> drawText(
+                    pixels, width, height, line.name.take(maxChars),
+                    lineScale, lx, y, LABEL_TEXT,
+                )
+                is GroupPowerLine.Power -> {
+                    val granted = (state.createPowersMask and line.power.bit) != 0L
+                    val mark = if (granted) "[X] " else "[ ] "
+                    drawText(
+                        pixels, width, height, (mark + line.power.label).take(maxChars),
+                        lineScale, lx, y, if (granted) VALUE_TEXT else LABEL_TEXT,
+                    )
+                }
+                is GroupPowerLine.Unknown -> drawText(
+                    pixels, width, height, unknownPowerBitsLabel(line.bits).take(maxChars),
+                    lineScale, lx, y, LABEL_TEXT,
+                )
+            }
+        }
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
+        drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.pickPage <= 0)
+        drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
+        drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.pickPage >= state.pickPageCount - 1)
     } else {
         // Title, centred — with the count and the page, so a
         // partial list never reads as the whole group.
@@ -566,6 +876,32 @@ fun renderGroupRolesPanelPixels(
         drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.page <= 0)
         drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
         drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+        // CREATE ROLE (M6, step 74): teal while a role can
+        // be created, dimmed while the list is still loading
+        // or the group already holds ten roles — the count
+        // is the grid's reported total, never the listed
+        // slice, so a partial list still counts whole.
+        val canCreate = state.hasList &&
+            (state.totalCount ?: state.listedCount) < GROUP_MAX_ROLES
+        val (cx, cy, cw, ch) = intArrayOf(
+            (GroupRolesPanelLayout.createButton.x * width).toInt(),
+            (GroupRolesPanelLayout.createButton.y * height).toInt(),
+            (GroupRolesPanelLayout.createButton.w * width).toInt(),
+            (GroupRolesPanelLayout.createButton.h * height).toInt(),
+        )
+        val createHovered = canCreate && state.hover?.let { GroupRolesPanelLayout.createButton.contains(it.u, it.v) } ?: false
+        val createFill = when {
+            !canCreate -> BUTTON_FILL_BUSY
+            createHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, cx, cy, cw, ch, createFill)
+        if (createHovered) {
+            drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val createY = cy + (ch - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "CREATE ROLE", valueScale, cx + cw / 2, createY, BUTTON_TEXT)
     }
 
     // The status line, centred at the bottom — red when it is an error.

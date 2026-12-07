@@ -2417,6 +2417,38 @@ class RegionConnect(
     }
 
     /**
+     * Create the role [roleId] in the group [groupId] with
+     * [name] and [powers] (M6 step 74 —
+     * docs/M6-GROUP-ROLE-CREATE.md): a reliable
+     * GroupRoleUpdate (Low 378) carrying the one RoleData
+     * update with RC_CREATE (4) — the fresh id the caller
+     * picked, the typed name, empty description and title,
+     * and the picked powers mask, the viewer source's
+     * `SetRoleProperties` shape for a new role. There is no
+     * reply, so the caller adds the role to the record when
+     * this returns true (the step-38 delete rule). Returns
+     * false — and sends nothing — when not CONNECTED, with
+     * no circuit, or for the zero UUID: that id is the
+     * Everyone role, and a create must never claim it.
+     */
+    fun createGroupRole(groupId: UUID, roleId: UUID, name: String, powers: Long): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (roleId == UUID(0, 0)) return false
+        c.send(
+            Messages.groupRoleUpdate(
+                agentId(), sessionId(), groupId,
+                listOf(
+                    GroupRoleUpdate(
+                        roleId, name, "", "", powers, GroupRoleUpdate.CREATE,
+                    ),
+                ),
+            ),
+        )
+        return true
+    }
+
+    /**
      * Make [groupId] our active group — the group tag
      * (M6 step 56 — docs/M6-GROUP-ACTIVATE.md): a reliable
      * ActivateGroup (Low 368 — the trunk builder, already

@@ -228,6 +228,28 @@ data class VrGroupRoles(
     }
 
     /**
+     * Record a create (M6 step 74): the role in [groupId]
+     * joins the list, and the grid's total count comes up
+     * by one — the reply carries no new count, so the next
+     * full reply re-states it (the member list's idiom,
+     * step 69). The record follows the send (the step-38
+     * delete rule): the caller applies this only when the
+     * GroupRoleUpdate went out, carrying the fresh id the
+     * send carried. A group with no list returns the same
+     * store — the create validation refuses without a list,
+     * so a create with nowhere to land never reaches here.
+     */
+    fun withCreated(groupId: UUID, role: GroupRole): VrGroupRoles {
+        val list = roles[groupId] ?: return this
+        val kept = list + role
+        val count = counts[groupId]
+        return copy(
+            roles = roles + (groupId to kept),
+            counts = if (count == null) counts else counts + (groupId to maxOf(count + 1, kept.size)),
+        )
+    }
+
+    /**
      * Drop everything one group listed (M6 step 70): its
      * roles and its count. A group with nothing here
      * returns the same store — the drop is a no-op for a

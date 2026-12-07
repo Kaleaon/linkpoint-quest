@@ -671,8 +671,11 @@ import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
 import app.linkpoint.quest.xr.GROUP_POWERS_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GROUP_POWERS
 import app.linkpoint.quest.xr.GROUP_POWER_LAND_RETURN_COMPOSITE
+import app.linkpoint.quest.xr.GROUP_MAX_ROLES
 import app.linkpoint.quest.xr.GroupPowerLine
 import app.linkpoint.quest.xr.GROUP_ROLES_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GroupRolesCreateHit
+import app.linkpoint.quest.xr.GroupRolesCreateLayout
 import app.linkpoint.quest.xr.GroupRolesDetailHit
 import app.linkpoint.quest.xr.GroupRolesDetailLayout
 import app.linkpoint.quest.xr.GroupRolesPanelHit
@@ -682,11 +685,14 @@ import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleAssignment
+import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
 import app.linkpoint.quest.xr.VrGroupRoles
 import app.linkpoint.quest.xr.VrRoleAssignments
+import app.linkpoint.quest.xr.freshRoleId
 import app.linkpoint.quest.xr.groupPowerLines
+import app.linkpoint.quest.xr.groupPowerPickLines
 import app.linkpoint.quest.xr.groupPowersTitle
 import app.linkpoint.quest.xr.isEveryoneRole
 import app.linkpoint.quest.xr.namedPowerCount
@@ -698,6 +704,8 @@ import app.linkpoint.quest.xr.rolesForTitle
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
 import app.linkpoint.quest.xr.rolesTitle
+import app.linkpoint.quest.xr.validateRoleCreate
+import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
 import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.unknownPowerBits
@@ -25880,6 +25888,207 @@ fun main(args: Array<String>) {
             !formIs(formPx(noRole, 1024, 556, 262), 45, 212, 191) &&
             !plain.contentEquals(dimmed) && !plain.contentEquals(armed) &&
             !plain.contentEquals(lit) && !plain.contentEquals(noRole)
+    }
+
+    // --- 128. M6, step 74 — create group roles from VR
+    // (docs/M6-GROUP-ROLE-CREATE.md): the list's CREATE
+    // ROLE button, the composer (a name on the VR keyboard
+    // + the step-71 powers table as a toggleable picker),
+    // over GroupRoleUpdate (Low 378) — RC_CREATE (4) with
+    // a fresh random id, the typed name, empty description
+    // and title, and the picked powers mask. A new role is
+    // born with no powers; the grid caps a group at ten
+    // roles, Everyone included; the local record follows
+    // the send.
+    check("GROUP_MAX_ROLES is 10, and validateRoleCreate refuses no list, the limit, blank and too-long drafts") {
+        GROUP_MAX_ROLES == 10 &&
+            validateRoleCreate(false, null, "Officers") == "ROLE LIST NOT LOADED" &&
+            validateRoleCreate(true, 10, "Officers") == "ROLE LIMIT REACHED" &&
+            validateRoleCreate(true, 9, "Officers") == null &&
+            validateRoleCreate(true, 2, "") == "NAME CANNOT BE BLANK" &&
+            validateRoleCreate(true, 2, "   ") == "NAME CANNOT BE BLANK" &&
+            validateRoleCreate(true, 2, "x".repeat(255)) == "NAME TOO LONG" &&
+            validateRoleCreate(true, 2, "x".repeat(254)) == null &&
+            validateRoleCreateList(false, null) == "ROLE LIST NOT LOADED" &&
+            validateRoleCreateList(true, 10) == "ROLE LIMIT REACHED" &&
+            validateRoleCreateList(true, 9) == null &&
+            validateRoleCreateList(true, null) == null
+    }
+    check("RoleCreatePowers starts empty, toggles named bits only, and counts") {
+        val empty = RoleCreatePowers.EMPTY
+        val one = empty.toggle(16L)
+        val two = one.toggle(4L)
+        val back = two.toggle(16L)
+        empty.mask == 0L && empty.namedCount == 0 && !empty.granted(16L) &&
+            one.mask == 16L && one.granted(16L) && one.namedCount == 1 &&
+            two.mask == 20L && two.namedCount == 2 &&
+            back.mask == 4L && back.namedCount == 1 &&
+            empty.toggle(3L) == empty && empty.toggle(1L) == empty &&
+            empty.toggle(1L shl 46) == empty
+    }
+    check("groupPowerPickLines lists all 47 named powers under 13 section headers, no unknown line") {
+        val lines = groupPowerPickLines()
+        val sections = lines.filterIsInstance<GroupPowerLine.Section>().map { it.name }
+        val powers = lines.filterIsInstance<GroupPowerLine.Power>().map { it.power }
+        lines.size == 60 && sections.size == 13 && powers.size == 47 &&
+            lines.none { it is GroupPowerLine.Unknown } &&
+            sections == GROUP_POWERS.map { it.section }.distinct() &&
+            powers.sortedBy { it.bit } == GROUP_POWERS &&
+            powerLinesPageCount(lines) == 7 &&
+            groupPowersTitle(namedPowerCount(0xFFL), 0, 7) == "POWERS (7) (1/7)"
+    }
+    check("createGroupRole sends a reliable GroupRoleUpdate RC_CREATE (88 bytes for Officers), read back field-for-field") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val newRole = UUID.fromString("d3d3d3d3-d3d3-d3d3-d3d3-d3d3d3d3d3d3")
+        val sent = rc.createGroupRole(leaveGroupA, newRole, "Officers", 0xFFL)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 88 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == newRole && r?.str1() == "Officers" && r?.str1() == "" &&
+            r?.str1() == "" && r?.u64() == 0xFFL && r?.u8() == 4 &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("createGroupRole before connect sends nothing; the zero UUID refuses without sending") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val newRole = UUID.fromString("d3d3d3d3-d3d3-d3d3-d3d3-d3d3d3d3d3d3")
+        val beforeConnect = !rc.createGroupRole(leaveGroupA, newRole, "Officers", 0xFFL) && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val refused = result2 is RegionConnectResult.Connected &&
+            !rc2.createGroupRole(leaveGroupA, UUID(0, 0), "Officers", 0xFFL) &&
+            created2[0].sent.none { it.id == Msg.GroupRoleUpdate }
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && refused
+    }
+    check("freshRoleId is never the zero UUID, and two fresh ids differ") {
+        val first = freshRoleId()
+        val second = freshRoleId()
+        first != UUID(0, 0) && second != UUID(0, 0) && first != second
+    }
+    check("VrGroupRoles.withCreated appends the role and counts up; no list is a no-op") {
+        val newRole = UUID.fromString("d3d3d3d3-d3d3-d3d3-d3d3-d3d3d3d3d3d3")
+        val store = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2)
+        val created = store.withCreated(
+            leaveGroupA,
+            GroupRole(newRole, "Officers", "", "", 0xFFL, 0),
+        )
+        created.listedRoles(leaveGroupA).map { it.name } == listOf("alpha", "Officers", "Zeta") &&
+            created.roleCount(leaveGroupA) == 3 &&
+            created.role(leaveGroupA, newRole)?.powers == 0xFFL &&
+            store.withCreated(UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9"), GroupRole(newRole, "Officers", "", "", 0xFFL, 0)) === store
+    }
+    check("GroupRolesPanelLayout hit-tests CREATE ROLE in the free band, and nothing else there") {
+        GroupRolesPanelLayout.hitAt(0.5f, 0.7071f) == GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.hitAt(0.1641f, 0.7071f) == GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.hitAt(0.836f, 0.7071f) == GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.61f) == null &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.56f) == GroupRolesPanelHit.Row(8) &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.8085f) == GroupRolesPanelHit.Back &&
+            GroupRolesPanelLayout.hitAt(Float.NaN, 0.7071f) == null
+    }
+    check("GroupRolesCreateLayout hit-tests NAME, POWERS, CREATE, BACK and the gaps") {
+        GroupRolesCreateLayout.hitAt(0.5f, 0.1758f) == GroupRolesCreateHit.Name &&
+            GroupRolesCreateLayout.hitAt(0.5f, 0.3477f) == GroupRolesCreateHit.Powers &&
+            GroupRolesCreateLayout.hitAt(0.2618f, 0.6758f) == GroupRolesCreateHit.Create &&
+            GroupRolesCreateLayout.hitAt(0.7383f, 0.6758f) == GroupRolesCreateHit.Back &&
+            GroupRolesCreateLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupRolesCreateLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupRolesCreateLayout.hitAt(0.5f, 0.75f) == null &&
+            GroupRolesCreateLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("roles list render draws CREATE ROLE teal, dimmed while loading or at the limit") {
+        val listed = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2).listedRoles(leaveGroupA)
+        val loading = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST), 1024, 512,
+        )
+        val full = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = listed,
+                listedCount = 2, totalCount = 2, hasList = true,
+            ), 1024, 512,
+        )
+        val atLimit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = listed,
+                listedCount = 10, totalCount = 10, hasList = true,
+            ), 1024, 512,
+        )
+        // The probe sits left of the centred label — the
+        // label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal — so the probe
+        // reads the fill, never a glyph.
+        formIs(formPx(loading, 1024, 68, 362), 24, 90, 84) &&
+            formIs(formPx(full, 1024, 68, 362), 45, 212, 191) &&
+            formIs(formPx(atLimit, 1024, 68, 362), 24, 90, 84) &&
+            !loading.contentEquals(full) && !full.contentEquals(atLimit)
+    }
+    check("create composer render draws the name box, POWERS (n), and CREATE dimmed while blank, lit with a name") {
+        val blank = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.CREATE), 1024, 512,
+        )
+        val named = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.CREATE,
+                createName = "Officers", createCursor = 8, createLit = true,
+            ), 1024, 512,
+        )
+        val withPowers = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.CREATE,
+                createName = "Officers", createCursor = 8,
+                createPowersMask = 0xFFL, createLit = true,
+            ), 1024, 512,
+        )
+        // The probes sit left of each centred label, so they
+        // read the fill, never a glyph: CREATE at y 346, the
+        // POWERS button at y 178.
+        formIs(formPx(blank, 1024, 68, 346), 24, 90, 84) &&
+            formIs(formPx(named, 1024, 68, 346), 94, 234, 212) &&
+            formIs(formPx(named, 1024, 68, 178), 45, 212, 191) &&
+            formIs(formPx(withPowers, 1024, 68, 346), 94, 234, 212) &&
+            !blank.contentEquals(named) && !named.contentEquals(withPowers)
+    }
+    check("powers picker render marks picked powers bright and unpicked dim") {
+        val lines = groupPowerPickLines()
+        val unpicked = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.PICK,
+                createPowersMask = 0L,
+                pickLines = powerLinesPageRows(lines, 0),
+                pickLineCount = lines.size, pickPage = 0, pickPageCount = 7,
+            ), 1024, 512,
+        )
+        val picked = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.PICK,
+                createPowersMask = 0xFFL,
+                pickLines = powerLinesPageRows(lines, 0),
+                pickLineCount = lines.size, pickPage = 0, pickPageCount = 7,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        // The first page holds eight granted powers under two
+        // dim headers in the picked render, none in the
+        // unpicked one — so the picked render carries more
+        // bright (VALUE_TEXT) pixels in the rows area, and
+        // the two renders differ.
+        formCount(picked, 1024, lx, ly, lw, lh, 235, 240, 245) >
+            formCount(unpicked, 1024, lx, ly, lw, lh, 235, 240, 245) &&
+            !picked.contentEquals(unpicked)
     }
 
     println()

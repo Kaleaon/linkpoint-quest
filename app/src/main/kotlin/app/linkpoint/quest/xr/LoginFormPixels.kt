@@ -112,6 +112,17 @@ enum class LoginFormField {
      */
     ROLE_NAME,
     /**
+     * The role-create draft (M6 step 74) — the VR keyboard's
+     * field when it types a new group role's name. Same
+     * discipline as CHAT: no form rect, opened from the
+     * role-creation composer, never from a form tap. A
+     * separate field from ROLE_NAME so the two drafts never
+     * share state — a role create typed after a rename
+     * starts empty, not prefilled with the renamed role's
+     * name.
+     */
+    ROLE_CREATE_NAME,
+    /**
      * The new-folder draft (M6 step 42) — the VR keyboard's
      * field when it types a new inventory folder's name.
      * Same discipline as CHAT: no form rect, opened from the
@@ -243,6 +254,7 @@ object LoginFormLayout {
         LoginFormField.DIALOG -> "DIALOG"
         LoginFormField.RENAME -> "RENAME"
         LoginFormField.ROLE_NAME -> "ROLE NAME"
+        LoginFormField.ROLE_CREATE_NAME -> "ROLE NAME"
         LoginFormField.NEW_FOLDER -> "NEW FOLDER"
         LoginFormField.PAY_AMOUNT -> "L$ AMOUNT"
         LoginFormField.GROUP_PAY_AMOUNT -> "L$ AMOUNT"
@@ -252,9 +264,9 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, NEW_FOLDER, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, NEW_FOLDER, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail views, never from a
+     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
@@ -263,6 +275,7 @@ object LoginFormLayout {
             it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP &&
                 it != LoginFormField.DIALOG && it != LoginFormField.RENAME &&
                 it != LoginFormField.ROLE_NAME &&
+                it != LoginFormField.ROLE_CREATE_NAME &&
                 it != LoginFormField.NEW_FOLDER && it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
                 it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
@@ -310,6 +323,10 @@ object LoginFormLayout {
         // as CHAT (the keyboard opens on it from the role
         // detail view, M6 step 73).
         LoginFormField.ROLE_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // ROLE CREATE NAME has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the role-creation composer, M6 step 74).
+        LoginFormField.ROLE_CREATE_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // NEW FOLDER has no form rect either — same discipline
         // as CHAT (the keyboard opens on it from the inventory
         // view, M6 step 42).

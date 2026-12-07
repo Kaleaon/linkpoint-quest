@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
@@ -297,6 +298,7 @@ import app.linkpoint.quest.xr.GroupMembersPanelHit
 import app.linkpoint.quest.xr.GroupMembersPanelLayout
 import app.linkpoint.quest.xr.GroupMembersPanelMode
 import app.linkpoint.quest.xr.GroupMembersPanelState
+import app.linkpoint.quest.xr.GroupPowerLine
 import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.VrGroupMembers
 import app.linkpoint.quest.xr.membersPageCount
@@ -304,21 +306,29 @@ import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
 import app.linkpoint.quest.xr.GroupRolesDetailHit
 import app.linkpoint.quest.xr.GroupRolesDetailLayout
+import app.linkpoint.quest.xr.GroupRolesCreateHit
+import app.linkpoint.quest.xr.GroupRolesCreateLayout
 import app.linkpoint.quest.xr.GroupRolesPanelHit
 import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
 import app.linkpoint.quest.xr.VrGroupRoles
 import app.linkpoint.quest.xr.VrRoleAssignments
+import app.linkpoint.quest.xr.freshRoleId
 import app.linkpoint.quest.xr.groupPowerLines
+import app.linkpoint.quest.xr.groupPowerPickLines
+import app.linkpoint.quest.xr.groupPowersTitle
 import app.linkpoint.quest.xr.isEveryoneRole
 import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
+import app.linkpoint.quest.xr.validateRoleCreate
+import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
 import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
@@ -2664,6 +2674,23 @@ class QuestVrActivity : Activity() {
     private var roleRenameRoleId: UUID? = null
 
     /**
+     * The role-creation composer (M6, step 74) — whether
+     * the composer / its powers picker is open, the typed
+     * name with its cursor, the picked powers, and the
+     * picker's page. Loop-thread only, like the view flags
+     * above: the draft stands across BACK (the chat draft's
+     * rule) and clears on a fresh login, a leave, or a
+     * successful create — a new role starts with no powers,
+     * so the picker opens on an empty mask.
+     */
+    private var roleCreateOpen: Boolean = false
+    private var roleCreatePickOpen: Boolean = false
+    private var roleCreateName: String = ""
+    private var roleCreateCursor: Int = 0
+    private var roleCreatePowers: RoleCreatePowers = RoleCreatePowers.EMPTY
+    private var roleCreatePage: Int = 0
+
+    /**
      * The groups with a role-list request out (M6, step
      * 70) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -3137,6 +3164,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.DIALOG -> dialogDraft
                     LoginFormField.RENAME -> renameDraft
                     LoginFormField.ROLE_NAME -> roleRenameDraft
+                    LoginFormField.ROLE_CREATE_NAME -> roleCreateName
                     LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
@@ -3155,6 +3183,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.DIALOG -> dialogCursor
                     LoginFormField.RENAME -> renameCursor
                     LoginFormField.ROLE_NAME -> roleRenameCursor
+                    LoginFormField.ROLE_CREATE_NAME -> roleCreateCursor
                     LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
@@ -3689,6 +3718,12 @@ class QuestVrActivity : Activity() {
                 roleRenameDraft = ""
                 roleRenameCursor = 0
                 roleRenameRoleId = null
+                roleCreateOpen = false
+                roleCreatePickOpen = false
+                roleCreateName = ""
+                roleCreateCursor = 0
+                roleCreatePowers = RoleCreatePowers.EMPTY
+                roleCreatePage = 0
                 rolesPowersOpen = false
                 rolesPowersPage = 0
                 rolesStatus = ""
@@ -3709,7 +3744,54 @@ class QuestVrActivity : Activity() {
                     rolesPowersOpen = false
                     rolesPowersPage = 0
                 }
-                val state = if (openRole != null && rolesPowersOpen) {
+                val state = if (roleCreatePickOpen) {
+                    // The powers picker (M6, step 74): all 47
+                    // named powers under their section headers,
+                    // nine lines a page — the picker's page walks
+                    // the pick lines, and the title carries the
+                    // picked count, so the wearer sees what the
+                    // new role will carry before creating it.
+                    val lines = groupPowerPickLines()
+                    val lineCount = powerLinesPageCount(lines)
+                    val pickPage = roleCreatePage.coerceIn(0, lineCount - 1)
+                    GroupRolesPanelState(
+                        mode = GroupRolesPanelMode.PICK,
+                        groupName = entry.displayName(),
+                        createName = roleCreateName,
+                        createCursor = roleCreateCursor,
+                        createPowersMask = roleCreatePowers.mask,
+                        pickLines = powerLinesPageRows(lines, pickPage),
+                        pickLineCount = lines.size,
+                        pickPage = pickPage,
+                        pickPageCount = lineCount,
+                        hover = hover,
+                        status = rolesStatus,
+                        statusError = rolesStatusError,
+                    )
+                } else if (roleCreateOpen) {
+                    // The creation composer (M6, step 74): the
+                    // typed name, the picked powers, CREATE lit
+                    // exactly while a sendable draft stands —
+                    // the validation reads the live store each
+                    // frame, so a reply landing while the
+                    // composer is open dims CREATE the moment
+                    // the group hits ten roles.
+                    GroupRolesPanelState(
+                        mode = GroupRolesPanelMode.CREATE,
+                        groupName = entry.displayName(),
+                        createName = roleCreateName,
+                        createCursor = roleCreateCursor,
+                        createPowersMask = roleCreatePowers.mask,
+                        createLit = validateRoleCreate(
+                            groupRoles.hasList(groupId),
+                            groupRoles.roleCount(groupId),
+                            roleCreateName,
+                        ) == null,
+                        hover = hover,
+                        status = rolesStatus,
+                        statusError = rolesStatusError,
+                    )
+                } else if (openRole != null && rolesPowersOpen) {
                     // The powers view (M6, step 71): the open
                     // role's granted powers under their
                     // section headers, nine lines a page — a
@@ -5870,9 +5952,85 @@ class QuestVrActivity : Activity() {
                 roleRenameDraft = ""
                 roleRenameCursor = 0
                 roleRenameRoleId = null
+                roleCreateOpen = false
+                roleCreatePickOpen = false
+                roleCreateName = ""
+                roleCreateCursor = 0
+                roleCreatePowers = RoleCreatePowers.EMPTY
+                roleCreatePage = 0
                 rolesPowersOpen = false
                 rolesPowersPage = 0
                 rolesStatus = ""
+            } else if (roleCreatePickOpen) {
+                // The powers picker (M6, step 74): PREV / NEXT
+                // walk the pick lines, BACK returns to the
+                // composer — a row tap toggles that power, a
+                // section header tap toggles nothing, and a
+                // tap on the list layout's CREATE rect (dead
+                // space in the picker) is a no-op.
+                when (val hit = GroupRolesPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupRolesPanelHit.Back -> {
+                        // BACK to the composer — the page goes
+                        // with it, so reopening starts at the
+                        // first page; the picked mask stands.
+                        roleCreatePickOpen = false
+                        roleCreatePage = 0
+                        rolesStatus = ""
+                    }
+                    GroupRolesPanelHit.Prev -> {
+                        if (roleCreatePage > 0) roleCreatePage--
+                    }
+                    GroupRolesPanelHit.Next -> {
+                        val lines = groupPowerPickLines()
+                        val count = powerLinesPageCount(lines)
+                        if (roleCreatePage < count - 1) roleCreatePage++
+                    }
+                    GroupRolesPanelHit.Create -> {
+                        // Dead space in the picker — no button
+                        // lives there.
+                    }
+                    is GroupRolesPanelHit.Row -> {
+                        val lines = groupPowerPickLines()
+                        val visible = powerLinesPageRows(lines, roleCreatePage)
+                        val line = visible.getOrNull(hit.index) ?: return
+                        if (line is GroupPowerLine.Power) {
+                            roleCreatePowers = roleCreatePowers.toggle(line.power.bit)
+                        }
+                        // A section header is not a hit.
+                    }
+                }
+            } else if (roleCreateOpen) {
+                // The creation composer (M6, step 74): NAME
+                // opens the keyboard, POWERS opens the picker,
+                // CREATE sends, BACK returns to the list with
+                // the draft standing (the chat draft's rule).
+                when (GroupRolesCreateLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupRolesCreateHit.Back -> {
+                        roleCreateOpen = false
+                        rolesStatus = ""
+                    }
+                    GroupRolesCreateHit.Name -> {
+                        // NAME opens the VR keyboard on the new
+                        // ROLE_CREATE_NAME field, prefilled with
+                        // the draft standing.
+                        this.keyboardField = LoginFormField.ROLE_CREATE_NAME
+                        keyboard.reset()
+                        rolesStatus = "TYPE THE ROLE NAME"
+                        rolesStatusError = false
+                    }
+                    GroupRolesCreateHit.Powers -> {
+                        // POWERS opens the picker at the first
+                        // page — the picked mask stands.
+                        roleCreatePickOpen = true
+                        roleCreatePage = 0
+                        rolesStatus = ""
+                    }
+                    GroupRolesCreateHit.Create -> {
+                        createGroupRole(groupId)
+                    }
+                }
             } else if (rolesRoleId != null && rolesPowersOpen) {
                 // The powers view (M6, step 71): PREV / NEXT
                 // walk the lines, BACK returns to the role
@@ -5896,6 +6054,11 @@ class QuestVrActivity : Activity() {
                         val lines = openRole?.let { groupPowerLines(it.powers) } ?: emptyList()
                         val count = powerLinesPageCount(lines)
                         if (rolesPowersPage < count - 1) rolesPowersPage++
+                    }
+                    GroupRolesPanelHit.Create -> {
+                        // The powers view draws no CREATE ROLE
+                        // button — a tap in that band is a no-op,
+                        // never a dead hit.
                     }
                     is GroupRolesPanelHit.Row -> {
                         // A power opens nothing — the view is
@@ -6031,6 +6194,27 @@ class QuestVrActivity : Activity() {
                         // holds, so no request goes out here.
                         rolesRoleId = row.id
                         rolesStatus = ""
+                    }
+                    GroupRolesPanelHit.Create -> {
+                        // CREATE ROLE (M6, step 74): opens the
+                        // composer when a role can be created —
+                        // otherwise the refusal names the reason
+                        // (no list yet, or ten roles already).
+                        // The name is not checked here: a
+                        // standing blank draft never bars the
+                        // composer itself, only the CREATE tap.
+                        val refusal = validateRoleCreateList(
+                            groupRoles.hasList(groupId),
+                            groupRoles.roleCount(groupId),
+                        )
+                        if (refusal != null) {
+                            rolesStatus = refusal
+                            rolesStatusError = true
+                        } else {
+                            roleCreateOpen = true
+                            rolesStatus = "TYPE THE ROLE NAME"
+                            rolesStatusError = false
+                        }
                     }
                 }
             }
@@ -6968,6 +7152,30 @@ class QuestVrActivity : Activity() {
                         }
                         rolesStatusError = openRole == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.ROLE_CREATE_NAME) {
+                        // DONE on the role-create keyboard returns
+                        // to the composer with the draft standing:
+                        // the status names the role to create, so
+                        // the wearer sees the name before tapping
+                        // CREATE — or the refusal, when the draft
+                        // cannot be sent. The validation reads the
+                        // live store, so a reply landing under the
+                        // keyboard can refuse a create the group
+                        // no longer has room for.
+                        val refusal = rolesGroupId?.let { gid ->
+                            validateRoleCreate(
+                                groupRoles.hasList(gid),
+                                groupRoles.roleCount(gid),
+                                roleCreateName,
+                            )
+                        }
+                        rolesStatus = when {
+                            rolesGroupId == null -> "ROLE NO LONGER HERE"
+                            refusal != null -> refusal
+                            else -> "CREATE ROLE $roleCreateName"
+                        }
+                        rolesStatusError = rolesGroupId == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.NEW_FOLDER) {
                         // DONE on the new-folder keyboard returns
                         // to the inventory view with the draft
@@ -7123,6 +7331,21 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(roleRenameDraft, roleRenameCursor, edit) ?: return
                         roleRenameDraft = result.text.take(ROLE_NAME_MAX_LENGTH)
                         roleRenameCursor = result.cursor.coerceAtMost(roleRenameDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.ROLE_CREATE_NAME) {
+                        // The role-create draft is the same, on the
+                        // ROLE_CREATE_NAME field (M6 step 74): the
+                        // edit applies here, on the loop thread,
+                        // and the next frame's pixels show it.
+                        // DONE returns to the composer, not the
+                        // form. The draft is trimmed to the wire's
+                        // Variable 1 field as it is typed, so the
+                        // name the wearer sees is the name the grid
+                        // gets.
+                        val result = applyKeyboardEdit(roleCreateName, roleCreateCursor, edit) ?: return
+                        roleCreateName = result.text.take(ROLE_NAME_MAX_LENGTH)
+                        roleCreateCursor = result.cursor.coerceAtMost(roleCreateName.length)
                         return
                     }
                     if (keyboardField == LoginFormField.NEW_FOLDER) {
@@ -7320,6 +7543,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the role detail
                 // view, never from a form tap.
                 LoginFormField.ROLE_NAME -> {}
+                // ROLE CREATE NAME is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step 74):
+                // the keyboard opens on it from the role-creation
+                // composer, never from a form tap.
+                LoginFormField.ROLE_CREATE_NAME -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -8200,6 +8428,12 @@ class QuestVrActivity : Activity() {
         roleRenameDraft = ""
         roleRenameCursor = 0
         roleRenameRoleId = null
+        roleCreateOpen = false
+        roleCreatePickOpen = false
+        roleCreateName = ""
+        roleCreateCursor = 0
+        roleCreatePowers = RoleCreatePowers.EMPTY
+        roleCreatePage = 0
         rolesPowersOpen = false
         rolesPowersPage = 0
         rolesPage = 0
@@ -9505,6 +9739,65 @@ class QuestVrActivity : Activity() {
         roleRenameRoleId = null
         rolesRoleId = null
         rolesStatus = "DELETED ${role.name}"
+        rolesStatusError = false
+    }
+
+    /**
+     * Create one group role from the creation composer (M6
+     * step 74 — docs/M6-GROUP-ROLE-CREATE.md), loop thread.
+     * The create goes out through the region connect's
+     * `createGroupRole` (reliable GroupRoleUpdate, Low 378,
+     * RC_CREATE carrying a fresh random id, the typed name,
+     * empty description and title, and the picked powers
+     * mask). A refused draft says why on the status line —
+     * no packet goes out — and a send with nowhere to go
+     * says "NOT CONNECTED", red, and sends nothing,
+     * leaving the draft standing so the wearer retries from
+     * the same composer. The local record gains the role
+     * only when the send returns true (the step-38 delete
+     * rule), the draft clears with it, the composer closes
+     * back to the list, and the status names the create
+     * ("CREATED <name>") the moment the send succeeds. The
+     * name is trimmed to the wire's Variable 1 field here
+     * as well as while typing, so the grid never sees a
+     * longer one.
+     */
+    private fun createGroupRole(groupId: UUID) {
+        val applied = roleCreateName.take(ROLE_NAME_MAX_LENGTH)
+        val refusal = validateRoleCreate(
+            groupRoles.hasList(groupId),
+            groupRoles.roleCount(groupId),
+            applied,
+        )
+        if (refusal != null) {
+            rolesStatus = refusal
+            rolesStatusError = true
+            return
+        }
+        val roleId = freshRoleId()
+        val sent = regionConnect?.createGroupRole(
+            groupId, roleId, applied, roleCreatePowers.mask,
+        ) ?: false
+        if (!sent) {
+            rolesStatus = "NOT CONNECTED"
+            rolesStatusError = true
+            return
+        }
+        groupRoles = groupRoles.withCreated(
+            groupId,
+            GroupRole(
+                id = roleId, name = applied, title = "",
+                description = "", powers = roleCreatePowers.mask,
+                memberCount = 0,
+            ),
+        )
+        roleCreateOpen = false
+        roleCreatePickOpen = false
+        roleCreateName = ""
+        roleCreateCursor = 0
+        roleCreatePowers = RoleCreatePowers.EMPTY
+        roleCreatePage = 0
+        rolesStatus = "CREATED $applied"
         rolesStatusError = false
     }
 
@@ -11470,6 +11763,12 @@ class QuestVrActivity : Activity() {
                         roleRenameDraft = ""
                         roleRenameCursor = 0
                         roleRenameRoleId = null
+                        roleCreateOpen = false
+                        roleCreatePickOpen = false
+                        roleCreateName = ""
+                        roleCreateCursor = 0
+                        roleCreatePowers = RoleCreatePowers.EMPTY
+                        roleCreatePage = 0
                         rolesPowersOpen = false
                         rolesPowersPage = 0
                         rolesPage = 0
@@ -12369,6 +12668,12 @@ class QuestVrActivity : Activity() {
                                                 roleRenameDraft = ""
                                                 roleRenameCursor = 0
                                                 roleRenameRoleId = null
+                                                roleCreateOpen = false
+                                                roleCreatePickOpen = false
+                                                roleCreateName = ""
+                                                roleCreateCursor = 0
+                                                roleCreatePowers = RoleCreatePowers.EMPTY
+                                                roleCreatePage = 0
                                                 rolesPowersOpen = false
                                                 rolesPowersPage = 0
                                                 rolesStatus = ""

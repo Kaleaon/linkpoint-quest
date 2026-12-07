@@ -108,6 +108,13 @@ enum class LoginFormField {
      * inventory view, never from a form tap.
      */
     NEW_FOLDER,
+    /**
+     * The pay amount draft (M6 step 49) — the VR keyboard's
+     * field when it types the L$ amount to pay a resident.
+     * Same discipline as CHAT: no form rect, opened from the
+     * profile view, never from a form tap.
+     */
+    PAY_AMOUNT,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -197,13 +204,14 @@ object LoginFormLayout {
         LoginFormField.DIALOG -> "DIALOG"
         LoginFormField.RENAME -> "RENAME"
         LoginFormField.NEW_FOLDER -> "NEW FOLDER"
+        LoginFormField.PAY_AMOUNT -> "L$ AMOUNT"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, NEW_FOLDER, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, NEW_FOLDER, PAY_AMOUNT, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / inventory / teleport views, never from a
+     * chat / IM / group / dialog / inventory / profile / teleport views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
@@ -211,7 +219,7 @@ object LoginFormLayout {
         LoginFormField.entries.filter {
             it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP &&
                 it != LoginFormField.DIALOG && it != LoginFormField.RENAME &&
-                it != LoginFormField.NEW_FOLDER &&
+                it != LoginFormField.NEW_FOLDER && it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
                 it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
         }
@@ -256,6 +264,10 @@ object LoginFormLayout {
         // as CHAT (the keyboard opens on it from the inventory
         // view, M6 step 42).
         LoginFormField.NEW_FOLDER -> PanelRect(0f, 0f, 0f, 0f)
+        // PAY AMOUNT has no form rect either — same discipline
+        // as CHAT (the keyboard opens on it from the profile
+        // view, M6 step 49).
+        LoginFormField.PAY_AMOUNT -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

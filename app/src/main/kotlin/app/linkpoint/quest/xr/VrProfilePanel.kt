@@ -22,8 +22,9 @@ import kotlin.math.max
  * The view: NAME / BORN / PARTNER / ABOUT (wrapped, up to
  * four lines) / URL — one line each in the log's area, the
  * offer detail's shape (docs/M6-CHAT.md, step 9), so the
- * detail views can never drift — plus OFFER TELEPORT on the
- * composer row (M6, step 47), the invitation to the peer. A blank field reads "-" —
+ * detail views can never drift — plus OFFER TELEPORT and
+ * PAY on the composer row (M6, steps 47 and 49), the
+ * invitation to the peer and the gift to them. A blank field reads "-" —
  * never a blank row, and never an invented value: a blank
  * born-on is no date, a zero partner id is no partner (the
  * PARTNER row reads "-" either way — the row never claims a
@@ -48,7 +49,10 @@ import kotlin.math.max
  * partner); [loading] while the request is in flight;
  * [failed] when the last request failed. [hover] is the loop
  * thread's live hover. [status] is the one-line confirmation /
- * refusal shown at the bottom.
+ * refusal shown at the bottom. [payArmed] while the PAY arm
+ * is latched (M6 step 49 — the wearer is entering the L$
+ * amount); [payDraft] the amount draft, shown on the PAY
+ * button while armed.
  */
 data class ProfilePanelState(
     val displayName: String = "",
@@ -59,9 +63,11 @@ data class ProfilePanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val payArmed: Boolean = false,
+    val payDraft: String = "",
 )
 
-/** One hit of the profile view — BACK, or OFFER TELEPORT. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, or PAY. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -71,6 +77,13 @@ sealed interface ProfilePanelHit {
      * with the flat viewer's "Join me" message.
      */
     object OfferTeleport : ProfilePanelHit
+    /**
+     * PAY — pays the peer L$ (M6, step 49): the first tap
+     * latches the pay arm and opens the VR keyboard for the
+     * amount; the second tap, with a valid draft standing,
+     * sends the gift.
+     */
+    object Pay : ProfilePanelHit
 }
 
 /**
@@ -80,8 +93,8 @@ sealed interface ProfilePanelHit {
  * fractions are the 1024×512 pixel layout (title at y 20, the
  * fields at y 52..292 — NAME 52, BORN 84, PARTNER 116, the
  * ABOUT label 148, the wrapped ABOUT lines 176..260, URL 292
- * — OFFER TELEPORT at y 320..372, the composer row (M6, step
- * 47) — BACK at y 392..436, the form's button rect, the status
+ * — OFFER TELEPORT left and PAY right at y 320..372, the
+ * composer row (M6, steps 47 and 49) — BACK at y 392..436, the form's button rect, the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
  * profile reads as a detail view, not a new shape.
@@ -100,19 +113,31 @@ object ProfilePanelLayout {
     /** URL — the profile URL, or "-" when blank. */
     val urlRow = PanelRect(0.0469f, 0.5703f, 0.9062f, 0.0547f)
     /**
-     * OFFER TELEPORT — full width on the composer row (M6,
-     * step 47): the peer's id is known even while the
+     * OFFER TELEPORT — the left half of the composer row
+     * (M6, step 47): the peer's id is known even while the
      * profile is loading, so the button is live whenever the
-     * view is up. The band is free (the URL row ends at y
-     * 320, BACK sits at y 392..436), so the button never
-     * covers anything the view already draws.
+     * view is up. The right half is PAY (M6, step 49) — the
+     * row split when the pay step landed, so neither button
+     * covers anything the view already draws. The label is
+     * long ("OFFER TELEPORT" is 14 chars) and the half rect
+     * is 440 px at the default panel size, so it fits at
+     * value type.
      */
-    val offerButton = PanelRect(0.0469f, 0.625f, 0.9062f, 0.1016f)
+    val offerButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
+    /**
+     * PAY — the right half of the composer row (M6, step
+     * 49): the same live-whenever-the-view-is-up rule as
+     * OFFER TELEPORT (the peer's id is known while the
+     * profile loads). Lit while the pay arm is latched, and
+     * its label reads "PAY L$ <draft>" while armed, so the
+     * wearer sees the amount before the second tap sends it.
+     */
+    val payButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
 
     /**
      * The profile hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
-     * BACK wins over OFFER TELEPORT — the rects do not
+     * BACK wins over OFFER TELEPORT and PAY — the rects do not
      * overlap, so the order is only a guard. A non-finite UV
      * is no hit, never a crash.
      */
@@ -120,6 +145,7 @@ object ProfilePanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (offerButton.contains(u, v)) return ProfilePanelHit.OfferTeleport
+        if (payButton.contains(u, v)) return ProfilePanelHit.Pay
         return null
     }
 }
@@ -249,11 +275,12 @@ fun renderProfilePanelPixels(
         }
     }
 
-    // OFFER TELEPORT: teal, full width on the composer row —
-    // the peer's id is known even while the profile is
-    // loading, so the button is live whenever the view is up.
-    // The label is long ("OFFER TELEPORT" is 14 chars) and
-    // the rect is full width, so it fits at value type.
+    // OFFER TELEPORT: teal, the left half of the composer
+    // row — the peer's id is known even while the profile
+    // is loading, so the button is live whenever the view
+    // is up. The label is long ("OFFER TELEPORT" is 14
+    // chars) and the half rect is 440 px at the default
+    // panel size, so it fits at value type.
     val (ox, oy, ow, oh) = intArrayOf(
         (ProfilePanelLayout.offerButton.x * width).toInt(),
         (ProfilePanelLayout.offerButton.y * height).toInt(),
@@ -267,6 +294,33 @@ fun renderProfilePanelPixels(
     }
     val offerY = oy + (oh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "OFFER TELEPORT", valueScale, ox + ow / 2, offerY, BUTTON_TEXT)
+
+    // PAY: teal, the right half of the composer row — the
+    // same live-whenever-the-view-is-up rule as OFFER
+    // TELEPORT. Lit while the pay arm is latched (the
+    // inventory buttons' discipline), and its label reads
+    // "PAY L$ <draft>" while armed, so the wearer sees the
+    // amount before the second tap sends it; a blank draft
+    // reads plain "PAY".
+    val (px, py, pw, ph) = intArrayOf(
+        (ProfilePanelLayout.payButton.x * width).toInt(),
+        (ProfilePanelLayout.payButton.y * height).toInt(),
+        (ProfilePanelLayout.payButton.w * width).toInt(),
+        (ProfilePanelLayout.payButton.h * height).toInt(),
+    )
+    val payHovered = state.hover?.let { ProfilePanelLayout.payButton.contains(it.u, it.v) } ?: false
+    val payFill = if (state.payArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, px, py, pw, ph, if (payHovered) BUTTON_FILL_HOVER else payFill)
+    if (payHovered) {
+        drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val payLabel = if (state.payArmed && state.payDraft.isNotBlank()) {
+        "PAY L$ ${state.payDraft}"
+    } else {
+        "PAY"
+    }
+    val payY = py + (ph - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, payLabel, valueScale, px + pw / 2, payY, BUTTON_TEXT)
 
     // BACK: teal, centred under the rows.
     val (bx, by, bw, bh) = intArrayOf(

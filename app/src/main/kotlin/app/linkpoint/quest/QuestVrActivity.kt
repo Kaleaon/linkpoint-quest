@@ -146,6 +146,14 @@ import app.linkpoint.quest.xr.ProfilePanelHit
 import app.linkpoint.quest.xr.ProfilePanelLayout
 import app.linkpoint.quest.xr.ProfilePanelState
 import app.linkpoint.quest.xr.VrBalance
+import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
+import app.linkpoint.quest.xr.PayNotice
+import app.linkpoint.quest.xr.PendingPayment
+import app.linkpoint.quest.xr.classifyPayNotice
+import app.linkpoint.quest.xr.payApplyLine
+import app.linkpoint.quest.xr.payNoticeLine
+import app.linkpoint.quest.xr.payRefusal
+import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -198,6 +206,7 @@ import app.linkpoint.quest.xr.InventoryFolderCreate
 import app.linkpoint.quest.xr.NEW_FOLDER_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.validateNewFolderName
 import app.linkpoint.core.model.InventoryFolder
+import app.linkpoint.core.model.PaymentValidationResult
 import app.linkpoint.quest.xr.MoveFolderHit
 import app.linkpoint.quest.xr.MoveFolderPanelLayout
 import app.linkpoint.quest.xr.MoveFolderPanelState
@@ -761,6 +770,53 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var balance: VrBalance = VrBalance.EMPTY
+
+    /**
+     * The one payment in flight (M6 pay, step 49 —
+     * docs/M6-PAY.md): the destination + amount the
+     * MoneyBalanceReply's TransactionInfo block must match
+     * before the wearer is told the gift landed. Volatile,
+     * like balance: the loop thread writes it (the PAY tap
+     * that sends) and the region scope reads it (the
+     * onMoneyBalance listener that classifies the reply),
+     * one volatile write swapping the whole record. A
+     * fresh login clears it — a new account never confirms
+     * the old one's payment.
+     */
+    @Volatile
+    private var pendingPayment: PendingPayment? = null
+
+    /**
+     * The last classified payment notice (M6 pay, step 49):
+     * the confirmation of our own gift, a failed gift, or
+     * a payment someone sent us — the flat status line
+     * composes its text from this at render time, so the
+     * name resolves live from the display-name cache
+     * (the lure line's discipline). Volatile, like the
+     * pending payment: the region scope writes it (the
+     * onMoneyBalance listener), the loop thread reads it
+     * (the status line). Other (no notice) is the empty
+     * state — the line reads "" and the balance line
+     * stands alone. A fresh login clears it.
+     */
+    @Volatile
+    private var paymentNotice: PayNotice = PayNotice.Other
+
+    /**
+     * The pay arm on the profile view (M6 pay, step 49):
+     * whether PAY is latched and the amount draft the VR
+     * keyboard types. Loop-thread only, like the profile
+     * view flags: the first PAY tap latches the arm and
+     * opens the keyboard on PAY_AMOUNT; DONE returns with
+     * the draft standing; the second PAY tap sends the
+     * gift. Closing the profile (BACK, or the chat panel)
+     * disarms it and clears the draft, so a standing draft
+     * can never fire later by surprise; a fresh login
+     * clears it too.
+     */
+    private var payArmed: Boolean = false
+    private var payDraft: String = ""
+    private var payCursor: Int = 0
 
     /**
      * The typing presence (M6 chat, step 7 —
@@ -2288,6 +2344,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.DIALOG -> dialogDraft
                     LoginFormField.RENAME -> renameDraft
                     LoginFormField.NEW_FOLDER -> newFolderDraft
+                    LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
                     LoginFormField.TELEPORT_X -> teleportForm.x
                     LoginFormField.TELEPORT_Y -> teleportForm.y
@@ -2301,6 +2358,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.DIALOG -> dialogCursor
                     LoginFormField.RENAME -> renameCursor
                     LoginFormField.NEW_FOLDER -> newFolderCursor
+                    LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
                     LoginFormField.TELEPORT_X -> teleportForm.xCursor
                     LoginFormField.TELEPORT_Y -> teleportForm.yCursor
@@ -2546,6 +2604,8 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = profileStatus,
                 statusError = profileStatusError,
+                payArmed = payArmed,
+                payDraft = payDraft,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -4002,8 +4062,18 @@ class QuestVrActivity : Activity() {
                     profileOpen = false
                     profilePeer = null
                     profileStatus = ""
+                    // The pay arm goes with the profile (M6
+                    // step 49): a standing draft can never
+                    // fire later by surprise — a payment in
+                    // flight, already sent, is untouched (its
+                    // confirmation still lands on the flat
+                    // status line).
+                    payArmed = false
+                    payDraft = ""
+                    payCursor = 0
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
+                ProfilePanelHit.Pay -> payFromProfile()
             }
             return
         }
@@ -4526,6 +4596,38 @@ class QuestVrActivity : Activity() {
                         }
                         inventoryStatusError = refusal != null
                     }
+                    if (keyboardField == LoginFormField.PAY_AMOUNT) {
+                        // DONE on the pay keyboard returns to
+                        // the profile view with the draft
+                        // standing: the status names the payment
+                        // to apply, so the wearer sees the amount
+                        // before tapping PAY — or the refusal,
+                        // when the draft cannot be sent. The
+                        // peer's name comes from the display-name
+                        // cache ("Resident" while unresolved —
+                        // the profile view's own discipline).
+                        val peer = profilePeer
+                        val result = if (peer == null) {
+                            null
+                        } else {
+                            validatePayAmount(
+                                payDraft, balance.balance, peer,
+                                viewerSession?.agentUuid,
+                            )
+                        }
+                        val refusal = result?.let { payRefusal(it) }
+                        val name = peer?.let {
+                            regionConnect?.displayNames?.names?.get(it)
+                        } ?: "Resident"
+                        profileStatus = when {
+                            peer == null -> "NO PROFILE OPEN"
+                            refusal != null -> refusal
+                            result is PaymentValidationResult.Valid ->
+                                payApplyLine(result.amount, name)
+                            else -> "INVALID AMOUNT"
+                        }
+                        profileStatusError = peer == null || refusal != null
+                    }
                     this.keyboardField = null
                     keyboard.reset()
                 }
@@ -4604,6 +4706,23 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(newFolderDraft, newFolderCursor, edit) ?: return
                         newFolderDraft = result.text.take(NEW_FOLDER_NAME_MAX_LENGTH)
                         newFolderCursor = result.cursor.coerceAtMost(newFolderDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.PAY_AMOUNT) {
+                        // The pay draft is the same, on the
+                        // PAY_AMOUNT field (M6 step 49): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the profile view, not the
+                        // form. The draft is trimmed to the
+                        // 9-digit amount cap as it is typed, so
+                        // the amount the wearer sees is the amount
+                        // the grid gets — and a non-digit draft
+                        // is refused on DONE, never trimmed here
+                        // (the wearer sees what they typed).
+                        val result = applyKeyboardEdit(payDraft, payCursor, edit) ?: return
+                        payDraft = result.text.take(PAY_AMOUNT_MAX_LENGTH)
+                        payCursor = result.cursor.coerceAtMost(payDraft.length)
                         return
                     }
                     if (
@@ -4696,6 +4815,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the inventory
                 // view, never from a form tap.
                 LoginFormField.NEW_FOLDER -> {}
+                // PAY AMOUNT is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 49):
+                // the keyboard opens on it from the profile
+                // view, never from a form tap.
+                LoginFormField.PAY_AMOUNT -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -5375,6 +5499,95 @@ class QuestVrActivity : Activity() {
         }
         profileStatus = "OFFER SENT"
         profileStatusError = false
+    }
+
+    /**
+     * Pays the profile's peer L$ (M6, step 49 —
+     * docs/M6-PAY.md) — loop thread. The first PAY tap
+     * latches the pay arm and opens the VR keyboard on
+     * PAY_AMOUNT for the amount (the draft starts empty —
+     * a payment has no current value to prefill, unlike a
+     * rename); DONE returns with the draft standing and
+     * the status naming the payment to apply, or the
+     * refusal. The second PAY tap validates the draft
+     * ([validatePayAmount] — the trunk's PaymentValidator,
+     * the flat viewer's pay floater's rule) and sends the
+     * gift through the region connect's `payResident`
+     * (MoneyTransferRequest, Low 311, TRANS_GIFT 5001).
+     * No peer sends nothing, silently (there is no peer
+     * to pay); a payment already in flight refuses with
+     * "PAYMENT IN FLIGHT" (one payment at a time — the
+     * confirmation match needs it); a refused draft stays
+     * armed, so the wearer corrects the amount instead of
+     * starting over; a send with nowhere to go (not
+     * connected) stays armed too. A sent gift records the
+     * pending payment (destination + amount — the
+     * confirmation match), disarms, clears the draft, and
+     * says "PAYING L$ N..." — the confirmation itself
+     * arrives asynchronously on the MoneyBalanceReply and
+     * rewrites the status (and the flat line) from the
+     * onMoneyBalance listener. The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread may
+     * call it.
+     */
+    private fun payFromProfile() {
+        val peer = profilePeer ?: return
+        if (pendingPayment != null) {
+            profileStatus = "PAYMENT IN FLIGHT"
+            profileStatusError = true
+            return
+        }
+        if (!payArmed) {
+            payArmed = true
+            payDraft = ""
+            payCursor = 0
+            this.keyboardField = LoginFormField.PAY_AMOUNT
+            keyboard.reset()
+            profileStatus = "ENTER AMOUNT"
+            profileStatusError = false
+            return
+        }
+        val result = validatePayAmount(
+            payDraft, balance.balance, peer, viewerSession?.agentUuid,
+        )
+        val refusal = payRefusal(result)
+        if (refusal != null) {
+            profileStatus = refusal
+            profileStatusError = true
+            return
+        }
+        val amount = (result as PaymentValidationResult.Valid).amount
+        val sent = regionConnect?.payResident(peer, amount) ?: false
+        if (!sent) {
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+            return
+        }
+        pendingPayment = PendingPayment(peer, amount)
+        payArmed = false
+        payDraft = ""
+        payCursor = 0
+        profileStatus = "PAYING L$ $amount..."
+        profileStatusError = false
+    }
+
+    /**
+     * Writes a classified payment notice onto the profile
+     * view's status line (M6, step 49) — UI thread only.
+     * Only when the profile is open on the peer the notice
+     * names: a confirmation landing while another peer's
+     * profile is up (or none is) stays on the flat status
+     * line only, never on the wrong peer's view. The name
+     * resolves from the display-name cache ("Resident"
+     * while unresolved — the profile view's own
+     * discipline).
+     */
+    private fun showPaymentOnProfile(notice: PayNotice, peerId: UUID, error: Boolean) {
+        if (!profileOpen || profilePeer != peerId) return
+        profileStatus = payNoticeLine(notice) { id ->
+            regionConnect?.displayNames?.names?.get(id) ?: "Resident"
+        } ?: ""
+        profileStatusError = error
     }
 
     /**
@@ -6235,6 +6448,14 @@ class QuestVrActivity : Activity() {
         profileOpen = false
         profilePeer = null
         profileStatus = ""
+        // The pay arm goes with the profile (M6 step 49) —
+        // a standing draft can never fire later by surprise.
+        // A payment in flight, already sent, is untouched
+        // (its confirmation still lands on the flat status
+        // line).
+        payArmed = false
+        payDraft = ""
+        payCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -6557,6 +6778,7 @@ class QuestVrActivity : Activity() {
             indicatorLine(loop) +
             presenceLine() +
             balanceLine() +
+            payLine() +
             chatLine() +
             imLine() +
             groupLine() +
@@ -6720,6 +6942,25 @@ class QuestVrActivity : Activity() {
      * answer has landed yet instead of hiding the question.
      */
     private fun balanceLine(): String = " — ${balance.balanceText()}"
+
+    /**
+     * " — PAID L$ 50 TO Pyn" / " — PAYMENT FAILED" / " — L$
+     * 50 FROM Pyn" for the last classified payment notice
+     * (M6 pay, step 49 — docs/M6-PAY.md), or "" when no
+     * notice stands. The text is composed at render time
+     * from the live display-name cache, so a name resolving
+     * after the notice renames the line at once (the
+     * friends-list discipline — "Resident" until resolved,
+     * never a UUID). The line stands until the next notice
+     * or a fresh login — a payment is account history, not
+     * a momentary event.
+     */
+    private fun payLine(): String {
+        val line = payNoticeLine(paymentNotice) { id ->
+            regionConnect?.displayNames?.names?.get(id) ?: "Resident"
+        } ?: return ""
+        return " — $line"
+    }
 
     /**
      * " — chat: Pyn: hello" while the log holds a line, or ""
@@ -7717,6 +7958,17 @@ class QuestVrActivity : Activity() {
                         // and the line reads "L$ —" until the
                         // answer lands.
                         balance = VrBalance.EMPTY
+                        // A payment in flight and its notice go
+                        // with it too (M6 step 49): a new
+                        // account never confirms the old one's
+                        // payment, and the pay arm disarms with
+                        // its draft — the profile itself closes
+                        // with the panel above.
+                        pendingPayment = null
+                        paymentNotice = PayNotice.Other
+                        payArmed = false
+                        payDraft = ""
+                        payCursor = 0
                         groupOpen = false
                         groupSessionId = null
                         groupDraft = ""
@@ -8176,14 +8428,62 @@ class QuestVrActivity : Activity() {
                                 // balance the wearer already saw
                                 // — and the status line re-renders
                                 // with it. A payment notice rides
-                                // the same reply shape; the record
-                                // takes its balance and keeps no
-                                // notice. The callback fires on
-                                // the region scope, so the rewrite
-                                // posts to the UI thread.
+                                // the same reply shape (M6 pay,
+                                // step 49 — docs/M6-PAY.md): the
+                                // reply is classified against the
+                                // one pending payment here, on the
+                                // region scope, and the UI-thread
+                                // rewrite below carries the notice
+                                // onto the flat status line (and
+                                // the profile view's, when the peer
+                                // it names is showing). The balance
+                                // record itself still takes the
+                                // balance from every successful
+                                // reply, notice or not.
                                 onMoneyBalance = { reply ->
                                     balance = balance.withReply(reply)
-                                    runOnUiThread { renderStatus() }
+                                    val notice = classifyPayNotice(
+                                        reply, viewerSession?.agentUuid, pendingPayment,
+                                    )
+                                    runOnUiThread {
+                                        when (notice) {
+                                            is PayNotice.Confirmed -> {
+                                                pendingPayment = null
+                                                paymentNotice = notice
+                                                showPaymentOnProfile(
+                                                    notice, notice.destId, false,
+                                                )
+                                            }
+                                            is PayNotice.Failed -> {
+                                                pendingPayment = null
+                                                paymentNotice = notice
+                                                showPaymentOnProfile(
+                                                    notice, notice.destId, true,
+                                                )
+                                            }
+                                            is PayNotice.Received -> {
+                                                paymentNotice = notice
+                                                showPaymentOnProfile(
+                                                    notice, notice.sourceId, false,
+                                                )
+                                                // Ask for the payer's name
+                                                // when it is unresolved, so
+                                                // the flat line renames
+                                                // itself once the lookup
+                                                // answers (the friends-list
+                                                // discipline — never a UUID).
+                                                if (regionConnect?.displayNames?.names?.get(notice.sourceId) == null) {
+                                                    regionScope.launch {
+                                                        regionConnect?.resolveDisplayNames(
+                                                            setOf(notice.sourceId),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            PayNotice.Other -> {}
+                                        }
+                                        renderStatus()
+                                    }
                                 },
                                 // Teleport progress (M6 teleport, step 19 —
                                 // docs/M6-TELEPORT.md): the simulator's

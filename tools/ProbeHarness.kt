@@ -13,6 +13,8 @@ import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteListCodec
+import app.linkpoint.core.model.PaymentValidationResult
+import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -486,6 +488,14 @@ import app.linkpoint.quest.xr.LurePanelState
 import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.VrBalance
+import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
+import app.linkpoint.quest.xr.PayNotice
+import app.linkpoint.quest.xr.PendingPayment
+import app.linkpoint.quest.xr.classifyPayNotice
+import app.linkpoint.quest.xr.payApplyLine
+import app.linkpoint.quest.xr.payNoticeLine
+import app.linkpoint.quest.xr.payRefusal
+import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrLureLog
 import app.linkpoint.quest.xr.listedLures
 import app.linkpoint.quest.xr.toPendingOffer
@@ -20564,7 +20574,7 @@ fun main(args: Array<String>) {
             formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
     }
     check("profile hitAt maps OFFER TELEPORT and BACK, and no hit outside them") {
-        val offer = ProfilePanelLayout.hitAt(0.5f, 0.6758f)
+        val offer = ProfilePanelLayout.hitAt(0.25f, 0.6758f)
         val back = ProfilePanelLayout.hitAt(0.5f, 0.8086f)
         offer == ProfilePanelHit.OfferTeleport &&
             back == ProfilePanelHit.Back &&
@@ -20714,6 +20724,228 @@ fun main(args: Array<String>) {
             rc.state == RegionConnectState.CONNECTED
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 103. M6, step 49 — pay L$ to a resident from VR
+    // (docs/M6-PAY.md): the profile view's PAY button sends
+    // a resident gift — the base's `ViewerSession
+    // .payResident` (MoneyTransferRequest, Low 311,
+    // TRANS_GIFT 5001) — validated first by the trunk's
+    // `PaymentValidator`, and the MoneyBalanceReply's
+    // TransactionInfo block becomes the payment line on
+    // the flat status line: the confirmation of our own
+    // gift, its failure, or a payment someone sent us.
+    // The wire is the trunk's `moneyTransferRequest`
+    // (flags 0, the base's value for a resident gift, and
+    // the sanitized description), byte-identical to
+    // linkpoint-base's for an empty description, so no
+    // SEAM entry is owed. The request is sent exactly
+    // once, never retried — the base's money-safety
+    // contract — and one payment is in flight at a time,
+    // so the type + destination + amount match is the
+    // confirmation.
+    val payPeerId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    val paySelfId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val paySourceId = UUID.fromString("13131313-1313-1313-1313-131313131313")
+    val payOtherId = UUID.fromString("14141414-1414-1414-1414-141414141414")
+    fun payReply(
+        type: Int = PaymentValidator.TRANS_GIFT,
+        source: UUID = paySelfId,
+        dest: UUID = payPeerId,
+        amount: Int = 50,
+        success: Boolean = true,
+        balance: Int = 1184,
+    ) = Incoming.MoneyBalance(
+        balance, success, "", moneyTxId, type, source, dest, amount, "",
+    )
+    check("validatePayAmount accepts a whole amount within the balance") {
+        validatePayAmount("50", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.Valid(50) &&
+            validatePayAmount("100", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.Valid(100)
+    }
+    check("validatePayAmount refuses blank, zero, negative, decimal and overflowing amounts") {
+        validatePayAmount("", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.EmptyAmount &&
+            validatePayAmount("   ", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.EmptyAmount &&
+            validatePayAmount("0", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.InvalidAmount &&
+            validatePayAmount("-5", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.InvalidAmount &&
+            validatePayAmount("12.5", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.InvalidAmount &&
+            validatePayAmount("9999999999", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.InvalidAmount
+    }
+    check("validatePayAmount refuses paying yourself, more than the balance, and an unknown balance") {
+        validatePayAmount("50", 100, paySelfId, paySelfId) ==
+            PaymentValidationResult.SelfTransferNotAllowed &&
+            validatePayAmount("150", 100, payPeerId, paySelfId) ==
+            PaymentValidationResult.InsufficientBalance(100, 150) &&
+            validatePayAmount("50", null, payPeerId, paySelfId) ==
+            PaymentValidationResult.BalanceUnavailable
+    }
+    check("payRefusal names each refusal and null for a valid amount") {
+        payRefusal(PaymentValidationResult.EmptyAmount) == "ENTER AN AMOUNT" &&
+            payRefusal(PaymentValidationResult.InvalidAmount) == "INVALID AMOUNT" &&
+            payRefusal(PaymentValidationResult.BalanceUnavailable) == "BALANCE UNKNOWN" &&
+            payRefusal(PaymentValidationResult.InsufficientBalance(100, 150)) ==
+            "NOT ENOUGH L\$ — HAVE 100" &&
+            payRefusal(PaymentValidationResult.SelfTransferNotAllowed) ==
+            "CANNOT PAY YOURSELF" &&
+            payRefusal(PaymentValidationResult.Valid(50)) == null
+    }
+    check("payApplyLine reads PAY L\$ 50 TO Pyn") {
+        payApplyLine(50, "Pyn") == "PAY L\$ 50 TO Pyn"
+    }
+    check("moneyTransferRequest is reliable Low 311 with flags 0, type 5001, empty description") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(
+            agent, session, payPeerId, 50, PaymentValidator.TRANS_GIFT, "",
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.MoneyTransferRequest && out.reliable && out.body.size == 77 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == agent &&
+            r.uuid() == payPeerId && r.u8() == 0 && r.s32() == 50 &&
+            r.u8() == 0 && r.u8() == 0 && r.s32() == PaymentValidator.TRANS_GIFT &&
+            r.str1() == "" && r.remaining == 0
+    }
+    check("moneyTransferRequest defaults to TRANS_PAY_OBJECT 5008") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(agent, session, payPeerId, 50)
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.uuid(); r.uuid(); r.u8(); r.s32(); r.u8(); r.u8()
+        r.s32() == PaymentValidator.TRANS_PAY_OBJECT
+    }
+    check("payResident sends a reliable MoneyTransferRequest and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.payResident(payPeerId, 50)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyTransferRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 77 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == payPeerId && r?.u8() == 0 && r?.s32() == 50 &&
+            r?.u8() == 0 && r?.u8() == 0 &&
+            r?.s32() == PaymentValidator.TRANS_GIFT &&
+            r?.str1() == "" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.payResident(payPeerId, 50)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("payResident sends nothing for a zero amount or a null destination") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val before = created[0].sent.count { it.id == Msg.MoneyTransferRequest }
+        val zeroAmount = rc.payResident(payPeerId, 0)
+        val zeroDest = rc.payResident(UUID(0, 0), 50)
+        val after = created[0].sent.count { it.id == Msg.MoneyTransferRequest }
+        rc.disconnect(); scope.cancel()
+        result is RegionConnectResult.Connected &&
+            !zeroAmount && !zeroDest && before == after
+    }
+    check("payResident does not refuse paying yourself — the base's transferMoney allows it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.payResident(paySelfId, 50)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyTransferRequest }
+        rc.disconnect(); scope.cancel()
+        result is RegionConnectResult.Connected && sent && msg != null && msg.reliable
+    }
+    check("classifyPayNotice confirms the pending gift and reports a failed one") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(payReply(), paySelfId, pending) ==
+            PayNotice.Confirmed(payPeerId, 50) &&
+            classifyPayNotice(payReply(success = false), paySelfId, pending) ==
+            PayNotice.Failed(payPeerId, 50)
+    }
+    check("classifyPayNotice ignores a mismatch and a plain balance answer") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(payReply(dest = payOtherId), paySelfId, pending) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(amount = 51), paySelfId, pending) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(type = 5008), paySelfId, pending) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(type = 0), paySelfId, pending) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(), paySelfId, null) == PayNotice.Other
+    }
+    check("classifyPayNotice names an inbound gift to us, and ignores a self-payment and a stranger's") {
+        classifyPayNotice(
+            payReply(source = paySourceId, dest = paySelfId), paySelfId, null,
+        ) == PayNotice.Received(paySourceId, 50) &&
+            classifyPayNotice(
+                payReply(type = 5008, source = paySourceId, dest = paySelfId),
+                paySelfId, null,
+            ) == PayNotice.Received(paySourceId, 50) &&
+            classifyPayNotice(
+                payReply(source = paySelfId, dest = paySelfId), paySelfId, null,
+            ) == PayNotice.Other &&
+            classifyPayNotice(
+                payReply(source = paySourceId, dest = payOtherId), paySelfId, null,
+            ) == PayNotice.Other
+    }
+    check("payNoticeLine reads PAID / PAYMENT FAILED / L\$ 50 FROM, Resident while unresolved, null for Other") {
+        val names = mapOf(payPeerId to "Pyn", paySourceId to "Sen")
+        val nameOf: (UUID) -> String = { id -> names[id] ?: "Resident" }
+        payNoticeLine(PayNotice.Confirmed(payPeerId, 50), nameOf) ==
+            "PAID L\$ 50 TO Pyn" &&
+            payNoticeLine(PayNotice.Confirmed(payOtherId, 50), nameOf) ==
+            "PAID L\$ 50 TO Resident" &&
+            payNoticeLine(PayNotice.Failed(payPeerId, 50), nameOf) ==
+            "PAYMENT FAILED" &&
+            payNoticeLine(PayNotice.Received(paySourceId, 50), nameOf) ==
+            "L\$ 50 FROM Sen" &&
+            payNoticeLine(PayNotice.Other, nameOf) == null
+    }
+    check("profile hitAt maps PAY on its half and OFFER TELEPORT on its half, BACK first") {
+        val offer = ProfilePanelLayout.hitAt(0.25f, 0.6758f)
+        val pay = ProfilePanelLayout.hitAt(0.75f, 0.6758f)
+        val back = ProfilePanelLayout.hitAt(0.5f, 0.8086f)
+        offer == ProfilePanelHit.OfferTeleport &&
+            pay == ProfilePanelHit.Pay &&
+            back == ProfilePanelHit.Back &&
+            // The midpoint between the halves is the gap
+            // between the buttons, not a button.
+            ProfilePanelLayout.hitAt(0.5f, 0.6758f) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.3f) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("profile render draws PAY teal on the composer row, lit while armed") {
+        val plain = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn"), 1024, 512,
+        )
+        val armed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", payArmed = true, payDraft = "50"),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ProfilePanelLayout.payButton, 1024, 512)
+        val (ox, oy, ow, oh) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        formIs(formPx(plain, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, x + 3, y + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, ox + 3, oy + 2), 45, 212, 191) &&
+            !plain.contentEquals(armed)
+    }
+    check("PAY_AMOUNT has no form rect and its label reads L\$ AMOUNT") {
+        LoginFormLayout.rect(LoginFormField.PAY_AMOUNT) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PAY_AMOUNT !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PAY_AMOUNT) == "L\$ AMOUNT" &&
+            PAY_AMOUNT_MAX_LENGTH == 9
     }
 
     println()

@@ -1356,6 +1356,37 @@ section, docs/M2-RIG-PLACEMENT.md.
   the notice itself not surfaced yet. Host-verified by
   ProbeHarness section 102 (12 checks, harness 1644 total).
   Still owed: first run on a Quest.
+- [x] Pay L$ to a resident from VR, step 49 (landed Dec 6, 2026
+  — docs/M6-PAY.md): the pure-Kotlin `VrPay` model
+  (`validatePayAmount` — the trunk's `PaymentValidator`, the
+  flat viewer's pay floater's rule — blank is EmptyAmount, a
+  non-digit / zero / negative / decimal / overflowing draft is
+  InvalidAmount, an unknown balance is BalanceUnavailable,
+  more than the balance is InsufficientBalance, and the peer
+  being ourselves is SelfTransferNotAllowed, in the validator's
+  own order — + `payRefusal` + `payApplyLine` +
+  `classifyPayNotice` + `payNoticeLine`) + the region
+  connect's `payResident` (reliable `MoneyTransferRequest`,
+  Low 311, TRANS_GIFT 5001, flags byte 0 — the trunk builder's
+  own gift shape, so no SEAM entry is owed; sent exactly once,
+  never retried; paying yourself is NOT refused on the wire —
+  the base's `transferMoney` allows it, the self-refusal lives
+  in UI validation only) + the profile view's PAY button (the
+  composer row halved with OFFER TELEPORT; first tap arms +
+  opens the VR keyboard on the new PAY_AMOUNT field, second
+  tap validates + sends; PAY reads "PAY L$ <draft>" while
+  armed, lit while armed; closing the profile disarms + clears
+  the draft) + the activity's volatile `pendingPayment` /
+  `paymentNotice` + `payFromProfile` (one payment at a time —
+  "PAYMENT IN FLIGHT" while one is pending; "NOT CONNECTED"
+  stays armed) + the `onMoneyBalance` extension classifying
+  each reply (a type-0 reply with no TransactionInfo block is
+  a plain balance answer, never a payment; a pending match
+  confirms or fails; an inbound gift to us reads "L$ 50 FROM
+  Pyn") + `payLine()` on the flat status line + the
+  fresh-login clear. Host-verified by ProbeHarness section
+  103 (17 checks, harness 1661 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

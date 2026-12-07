@@ -18,6 +18,7 @@ import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
+import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
@@ -2084,6 +2085,51 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.moneyBalanceRequest(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * Pay [amount] L$ to the resident [toId] as a gift (M6
+     * pay, step 49 — docs/M6-PAY.md): a reliable
+     * MoneyTransferRequest (Low 311) carrying
+     * TRANS_GIFT (5001) — the base's
+     * `ViewerSession.payResident`, which is
+     * `transferMoney` with the gift type and no flags.
+     * The trunk's builder carries the flags byte as 0
+     * (TransactionFlags.NONE, the base's value for a
+     * resident gift) and sanitizes the description, so
+     * the bytes are the base's for an empty description.
+     * The request is sent exactly once, never retried —
+     * the base's money-safety contract: a retry cannot
+     * tell a lost request from a lost confirmation, and
+     * guessing wrong pays twice. The confirmation arrives
+     * asynchronously as a MoneyBalanceReply carrying a
+     * TransactionInfo block, on the [onMoneyBalance]
+     * listener (the activity's pending-payment match).
+     * Returns false — and sends nothing — when not
+     * CONNECTED, with no circuit, when [amount] is not
+     * positive, or when [toId] is the null id: the base's
+     * `transferMoney` throws before a byte is sent for
+     * those, and this shell answers false the same way.
+     * Paying ourselves is NOT refused here — the base
+     * allows it (the protocol allows it and the grid just
+     * moves the money back) — the self-refusal lives in
+     * the UI validation ([validatePayAmount]), never on
+     * the wire. The caller owns the payment state (the
+     * activity records the pending payment only after
+     * this returns true, so a failed send never reads as
+     * paid).
+     */
+    fun payResident(toId: UUID, amount: Int, description: String = ""): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (amount <= 0 || toId == UUID(0, 0)) return false
+        c.send(
+            Messages.moneyTransferRequest(
+                agentId(), sessionId(), toId, amount,
+                PaymentValidator.TRANS_GIFT, description,
+            ),
+        )
         return true
     }
 

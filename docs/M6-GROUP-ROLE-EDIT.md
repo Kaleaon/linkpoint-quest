@@ -1,6 +1,6 @@
 # M6, step 73 — rename + delete group roles from VR
 
-Landed Dec 7, 2026 — remote `PENDING` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `9f60239bd36d1f39bf97d37791e628a126e00350` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

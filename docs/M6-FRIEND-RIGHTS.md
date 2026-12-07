@@ -1,6 +1,6 @@
 # M6, step 88 — friend rights from VR (Dec 7, 2026)
 
-Remote: <step sha — filled on landing>.
+Remote: 61f237888fb47b48b6da441d145dfa6d2abe8c55.
 
 The friends list (step 39) showed who is online and opened
 their IM thread, and step 50 let the wearer remove a friend

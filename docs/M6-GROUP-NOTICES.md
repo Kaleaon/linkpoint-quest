@@ -52,11 +52,13 @@ The shell's `RegionConnect.requestGroupNotices` /
 shape: false — and nothing sent — when not CONNECTED or
 with no circuit. The 1:1 log ignores dialogs 32/37 (it
 logs dialog 0 only), so a notice never lands in a 1:1
-thread; dialogs 33/34 (what the grid sends the wearer
-when a notice attachment is accepted / declined) go
-nowhere — the shell takes no attachments yet, and the
-flat viewer answers those receipts in its own notice
-flow.
+thread; dialogs 33/34 arriving from the grid (the
+receipts the grid sends the wearer when a notice
+attachment is accepted / declined) go nowhere — the
+shell takes no action on a receipt, and the flat viewer
+answers those receipts in its own notice flow. Answering
+a notice's own attachment is step 58
+(docs/M6-NOTICE-ATTACHMENT.md).
 
 ## The model
 
@@ -85,7 +87,8 @@ time of day invented from a seconds value. The
 attachment line names the item ("ATTACHMENT: Chair
 (Object)"), the type alone while the name is unknown
 ("ATTACHMENT: Object"), or NONE — taking it into
-inventory is a later chunk, never a silent download.
+inventory is step 58 (docs/M6-NOTICE-ATTACHMENT.md),
+never a silent download.
 
 ## The view
 
@@ -147,10 +150,11 @@ there is no resident to match.
 
 ## What is NOT here
 
-Taking a notice's attachment into inventory is not
-here: the detail names it and stops — the fetch is the
-flat viewer's `respondToGroupNoticeAttachment` shape, a
-separate step. Sending a group notice is not here
+Taking a notice's attachment into inventory landed as
+step 58 (docs/M6-NOTICE-ATTACHMENT.md): ACCEPT / DECLINE
+on the notice detail, the base's
+`respondToGroupNoticeAttachment` shape, the destination
+resolved by the legacy type-folder rule. Sending a group
 either: the grid's `GroupNotice` send (the notice
 composer) is the flat viewer's other half, not this
 one. The accept-notices toggle (`SetGroupAcceptNotices`,

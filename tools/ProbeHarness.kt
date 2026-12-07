@@ -610,7 +610,10 @@ import app.linkpoint.quest.xr.GroupNoticesPanelLayout
 import app.linkpoint.quest.xr.GroupNoticesPanelMode
 import app.linkpoint.quest.xr.GroupNoticesPanelState
 import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.VrGroupNotices
+import app.linkpoint.quest.xr.noticeAttachmentDestination
+import app.linkpoint.quest.xr.noticeAttachmentDisplayName
 import app.linkpoint.quest.xr.noticeDate
 import app.linkpoint.quest.xr.noticeBodyLines
 import app.linkpoint.quest.xr.noticesPageCount
@@ -22679,8 +22682,10 @@ fun main(args: Array<String>) {
             GroupNoticesPanelLayout.hitAt(0.5f, 0.02f) == null &&
             GroupNoticesPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
-    check("GroupNoticesDetailLayout hit-tests BACK and nothing else") {
+    check("GroupNoticesDetailLayout hit-tests BACK and the answer row") {
         GroupNoticesDetailLayout.hitAt(0.5f, 0.8085f) == GroupNoticesDetailHit.Back &&
+            GroupNoticesDetailLayout.hitAt(0.26f, 0.676f) == GroupNoticesDetailHit.Accept &&
+            GroupNoticesDetailLayout.hitAt(0.74f, 0.676f) == GroupNoticesDetailHit.Decline &&
             GroupNoticesDetailLayout.hitAt(0.5f, 0.5f) == null &&
             GroupNoticesDetailLayout.hitAt(0.5f, 0.02f) == null &&
             GroupNoticesDetailLayout.hitAt(Float.NaN, 0.5f) == null
@@ -22742,6 +22747,126 @@ fun main(args: Array<String>) {
             formIs(formPx(withNotices, 1024, 512, 324), 45, 212, 191) &&
             !formIs(formPx(without, 1024, 512, 324), 45, 212, 191) &&
             !withNotices.contentEquals(without)
+    }
+
+    // --- 112. M6, step 58 — a group notice's attachment,
+    // taken into inventory from VR
+    // (docs/M6-NOTICE-ATTACHMENT.md): the base's
+    // `respondToGroupNoticeAttachment` shape — dialog 33
+    // with the destination folder in the bucket on accept,
+    // 34 with an empty bucket on decline — the legacy
+    // type-folder destination, and the answer recorded
+    // once in the store.
+    val noticeObjects = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val noticeObjectsElsewhere = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    fun noticeInventoryWithObjects() = VrInventory.fromLogin(
+        invRoot.toString(),
+        listOf(
+            invFolder(invCards, "Calling Cards", 2),
+            invFolder(noticeObjects, "Objects", 6),
+            InventoryFolder(noticeObjectsElsewhere, invCards, "Objects elsewhere", 6, 1),
+        ),
+    )
+    check("noticeAttachmentDestination prefers the root's own child folder carrying the type") {
+        val inv = noticeInventoryWithObjects()
+        noticeAttachmentDestination(inv, 6) == noticeObjects &&
+            noticeAttachmentDestination(VrInventory.fromLogin(invRoot.toString(), listOf(invFolder(invCards, "Calling Cards", 2))), 6) == invRoot &&
+            noticeAttachmentDestination(VrInventory.fromLogin(invRoot.toString(), emptyList()), 6) == invRoot &&
+            noticeAttachmentDestination(VrInventory.EMPTY, 6) == null
+    }
+    check("noticeAttachmentDestination falls back to any folder carrying the type, and to the root for an unknown type") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(InventoryFolder(noticeObjectsElsewhere, invCards, "Objects elsewhere", 6, 1)),
+        )
+        noticeAttachmentDestination(inv, 6) == noticeObjectsElsewhere &&
+            noticeAttachmentDestination(noticeInventoryWithObjects(), null) == invRoot &&
+            noticeAttachmentDestination(noticeInventoryWithObjects(), 99) == invRoot
+    }
+    check("notice attachment accept builds a reliable ImprovedInstantMessage dialog 33 to the group with the folder in the bucket") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = NoticeAttachmentSend(noticeEntryB(), true, noticeObjects)
+            .toOutgoing(chatOwn, loginSession, "Test Resident")
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val fromGroup = r.bool()
+        val to = r.uuid()
+        val regionU32 = r.u32()
+        val region = r.uuid()
+        val pos = r.vec3()
+        val offline = r.u8()
+        val dialog = r.u8()
+        val imSession = r.uuid()
+        val timestamp = r.u32()
+        val name = r.str1()
+        val text = r.str2()
+        val bucket = r.bin2()
+        val estate = r.u32()
+        out.id == Msg.ImprovedInstantMessage && out.reliable &&
+            agent == chatOwn && sess == loginSession &&
+            !fromGroup && to == noticeGroup && regionU32 == 0L &&
+            region == UUID(0, 0) && pos.all { it == 0f } &&
+            offline == 0 && dialog == ImDialog.GROUP_NOTICE_INVENTORY_ACCEPTED &&
+            imSession == noticeB &&
+            timestamp == 0L && name == "Test Resident" && text == "" &&
+            bucket.contentEquals(Messages.uuidBytes(noticeObjects)) && estate == 0L
+    }
+    check("notice attachment decline builds dialog 34 with an empty bucket, and an accept with no folder answers bucketless") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        fun dialogAndBucket(out: Outgoing): Pair<Int, ByteArray> {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8()
+            val dialog = r.u8()
+            r.uuid(); r.u32(); r.str1(); r.str2()
+            return dialog to r.bin2()
+        }
+        val declined = dialogAndBucket(
+            NoticeAttachmentSend(noticeEntryB(), false, noticeObjects).toOutgoing(chatOwn, loginSession, "Test Resident"),
+        )
+        val noFolder = dialogAndBucket(
+            NoticeAttachmentSend(noticeEntryB(), true, null).toOutgoing(chatOwn, loginSession, "Test Resident"),
+        )
+        declined.first == ImDialog.GROUP_NOTICE_INVENTORY_DECLINED && declined.second.isEmpty() &&
+            noFolder.first == ImDialog.GROUP_NOTICE_INVENTORY_ACCEPTED && noFolder.second.isEmpty()
+    }
+    check("noticeAttachmentDisplayName prefers the grid's name and falls back to the type label, never a UUID") {
+        noticeAttachmentDisplayName(noticeEntryB()) == "Chair" &&
+            noticeAttachmentDisplayName(noticeEntryB().copy(attachmentName = null)) == "Object" &&
+            noticeAttachmentDisplayName(noticeEntryB().copy(attachmentName = "  ", attachmentAssetType = null)) == "Item"
+    }
+    check("VrGroupNotices records an attachment answer once and clears it with the store") {
+        val store = VrGroupNotices.EMPTY
+            .withList(noticeGroup, listOf(noticeSummaryA(), noticeSummaryB()))
+        val answered = store.withAttachmentAnswered(noticeB, true)
+        val reanswered = answered.withAttachmentAnswered(noticeB, false)
+        val declined = store.withAttachmentAnswered(noticeA, false)
+        store.attachmentAnswer(noticeB) == null &&
+            answered.attachmentAnswer(noticeB) == true &&
+            reanswered.attachmentAnswer(noticeB) == true &&
+            declined.attachmentAnswer(noticeA) == false &&
+            answered.clear() == VrGroupNotices.EMPTY &&
+            answered.clear().attachmentAnswer(noticeB) == null
+    }
+    check("notice detail render draws ACCEPT / DECLINE teal while unanswered, dimmed once answered, and none without an attachment") {
+        fun rendered(notice: GroupNoticeEntry, answer: Boolean?) = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.NOTICE, notice = notice, attachmentAnswer = answer),
+            1024, 512,
+        )
+        val unanswered = rendered(noticeEntryB(), null)
+        val taken = rendered(noticeEntryB(), true)
+        val plain = rendered(noticeEntryA(), null)
+        val (ax, ay, aw, ah) = formRectPx(GroupNoticesDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(GroupNoticesDetailLayout.declineButton, 1024, 512)
+        formCount(unanswered, 1024, ax, ay, aw, ah, 45, 212, 191) > 0 &&
+            formCount(unanswered, 1024, dx, dy, dw, dh, 45, 212, 191) > 0 &&
+            formCount(taken, 1024, ax, ay, aw, ah, 24, 90, 84) > 0 &&
+            formCount(taken, 1024, ax, ay, aw, ah, 45, 212, 191) == 0 &&
+            formCount(taken, 1024, dx, dy, dw, dh, 24, 90, 84) > 0 &&
+            formCount(taken, 1024, dx, dy, dw, dh, 45, 212, 191) == 0 &&
+            formCount(plain, 1024, ax, ay, aw, ah, 45, 212, 191) == 0 &&
+            formCount(plain, 1024, dx, dy, dw, dh, 45, 212, 191) == 0 &&
+            !unanswered.contentEquals(taken) && !unanswered.contentEquals(plain)
     }
 
     println()

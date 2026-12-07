@@ -290,6 +290,8 @@ import app.linkpoint.quest.xr.GroupNoticesPanelMode
 import app.linkpoint.quest.xr.GroupNoticesPanelState
 import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.VrGroupNotices
+import app.linkpoint.quest.xr.noticeAttachmentDestination
+import app.linkpoint.quest.xr.noticeAttachmentDisplayName
 import app.linkpoint.quest.xr.noticesPageCount
 import app.linkpoint.quest.xr.noticesPageRows
 import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
@@ -2956,6 +2958,7 @@ class QuestVrActivity : Activity() {
                         hover = hover,
                         status = noticesStatus,
                         statusError = noticesStatusError,
+                        attachmentAnswer = groupNotices.attachmentAnswer(openNotice.noticeId),
                     )
                 } else {
                     GroupNoticesPanelState(
@@ -4598,7 +4601,10 @@ class QuestVrActivity : Activity() {
                 noticesNoticeId = null
                 noticesStatus = ""
             } else if (noticesNoticeId != null) {
-                // One notice: BACK.
+                // One notice: BACK, ACCEPT, DECLINE.
+                val openNotice = noticesNoticeId?.let { id ->
+                    groupNotices.listedNotices(groupId).firstOrNull { it.noticeId == id }
+                }
                 when (GroupNoticesDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupNoticesDetailHit.Back -> {
@@ -4606,6 +4612,19 @@ class QuestVrActivity : Activity() {
                         // clears with the view.
                         noticesNoticeId = null
                         noticesStatus = ""
+                    }
+                    GroupNoticesDetailHit.Accept -> {
+                        // ACCEPT (M6, step 58): takes the
+                        // attachment into inventory — a tap
+                        // on a notice with none, or one
+                        // already answered, sends nothing.
+                        if (openNotice != null) answerNoticeAttachment(openNotice, true)
+                    }
+                    GroupNoticesDetailHit.Decline -> {
+                        // DECLINE (M6, step 58): the same
+                        // guard — no attachment or already
+                        // answered sends nothing.
+                        if (openNotice != null) answerNoticeAttachment(openNotice, false)
                     }
                 }
             } else {
@@ -6833,6 +6852,60 @@ class QuestVrActivity : Activity() {
         offerLog = offerLog.markAnswered(sessionId, accept)
         offerStatus = if (accept) "ACCEPTED" else "DECLINED"
         offerStatusError = false
+    }
+
+    /**
+     * Answers one group notice's inventory attachment (M6,
+     * step 58 — docs/M6-NOTICE-ATTACHMENT.md) — loop thread.
+     * The answer rides the region connect's
+     * `answerNoticeAttachment` (a reliable
+     * ImprovedInstantMessage to the notice's group on the
+     * notice's id — dialog 33 with the destination folder's
+     * id in the bucket on accept, 34 with an empty bucket on
+     * decline — the base's `respondToGroupNoticeAttachment`
+     * shape). The destination is
+     * `noticeAttachmentDestination` (the base's legacy
+     * type-folder rule: the root's child folder carrying
+     * the attachment's asset type, else any folder carrying
+     * it, else the root). A notice with no attachment, one
+     * already answered, or an accept with no inventory to
+     * file into sends nothing — the first two say nothing
+     * (the tap was on a dimmed button, or on no button at
+     * all), the last says "NO INVENTORY" on the view's
+     * status line, and a send with nowhere to go says
+     * "NOT CONNECTED", red. A sent answer is marked at once
+     * in the store, so the buttons dim — the wearer sees
+     * the answer in the notice, which is the confirmation —
+     * and an accept re-fetches the destination folder, so
+     * the item joins the local inventory from the grid's
+     * reply (the base's rule: only the grid knows the
+     * item's new id). The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it;
+     * the store write is one volatile swap, like the region
+     * scope's own appends.
+     */
+    private fun answerNoticeAttachment(notice: GroupNoticeEntry, accept: Boolean) {
+        if (!notice.hasAttachment) return
+        if (groupNotices.attachmentAnswer(notice.noticeId) != null) return
+        val destination = if (accept) noticeAttachmentDestination(inventory, notice.attachmentAssetType) else null
+        if (accept && destination == null) {
+            noticesStatus = "NO INVENTORY"
+            noticesStatusError = true
+            return
+        }
+        val sent = regionConnect?.answerNoticeAttachment(
+            notice, accept, destination, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            noticesStatus = "NOT CONNECTED"
+            noticesStatusError = true
+            return
+        }
+        groupNotices = groupNotices.withAttachmentAnswered(notice.noticeId, accept)
+        val name = noticeAttachmentDisplayName(notice)
+        noticesStatus = if (accept) "TAKEN $name" else "DECLINED $name"
+        noticesStatusError = false
+        if (accept && destination != null) refetchInventoryFolder(destination)
     }
 
     /**

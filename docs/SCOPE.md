@@ -1556,6 +1556,37 @@ section, docs/M2-RIG-PLACEMENT.md.
   already vendored, byte-identical to linkpoint-base's.
   Host-verified by ProbeHarness section 111 (18 checks,
   harness 1770 total). Still owed: first run on a Quest.
+- [x] Take a group notice's attachment into inventory from
+  VR, step 58 (landed Dec 7, 2026 —
+  docs/M6-NOTICE-ATTACHMENT.md): the pure-Kotlin
+  `NoticeAttachmentSend` (a reliable ImprovedInstantMessage
+  to the notice's group on the notice's id — dialog 33 with
+  the destination folder's id in the bucket on accept, 34
+  with an empty bucket on decline — the base's
+  `respondToGroupNoticeAttachment` shape, U-24) +
+  `noticeAttachmentDestination` (the base's legacy
+  type-folder rule: the root's child folder carrying the
+  attachment's asset type, else any folder carrying it,
+  else the root; null with no inventory) + the store's
+  `answeredAttachments` (an answer moves once, cleared on
+  a fresh login) + the region connect's
+  `answerNoticeAttachment` (false — and sending nothing —
+  when not CONNECTED, with no circuit, or on an accept
+  with no destination) + the notice detail's ACCEPT /
+  DECLINE on the offer detail's answer row (teal while
+  unanswered, dimmed once answered, absent when the notice
+  carries no attachment) + the activity's
+  `answerNoticeAttachment` ("TAKEN <name>" / "DECLINED
+  <name>" on the view's status line, "NO INVENTORY" when
+  there is nowhere to file into, "NOT CONNECTED" on a
+  failed send, and the destination folder re-fetched after
+  a successful accept so the item joins the local model
+  from the grid's reply). No SEAM entry is owed — the
+  dialog constants (33/34) and the `instantMessage` /
+  `uuidBytes` builders were already vendored, byte-identical
+  to linkpoint-base's. Host-verified by ProbeHarness
+  section 112 (7 checks, harness 1777 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

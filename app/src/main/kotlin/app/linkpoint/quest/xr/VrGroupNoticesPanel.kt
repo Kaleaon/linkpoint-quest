@@ -40,11 +40,11 @@ import kotlin.math.max
  * asks for the body when the detail opens — never a body
  * from another notice, and a notice whose answer never
  * arrives keeps its summary row. An attachment is a line
- * only ([GroupNoticeEntry.attachmentLine]): taking it
- * into inventory is a later chunk, never a silent
- * download. The list is the grid's order, newest push
- * first among pushes — the model owns the order, the
- * panel only pages it.
+ * until it is answered ([GroupNoticeEntry.attachmentLine]):
+ * step 58 puts ACCEPT / DECLINE on the detail (the offer
+ * detail's answer row), never a silent download. The list
+ * is the grid's order, newest push first among pushes —
+ * the model owns the order, the panel only pages it.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -68,6 +68,12 @@ enum class GroupNoticesPanelMode {
  * [pageCount] drive the PREV / NEXT dimming. [hover] is the
  * loop thread's live hover. [status] is the one-line
  * confirmation / refusal shown at the bottom.
+ * [attachmentAnswer] is the open notice's attachment
+ * answer (step 58, docs/M6-NOTICE-ATTACHMENT.md): true
+ * when taken, false when declined, null while unanswered
+ * — the ACCEPT / DECLINE buttons draw dimmed once it
+ * stands, so an answered attachment never reads as
+ * answerable.
  */
 data class GroupNoticesPanelState(
     val mode: GroupNoticesPanelMode,
@@ -79,6 +85,7 @@ data class GroupNoticesPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val attachmentAnswer: Boolean? = null,
 )
 
 /** One hit of the notices list — a notice row (by visible index) or a footer button. */
@@ -127,8 +134,12 @@ object GroupNoticesPanelLayout {
     }
 }
 
-/** One hit of the notice detail — BACK, and nothing else (the detail has no actions yet). */
+/** One hit of the notice detail — ACCEPT, DECLINE, or BACK. */
 sealed interface GroupNoticesDetailHit {
+    /** ACCEPT — takes the open notice's attachment into inventory (inert once answered, or with no attachment). */
+    object Accept : GroupNoticesDetailHit
+    /** DECLINE — declines the open notice's attachment (inert once answered, or with no attachment). */
+    object Decline : GroupNoticesDetailHit
     /** BACK — returns to the notice list. */
     object Back : GroupNoticesDetailHit
 }
@@ -140,23 +151,31 @@ sealed interface GroupNoticesDetailHit {
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, nine lines at 28 px pitch:
  * SUBJECT, FROM, DATE, ATTACHMENT, then the body wrapped —
- * BACK at y 392..436, the form's button rect, the status
+ * ACCEPT / DECLINE at y 320..372, the offer detail's answer
+ * row, BACK at y 392..436, the form's button rect, the status
  * line at y 478), so the layout survives any panel size.
  */
 object GroupNoticesDetailLayout {
     /** The notice details' area — nine lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
-    /** BACK — centred under the details, the form's button rect. */
+    /** ACCEPT — left half of the answer row, the offer detail's shape. */
+    val acceptButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
+    /** DECLINE — right half of the answer row, the offer detail's shape. */
+    val declineButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
+    /** BACK — centred under the answer row, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The detail hit at a click's UV, or null when the click
      * lands on no hit (title, details, gaps, status line).
-     * A non-finite UV is no hit, never a crash.
+     * BACK wins over an answer — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): GroupNoticesDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return GroupNoticesDetailHit.Back
+        if (acceptButton.contains(u, v)) return GroupNoticesDetailHit.Accept
+        if (declineButton.contains(u, v)) return GroupNoticesDetailHit.Decline
         return null
     }
 }
@@ -262,6 +281,37 @@ fun renderGroupNoticesPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+        }
+        // ACCEPT / DECLINE — the offer detail's answer row,
+        // only when the notice carries an attachment: a
+        // notice with none has nothing to answer. Teal while
+        // the attachment waits for an answer, dimmed once it
+        // is answered, so an answered attachment never reads
+        // as answerable.
+        if (notice?.hasAttachment == true) {
+            val answered = state.attachmentAnswer != null
+            fun drawAnswerButton(rect: PanelRect, label: String) {
+                val (ax, ay, aw, ah) = intArrayOf(
+                    (rect.x * width).toInt(),
+                    (rect.y * height).toInt(),
+                    (rect.w * width).toInt(),
+                    (rect.h * height).toInt(),
+                )
+                val hovered = !answered && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    answered -> BUTTON_FILL_BUSY
+                    hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, ax, ay, aw, ah, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, ax, ay, aw, ah, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = ay + (ah - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, ax + aw / 2, labelY, BUTTON_TEXT)
+            }
+            drawAnswerButton(GroupNoticesDetailLayout.acceptButton, "ACCEPT")
+            drawAnswerButton(GroupNoticesDetailLayout.declineButton, "DECLINE")
         }
         // BACK: teal, centred under the details.
         val (bx, by, bw, bh) = intArrayOf(

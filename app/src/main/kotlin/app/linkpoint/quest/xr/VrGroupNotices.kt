@@ -53,9 +53,11 @@ import java.util.UUID
  * - The date is the grid's UTC timestamp as a plain date
  *   ("2026-12-07") — no timezone is claimed, and no time
  *   of day is invented from a seconds value.
- * - An attachment is a line, not a fetch: the detail names
- *   it ("ATTACHMENT: <name> (<type>)") and taking it into
- *   inventory is a later chunk, never a silent download.
+ * - An attachment is a line until it is answered: the
+ *   detail names it ("ATTACHMENT: <name> (<type>)") and
+ *   taking it into inventory is step 58
+ *   (docs/M6-NOTICE-ATTACHMENT.md) — ACCEPT / DECLINE on
+ *   the detail, never a silent download.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -148,14 +150,34 @@ fun noticeDate(timestampSec: Long): String {
  * UI thread. [latest] is the last notice the grid pushed
  * (dialog 32) — an answer to our own request (dialog 37)
  * is not news, so it never becomes the latest.
+ * [answeredAttachments] is the attachment answer per
+ * notice id (step 58, docs/M6-NOTICE-ATTACHMENT.md):
+ * true for taken, false for declined — an answer moves
+ * once, so a second tap never answers twice, and the
+ * map clears with the store on a fresh login.
  */
 data class VrGroupNotices(
     val lists: Map<UUID, List<GroupNoticeSummary>> = emptyMap(),
     val full: Map<UUID, GroupNoticeEntry> = emptyMap(),
     val latest: GroupNoticeEntry? = null,
+    val answeredAttachments: Map<UUID, Boolean> = emptyMap(),
 ) {
     /** True when this group has a list — the reply landed at least once. */
     fun hasList(groupId: UUID): Boolean = lists.containsKey(groupId)
+
+    /** The attachment answer for [noticeId], or null when it is still unanswered. */
+    fun attachmentAnswer(noticeId: UUID): Boolean? = answeredAttachments[noticeId]
+
+    /**
+     * Record an attachment answer (step 58): the entry
+     * moves once — an already-answered notice keeps its
+     * first answer, so a second tap can never answer
+     * twice. The activity calls this only after the send
+     * succeeds, so a failed send never reads as answered.
+     */
+    fun withAttachmentAnswered(noticeId: UUID, accepted: Boolean): VrGroupNotices =
+        if (answeredAttachments.containsKey(noticeId)) this
+        else copy(answeredAttachments = answeredAttachments + (noticeId to accepted))
 
     /**
      * The list for [groupId], wholesale (the base's

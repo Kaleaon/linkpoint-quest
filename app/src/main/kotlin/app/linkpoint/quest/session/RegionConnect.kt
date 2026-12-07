@@ -29,6 +29,7 @@ import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.GroupInviteSend
+import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
@@ -40,6 +41,7 @@ import app.linkpoint.quest.xr.MUTE_TYPE_RESIDENT
 import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.MuteListFetchResult
 import app.linkpoint.quest.xr.MuteListSeed
+import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
@@ -2440,6 +2442,38 @@ class RegionConnect(
                 agentId(), sessionId(), noticeId,
             ),
         )
+        return true
+    }
+
+    /**
+     * Answer one group notice's inventory attachment (M6,
+     * step 58 — docs/M6-NOTICE-ATTACHMENT.md): a reliable
+     * ImprovedInstantMessage to the notice's group on the
+     * notice's id — dialog 33 with the destination folder's
+     * id in the bucket on accept, 34 with an empty bucket on
+     * decline — the base's `respondToGroupNoticeAttachment`
+     * shape (U-24), via [NoticeAttachmentSend]. The caller
+     * owns the answer state (the activity marks the entry
+     * only after this returns true, so a failed send never
+     * reads as answered) and the destination (resolved
+     * through `noticeAttachmentDestination`; null on decline,
+     * when the bucket stays empty — a null destination on
+     * accept answers nothing, because the bucket would be
+     * invented). Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit: an answer before
+     * the movement completes, or after a disconnect, has
+     * nowhere to go.
+     */
+    fun answerNoticeAttachment(
+        notice: GroupNoticeEntry,
+        accept: Boolean,
+        destinationFolderId: UUID?,
+        fromName: String,
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (accept && destinationFolderId == null) return false
+        c.send(NoticeAttachmentSend(notice, accept, destinationFolderId).toOutgoing(agentId(), sessionId(), fromName))
         return true
     }
 

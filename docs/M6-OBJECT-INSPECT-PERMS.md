@@ -51,9 +51,10 @@ properties floater shows beside the owner mask.
 - The base mask: the record carries it, the wire's
   everything-granted mask — it is not a permission anyone
   holds, so it reads nowhere.
-- The sale-type word (original / copy / contents): still a
-  later chunk's verification against the template, not a
-  guess — unchanged from step 81.
+- The sale-type word (original / copy / contents): LANDED as
+  step 83 (docs/M6-OBJECT-INSPECT-SALE-TYPE.md) — verified
+  three ways against the wiki, linkpoint-base and the trunk,
+  and rendered on the SALE line now.
 - A refresh for a re-inspected object: still a later chunk
   — unchanged from step 81.
 

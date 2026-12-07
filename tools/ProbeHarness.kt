@@ -522,6 +522,7 @@ import app.linkpoint.quest.xr.inspectSaleLine
 import app.linkpoint.quest.xr.objectInspectDescriptionLines
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.permWords
+import app.linkpoint.quest.xr.saleTypeWord
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
 import app.linkpoint.quest.xr.LURE_MAX_ENTRIES
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
@@ -27114,9 +27115,9 @@ fun main(args: Array<String>) {
         inspectPermsLine(entry) == "PERMS: MODIFY COPY" &&
             inspectPermsLine(entry.copy(ownerMask = 0L)) == "PERMS: NONE"
     }
-    check("inspectSaleLine names the price while listed and NOT FOR SALE otherwise") {
+    check("inspectSaleLine names the price and the type word while listed and NOT FOR SALE otherwise") {
         val entry = objectInspectEntryOf(familyIncoming())
-        inspectSaleLine(entry) == "SALE: L$ 250" &&
+        inspectSaleLine(entry) == "SALE: L$ 250 (COPY)" &&
             inspectSaleLine(entry.copy(saleType = 0)) == "SALE: NOT FOR SALE"
     }
     check("objectInspectDescriptionLines wraps to two lines with ... on the cut") {
@@ -27297,6 +27298,47 @@ fun main(args: Array<String>) {
         )
         !full.contentEquals(none) && !full.contentEquals(noEveryone) &&
             !full.contentEquals(noNextOwner) && !noEveryone.contentEquals(noNextOwner)
+    }
+
+    // --- 137. M6, step 83 — the sale-type word on the object
+    // inspector (docs/M6-OBJECT-INSPECT-SALE-TYPE.md): the SALE
+    // line names the type the grid listed — ORIGINAL / COPY /
+    // CONTENTS in parens after the price — verified three ways
+    // (the SL wiki's Sale Type table, linkpoint-base's
+    // SALE_TYPE_NAMES, the trunk's saleTypeLabel). An undefined
+    // code is not a listing: the line follows the trunk's
+    // isForSale rule (1..3), so a code outside it reads NOT FOR
+    // SALE instead of a price with no word.
+    check("saleTypeWord names the wiki's sale-type codes and nothing else") {
+        saleTypeWord(0) == null && saleTypeWord(1) == "ORIGINAL" &&
+            saleTypeWord(2) == "COPY" && saleTypeWord(3) == "CONTENTS" &&
+            saleTypeWord(4) == null && saleTypeWord(-1) == null
+    }
+    check("inspectSaleLine names the type word for each sale type and NOT FOR SALE for 0 and unknown codes") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectSaleLine(entry.copy(saleType = 1)) == "SALE: L$ 250 (ORIGINAL)" &&
+            inspectSaleLine(entry.copy(saleType = 2)) == "SALE: L$ 250 (COPY)" &&
+            inspectSaleLine(entry.copy(saleType = 3)) == "SALE: L$ 250 (CONTENTS)" &&
+            inspectSaleLine(entry.copy(saleType = 0)) == "SALE: NOT FOR SALE" &&
+            inspectSaleLine(entry.copy(saleType = 4)) == "SALE: NOT FOR SALE"
+    }
+    check("inspector render draws the sale-type word from the entry") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+        val original = fixture.copy(saleType = 1)
+        val notForSale = fixture.copy(saleType = 0)
+        val copy = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val orig = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = original, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val none = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = notForSale, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        !copy.contentEquals(orig) && !copy.contentEquals(none) && !orig.contentEquals(none)
     }
 
     println()

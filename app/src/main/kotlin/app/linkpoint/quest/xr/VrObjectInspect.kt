@@ -41,6 +41,23 @@ import java.util.UUID
  * know what *they* can do with an object they do not own
  * reads the owner mask here and the everyone mask there.
  *
+ * The SALE line reads the price and the sale type — the
+ * type word (original / copy / contents) verified three ways
+ * before it was rendered (M6 step 83,
+ * docs/M6-OBJECT-INSPECT-SALE-TYPE.md): the SL wiki's
+ * ObjectProperties Sale Type table (0x00 FS_NOT, 0x01
+ * FS_ORIGINAL, 0x02 FS_COPY, 0x03 FS_CONTENTS),
+ * linkpoint-base's SALE_TYPE_NAMES ("not" / "orig" / "copy" /
+ * "cntn", in wire order, from llsaleinfo.cpp's FOR_SALE_NAMES),
+ * and the vendored trunk's ObjectInspectInfo.saleTypeLabel
+ * (1 Original / 2 Copy / 3 Contents) — all three agree, so
+ * the line reads "SALE: L$ <price> (COPY)" while the grid
+ * lists the object and "SALE: NOT FOR SALE" otherwise. An
+ * undefined code is not a listing: the line follows the
+ * trunk's isForSale rule (saleType in 1..3), so a code the
+ * wiki does not define reads NOT FOR SALE instead of a price
+ * with no word.
+ *
  * The cache is this login's: an object inspected once is kept
  * for the login (the grid's properties do not change under
  * the wearer — a re-inspect after a sale or a perm change
@@ -83,7 +100,8 @@ object ObjectPermBits {
  * One object's inspected properties as the grid sent them:
  * the object id, the owner and group ids, the name and
  * description, the five permission masks, and the sale type
- * (0 = not for sale, per the template) + price. A blank name
+ * (0 = not for sale, 1 original / 2 copy / 3 contents — the
+ * wiki's Sale Type table, verified in step 83) + price. A blank name
  * stays blank (the panel reads it as "-"); a zero group id
  * stays zero (the panel reads it as no group).
  */
@@ -177,15 +195,41 @@ fun inspectNextOwnerLine(entry: ObjectInspectEntry): String {
 }
 
 /**
- * The SALE line for [entry] — "SALE: L$ <price>" while the
- * grid lists it, "SALE: NOT FOR SALE" otherwise. The sale
- * type is not named: the template's SaleType U8 says 0 is
- * not for sale and the shell renders nothing past that — the
- * type word (original / copy / contents) is a later chunk's
- * verification, not a guess.
+ * The sale-type word for [saleType] — the wiki's Sale Type
+ * table, verified three ways before it was rendered (M6 step
+ * 83, docs/M6-OBJECT-INSPECT-SALE-TYPE.md): the SL wiki's
+ * ObjectProperties table (0x00 FS_NOT, 0x01 FS_ORIGINAL, 0x02
+ * FS_COPY, 0x03 FS_CONTENTS), linkpoint-base's SALE_TYPE_NAMES
+ * ("not" / "orig" / "copy" / "cntn", in wire order, from
+ * llsaleinfo.cpp's FOR_SALE_NAMES), and the vendored trunk's
+ * ObjectInspectInfo.saleTypeLabel (1 Original / 2 Copy / 3
+ * Contents) — all three agree. Uppercase, the panel's word
+ * style (MOVE MODIFY COPY TRANSFER), not the trunk label's
+ * title case. Null for 0 and for any code the wiki does not
+ * define — an undefined code is not a listing, so the SALE
+ * line reads NOT FOR SALE for it instead of a price with no
+ * word.
  */
-fun inspectSaleLine(entry: ObjectInspectEntry): String =
-    if (entry.saleType == 0) "SALE: NOT FOR SALE" else "SALE: L$ ${entry.salePrice}"
+fun saleTypeWord(saleType: Int): String? = when (saleType) {
+    1 -> "ORIGINAL"
+    2 -> "COPY"
+    3 -> "CONTENTS"
+    else -> null
+}
+
+/**
+ * The SALE line for [entry] — "SALE: L$ <price> (<word>)"
+ * while the grid lists it, "SALE: NOT FOR SALE" otherwise.
+ * Listed follows the trunk's isForSale rule (saleType in
+ * 1..3): a code outside that range is not a listing, even
+ * with a price on the wire — the step-81 rule (anything but
+ * 0 listed) would have read a price with no word for an
+ * undefined code.
+ */
+fun inspectSaleLine(entry: ObjectInspectEntry): String {
+    val word = saleTypeWord(entry.saleType)
+    return if (word == null) "SALE: NOT FOR SALE" else "SALE: L$ ${entry.salePrice} ($word)"
+}
 
 /**
  * The DESCRIPTION wrapped to [OBJECT_INSPECT_DESCRIPTION_MAX_LINES]

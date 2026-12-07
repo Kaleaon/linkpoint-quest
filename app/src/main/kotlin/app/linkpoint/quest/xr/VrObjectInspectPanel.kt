@@ -12,6 +12,14 @@ import kotlin.math.max
  * SALE and BACK — the masks the step-81 record already
  * carried, rendered at last.
  *
+ * Step 83 (docs/M6-OBJECT-INSPECT-SALE-TYPE.md) names the
+ * sale type on the SALE row — "SALE: L$ <price> (COPY)" while
+ * the grid lists the object — the type word verified three
+ * ways against the wiki, linkpoint-base and the trunk before
+ * it was rendered. No layout change rides this step: the word
+ * sits inside the SALE row, clipped to its prefix like every
+ * other row.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -99,7 +107,7 @@ object ObjectInspectPanelLayout {
     val groupRow = PanelRect(0.0469f, 0.4297f, 0.9062f, 0.0547f)
     /** PERMS — the owner mask's words, or "NONE" when it grants nothing. */
     val permsRow = PanelRect(0.0469f, 0.4922f, 0.9062f, 0.0547f)
-    /** SALE — "L$ <price>" while the grid lists it, "NOT FOR SALE" otherwise. */
+    /** SALE — "L$ <price> (<type>)" while the grid lists it, "NOT FOR SALE" otherwise. */
     val saleRow = PanelRect(0.0469f, 0.5547f, 0.9062f, 0.0547f)
     /** EVERYONE — the everyone mask's words, or "NONE" when it grants nothing. */
     val everyoneRow = PanelRect(0.0469f, 0.6172f, 0.9062f, 0.0547f)

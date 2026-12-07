@@ -113,10 +113,13 @@ sale state answer it.
   wants to know what *they* can do with an object they do
   not own reads the owner mask here and the everyone mask
   there.
-- The sale-type word: the SALE line names the price and
-  nothing else while the object is listed. The type
-  (original / copy / contents) is a later chunk's
-  verification against the template, not a guess.
+- The sale-type word: LANDED as step 83
+  (docs/M6-OBJECT-INSPECT-SALE-TYPE.md) — the SALE line now
+  reads "SALE: L$ <price> (COPY)" while the grid lists the
+  object, the word verified three ways (the SL wiki's Sale
+  Type table, linkpoint-base's SALE_TYPE_NAMES, the trunk's
+  saleTypeLabel) before it was rendered. An undefined code
+  reads NOT FOR SALE, the trunk's isForSale rule.
 - Inspecting from anywhere but a tap: the radar, the chat
   view, and the inventory have no INSPECT button — the tap
   is where the wearer meets the object (one tap, one

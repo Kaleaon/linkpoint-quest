@@ -1,6 +1,6 @@
 # M6, step 76 — edit a live role's powers from VR
 
-Landed Dec 7, 2026 — remote `` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `8f27c95565fead6f828798634f5674dabee9ef96` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

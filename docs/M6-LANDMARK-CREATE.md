@@ -1,6 +1,6 @@
 # M6, step 77 — create a landmark at the wearer's current position from VR
 
-Landed Dec 7, 2026 — remote `` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `e9adacd74fc0ebe56791378d82b4b54106022912` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

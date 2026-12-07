@@ -1,6 +1,6 @@
 # M6, step 78 — send typing notices from VR
 
-Landed Dec 7, 2026 — remote `` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `82dc6ed8b716042f9fb7bd3df68bb3a885437d34` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

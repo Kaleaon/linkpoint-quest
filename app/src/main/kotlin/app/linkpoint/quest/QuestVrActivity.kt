@@ -266,6 +266,17 @@ import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
+import app.linkpoint.quest.xr.VrMembership
+import app.linkpoint.quest.xr.MembershipDetailHit
+import app.linkpoint.quest.xr.MembershipDetailLayout
+import app.linkpoint.quest.xr.MembershipPanelHit
+import app.linkpoint.quest.xr.MembershipPanelLayout
+import app.linkpoint.quest.xr.MembershipPanelMode
+import app.linkpoint.quest.xr.MembershipPanelState
+import app.linkpoint.quest.xr.MembershipRow
+import app.linkpoint.quest.xr.membershipPageCount
+import app.linkpoint.quest.xr.membershipPageRows
+import app.linkpoint.quest.xr.renderMembershipPanelPixels
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
@@ -880,6 +891,24 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupLog: VrGroupLog = VrGroupLog.EMPTY
+
+    /**
+     * The wearer's group memberships (M6, step 55 —
+     * docs/M6-GROUP-MEMBERSHIP.md): the group list from
+     * AgentGroupDataUpdate, fed by the region connect's
+     * onAgentGroupData listener. Volatile, like groupLog:
+     * the region scope writes it while the UI thread reads
+     * it (the status line) and the loop thread reads it
+     * (the membership view), and the list is an immutable
+     * value, so one volatile write swaps the whole list —
+     * no torn reads. A fresh login starts a fresh list (a
+     * new region is a new membership list); a disconnect
+     * clears it with the session. The membership view is
+     * the reader that leaves a group from it, one group at
+     * a time.
+     */
+    @Volatile
+    private var groupMembership: VrMembership = VrMembership.EMPTY
 
     /**
      * The inventory-offer log (M6 chat, step 8 —
@@ -2069,6 +2098,51 @@ class QuestVrActivity : Activity() {
     private var lastGroupInviteState: GroupInvitePanelState? = null
 
     /**
+     * Whether the group-membership view is open (M6, step 55 —
+     * docs/M6-GROUP-MEMBERSHIP.md): the membership list, or
+     * one group's detail when one is open — a sub-view of the
+     * group view (the group list stays open underneath, like
+     * the lure view over the teleport view). Volatile, like
+     * [groupInviteOpen]: the view is opened from the group
+     * list's MEMBERSHIP button (the loop thread, a panel
+     * click) and closed by the fresh-login clear (the UI
+     * thread) — the group view's own state (the open
+     * membership, the page) is stepped on the loop thread
+     * (panel clicks) and read on the loop thread (the pixels
+     * provider) — the same thread, so no cross-thread write
+     * races it. The list itself ([groupMembership]) is the
+     * region scope's volatile swap.
+     */
+    @Volatile
+    var groupMembershipOpen: Boolean = false
+        private set
+
+    /**
+     * The group the membership view shows, or null for the
+     * membership list (M6, step 55) — loop-thread only, like
+     * [groupMembershipOpen].
+     */
+    @Volatile
+    var membershipGroupId: UUID? = null
+        private set
+
+    /** The membership list's page (M6, step 55) — loop-thread only, like the view flags above. */
+    private var membershipPage: Int = 0
+
+    /** The membership view's status line (M6, step 55) — loop-thread only, like the view flags above. */
+    private var membershipStatus: String = ""
+    private var membershipStatusError: Boolean = false
+
+    /**
+     * The last membership pixels rendered for the panel + the
+     * state they were rendered from (M6, step 55) —
+     * loop-thread only, the membership half of the group's
+     * cache above.
+     */
+    private var lastMembershipPixels: ByteArray? = null
+    private var lastMembershipState: MembershipPanelState? = null
+
+    /**
      * Writes a teleport result (M6 step 21) to the view that
      * is open: the landmark picker's status while it is open,
      * the teleport view's otherwise. The teleport listeners
@@ -2727,6 +2801,69 @@ class QuestVrActivity : Activity() {
             )
             lastGroupInvitePixels = pixels
             lastGroupInviteState = state
+            return pixels
+        }
+        if (groupMembershipOpen) {
+            // The membership view (M6, step 55): the membership
+            // list, or one group's detail when one is open —
+            // the membership and its session mark are read from
+            // the live values each frame, so a leave landing
+            // while the view is open drops its row at once and
+            // a first line arriving in a group gains its
+            // "(CHAT)" the same frame. A detail whose group
+            // left the list under it falls back to the list,
+            // never a dead view.
+            val openId = membershipGroupId
+            val entry = openId?.let { groupMembership.member(it) }
+            val state = if (entry != null) {
+                MembershipPanelState(
+                    mode = MembershipPanelMode.DETAIL,
+                    row = MembershipRow(
+                        entry.id, entry.displayName(),
+                        groupLog.sessionForGroup(entry.id) != null,
+                    ),
+                    hover = hover,
+                    status = membershipStatus,
+                    statusError = membershipStatusError,
+                    // LEAVE (M6 step 54's arm, shared): the
+                    // detail's composer-row button — "LEAVING"
+                    // while the grid's answer is in flight,
+                    // "LEAVE?" lit while the arm is live for
+                    // this group, "LEAVE" otherwise. A tap
+                    // while the arm is live for another group
+                    // re-targets to this one, never confirms
+                    // the other.
+                    leaveLabel = if (leavingGroupId == entry.id) "LEAVING"
+                        else if (groupLeave.armed && groupLeave.pendingId == entry.id) "LEAVE?"
+                        else "LEAVE",
+                    leaveArmed = groupLeave.armed && groupLeave.pendingId == entry.id,
+                )
+            } else {
+                val listed = groupMembership.listedMemberships()
+                val count = membershipPageCount(listed)
+                val page = membershipPage.coerceIn(0, count - 1)
+                MembershipPanelState(
+                    mode = MembershipPanelMode.LIST,
+                    rows = membershipPageRows(listed, page).map {
+                        MembershipRow(
+                            it.id, it.displayName(),
+                            groupLog.sessionForGroup(it.id) != null,
+                        )
+                    },
+                    page = page,
+                    pageCount = count,
+                    hover = hover,
+                    status = membershipStatus,
+                    statusError = membershipStatusError,
+                )
+            }
+            val cached = lastMembershipPixels
+            if (cached != null && lastMembershipState == state) return cached
+            val pixels = renderMembershipPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastMembershipPixels = pixels
+            lastMembershipState = state
             return pixels
         }
         if (groupOpen) {
@@ -4251,6 +4388,93 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The membership view (M6, step 55): the membership
+        // list, or one group's detail — the click goes to its
+        // hits instead, and never to the keyboard (the
+        // membership view has no composer, so no keyboard ever
+        // opens from it). A row opens that group's detail;
+        // PREV / NEXT walk the pages (a no-op past either
+        // end); BACK returns to the group list from the list
+        // or to the list from a detail; LEAVE arms the leave
+        // on the first tap and sends it on the second, through
+        // the same GroupLeave arm the session view uses — a
+        // leave in flight makes the tap inert, and a tap while
+        // the arm is live for another group re-targets to this
+        // one, never confirming the other.
+        if (groupMembershipOpen && keyboardField == null) {
+            val openId = membershipGroupId
+            if (openId != null) {
+                // One group: LEAVE, BACK.
+                val entry = groupMembership.member(openId)
+                if (entry == null) {
+                    // The group left the list under the view —
+                    // fall back to the list, never a dead view.
+                    membershipGroupId = null
+                    membershipStatus = ""
+                } else {
+                    when (MembershipDetailLayout.hitAt(click.u, click.v)) {
+                        null -> return
+                        MembershipDetailHit.Back -> {
+                            // BACK to the membership list — the
+                            // leave arm's pending mark goes with
+                            // it (M6 step 54): a live confirm
+                            // never carries into another group.
+                            membershipGroupId = null
+                            groupLeave = groupLeave.clearPending()
+                            membershipStatus = ""
+                        }
+                        MembershipDetailHit.Leave -> {
+                            if (leavingGroupId == entry.id) return
+                            val (arm, tap) = groupLeave.tap(entry.id)
+                            when (tap) {
+                                GroupLeaveTap.NotArmed -> {
+                                    groupLeave = GroupLeave(armed = true, pendingId = entry.id)
+                                    membershipStatus = "TAP LEAVE AGAIN TO LEAVE ${entry.displayName()}"
+                                    membershipStatusError = false
+                                }
+                                is GroupLeaveTap.FirstTap -> {
+                                    groupLeave = arm
+                                    membershipStatus = "TAP LEAVE AGAIN TO LEAVE ${entry.displayName()}"
+                                    membershipStatusError = false
+                                }
+                                is GroupLeaveTap.Confirm -> {
+                                    leaveGroup(entry.id, entry.displayName())
+                                    membershipStatus = groupStatus
+                                    membershipStatusError = groupStatusError
+                                }
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            when (val hit = MembershipPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MembershipPanelHit.Back -> {
+                    // BACK to the group list — the leave arm's
+                    // pending mark goes with the view.
+                    groupMembershipOpen = false
+                    membershipGroupId = null
+                    groupLeave = groupLeave.clearPending()
+                    membershipStatus = ""
+                }
+                MembershipPanelHit.Prev -> {
+                    if (membershipPage > 0) membershipPage--
+                }
+                MembershipPanelHit.Next -> {
+                    val count = membershipPageCount(groupMembership.listedMemberships())
+                    if (membershipPage < count - 1) membershipPage++
+                }
+                is MembershipPanelHit.Row -> {
+                    val listed = groupMembership.listedMemberships()
+                    val rows = membershipPageRows(listed, membershipPage)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    membershipGroupId = row.id
+                    membershipStatus = ""
+                }
+            }
+            return
+        }
         if (groupOpen && keyboardField == null) {
             val sessionId = groupSessionId
             if (sessionId != null) {
@@ -4346,6 +4570,22 @@ class QuestVrActivity : Activity() {
                 groupInviteLog.listedInvites()
                     .take(GROUP_INVITE_PANEL_VISIBLE_INVITES)
                     .forEach { requestGroupProfileFor(it.groupId) }
+                return
+            }
+            // MEMBERSHIP (M6 step 55): the membership list lives
+            // under the rows, bottom-right of BACK, mirroring
+            // INVITES — the group view is the groups hub, and
+            // the chat view is full. The rect is checked before
+            // hitAt (the shared layout knows no MEMBERSHIP hit)
+            // and only on the list: the session view never draws
+            // it. Opening the list reads the live membership —
+            // a leave landing while it is open drops its row
+            // the same frame.
+            if (MembershipPanelLayout.membershipButton.contains(click.u, click.v)) {
+                groupMembershipOpen = true
+                membershipGroupId = null
+                membershipPage = 0
+                membershipStatus = ""
                 return
             }
             when (val hit = GroupPanelLayout.hitAt(click.u, click.v)) {
@@ -6575,8 +6815,10 @@ class QuestVrActivity : Activity() {
 
     /**
      * Leave one group from the group session view (M6 step
-     * 54 — docs/M6-GROUP-LEAVE.md), loop thread. The leave
-     * goes out through the region connect's `leaveGroup`
+     * 54 — docs/M6-GROUP-LEAVE.md) or the membership detail
+     * (M6, step 55 — docs/M6-GROUP-MEMBERSHIP.md), loop
+     * thread. The leave goes out through the region
+     * connect's `leaveGroup`
      * (reliable LeaveGroupRequest, Low 347, carrying the
      * group id — the base's `ViewerSession.leaveGroup`). A
      * send with nowhere to go says "NOT CONNECTED", red, and
@@ -8393,6 +8635,20 @@ class QuestVrActivity : Activity() {
                         // step 5): same fresh-conversation rule,
                         // one session per group conversation.
                         groupLog = VrGroupLog.EMPTY
+                        // The membership list goes with it (M6,
+                        // step 55): same fresh-conversation rule
+                        // — the new region's group list arrives
+                        // on its own AgentGroupDataUpdate, and a
+                        // membership from the old region is not a
+                        // membership in the new one. The view
+                        // closes with it, and a leave in flight
+                        // dies with the list.
+                        groupMembership = VrMembership.EMPTY
+                        groupMembershipOpen = false
+                        membershipGroupId = null
+                        membershipPage = 0
+                        membershipStatus = ""
+                        membershipStatusError = false
                         // The offer log goes with it (M6 chat,
                         // step 8): same fresh-conversation rule —
                         // an offer from the old region is not
@@ -8931,6 +9187,15 @@ class QuestVrActivity : Activity() {
                                 onAgentGroupData = { data ->
                                     if (data.agentId == viewerSession?.agentUuid) {
                                         groupLog = groupLog.applyGroupData(data.groups)
+                                        // The membership list is
+                                        // the grid's latest list
+                                        // (M6, step 55): each
+                                        // update replaces it
+                                        // wholesale, so a group
+                                        // the grid no longer lists
+                                        // leaves the view when the
+                                        // next update lands.
+                                        groupMembership = VrMembership.fromGroupData(data.groups)
                                         runOnUiThread { renderStatus() }
                                     }
                                 },
@@ -9135,16 +9400,29 @@ class QuestVrActivity : Activity() {
                                         val name = groupLog.sessionForGroup(leftId)?.displayName() ?: "Group chat"
                                         if (reply.success) {
                                             groupLog = groupLog.withoutGroup(leftId)
-                                            if (groupSessionId != null && groupLog.session(groupSessionId!!) == null) {
-                                                groupSessionId = null
-                                            }
+                                            // The membership leaves
+                                            // the list with the
+                                            // session (M6, step 55):
+                                            // the wearer does not
+                                            // wait for the next
+                                            // AgentGroupDataUpdate
+                                            // to see the leave land,
+                                            // and a detail open for
+                                            // this group falls back
+                                            // to the list.
+                                            groupMembership = groupMembership.withoutGroup(leftId)
+                                            if (membershipGroupId == leftId) membershipGroupId = null
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"
                                             groupStatus = "LEFT $name"
                                             groupStatusError = false
+                                            membershipStatus = "LEFT $name"
+                                            membershipStatusError = false
                                         } else {
                                             groupStatus = "CANNOT LEAVE - $name"
                                             groupStatusError = true
+                                            membershipStatus = "CANNOT LEAVE - $name"
+                                            membershipStatusError = true
                                         }
                                         runOnUiThread { renderStatus() }
                                     }

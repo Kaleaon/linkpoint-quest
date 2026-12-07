@@ -585,6 +585,19 @@ import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
 import app.linkpoint.quest.xr.renderGroupPanelPixels
+import app.linkpoint.quest.xr.MEMBERSHIP_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.MembershipDetailHit
+import app.linkpoint.quest.xr.MembershipDetailLayout
+import app.linkpoint.quest.xr.MembershipEntry
+import app.linkpoint.quest.xr.MembershipPanelHit
+import app.linkpoint.quest.xr.MembershipPanelLayout
+import app.linkpoint.quest.xr.MembershipPanelMode
+import app.linkpoint.quest.xr.MembershipPanelState
+import app.linkpoint.quest.xr.MembershipRow
+import app.linkpoint.quest.xr.VrMembership
+import app.linkpoint.quest.xr.membershipPageCount
+import app.linkpoint.quest.xr.membershipPageRows
+import app.linkpoint.quest.xr.renderMembershipPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -22199,6 +22212,164 @@ fun main(args: Array<String>) {
             formIs(formPx(plain, 1024, lx + 3, ly + 2), 45, 212, 191) &&
             formIs(formPx(armed, 1024, lx + 3, ly + 2), 94, 234, 212) &&
             !formIs(formPx(none, 1024, lx + 3, ly + 2), 45, 212, 191)
+    }
+
+    // --- 109. M6, step 55 — the group membership list view
+    // (docs/M6-GROUP-MEMBERSHIP.md): every group the wearer
+    // is in, whether or not it has a session, from
+    // AgentGroupDataUpdate — so a group with no session can
+    // be left from VR at last, through the same GroupLeave
+    // arm the session view uses. The list is the grid's
+    // latest list, wholesale; the view pages at nine rows
+    // because the grid allows up to 70 groups.
+    val memberA = UUID.fromString("c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1")
+    val memberB = UUID.fromString("c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2")
+    val memberC = UUID.fromString("c3c3c3c3-c3c3-c3c3-c3c3-c3c3c3c3c3c3")
+    fun memberGroups(): List<GroupInfo> = listOf(
+        GroupInfo(memberB, "Zeta", false),
+        GroupInfo(memberA, "alpha", true),
+        GroupInfo(memberC, "", false),
+    )
+    fun memberRows(listed: List<MembershipEntry>): List<MembershipRow> =
+        listed.map { MembershipRow(it.id, it.displayName(), hasSession = it.id == memberA) }
+    check("VrMembership.fromGroupData sorts by display name case-insensitive, later duplicate wins, blank name falls back") {
+        val listed = VrMembership.fromGroupData(memberGroups()).listedMemberships()
+        val dup = VrMembership.fromGroupData(
+            memberGroups() + GroupInfo(memberA, "Beta", false),
+        )
+        listed.size == 3 && listed[0].id == memberA && listed[0].displayName() == "alpha" &&
+            listed[1].id == memberC && listed[1].displayName() == GROUP_FALLBACK_NAME &&
+            listed[2].id == memberB && listed[2].displayName() == "Zeta" &&
+            dup.count == 3 && dup.member(memberA)?.name == "Beta" &&
+            VrMembership.fromGroupData(emptyList()) == VrMembership.EMPTY
+    }
+    check("VrMembership.member finds by id and withoutGroup drops; an absent id is a no-op") {
+        val list = VrMembership.fromGroupData(memberGroups())
+        val dropped = list.withoutGroup(memberB)
+        val kept = list.withoutGroup(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        list.member(memberA)?.displayName() == "alpha" &&
+            list.member(UUID.fromString("44444444-4444-4444-4444-444444444444")) == null &&
+            dropped.count == 2 && dropped.member(memberB) == null &&
+            dropped.listedMemberships().none { it.id == memberB } &&
+            kept === list && kept.count == 3 &&
+            list.clear() == VrMembership.EMPTY
+    }
+    check("membership paging slices nine a page and clamps past either end") {
+        val many = VrMembership.fromGroupData(
+            (0 until 20).map { GroupInfo(UUID(0, it.toLong() + 100), "Group ${"%02d".format(it)}", false) },
+        ).listedMemberships()
+        val count = membershipPageCount(many)
+        val first = membershipPageRows(many, 0)
+        val second = membershipPageRows(many, 1)
+        val last = membershipPageRows(many, 2)
+        val before = membershipPageRows(many, -1)
+        val past = membershipPageRows(many, 99)
+        count == 3 && first.size == 9 && second.size == 9 && last.size == 2 &&
+            first == before && last == past &&
+            first[0].displayName() == "Group 00" && last[1].displayName() == "Group 19" &&
+            MEMBERSHIP_PANEL_VISIBLE_ROWS == 9 &&
+            membershipPageCount(emptyList()) == 1 &&
+            membershipPageRows(emptyList(), 0).isEmpty()
+    }
+    check("MembershipPanelLayout hit-tests rows, footer buttons, and nothing else") {
+        MembershipPanelLayout.hitAt(0.5f, 0.12f) == MembershipPanelHit.Row(0) &&
+            MembershipPanelLayout.hitAt(0.5f, 0.56f) == MembershipPanelHit.Row(8) &&
+            MembershipPanelLayout.hitAt(0.5f, 0.8085f) == MembershipPanelHit.Back &&
+            MembershipPanelLayout.hitAt(0.1641f, 0.8085f) == MembershipPanelHit.Prev &&
+            MembershipPanelLayout.hitAt(0.836f, 0.8085f) == MembershipPanelHit.Next &&
+            MembershipPanelLayout.membershipButton.contains(0.836f, 0.8085f) &&
+            MembershipPanelLayout.hitAt(0.5f, 0.02f) == null &&
+            MembershipPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("MembershipDetailLayout hit-tests LEAVE and BACK, and nothing else") {
+        MembershipDetailLayout.hitAt(0.5f, 0.6758f) == MembershipDetailHit.Leave &&
+            MembershipDetailLayout.hitAt(0.5f, 0.8085f) == MembershipDetailHit.Back &&
+            MembershipDetailLayout.hitAt(0.5f, 0.02f) == null &&
+            MembershipDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("membership list render shows NO GROUPS YET for an empty list and rows for a full one") {
+        val empty = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST), 1024, 512,
+        )
+        val listed = VrMembership.fromGroupData(memberGroups()).listedMemberships()
+        val full = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST, rows = memberRows(listed)), 1024, 512,
+        )
+        val paged = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.LIST,
+                rows = memberRows(listed), page = 1, pageCount = 3,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !empty.contentEquals(full) && !full.contentEquals(paged)
+    }
+    check("membership list render dims PREV on the first page and NEXT on the last") {
+        val listed = VrMembership.fromGroupData(
+            (0 until 20).map { GroupInfo(UUID(0, it.toLong() + 100), "Group ${"%02d".format(it)}", false) },
+        ).listedMemberships()
+        val first = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.LIST,
+                rows = memberRows(membershipPageRows(listed, 0)), page = 0, pageCount = 3,
+            ), 1024, 512,
+        )
+        val last = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.LIST,
+                rows = memberRows(membershipPageRows(listed, 2)), page = 2, pageCount = 3,
+            ), 1024, 512,
+        )
+        // PREV bottom-left (56, 396), NEXT bottom-right (744, 396).
+        formIs(formPx(first, 1024, 56, 396), 24, 90, 84) &&
+            formIs(formPx(first, 1024, 744, 396), 45, 212, 191) &&
+            formIs(formPx(last, 1024, 56, 396), 45, 212, 191) &&
+            formIs(formPx(last, 1024, 744, 396), 24, 90, 84) &&
+            !first.contentEquals(last)
+    }
+    check("membership detail render draws LEAVE teal, lit while armed, dimmed while leaving, and names the session") {
+        val row = MembershipRow(memberA, "alpha", hasSession = true)
+        val plain = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        val armed = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, leaveLabel = "LEAVE?", leaveArmed = true,
+            ), 1024, 512,
+        )
+        val leaving = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, leaveLabel = "LEAVING",
+            ), 1024, 512,
+        )
+        val noSession = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL,
+                row = row.copy(hasSession = false), leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        val none = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row), 1024, 512,
+        )
+        // LEAVE on the composer row (400, 324).
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            leaving.size == 1024 * 512 * 4 && noSession.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 400, 324), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 400, 324), 94, 234, 212) &&
+            formIs(formPx(leaving, 1024, 400, 324), 24, 90, 84) &&
+            !plain.contentEquals(armed) && !plain.contentEquals(leaving) &&
+            !plain.contentEquals(noSession) &&
+            !formIs(formPx(none, 1024, 400, 324), 45, 212, 191)
+    }
+    check("group list render draws MEMBERSHIP teal on the bottom-right rect") {
+        val plain = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.LIST, inviteCount = 0), 1024, 512,
+        )
+        formIs(formPx(plain, 1024, 744, 396), 45, 212, 191)
     }
 
     println()

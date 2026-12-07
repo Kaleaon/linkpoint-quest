@@ -298,6 +298,27 @@ fun renderGroupPanelPixels(
         drawTextCentred(pixels, width, height, invitesLabel, valueScale, fx + fw / 2, invitesY, BUTTON_TEXT)
     }
 
+    // MEMBERSHIP (M6 step 55): the membership list lives
+    // under the rows, bottom-right of BACK, mirroring
+    // INVITES — the group view is the groups hub, and the
+    // chat view is full. List-only: the session view never
+    // draws it.
+    run {
+        val (mx, my, mw, mh) = intArrayOf(
+            (MembershipPanelLayout.membershipButton.x * width).toInt(),
+            (MembershipPanelLayout.membershipButton.y * height).toInt(),
+            (MembershipPanelLayout.membershipButton.w * width).toInt(),
+            (MembershipPanelLayout.membershipButton.h * height).toInt(),
+        )
+        val membershipHovered = state.hover?.let { MembershipPanelLayout.membershipButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, mx, my, mw, mh, if (membershipHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (membershipHovered) {
+            drawRectOutline(pixels, width, height, mx, my, mw, mh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val membershipY = my + (mh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "MEMBERSHIP", valueScale, mx + mw / 2, membershipY, BUTTON_TEXT)
+    }
+
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {
         val maxStatusChars = max(1, width / (6 * statusScale))

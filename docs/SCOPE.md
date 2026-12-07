@@ -1494,6 +1494,27 @@ section, docs/M2-RIG-PLACEMENT.md.
   SLMessageFactory keys, docs/SEAM.md records the move).
   Host-verified by ProbeHarness section 108 (10 checks,
   harness 1739 total). Still owed: first run on a Quest.
+- [x] The group membership list view, step 55 (landed Dec 7,
+  2026 — docs/M6-GROUP-MEMBERSHIP.md): the wearer's whole
+  group list from AgentGroupDataUpdate, so a group with no
+  session can be left from VR at last — the pure-Kotlin
+  `VrMembership` (sorted by display name, case-insensitive,
+  later duplicate wins, blank name falls back to "Group
+  chat"; the list is the grid's latest list, wholesale,
+  paged at nine rows) + `VrGroupMembershipPanel` (the list
+  with PREV / BACK / NEXT and a "(CHAT)" mark on groups
+  with a session, and one group's detail — NAME / ID /
+  SESSION — with LEAVE on the composer row) + the group
+  list view's MEMBERSHIP button (bottom-right of BACK,
+  mirroring INVITES) + the activity's `groupMembership`
+  volatile, the `onAgentGroupData` wholesale replace, the
+  fresh-login clear, and the leave reply dropping the
+  membership with the session (the step-54 confirm-by-reply
+  rule, shared GroupLeave arm, status mirrored onto the
+  membership view). No SEAM entry is owed — the leave wire
+  is step 54's. Host-verified by ProbeHarness section 109
+  (9 checks, harness 1748 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

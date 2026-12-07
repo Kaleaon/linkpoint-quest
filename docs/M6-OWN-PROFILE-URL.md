@@ -1,6 +1,6 @@
 # M6, step 87 — edit our own profile's URL from VR (Dec 7, 2026)
 
-Remote: <step sha — filled on landing>.
+Remote: f7a4fd3bb9e583826c16c82a3b3e04ea98bd2e0b.
 
 Editing our own profile, from VR at last — the second
 field: the profile view gains EDIT URL beside EDIT ABOUT,

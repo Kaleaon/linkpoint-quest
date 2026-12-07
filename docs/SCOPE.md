@@ -1927,6 +1927,33 @@ section, docs/M2-RIG-PLACEMENT.md.
   step-75 doc's named later chunk: powers are read on the
   POWERS view and picked on the create picker, never yet
   changed on a live role).
+- [x] Edit a live role's powers from VR, step 76 (landed
+  Dec 7, 2026 — docs/M6-GROUP-ROLE-POWERS-EDIT.md): the
+  pure-Kotlin `RolePowersDraft` (the create picker's shape,
+  seeded from the live role's mask instead of zero) +
+  `validateRolePowers` (an unchanged mask refused, a zero
+  mask allowed — a role may hold no powers; the Everyone
+  role NOT refused, its powers editable per the stock
+  viewer's role-properties panel, where its name,
+  description and title are not) +
+  `VrGroupRoles.withEditedPowers` (the record following the
+  send, no re-sort) + the region connect's
+  `editGroupRolePowers` (a reliable GroupRoleUpdate, Low
+  378, RC_UPDATE_ALL carrying the role's whole record with
+  the new mask — the rename's rule, the step-73 builder
+  reused, so no SEAM entry is owed) + the powers view's
+  EDIT POWERS button (full width in the free band between
+  the rows and the footer, live for the Everyone role too)
+  opening the POWERS_EDIT mode (the step-74 pick lines with
+  "[X] " / "[ ] " marks, APPLY in the same free band, lit
+  exactly while the draft differs from the role's mask).
+  Host-verified by ProbeHarness section 130 (9 checks,
+  harness 2000 total). Still owed: first run on a Quest.
+  Next: unlisted — the group-roles surface is complete
+  through editing (list, detail, powers read, assign,
+  rename, delete, create, description / title edit, powers
+  edit); the next genuinely workable M6 piece is the next
+  run's call.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

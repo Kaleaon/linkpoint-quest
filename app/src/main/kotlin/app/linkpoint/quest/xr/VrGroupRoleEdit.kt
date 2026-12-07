@@ -99,6 +99,42 @@ import java.util.UUID
  * refused — the name is the role's identity, the
  * description and title are optional text.
  *
+ * Step 76 (docs/M6-GROUP-ROLE-POWERS-EDIT.md) edits a
+ * live role's powers from its powers view, over the same
+ * wire: the picker is the step-74 create picker's shape
+ * (the step-71 table, all 47 named powers under their
+ * section headers, toggleable), the draft starting at
+ * the role's current mask instead of zero, and APPLY
+ * sends RC_UPDATE_ALL (3) carrying the role's whole
+ * record with the new mask — the rename's rule again,
+ * since the grid accepts RC_UPDATE_ALL for any
+ * existing-role edit (the viewer would compute
+ * RC_UPDATE_POWERS (2) for a powers-only change; the
+ * shell follows Lumiya's `SetRoleProperties` and the
+ * step-73 rename instead, so one code path covers the
+ * name, the description, the title and the powers). A
+ * mask equal to the role's current one is a no-op write
+ * the grid would ignore, so it is refused; a zero mask
+ * is a real edit — a role may hold no powers, where it
+ * may not carry no name.
+ *
+ * The Everyone role's powers ARE editable here, unlike
+ * its name, description and title: the stock viewer's
+ * role-properties panel disables the name / description /
+ * title fields for Everyone but leaves the abilities
+ * editable — that is how group owners grant powers to all
+ * members, and a group whose Everyone role could never
+ * change its powers could never grant or revoke one. No
+ * Lumiya, base or trunk source in this workspace carries
+ * a role editor to prove the floater's rule against
+ * (Lumiya has no SetRoleProperties, base has no 378
+ * surface, the trunk has no role UI), so the rule rides
+ * as viewer-derived and UNVERIFIED-ON-DEVICE like
+ * everything else — and the harness pins the behaviour,
+ * so a grid that refuses an Everyone powers edit shows
+ * up as a send the grid ignores, corrected by the next
+ * role-list reply's wholesale re-state.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -197,6 +233,58 @@ fun validateRoleTitle(role: GroupRoleRow, newTitle: String): String? = when {
     newTitle == role.title -> "TITLE UNCHANGED"
     newTitle.toByteArray(Charsets.UTF_8).size > ROLE_TITLE_MAX_LENGTH -> "TITLE TOO LONG"
     else -> null
+}
+
+/**
+ * The refusal for a powers draft that cannot be sent, or
+ * null when it can (M6 step 76): a mask equal to the
+ * role's current one is a no-op write the grid would
+ * ignore — refused, so APPLY lights exactly while a
+ * change stands. A zero mask is NOT refused — clearing
+ * every power is a real edit, where a blank name is
+ * refused: a role may hold no powers, where it may not
+ * carry no name. The Everyone role is NOT refused here
+ * — the stock viewer's role-properties panel leaves the
+ * abilities editable for Everyone (see the file header),
+ * so the shell sends the edit and lets the grid enforce
+ * it, the step-72 rule.
+ */
+fun validateRolePowers(role: GroupRoleRow, newPowers: Long): String? = when {
+    newPowers == role.powers -> "POWERS UNCHANGED"
+    else -> null
+}
+
+/**
+ * The powers edit's draft (M6 step 76): the bitmask the
+ * role will carry, starting at the role's current mask —
+ * the create picker's `RoleCreatePowers` shape, seeded
+ * from the live role instead of zero. An immutable value;
+ * [EMPTY] is the no-powers draft. Only the step-71
+ * table's named bits toggle: an unnamed bit is never a
+ * pick, so toggling one is a no-op, never a mask the
+ * picker cannot show.
+ */
+data class RolePowersDraft(val mask: Long = 0L) {
+    companion object {
+        val EMPTY: RolePowersDraft = RolePowersDraft()
+    }
+
+    /** True when [bit] stands in the draft mask. */
+    fun granted(bit: Long): Boolean = (mask and bit) != 0L
+
+    /** How many named powers the draft grants. */
+    val namedCount: Int get() = namedPowerCount(mask)
+
+    /**
+     * Toggle one named power in the draft: a granted bit
+     * clears, an ungranted one sets. An unnamed bit
+     * returns the same value — the picker never offers
+     * one, so there is nothing to toggle.
+     */
+    fun toggle(bit: Long): RolePowersDraft {
+        if (GROUP_POWERS.none { it.bit == bit }) return this
+        return copy(mask = mask xor bit)
+    }
 }
 
 /** What a tap on DELETE means while the delete arm is considered. */

@@ -318,6 +318,7 @@ import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
+import app.linkpoint.quest.xr.RolePowersDraft
 import app.linkpoint.quest.xr.VrGroupRoles
 import app.linkpoint.quest.xr.VrRoleAssignments
 import app.linkpoint.quest.xr.freshRoleId
@@ -333,6 +334,7 @@ import app.linkpoint.quest.xr.validateRoleCreate
 import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
 import app.linkpoint.quest.xr.validateRoleDescription
+import app.linkpoint.quest.xr.validateRolePowers
 import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.validateRoleTitle
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
@@ -2716,6 +2718,22 @@ class QuestVrActivity : Activity() {
     private var roleCreatePage: Int = 0
 
     /**
+     * The live role's powers editor (M6, step 76) — whether
+     * the editor is open, the draft mask with its cursor's
+     * role, and the editor's page. Loop-thread only, like
+     * the view flags above: the draft starts at the open
+     * role's current mask, stands across BACK to the powers
+     * view only while the editor stays open, and clears on
+     * a fresh login, a leave, or the detail closing — a
+     * draft for a role nobody is looking at anymore never
+     * applies to another one.
+     */
+    private var rolesPowersEditOpen: Boolean = false
+    private var rolePowersDraft: RolePowersDraft = RolePowersDraft.EMPTY
+    private var rolePowersDraftRoleId: UUID? = null
+    private var rolesPowersEditPage: Int = 0
+
+    /**
      * The groups with a role-list request out (M6, step
      * 70) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -3761,6 +3779,10 @@ class QuestVrActivity : Activity() {
                 roleCreatePage = 0
                 rolesPowersOpen = false
                 rolesPowersPage = 0
+                rolesPowersEditOpen = false
+                rolesPowersEditPage = 0
+                rolePowersDraft = RolePowersDraft.EMPTY
+                rolePowersDraftRoleId = null
                 rolesStatus = ""
             } else {
                 val listed = groupRoles.listedRoles(groupId)
@@ -3771,13 +3793,18 @@ class QuestVrActivity : Activity() {
                 // its detail is open re-sorts it the same
                 // frame.
                 val openRole = rolesRoleId?.let { id -> listed.firstOrNull { it.id == id } }
-                if (openRole == null && rolesPowersOpen) {
+                if (openRole == null && (rolesPowersOpen || rolesPowersEditOpen)) {
                     // The role left the store under its powers
-                    // view — the view closes with it, so a
-                    // reopened role starts at its detail,
-                    // never straight at a stale powers list.
+                    // view or its powers editor — the view closes
+                    // with it, so a reopened role starts at its
+                    // detail, never straight at a stale powers
+                    // list or a stale draft.
                     rolesPowersOpen = false
                     rolesPowersPage = 0
+                    rolesPowersEditOpen = false
+                    rolesPowersEditPage = 0
+                    rolePowersDraft = RolePowersDraft.EMPTY
+                    rolePowersDraftRoleId = null
                 }
                 val state = if (roleCreatePickOpen) {
                     // The powers picker (M6, step 74): all 47
@@ -3822,6 +3849,35 @@ class QuestVrActivity : Activity() {
                             groupRoles.roleCount(groupId),
                             roleCreateName,
                         ) == null,
+                        hover = hover,
+                        status = rolesStatus,
+                        statusError = rolesStatusError,
+                    )
+                } else if (openRole != null && rolesPowersEditOpen) {
+                    // The powers editor (M6, step 76): the
+                    // step-74 pick lines seeded from the role's
+                    // current mask — the draft is the wearer's
+                    // in-progress edit, read from the live role
+                    // when no draft stands for it, so a reply
+                    // landing while the editor is open never
+                    // shows a stale mask. APPLY lights exactly
+                    // while the draft differs from the role's
+                    // mask, so a tap on an unlit APPLY can only
+                    // say why, never send a no-op edit.
+                    val lines = groupPowerPickLines()
+                    val lineCount = powerLinesPageCount(lines)
+                    val editPage = rolesPowersEditPage.coerceIn(0, lineCount - 1)
+                    val draftMask = if (rolePowersDraftRoleId == openRole.id) rolePowersDraft.mask else openRole.powers
+                    GroupRolesPanelState(
+                        mode = GroupRolesPanelMode.POWERS_EDIT,
+                        role = openRole,
+                        groupName = entry.displayName(),
+                        editPowersMask = draftMask,
+                        editPowersLines = powerLinesPageRows(lines, editPage),
+                        editPowersLineCount = lines.size,
+                        editPowersPage = editPage,
+                        editPowersPageCount = lineCount,
+                        editPowersLit = validateRolePowers(openRole, draftMask) == null,
                         hover = hover,
                         status = rolesStatus,
                         statusError = rolesStatusError,
@@ -3884,10 +3940,10 @@ class QuestVrActivity : Activity() {
                     if (rolesRoleId != null) {
                         // The open role left the store under its
                         // detail — the detail is gone, so its edit
-                        // state goes with it: a live delete confirm
-                        // or a rename draft for a role that is no
-                        // longer here never applies to the next
-                        // role opened.
+                        // state goes with it: a live delete confirm,
+                        // a rename draft, or a powers draft for a
+                        // role that is no longer here never applies
+                        // to the next role opened.
                         rolesRoleId = null
                         roleDelete = roleDelete.disarm()
                         roleRenameDraft = ""
@@ -3899,6 +3955,10 @@ class QuestVrActivity : Activity() {
                         roleTitleDraft = ""
                         roleTitleCursor = 0
                         roleTitleRoleId = null
+                        rolesPowersEditOpen = false
+                        rolesPowersEditPage = 0
+                        rolePowersDraft = RolePowersDraft.EMPTY
+                        rolePowersDraftRoleId = null
                     }
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.LIST,
@@ -6014,6 +6074,10 @@ class QuestVrActivity : Activity() {
                 roleCreatePage = 0
                 rolesPowersOpen = false
                 rolesPowersPage = 0
+                rolesPowersEditOpen = false
+                rolesPowersEditPage = 0
+                rolePowersDraft = RolePowersDraft.EMPTY
+                rolePowersDraftRoleId = null
                 rolesStatus = ""
             } else if (roleCreatePickOpen) {
                 // The powers picker (M6, step 74): PREV / NEXT
@@ -6085,6 +6149,78 @@ class QuestVrActivity : Activity() {
                         createGroupRole(groupId)
                     }
                 }
+            } else if (rolesRoleId != null && rolesPowersEditOpen) {
+                // The powers editor (M6, step 76): PREV / NEXT
+                // walk the pick lines, BACK returns to the
+                // powers view — a row tap toggles that power, a
+                // section header tap toggles nothing, and a tap
+                // on the list layout's CREATE rect is APPLY: the
+                // draft goes out as a GroupRoleUpdate when it
+                // differs from the role's mask, and says why
+                // when it does not.
+                when (val hit = GroupRolesPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupRolesPanelHit.Back -> {
+                        // BACK to the powers view — the page and
+                        // the draft go with it, so reopening
+                        // starts at the first page on the role's
+                        // current mask.
+                        rolesPowersEditOpen = false
+                        rolesPowersEditPage = 0
+                        rolePowersDraft = RolePowersDraft.EMPTY
+                        rolePowersDraftRoleId = null
+                        rolesStatus = ""
+                    }
+                    GroupRolesPanelHit.Prev -> {
+                        if (rolesPowersEditPage > 0) rolesPowersEditPage--
+                    }
+                    GroupRolesPanelHit.Next -> {
+                        val lines = groupPowerPickLines()
+                        val count = powerLinesPageCount(lines)
+                        if (rolesPowersEditPage < count - 1) rolesPowersEditPage++
+                    }
+                    GroupRolesPanelHit.Create -> {
+                        // APPLY — the draft goes out when it
+                        // differs from the role's mask; the role
+                        // comes from the listed join, so a role
+                        // that left the store under its editor
+                        // falls back to the list instead of
+                        // editing a stale id.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesPowersEditOpen = false
+                            rolesPowersEditPage = 0
+                            rolePowersDraft = RolePowersDraft.EMPTY
+                            rolePowersDraftRoleId = null
+                            rolesStatus = ""
+                        } else {
+                            val draftMask = if (rolePowersDraftRoleId == openRole.id) rolePowersDraft.mask else openRole.powers
+                            editGroupRolePowers(groupId, openRole, draftMask)
+                        }
+                    }
+                    is GroupRolesPanelHit.Row -> {
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesPowersEditOpen = false
+                            rolesPowersEditPage = 0
+                            rolePowersDraft = RolePowersDraft.EMPTY
+                            rolePowersDraftRoleId = null
+                            rolesStatus = ""
+                            return
+                        }
+                        val lines = groupPowerPickLines()
+                        val visible = powerLinesPageRows(lines, rolesPowersEditPage)
+                        val line = visible.getOrNull(hit.index) ?: return
+                        if (line is GroupPowerLine.Power) {
+                            val base = if (rolePowersDraftRoleId == openRole.id) rolePowersDraft else RolePowersDraft(openRole.powers)
+                            rolePowersDraft = base.toggle(line.power.bit)
+                            rolePowersDraftRoleId = openRole.id
+                        }
+                        // A section header is not a hit.
+                    }
+                }
             } else if (rolesRoleId != null && rolesPowersOpen) {
                 // The powers view (M6, step 71): PREV / NEXT
                 // walk the lines, BACK returns to the role
@@ -6110,9 +6246,30 @@ class QuestVrActivity : Activity() {
                         if (rolesPowersPage < count - 1) rolesPowersPage++
                     }
                     GroupRolesPanelHit.Create -> {
-                        // The powers view draws no CREATE ROLE
-                        // button — a tap in that band is a no-op,
-                        // never a dead hit.
+                        // EDIT POWERS (M6, step 76) — the band
+                        // holds the editor's button now, not a
+                        // CREATE ROLE button: it opens the editor
+                        // on the role's current mask at the first
+                        // page. The role comes from the listed
+                        // join, so a role that left the store
+                        // under its powers view never opens a
+                        // stale editor — and the Everyone role
+                        // opens it too: the stock viewer's
+                        // role-properties panel leaves the
+                        // abilities editable for Everyone.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesPowersOpen = false
+                            rolesPowersPage = 0
+                            rolesStatus = ""
+                        } else {
+                            rolesPowersEditOpen = true
+                            rolesPowersEditPage = 0
+                            rolePowersDraft = RolePowersDraft(openRole.powers)
+                            rolePowersDraftRoleId = openRole.id
+                            rolesStatus = ""
+                        }
                     }
                     is GroupRolesPanelHit.Row -> {
                         // A power opens nothing — the view is
@@ -6126,9 +6283,10 @@ class QuestVrActivity : Activity() {
                         // BACK to the role list — the open role
                         // goes with it, and the edit state goes
                         // too: a live delete confirm never
-                        // carries into the list, and a rename
-                        // draft for a role nobody is looking at
-                        // anymore never applies to another one.
+                        // carries into the list, and a rename,
+                        // description, title or powers draft for
+                        // a role nobody is looking at anymore
+                        // never applies to another one.
                         rolesRoleId = null
                         roleDelete = roleDelete.disarm()
                         roleRenameDraft = ""
@@ -6140,6 +6298,10 @@ class QuestVrActivity : Activity() {
                         roleTitleDraft = ""
                         roleTitleCursor = 0
                         roleTitleRoleId = null
+                        rolesPowersEditOpen = false
+                        rolesPowersEditPage = 0
+                        rolePowersDraft = RolePowersDraft.EMPTY
+                        rolePowersDraftRoleId = null
                         rolesStatus = ""
                     }
                     GroupRolesDetailHit.Rename -> {
@@ -8648,6 +8810,10 @@ class QuestVrActivity : Activity() {
         roleCreatePage = 0
         rolesPowersOpen = false
         rolesPowersPage = 0
+        rolesPowersEditOpen = false
+        rolesPowersEditPage = 0
+        rolePowersDraft = RolePowersDraft.EMPTY
+        rolePowersDraftRoleId = null
         rolesPage = 0
         rolesStatus = ""
         rolesStatusError = false
@@ -10005,6 +10171,46 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Edit one group role's powers from its powers editor (M6
+     * step 76 — docs/M6-GROUP-ROLE-POWERS-EDIT.md), loop thread. The
+     * edit goes out through the region connect's
+     * `editGroupRolePowers` (reliable GroupRoleUpdate, Low 378,
+     * RC_UPDATE_ALL carrying the role's whole record with the new
+     * mask). An unchanged draft is refused with the reason on the
+     * status line — no packet goes out — and a send with nowhere to
+     * go says "NOT CONNECTED", red, and sends nothing, leaving the
+     * draft standing so the wearer retries from the same editor. The
+     * local record takes the new mask only when the send returns true
+     * (the step-38 delete rule), the editor closes back to the powers
+     * view with it, and the status names the edit ("POWERS SET") the
+     * moment the send succeeds. The detail stays open on the edited
+     * role — the listed join re-reads it the same frame. The Everyone
+     * role is NOT refused here: the stock viewer's role-properties
+     * panel leaves the abilities editable for Everyone.
+     */
+    private fun editGroupRolePowers(groupId: UUID, role: GroupRoleRow, newPowers: Long) {
+        val refusal = validateRolePowers(role, newPowers)
+        if (refusal != null) {
+            rolesStatus = refusal
+            rolesStatusError = true
+            return
+        }
+        val sent = regionConnect?.editGroupRolePowers(groupId, role, newPowers) ?: false
+        if (!sent) {
+            rolesStatus = "NOT CONNECTED"
+            rolesStatusError = true
+            return
+        }
+        groupRoles = groupRoles.withEditedPowers(groupId, role.id, newPowers)
+        rolesPowersEditOpen = false
+        rolesPowersEditPage = 0
+        rolePowersDraft = RolePowersDraft.EMPTY
+        rolePowersDraftRoleId = null
+        rolesStatus = "POWERS SET"
+        rolesStatusError = false
+    }
+
+    /**
      * Delete one group role from the role detail view (M6
      * step 73 — docs/M6-GROUP-ROLE-EDIT.md), loop thread.
      * The delete goes out through the region connect's
@@ -10019,8 +10225,8 @@ class QuestVrActivity : Activity() {
      * rule), the arm disarms with it, the detail closes back
      * to the list (its role is gone), and the status names
      * the delete ("DELETED <name>") the moment the send
-     * succeeds. A rename, description or title draft for
-     * the deleted role clears with it, so none of them ever
+     * succeeds. A rename, description, title or powers draft
+     * for the deleted role clears with it, so none of them ever
      * applies to another role.
      */
     private fun deleteGroupRole(groupId: UUID, role: GroupRoleRow) {
@@ -10047,6 +10253,10 @@ class QuestVrActivity : Activity() {
         roleTitleDraft = ""
         roleTitleCursor = 0
         roleTitleRoleId = null
+        rolesPowersEditOpen = false
+        rolesPowersEditPage = 0
+        rolePowersDraft = RolePowersDraft.EMPTY
+        rolePowersDraftRoleId = null
         rolesRoleId = null
         rolesStatus = "DELETED ${role.name}"
         rolesStatusError = false
@@ -12087,6 +12297,10 @@ class QuestVrActivity : Activity() {
                         roleCreatePage = 0
                         rolesPowersOpen = false
                         rolesPowersPage = 0
+                        rolesPowersEditOpen = false
+                        rolesPowersEditPage = 0
+                        rolePowersDraft = RolePowersDraft.EMPTY
+                        rolePowersDraftRoleId = null
                         rolesPage = 0
                         rolesStatus = ""
                         rolesStatusError = false
@@ -12998,6 +13212,10 @@ class QuestVrActivity : Activity() {
                                                 roleCreatePage = 0
                                                 rolesPowersOpen = false
                                                 rolesPowersPage = 0
+                                                rolesPowersEditOpen = false
+                                                rolesPowersEditPage = 0
+                                                rolePowersDraft = RolePowersDraft.EMPTY
+                                                rolePowersDraftRoleId = null
                                                 rolesStatus = ""
                                             }
                                             groupLeave = GroupLeave.EMPTY

@@ -56,6 +56,17 @@ import kotlin.math.max
  * second tap — the rename's rule, the same wire, no new
  * trunk file, no SEAM entry owed.
  *
+ * Step 76 (docs/M6-GROUP-ROLE-POWERS-EDIT.md) edits a
+ * live role's powers: the powers view gains an EDIT
+ * POWERS button — full width in the free band between
+ * the rows and the footer, the CREATE ROLE button's
+ * shape — opening a fourth mode, POWERS_EDIT, that
+ * lists the step-74 picker's toggleable lines seeded
+ * from the role's current mask, with APPLY in the same
+ * free band, lit exactly while the draft differs from
+ * the role's mask, sending RC_UPDATE_ALL with the whole
+ * record. No native change rides this step either.
+ *
  * The list view reuses the IM thread list's layout
  * ([ImPanelLayout]: the rows at y 48..300, BACK at y
  * 392..436) and its row shape — one list shape, drawn
@@ -93,13 +104,14 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** Which group-roles view the panel shows — the role list, one role, one role's powers, the role-creation composer, or its powers picker. */
+/** Which group-roles view the panel shows — the role list, one role, one role's powers, the role-creation composer, its powers picker, or the live role's powers editor. */
 enum class GroupRolesPanelMode {
     LIST,
     ROLE,
     POWERS,
     CREATE,
     PICK,
+    POWERS_EDIT,
 }
 
 /**
@@ -193,6 +205,28 @@ data class GroupRolesPanelState(
     val pickLineCount: Int = 0,
     val pickPage: Int = 0,
     val pickPageCount: Int = 1,
+    /**
+     * The live role's powers editor's state (M6, step 76):
+     * [editPowersMask] is the draft mask — seeded from the
+     * open role's current mask, never from zero, so a
+     * wearer who changes nothing sends nothing — and
+     * [editPowersLit] lights APPLY exactly while the draft
+     * differs from the role's mask, so a tap on an unlit
+     * APPLY can only say why, never send a no-op edit.
+     * [editPowersLines] is the visible slice of the step-74
+     * pick lines ([groupPowerPickLines], all 47 named
+     * powers under their section headers),
+     * [editPowersLineCount] the full line count, and
+     * [editPowersPage] / [editPowersPageCount] drive the
+     * PREV / NEXT dimming, so a role with more powers than
+     * one page still reaches every one.
+     */
+    val editPowersMask: Long = 0L,
+    val editPowersLines: List<GroupPowerLine> = emptyList(),
+    val editPowersLineCount: Int = 0,
+    val editPowersPage: Int = 0,
+    val editPowersPageCount: Int = 1,
+    val editPowersLit: Boolean = false,
 )
 
 /** One hit of the roles list — a role row (by visible index), a footer button, or CREATE ROLE. */
@@ -434,8 +468,19 @@ fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): S
  * shape), and BACK, teal, centred under them. POWERS: the role's granted powers under their section headers — a header dim, a power
  * bright, the unknown-bits line dim — or "NO POWERS
  * GRANTED" when the mask grants nothing, with PREV /
- * BACK / NEXT in the footer; the rows open nothing, the
- * view is a read. CREATE (M6, step 74): the composer's
+ * BACK / NEXT in the footer, plus EDIT POWERS, teal, full
+ * width in the free band between the rows and the footer
+ * (M6, step 76: live for the Everyone role too — the stock
+ * viewer's role-properties panel leaves the abilities
+ * editable for Everyone); the rows open nothing, the view
+ * is a read. POWERS_EDIT (M6, step 76): the 47 named powers
+ * under their section headers, nine lines a page — a granted
+ * power bright with "[X] ", an ungranted one dim with "[ ] ",
+ * a header dim — with APPLY, teal, full width in the free
+ * band between the rows and the footer, lit exactly while
+ * the draft differs from the role's mask, and PREV / BACK /
+ * NEXT in the footer; a row tap toggles that power, a header
+ * tap toggles nothing. CREATE (M6, step 74): the composer's
  * name box (the draft windowed to the cursor with the
  * caret, or "ROLE NAME - TAP TO TYPE" while empty),
  * POWERS (n) opening the picker, a dim preview naming the
@@ -671,9 +716,134 @@ fun renderGroupRolesPanelPixels(
             val labelY = by + (bh - 7 * valueScale) / 2
             drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
         }
+        // EDIT POWERS (M6, step 76): teal, full width in the
+        // free band between the rows and the footer — the
+        // CREATE ROLE button's shape, on the list layout's
+        // create rect — so the wearer edits the role's
+        // powers from the view that reads them. It is live
+        // for the Everyone role too: the stock viewer's
+        // role-properties panel leaves the abilities
+        // editable for Everyone, so the button never dims
+        // for it — a tap there opens the editor, never a
+        // refusal.
+        val (ex, ey, ew, eh) = intArrayOf(
+            (GroupRolesPanelLayout.createButton.x * width).toInt(),
+            (GroupRolesPanelLayout.createButton.y * height).toInt(),
+            (GroupRolesPanelLayout.createButton.w * width).toInt(),
+            (GroupRolesPanelLayout.createButton.h * height).toInt(),
+        )
+        val editHovered = state.hover?.let { GroupRolesPanelLayout.createButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, ex, ey, ew, eh, if (editHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (editHovered) {
+            drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val editY = ey + (eh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT POWERS", valueScale, ex + ew / 2, editY, BUTTON_TEXT)
+
         drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.powerPage <= 0)
         drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
         drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.powerPage >= state.powerPageCount - 1)
+    } else if (state.mode == GroupRolesPanelMode.POWERS_EDIT) {
+        // Title, centred — with the named count and the
+        // page, so a long list never reads as one page.
+        val title = groupPowersTitle(namedPowerCount(state.editPowersMask), state.editPowersPage, state.editPowersPageCount)
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The powers: one line each — a section header dim,
+        // a granted power bright with "[X] ", an ungranted
+        // one dim with "[ ] ". A row tap toggles that power;
+        // a header tap toggles nothing — the create picker's
+        // shape, seeded from the role's current mask instead
+        // of zero, so the wearer edits what the role already
+        // holds rather than building a mask from nothing.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        val maxChars = max(1, lw / (6 * lineScale))
+        val shown = state.editPowersLines.take(GROUP_POWERS_PANEL_VISIBLE_ROWS)
+        shown.forEachIndexed { i, line ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            when (line) {
+                is GroupPowerLine.Section -> drawText(
+                    pixels, width, height, line.name.take(maxChars),
+                    lineScale, lx, y, LABEL_TEXT,
+                )
+                is GroupPowerLine.Power -> {
+                    val granted = (state.editPowersMask and line.power.bit) != 0L
+                    val mark = if (granted) "[X] " else "[ ] "
+                    drawText(
+                        pixels, width, height, (mark + line.power.label).take(maxChars),
+                        lineScale, lx, y, if (granted) VALUE_TEXT else LABEL_TEXT,
+                    )
+                }
+                is GroupPowerLine.Unknown -> drawText(
+                    pixels, width, height, unknownPowerBitsLabel(line.bits).take(maxChars),
+                    lineScale, lx, y, LABEL_TEXT,
+                )
+            }
+        }
+
+        // APPLY: teal, full width in the free band between
+        // the rows and the footer — the CREATE ROLE button's
+        // shape, on the list layout's create rect — lit
+        // exactly while the draft differs from the role's
+        // mask, dimmed otherwise, so a tap on an unlit APPLY
+        // can only say why, never send a no-op edit.
+        val (ax, ay, aw, ah) = intArrayOf(
+            (GroupRolesPanelLayout.createButton.x * width).toInt(),
+            (GroupRolesPanelLayout.createButton.y * height).toInt(),
+            (GroupRolesPanelLayout.createButton.w * width).toInt(),
+            (GroupRolesPanelLayout.createButton.h * height).toInt(),
+        )
+        val applyHovered = state.editPowersLit && state.hover?.let { GroupRolesPanelLayout.createButton.contains(it.u, it.v) } ?: false
+        val applyFill = when {
+            !state.editPowersLit -> BUTTON_FILL_BUSY
+            state.editPowersLit -> BUTTON_FILL_HOVER
+            applyHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, ax, ay, aw, ah, applyFill)
+        if (applyHovered) {
+            drawRectOutline(pixels, width, height, ax, ay, aw, ah, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val applyY = ay + (ah - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "APPLY", valueScale, ax + aw / 2, applyY, BUTTON_TEXT)
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
+        drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.editPowersPage <= 0)
+        drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
+        drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.editPowersPage >= state.editPowersPageCount - 1)
     } else if (state.mode == GroupRolesPanelMode.CREATE) {
         // Title, centred.
         val maxTitleChars = max(1, width / (6 * titleScale))

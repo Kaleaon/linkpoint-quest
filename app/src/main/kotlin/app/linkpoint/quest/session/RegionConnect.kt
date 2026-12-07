@@ -2457,6 +2457,49 @@ class RegionConnect(
     }
 
     /**
+     * Edit the role [role]'s powers in the group
+     * [groupId] to [newPowers] (M6 step 76 —
+     * docs/M6-GROUP-ROLE-POWERS-EDIT.md): a reliable
+     * GroupRoleUpdate (Low 378) carrying the one RoleData
+     * update with RC_UPDATE_ALL (3) — the rename's rule:
+     * the viewer's `sendRoleChanges` sends the whole
+     * record with its change type, never a field alone, so
+     * the role's current name, description and title ride
+     * beside the new mask (the viewer would compute
+     * RC_UPDATE_POWERS (2) for a powers-only change; the
+     * shell follows Lumiya's `SetRoleProperties` and the
+     * step-73 rename instead, so one code path covers the
+     * name, the description, the title and the powers).
+     * There is no reply: the grid never confirms a role
+     * update, so the caller records the edit when this
+     * returns true (the step-38 delete rule). Returns
+     * false — and sends nothing — when not CONNECTED or
+     * with no circuit. The Everyone role is NOT refused
+     * here: the stock viewer's role-properties panel
+     * leaves the abilities editable for Everyone, so the
+     * shell sends the edit and lets the grid enforce it
+     * (the step-72 rule) — unlike the rename, the
+     * description and the title, which the viewer locks
+     * for Everyone and the shell refuses by id.
+     */
+    fun editGroupRolePowers(groupId: UUID, role: GroupRoleRow, newPowers: Long): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupRoleUpdate(
+                agentId(), sessionId(), groupId,
+                listOf(
+                    GroupRoleUpdate(
+                        role.id, role.name, role.description, role.title,
+                        newPowers, GroupRoleUpdate.UPDATE_ALL,
+                    ),
+                ),
+            ),
+        )
+        return true
+    }
+
+    /**
      * Delete the role [roleId] from the group [groupId] (M6
      * step 73 — docs/M6-GROUP-ROLE-EDIT.md): a reliable
      * GroupRoleUpdate (Low 378) carrying the one RoleData

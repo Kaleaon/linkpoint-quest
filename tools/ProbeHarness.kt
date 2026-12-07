@@ -690,6 +690,7 @@ import app.linkpoint.quest.xr.RoleAssignment
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
+import app.linkpoint.quest.xr.RolePowersDraft
 import app.linkpoint.quest.xr.VrGroupRoles
 import app.linkpoint.quest.xr.VrRoleAssignments
 import app.linkpoint.quest.xr.freshRoleId
@@ -710,6 +711,7 @@ import app.linkpoint.quest.xr.validateRoleCreate
 import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
 import app.linkpoint.quest.xr.validateRoleDescription
+import app.linkpoint.quest.xr.validateRolePowers
 import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.validateRoleTitle
 import app.linkpoint.quest.xr.unknownPowerBits
@@ -26258,6 +26260,167 @@ fun main(args: Array<String>) {
             formIs(formPx(titleLit, 1024, 68, 314), 45, 212, 191) &&
             !plain.contentEquals(dimmed) && !plain.contentEquals(descLit) &&
             !plain.contentEquals(titleLit) && !descLit.contentEquals(titleLit)
+    }
+
+    // --- 130. M6, step 76 — edit a live role's powers from
+    // VR (docs/M6-GROUP-ROLE-POWERS-EDIT.md): the powers
+    // view gains EDIT POWERS, opening the step-74 picker's
+    // toggleable lines seeded from the role's current mask,
+    // and APPLY sends RC_UPDATE_ALL (3) with the whole
+    // record and the new mask — the rename's rule, the same
+    // Low 378 wire. The Everyone role's powers are editable
+    // (the stock viewer's role-properties panel leaves the
+    // abilities editable for Everyone), where its name,
+    // description and title are not.
+    check("RolePowersDraft toggles named bits only, tracks granted and the named count") {
+        val draft = RolePowersDraft(0xFFL)
+        val toggled = draft.toggle(256L)
+        val untoggled = draft.toggle(128L)
+        val unnamed = draft.toggle(1L)
+        toggled.mask == 0x1FFL && toggled.granted(256L) && toggled.namedCount == 8 &&
+            untoggled.mask == 0x7FL && !untoggled.granted(128L) && untoggled.namedCount == 6 &&
+            unnamed === draft && draft.granted(2L) && !draft.granted(256L) && draft.namedCount == 7
+    }
+    check("validateRolePowers refuses only an unchanged mask — Everyone edits, a zero mask clears") {
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0xFFL)
+        val officer = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        validateRolePowers(officer, 0xFFL) == "POWERS UNCHANGED" &&
+            validateRolePowers(officer, 0x1FFL) == null &&
+            validateRolePowers(officer, 0L) == null &&
+            validateRolePowers(everyone, 0xFFL) == "POWERS UNCHANGED" &&
+            validateRolePowers(everyone, 0L) == null
+    }
+    check("VrGroupRoles.withEditedPowers edits the mask in place without re-sorting; absent ids are no-ops") {
+        val store = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2)
+        val edited = store.withEditedPowers(leaveGroupA, roleA, 0x1FFL)
+        edited.role(leaveGroupA, roleA)?.powers == 0x1FFL &&
+            edited.role(leaveGroupA, roleA)?.name == "alpha" &&
+            edited.listedRoles(leaveGroupA).map { it.name } == listOf("alpha", "Zeta") &&
+            edited.roleCount(leaveGroupA) == 2 &&
+            store.withEditedPowers(leaveGroupA, UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9"), 0x1FFL) === store
+    }
+    check("editGroupRolePowers sends a reliable GroupRoleUpdate RC_UPDATE_ALL with the role's record and the new mask (107 bytes), read back field-for-field") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val sent = rc.editGroupRolePowers(leaveGroupA, role, 0x1FFL)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 107 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleA && r?.str1() == "Officers" && r?.str1() == "Runs things." &&
+            r?.str1() == "Officer" && r?.u64() == 0x1FFL && r?.u8() == 3 &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("editGroupRolePowers before connect sends nothing; the Everyone role sends — its powers are editable (88 bytes)") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val beforeConnect = !rc.editGroupRolePowers(leaveGroupA, role, 0x1FFL) && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0xFFL)
+        val sent = rc2.editGroupRolePowers(leaveGroupA, everyone, 0L)
+        val msg = created2[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result2 is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 88 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == UUID(0, 0) && r?.str1() == "Everyone" && r?.str1() == "" &&
+            r?.str1() == "" && r?.u64() == 0L && r?.u8() == 3 &&
+            r?.remaining == 0
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && ok
+    }
+    check("powers editor layout: the band hit is APPLY, the gaps and non-finite UV read no hit") {
+        GroupRolesPanelLayout.hitAt(0.5f, 0.7071f) == GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.6719f) == GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.6602f) == null &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.7539f) == null &&
+            GroupRolesPanelLayout.hitAt(Float.NaN, 0.7071f) == null &&
+            GroupRolesPanelLayout.hitAt(0.5f, Float.POSITIVE_INFINITY) == null
+    }
+    check("powers view render draws EDIT POWERS teal in the free band") {
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val lines = groupPowerLines(role.powers)
+        val pixels = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS, role = role,
+                powerLines = powerLinesPageRows(lines, 0),
+                powerLineCount = lines.size, powerPage = 0, powerPageCount = 1,
+            ), 1024, 512,
+        )
+        // The probe sits left of the centred label — the
+        // label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal — so the probe
+        // reads the fill, never a glyph: EDIT POWERS at y
+        // 362, left of centre at x 68.
+        formIs(formPx(pixels, 1024, 68, 362), 45, 212, 191)
+    }
+    check("powers editor render marks granted powers bright and APPLY lit exactly while the draft differs") {
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val lines = groupPowerPickLines()
+        val granted = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS_EDIT, role = role,
+                editPowersMask = 0xFFL,
+                editPowersLines = powerLinesPageRows(lines, 0),
+                editPowersLineCount = lines.size, editPowersPage = 0, editPowersPageCount = 7,
+                editPowersLit = true,
+            ), 1024, 512,
+        )
+        val ungranted = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS_EDIT, role = role,
+                editPowersMask = 0L,
+                editPowersLines = powerLinesPageRows(lines, 0),
+                editPowersLineCount = lines.size, editPowersPage = 0, editPowersPageCount = 7,
+                editPowersLit = true,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS_EDIT, role = role,
+                editPowersMask = 0xFFL,
+                editPowersLines = powerLinesPageRows(lines, 0),
+                editPowersLineCount = lines.size, editPowersPage = 0, editPowersPageCount = 7,
+                editPowersLit = false,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        // The first page holds seven granted powers under
+        // two dim headers in the granted render, none in the
+        // ungranted one — so the granted render carries more
+        // bright (VALUE_TEXT) pixels in the rows area, and
+        // the two renders differ. APPLY at y 362 reads lit
+        // (the hover fill) while the draft differs and dimmed
+        // while it does not.
+        formCount(granted, 1024, lx, ly, lw, lh, 235, 240, 245) >
+            formCount(ungranted, 1024, lx, ly, lw, lh, 235, 240, 245) &&
+            !granted.contentEquals(ungranted) &&
+            formIs(formPx(granted, 1024, 68, 362), 94, 234, 212) &&
+            formIs(formPx(unlit, 1024, 68, 362), 24, 90, 84) &&
+            !granted.contentEquals(unlit)
+    }
+    check("powers editor pages over all 60 pick lines, seven pages, first against last") {
+        val lines = groupPowerPickLines()
+        lines.size == 60 && powerLinesPageCount(lines) == 7 &&
+            powerLinesPageRows(lines, 0).size == 9 &&
+            powerLinesPageRows(lines, 6).size == 6 &&
+            powerLinesPageRows(lines, 0) != powerLinesPageRows(lines, 6)
     }
 
     println()

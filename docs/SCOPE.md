@@ -1954,6 +1954,31 @@ section, docs/M2-RIG-PLACEMENT.md.
   rename, delete, create, description / title edit, powers
   edit); the next genuinely workable M6 piece is the next
   run's call.
+- [x] Create a landmark at the wearer's current position from
+  VR, step 77 (landed Dec 7, 2026 —
+  docs/M6-LANDMARK-CREATE.md): the landmark picker's NEW
+  LANDMARK button (full width in the free band between the
+  rows and the footer, teal, lit while the create arm is
+  latched) + the pure-Kotlin `LandmarkCreate` arm
+  (`toggleArmed` / `disarm` / `EMPTY`) + `validateLandmarkName`
+  (refuses only a blank name; duplicate names allowed — the
+  grid permits them) + the region connect's `createLandmark`
+  (a reliable CreateInventoryItem, Low 305, Type = AT_LANDMARK
+  (3), InvType = IT_LANDMARK (3), TransactionID zero, the
+  next-owner mask 0x7FFFFFFF, description empty — the
+  simulator builds the landmark from where the agent stands)
+  + the VR keyboard prefilled with the current region name
+  (the stock viewer's default), a first tap arming the
+  create and a second applying it, a blank draft re-opening
+  the keyboard, a row tap while armed abandoning the create,
+  BACK / panel close / fresh login disarming and clearing the
+  draft, and no local echo — the new id is sim-assigned, so a
+  successful send re-fetches the Landmarks folder (the
+  step-44 copy rule). Host-verified by ProbeHarness section
+  131 (7 checks, harness 2007 total). Still owed: first run
+  on a Quest. Next: unlisted — the landmark surface now
+  gains create alongside list and teleport; the next genuinely
+  workable M6 piece is the next run's call.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -111,3 +111,102 @@ fun landmarkPageRows(entries: List<LandmarkEntry>, page: Int): List<LandmarkEntr
     val to = minOf(from + LANDMARK_PICKER_VISIBLE_ROWS, entries.size)
     return entries.subList(from, to)
 }
+
+/**
+ * M6 parity, step 77 — create a landmark at the wearer's
+ * current position from VR (docs/M6-LANDMARK-CREATE.md).
+ *
+ * Pure Kotlin, no Android imports: the create arm for the
+ * landmark picker. Creating a landmark is not destructive —
+ * the grid creates it on `CreateInventoryItem` (Low 305,
+ * Type = AT_LANDMARK, InvType = IT_LANDMARK, into the
+ * Landmarks folder — the base's `ViewerSession
+ * .createLandmark`, Lumiya's DoCreateNewLandmark) — but the
+ * landmark is born at the wearer's feet with a name the
+ * wearer typed, so the view still never creates on a single
+ * tap. NEW LANDMARK arms the picker and opens the VR
+ * keyboard for the name, prefilled with the current region
+ * name (the stock viewer's own default for a new landmark);
+ * DONE on the keyboard returns to the picker with the draft
+ * standing, and a tap on NEW LANDMARK applies it. A tap on
+ * NEW LANDMARK with a blank draft re-opens the keyboard
+ * instead of sending a packet the grid would reject — a
+ * blank name can be fixed in place — and BACK clears the
+ * draft and disarms (the picker closes, so there is no
+ * re-edit path here, unlike the inventory view's NEW
+ * FOLDER). A tap on a landmark row while the arm is latched
+ * abandons the create — the arm drops and the draft clears,
+ * then the tap proceeds as a teleport — so a standing draft
+ * can never fire later by surprise. Closing the picker or a
+ * fresh login disarms outright.
+ *
+ * The model only arms and validates. The send lives on the
+ * region connect (`RegionConnect.createLandmark`), and the
+ * local record takes no echo — the landmark's id is
+ * sim-assigned, so the activity re-fetches the Landmarks
+ * folder after a successful send (the step-44 copy rule)
+ * instead of inventing an id.
+ *
+ * Honesty rules, all harness-checked:
+ * - The arm is the only state here: the draft lives on the
+ *   activity with the keyboard cursor (the rename draft's
+ *   pattern), so the keyboard can type it while the arm
+ *   says the picker is creating.
+ * - A blank draft cannot be sent — it is refused with the
+ *   reason on the status line instead of a packet the grid
+ *   would reject. A name that duplicates a landmark the
+ *   wearer already has is NOT refused: the grid permits
+ *   same-name landmarks, and inventing a refusal would lie
+ *   about the grid.
+ * - The draft never exceeds the viewer's 63-character name
+ *   cap: the activity trims it as it is typed, so the name
+ *   the wearer sees is the name the grid gets — and the
+ *   trunk builder truncates to 63 as well, so a long name
+ *   can never overrun the packet either way.
+ * - Arming and validating are one immutable value: the loop
+ *   thread holds it in one var, so one write swaps the
+ *   whole arm — no torn reads.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The viewer-side cap on a landmark's name — the create builder takes 63, and the folder create takes the same. */
+const val LANDMARK_NAME_MAX_LENGTH: Int = 63
+
+/**
+ * The create arm: whether NEW LANDMARK is latched. An
+ * immutable value; [EMPTY] is disarmed, the fresh-login
+ * state. The draft itself lives on the activity with the
+ * keyboard cursor (the rename draft's pattern), so the
+ * keyboard can type it while the arm says the picker is
+ * creating.
+ */
+data class LandmarkCreate(
+    val armed: Boolean = false,
+) {
+    companion object {
+        val EMPTY: LandmarkCreate = LandmarkCreate()
+    }
+
+    /**
+     * The NEW LANDMARK button: latch the arm, or drop it — a
+     * re-arm never carries a stale draft, because the
+     * activity clears the draft whenever it disarms.
+     */
+    fun toggleArmed(): LandmarkCreate =
+        LandmarkCreate(armed = !armed)
+
+    /** Drop the arm outright — closing the picker, a fresh login, a row tap. */
+    fun disarm(): LandmarkCreate = EMPTY
+}
+
+/**
+ * The refusal for a landmark draft that cannot be sent, or
+ * null when it can: a blank name is refused — the grid would
+ * reject it — and anything else goes. A duplicate name is
+ * not a refusal: the grid permits same-name landmarks.
+ */
+fun validateLandmarkName(name: String): String? = when {
+    name.isBlank() -> "NAME CANNOT BE BLANK"
+    else -> null
+}

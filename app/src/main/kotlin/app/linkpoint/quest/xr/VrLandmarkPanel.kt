@@ -38,7 +38,11 @@ import kotlin.math.max
  * is a status-line refusal ("NO LANDMARKS FOLDER"), not
  * an empty list — an empty list would claim the wearer
  * has no landmarks when the shell simply does not know
- * where they live.
+ * where they live. NEW LANDMARK (M6 step 77,
+ * docs/M6-LANDMARK-CREATE.md) sits full width in the free
+ * band between the rows and the footer, lit while the
+ * create arm is latched: it opens the VR keyboard for the
+ * name, and a second tap applies the standing draft.
  *
  * Honesty rules: the picker lists the Landmarks folder's
  * landmark items and nothing else — an item of another
@@ -68,6 +72,8 @@ data class LandmarkPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /** Whether NEW LANDMARK is latched (M6 step 77) — the button draws lit while the arm is live. */
+    val createArmed: Boolean = false,
 )
 
 /** One hit of the landmark picker — a landmark row (by visible index) or a footer button. */
@@ -80,6 +86,12 @@ sealed interface LandmarkHit {
     object Next : LandmarkHit
     /** BACK — closes the picker back to the teleport view. */
     object Back : LandmarkHit
+    /**
+     * NEW LANDMARK — arms the create (M6 step 77) and opens
+     * the VR keyboard for the name, or applies the standing
+     * draft when the arm is latched and the draft is valid.
+     */
+    object NewLandmark : LandmarkHit
 }
 
 /**
@@ -98,6 +110,15 @@ object LandmarkPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * NEW LANDMARK — full width in the free band between the
+     * rows and the footer (M6 step 77): the list layout's
+     * create rect, the same band the group-roles view's
+     * CREATE / EDIT POWERS buttons use, so the lists can
+     * never drift. The rows end above it and the footer
+     * starts below it, so it overlaps neither.
+     */
+    val newLandmarkButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The picker hit at a click's UV, or null when the click
@@ -111,6 +132,7 @@ object LandmarkPanelLayout {
         if (backButton.contains(u, v)) return LandmarkHit.Back
         if (prevButton.contains(u, v)) return LandmarkHit.Prev
         if (nextButton.contains(u, v)) return LandmarkHit.Next
+        if (newLandmarkButton.contains(u, v)) return LandmarkHit.NewLandmark
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return LandmarkHit.LandmarkRow(row)
     }
@@ -197,6 +219,27 @@ fun renderLandmarkPanelPixels(
             )
         }
     }
+
+    // NEW LANDMARK: teal, full width in the free band
+    // between the rows and the footer (M6 step 77,
+    // docs/M6-LANDMARK-CREATE.md); lit while armed, so the
+    // wearer sees the arm is live before tapping a row. It
+    // draws even when disarmed, so the wearer arms it to
+    // create, not only to check the arm.
+    val (nx, ny, nw, nh) = intArrayOf(
+        (LandmarkPanelLayout.newLandmarkButton.x * width).toInt(),
+        (LandmarkPanelLayout.newLandmarkButton.y * height).toInt(),
+        (LandmarkPanelLayout.newLandmarkButton.w * width).toInt(),
+        (LandmarkPanelLayout.newLandmarkButton.h * height).toInt(),
+    )
+    val newHovered = state.hover?.let { LandmarkPanelLayout.newLandmarkButton.contains(it.u, it.v) } ?: false
+    val newFill = if (state.createArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, nx, ny, nw, nh, if (newHovered) BUTTON_FILL_HOVER else newFill)
+    if (newHovered) {
+        drawRectOutline(pixels, width, height, nx, ny, nw, nh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val newY = ny + (nh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "NEW LANDMARK", valueScale, nx + nw / 2, newY, BUTTON_TEXT)
 
     // The footer: PREV / BACK / NEXT. A button past its end
     // draws dimmed ([BUTTON_FILL_BUSY], the offer view's

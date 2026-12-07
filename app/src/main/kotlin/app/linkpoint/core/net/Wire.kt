@@ -183,6 +183,7 @@ object Msg {
     val AcceptFriendship = low(297)
     val DeclineFriendship = low(298)
     val TerminateFriendship = low(300)
+    val CreateInventoryItem = low(305)
     val RegionHandleRequest = low(309)
     val MoneyTransferRequest = low(311)
     val MoneyBalanceRequest = low(313)

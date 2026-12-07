@@ -1284,6 +1284,31 @@ object Messages {
         true,
     )
 
+    /**
+     * CreateInventoryItem (Low 305, zerocoded in the template):
+     * create an inventory item in [folderId]. [transactionId]
+     * names the uploaded asset, or is zero for grid-built
+     * content — a landmark (Type 3, InvType 3) is built by
+     * the simulator from where the agent stands, so the
+     * transaction is the zero UUID and no asset data rides
+     * the packet. The created item's id is assigned by the
+     * simulator and arrives in UpdateCreateInventoryItem;
+     * CallbackID is 0. Ported field-for-field from
+     * linkpoint-base (M6 step 77 — docs/M6-LANDMARK-CREATE.md):
+     * the android trunk carries no builder for it.
+     */
+    fun createInventoryItem(
+        agentId: UUID, sessionId: UUID, folderId: UUID, transactionId: UUID,
+        nextOwnerMask: Int, type: Int, invType: Int, wearableType: Int,
+        name: String, description: String,
+    ) = Outgoing(
+        Msg.CreateInventoryItem,
+        agentData(agentId, sessionId).u32(0).uuid(folderId).uuid(transactionId)
+            .u32(nextOwnerMask.toLong() and 0xFFFFFFFFL).u8(type).u8(invType).u8(wearableType)
+            .str1(name).str1(description).toByteArray(),
+        true,
+    )
+
     fun updateInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, parentId: UUID, name: String, type: Int = -1) = Outgoing(
         Msg.UpdateInventoryFolder,
         agentData(agentId, sessionId).u8(1).uuid(folderId).uuid(parentId).u8(type and 0xFF).str1(name.take(63)).toByteArray(),

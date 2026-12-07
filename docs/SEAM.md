@@ -534,7 +534,12 @@ Dec 4, 2026 — the remote main head read this run).
   field-for-field from linkpoint-base — the android trunk
   carries no builder for it — same divergence class as the
   step-16 port. New blob
-  `13fbe621db36f38a49057158f32892bb67c62708`.
+  `13fbe621db36f38a49057158f32892bb67c62708`. The blob moved
+  again Dec 7, 2026 (M6 step 77): the file now also carries
+  `createInventoryItem` (Low 305), ported field-for-field
+  from linkpoint-base — the android trunk carries no builder
+  for it — same divergence class as the step-16 port. New blob
+  `bbd9116cf6eea65260b8a7d5b4b0541970e60c4a`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

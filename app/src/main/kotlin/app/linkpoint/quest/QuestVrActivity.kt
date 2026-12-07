@@ -361,6 +361,8 @@ import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
 import app.linkpoint.quest.xr.LANDMARKS_FOLDER_TYPE
+import app.linkpoint.quest.xr.LANDMARK_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.LandmarkCreate
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.LandmarkPanelLayout
@@ -369,6 +371,7 @@ import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
+import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.TeleportField
 import app.linkpoint.quest.xr.TeleportForm
 import app.linkpoint.quest.xr.TeleportHistory
@@ -2213,6 +2216,19 @@ class QuestVrActivity : Activity() {
     @Volatile
     private var landmarkLoading: Boolean = false
 
+    /**
+     * The landmark create arm + draft (M6 step 77 —
+     * docs/M6-LANDMARK-CREATE.md): NEW LANDMARK latches the
+     * arm and opens the VR keyboard on the LANDMARK field,
+     * prefilled with the current region name; DONE returns
+     * with the draft standing, and a tap on NEW LANDMARK
+     * applies it. Loop-thread only, like the new-folder
+     * draft; a fresh login clears both with the picker.
+     */
+    private var landmarkCreate: LandmarkCreate = LandmarkCreate.EMPTY
+    private var landmarkDraft: String = ""
+    private var landmarkCursor: Int = 0
+
     /** The last landmark-picker pixels rendered + the state they were rendered from (M6 step 21). */
     private var lastLandmarkPixels: ByteArray? = null
     private var lastLandmarkState: LandmarkPanelState? = null
@@ -3211,6 +3227,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.ROLE_DESCRIPTION -> roleDescriptionDraft
                     LoginFormField.ROLE_TITLE -> roleTitleDraft
                     LoginFormField.NEW_FOLDER -> newFolderDraft
+                    LoginFormField.LANDMARK -> landmarkDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
@@ -3232,6 +3249,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.ROLE_DESCRIPTION -> roleDescriptionCursor
                     LoginFormField.ROLE_TITLE -> roleTitleCursor
                     LoginFormField.NEW_FOLDER -> newFolderCursor
+                    LoginFormField.LANDMARK -> landmarkCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
@@ -4458,6 +4476,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = landmarkStatus,
                 statusError = landmarkStatusError,
+                createArmed = landmarkCreate.armed,
             )
             val cached = lastLandmarkPixels
             if (cached != null && lastLandmarkState == state) return cached
@@ -6976,11 +6995,24 @@ class QuestVrActivity : Activity() {
         // returns to the teleport view. A tap on an empty row
         // (past the last landmark on the page) does nothing —
         // the row index resolves against the visible entries,
-        // never past them.
+        // never past them. NEW LANDMARK (M6 step 77) arms the
+        // create and opens the VR keyboard for the name, or
+        // applies the standing draft when the arm is latched
+        // and the draft is valid.
         if (landmarkOpen && keyboardField == null) {
             val hit = LandmarkPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
                 is LandmarkHit.LandmarkRow -> {
+                    // A row tap while the create arm is latched
+                    // abandons the create (M6 step 77): the arm
+                    // drops and the draft clears, then the tap
+                    // proceeds as a teleport — a standing draft
+                    // can never fire later by surprise.
+                    if (landmarkCreate.armed) {
+                        landmarkCreate = landmarkCreate.disarm()
+                        landmarkDraft = ""
+                        landmarkCursor = 0
+                    }
                     val entries = landmarkPageRows(
                         landmarks(inventory), landmarkPage,
                     )
@@ -6993,7 +7025,42 @@ class QuestVrActivity : Activity() {
                     val count = landmarkPageCount(landmarks(inventory))
                     if (landmarkPage < count - 1) landmarkPage++
                 }
-                LandmarkHit.Back -> landmarkOpen = false
+                LandmarkHit.NewLandmark -> {
+                    // NEW LANDMARK: apply the standing draft — or
+                    // open the keyboard for the name (M6 step 77).
+                    // With the arm latched and a valid draft, this
+                    // tap is the confirm: the landmark goes out,
+                    // and the arm drops with it. With a blank draft
+                    // it re-opens the keyboard, prefilled with the
+                    // draft, so a blank name can be fixed in place
+                    // instead of sending a packet the grid would
+                    // reject. Without the arm it latches it — and
+                    // opens the keyboard on the current region
+                    // name, the stock viewer's own default for a
+                    // new landmark, unless a draft already stands.
+                    val refusal = validateLandmarkName(landmarkDraft)
+                    if (landmarkCreate.armed && refusal == null) {
+                        createLandmark(landmarkDraft)
+                    } else {
+                        if (!landmarkCreate.armed) {
+                            landmarkCreate = landmarkCreate.toggleArmed()
+                            if (landmarkDraft.isBlank()) {
+                                landmarkDraft = regionConnect?.region?.name ?: ""
+                                landmarkCursor = landmarkDraft.length
+                            }
+                        }
+                        this.keyboardField = LoginFormField.LANDMARK
+                        keyboard.reset()
+                        landmarkStatus = "TYPE THE LANDMARK NAME"
+                        landmarkStatusError = false
+                    }
+                }
+                LandmarkHit.Back -> {
+                    landmarkOpen = false
+                    landmarkCreate = landmarkCreate.disarm()
+                    landmarkDraft = ""
+                    landmarkCursor = 0
+                }
             }
             return
         }
@@ -7519,6 +7586,20 @@ class QuestVrActivity : Activity() {
                         }
                         inventoryStatusError = refusal != null
                     }
+                    if (keyboardField == LoginFormField.LANDMARK) {
+                        // DONE on the landmark keyboard returns
+                        // to the picker with the draft standing:
+                        // the status names the landmark to
+                        // create, so the wearer sees the name
+                        // before tapping NEW LANDMARK — or the
+                        // refusal, when the draft cannot be sent.
+                        val refusal = validateLandmarkName(landmarkDraft)
+                        landmarkStatus = when {
+                            refusal != null -> refusal
+                            else -> "CREATE LANDMARK $landmarkDraft"
+                        }
+                        landmarkStatusError = refusal != null
+                    }
                     if (keyboardField == LoginFormField.PAY_AMOUNT) {
                         // DONE on the pay keyboard returns to
                         // the profile view with the draft
@@ -7721,6 +7802,21 @@ class QuestVrActivity : Activity() {
                         newFolderCursor = result.cursor.coerceAtMost(newFolderDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.LANDMARK) {
+                        // The landmark draft is the same, on the
+                        // LANDMARK field (M6 step 77): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the picker, not the form.
+                        // The draft is trimmed to the 63-character
+                        // name cap as it is typed, so the name
+                        // the wearer sees is the name the grid
+                        // gets.
+                        val result = applyKeyboardEdit(landmarkDraft, landmarkCursor, edit) ?: return
+                        landmarkDraft = result.text.take(LANDMARK_NAME_MAX_LENGTH)
+                        landmarkCursor = result.cursor.coerceAtMost(landmarkDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PAY_AMOUNT) {
                         // The pay draft is the same, on the
                         // PAY_AMOUNT field (M6 step 49): the edit
@@ -7916,6 +8012,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the role detail
                 // view, never from a form tap.
                 LoginFormField.ROLE_TITLE -> {}
+                // LANDMARK is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 77):
+                // the keyboard opens on it from the landmark
+                // picker, never from a form tap.
+                LoginFormField.LANDMARK -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -10614,6 +10715,49 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Creates a landmark at the wearer's current position (M6
+     * step 77 — docs/M6-LANDMARK-CREATE.md), loop thread.
+     * The name validates first; the Landmarks folder comes
+     * from the inventory skeleton (the picker's own lookup),
+     * and a skeleton that never knew one says so instead of
+     * sending nowhere. The send goes first and the local
+     * record takes no echo — the landmark's id is
+     * sim-assigned — so a successful send re-fetches the
+     * Landmarks folder (the step-44 copy rule) and the new
+     * row appears on the next fetch; a failed send leaves
+     * the draft standing, so the wearer retries from the
+     * same name instead of losing it. The arm drops with a
+     * successful send, and the picker stays open on the new
+     * row.
+     */
+    private fun createLandmark(name: String) {
+        val applied = name.take(LANDMARK_NAME_MAX_LENGTH)
+        val refusal = validateLandmarkName(applied)
+        if (refusal != null) {
+            landmarkStatus = refusal
+            landmarkStatusError = true
+            return
+        }
+        val folder = inventory.folderByType(LANDMARKS_FOLDER_TYPE) ?: run {
+            landmarkStatus = "NO LANDMARKS FOLDER"
+            landmarkStatusError = true
+            return
+        }
+        val sent = regionConnect?.createLandmark(folder, applied) ?: false
+        if (!sent) {
+            landmarkStatus = "NOT CONNECTED"
+            landmarkStatusError = true
+            return
+        }
+        landmarkCreate = landmarkCreate.disarm()
+        landmarkDraft = ""
+        landmarkCursor = 0
+        landmarkStatus = "CREATED $applied"
+        landmarkStatusError = false
+        refetchInventoryFolder(folder)
+    }
+
+    /**
      * Plays — or stops — one inventory animation from the
      * inventory view (M6 step 33 —
      * docs/M6-ANIMATIONS.md), loop thread. The tap toggles
@@ -10813,6 +10957,9 @@ class QuestVrActivity : Activity() {
         groupInviteSessionId = null
         groupInviteStatus = ""
         landmarkOpen = false
+        landmarkCreate = landmarkCreate.disarm()
+        landmarkDraft = ""
+        landmarkCursor = 0
         sitOpen = false
         sitStatus = ""
         inventoryFolderId = null
@@ -11751,6 +11898,9 @@ class QuestVrActivity : Activity() {
                     landmarkStatus = ""
                     landmarkStatusError = false
                     landmarkLoading = false
+                    landmarkCreate = LandmarkCreate.EMPTY
+                    landmarkDraft = ""
+                    landmarkCursor = 0
                     // The history picker goes with it too (M6
                     // step 60) — a picker from the old login
                     // never rides into the new one.
@@ -12635,6 +12785,9 @@ class QuestVrActivity : Activity() {
                         landmarkStatus = ""
                         landmarkStatusError = false
                         landmarkLoading = false
+                        landmarkCreate = LandmarkCreate.EMPTY
+                        landmarkDraft = ""
+                        landmarkCursor = 0
                         // The sit pose goes with it too (M6 step
                         // 31): a fresh login's avatar starts
                         // standing, and the old login's touched

@@ -36,6 +36,7 @@ import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
+import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
@@ -3705,6 +3706,41 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.teleportLandmark(agentId(), sessionId(), landmarkItemId))
+        return true
+    }
+
+    /**
+     * Create a landmark at the agent's current position (M6
+     * step 77 — docs/M6-LANDMARK-CREATE.md): a reliable
+     * CreateInventoryItem (Low 305) with Type = AT_LANDMARK
+     * (3) and InvType = IT_LANDMARK (3) into the Landmarks
+     * folder, TransactionID all-zero — the simulator builds
+     * the landmark asset from where the agent stands (the
+     * base's `ViewerSession.createLandmark`, Lumiya's
+     * DoCreateNewLandmark), so no asset data and no position
+     * are sent. [landmarksFolderId] comes from the caller —
+     * the activity resolves it from the inventory skeleton
+     * (`VrInventory.folderByType(3)`), the same lookup the
+     * picker lists from — because this connect owns no
+     * inventory record of its own. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit, or
+     * with a blank name. The caller owns the local record —
+     * and like a copy, the local record takes no echo here:
+     * the landmark's new id comes from the grid, so the
+     * caller re-fetches the Landmarks folder after a
+     * successful send instead of inventing an id.
+     */
+    fun createLandmark(landmarksFolderId: UUID, name: String, description: String = ""): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (name.isBlank()) return false
+        c.send(
+            Messages.createInventoryItem(
+                agentId(), sessionId(), landmarksFolderId, UUID(0, 0),
+                0x7FFFFFFF, LANDMARK_ASSET_TYPE, LANDMARK_ASSET_TYPE, 0,
+                name, description,
+            ),
+        )
         return true
     }
 

@@ -543,6 +543,8 @@ import app.linkpoint.quest.xr.VrLureLog
 import app.linkpoint.quest.xr.listedLures
 import app.linkpoint.quest.xr.toPendingOffer
 import app.linkpoint.quest.xr.renderTeleportLurePanelPixels
+import app.linkpoint.quest.xr.LANDMARK_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.LandmarkCreate
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -557,6 +559,7 @@ import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
+import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.placeCaptureIndicatorPlan
 import app.linkpoint.quest.xr.placeHeadPose
@@ -3269,7 +3272,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "f5b3539e75a5d8fc704860022a9e73b1c25bfcd7"
+        gitBlobSha(bytes) == "4937984b959ae6c369d88a86be046f29b2385d6d"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3277,7 +3280,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "13fbe621db36f38a49057158f32892bb67c62708"
+        gitBlobSha(bytes) == "bbd9116cf6eea65260b8a7d5b4b0541970e60c4a"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -26421,6 +26424,107 @@ fun main(args: Array<String>) {
             powerLinesPageRows(lines, 0).size == 9 &&
             powerLinesPageRows(lines, 6).size == 6 &&
             powerLinesPageRows(lines, 0) != powerLinesPageRows(lines, 6)
+    }
+
+    // --- 131. M6, step 77 — create a landmark at the
+    // wearer's current position from VR
+    // (docs/M6-LANDMARK-CREATE.md): NEW LANDMARK on the
+    // landmark picker arms the create and opens the VR
+    // keyboard prefilled with the current region name; a
+    // second tap applies the standing draft, sending a
+    // reliable CreateInventoryItem (Low 305, Type 3,
+    // InvType 3) into the Landmarks folder — the base's
+    // ViewerSession.createLandmark shape — and the Landmarks
+    // folder is re-fetched after a successful send, because
+    // the new id is sim-assigned and never invented.
+    check("validateLandmarkName refuses a blank name and accepts anything else, including a duplicate") {
+        validateLandmarkName("") == "NAME CANNOT BE BLANK" &&
+            validateLandmarkName("   ") == "NAME CANNOT BE BLANK" &&
+            validateLandmarkName("Home Base") == null &&
+            validateLandmarkName("Home") == null
+    }
+    check("LandmarkCreate toggles and disarms; EMPTY is disarmed; the name cap is 63") {
+        val armed = LandmarkCreate.EMPTY.toggleArmed()
+        val disarmed = armed.toggleArmed()
+        LandmarkCreate.EMPTY.armed == false && armed.armed &&
+            disarmed == LandmarkCreate.EMPTY && armed.disarm() == LandmarkCreate.EMPTY &&
+            LANDMARK_NAME_MAX_LENGTH == 63
+    }
+    check("createLandmark sends a reliable CreateInventoryItem Low 305 with the landmark fields, read back field-for-field (95 bytes)") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.createLandmark(lmFolder, "Home Base", "my spot")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.CreateInventoryItem }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 95 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 0L &&
+            r?.uuid() == lmFolder &&
+            r?.uuid() == UUID(0, 0) &&
+            r?.u32() == 0x7FFFFFFFL &&
+            r?.u8() == 3 && r?.u8() == 3 && r?.u8() == 0 &&
+            r?.str1() == "Home Base" && r?.str1() == "my spot" &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("createLandmark before connect sends nothing; a blank name sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val beforeConnect = !rc.createLandmark(lmFolder, "Home Base") && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val blank = !rc2.createLandmark(lmFolder, "   ") && created2[0].sent.none { it.id == Msg.CreateInventoryItem }
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && result2 is RegionConnectResult.Connected && blank
+    }
+    check("landmark panel hitAt hits NEW LANDMARK in the free band and misses the gaps around it") {
+        LandmarkPanelLayout.hitAt(
+            LandmarkPanelLayout.newLandmarkButton.x + LandmarkPanelLayout.newLandmarkButton.w / 2f,
+            LandmarkPanelLayout.newLandmarkButton.y + LandmarkPanelLayout.newLandmarkButton.h / 2f,
+        ) == LandmarkHit.NewLandmark &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.7071f) == LandmarkHit.NewLandmark &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.6719f) == LandmarkHit.NewLandmark &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.6602f) == null &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.7539f) == null &&
+            LandmarkPanelLayout.hitAt(Float.NaN, 0.7071f) == null
+    }
+    check("landmark panel NEW LANDMARK rect sits between the rows and the footer without overlapping them") {
+        val band = LandmarkPanelLayout.newLandmarkButton
+        val rows = ImPanelLayout.threadArea
+        val footer = LandmarkPanelLayout.backButton
+        fun overlaps(a: PanelRect, b: PanelRect): Boolean =
+            a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+        band.x >= 0f && band.y >= 0f && band.w > 0f && band.h > 0f &&
+            band.x + band.w <= 1f && band.y + band.h <= 1f &&
+            band.y >= rows.y + rows.h && band.y + band.h <= footer.y &&
+            !overlaps(band, LandmarkPanelLayout.prevButton) &&
+            !overlaps(band, LandmarkPanelLayout.backButton) &&
+            !overlaps(band, LandmarkPanelLayout.nextButton)
+    }
+    check("landmark panel render draws NEW LANDMARK lit while the create arm is latched") {
+        val armed = renderLandmarkPanelPixels(
+            LandmarkPanelState(createArmed = true), 1024, 512,
+        )
+        val disarmed = renderLandmarkPanelPixels(
+            LandmarkPanelState(createArmed = false), 1024, 512,
+        )
+        // The probe sits left of the centred label — the
+        // label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal — so the probe
+        // reads the fill, never a glyph: NEW LANDMARK at y
+        // 362, left of centre at x 68.
+        formIs(formPx(armed, 1024, 68, 362), 94, 234, 212) &&
+            formIs(formPx(disarmed, 1024, 68, 362), 45, 212, 191) &&
+            !armed.contentEquals(disarmed)
     }
 
     println()

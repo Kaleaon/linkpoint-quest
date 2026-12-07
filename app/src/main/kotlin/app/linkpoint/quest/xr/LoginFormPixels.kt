@@ -185,6 +185,16 @@ enum class LoginFormField {
      * starts empty.
      */
     NOTICE_BODY,
+    /**
+     * The landmark draft (M6 step 77) — the VR keyboard's
+     * field when it types a new landmark's name. Same
+     * discipline as CHAT: no form rect, opened from the
+     * landmark picker, never from a form tap. A separate
+     * field from NEW_FOLDER so the two drafts never share
+     * state — a landmark typed after a folder starts
+     * prefilled with the region name, not the folder's.
+     */
+    LANDMARK,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -282,13 +292,14 @@ object LoginFormLayout {
         LoginFormField.GROUP_PAY_AMOUNT -> "L$ AMOUNT"
         LoginFormField.NOTICE_SUBJECT -> "SUBJECT"
         LoginFormField.NOTICE_BODY -> "MESSAGE"
+        LoginFormField.LANDMARK -> "LANDMARK"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create views, never from a
+     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
@@ -300,7 +311,8 @@ object LoginFormLayout {
                 it != LoginFormField.ROLE_CREATE_NAME &&
                 it != LoginFormField.ROLE_DESCRIPTION &&
                 it != LoginFormField.ROLE_TITLE &&
-                it != LoginFormField.NEW_FOLDER && it != LoginFormField.PAY_AMOUNT &&
+                it != LoginFormField.NEW_FOLDER && it != LoginFormField.LANDMARK &&
+                it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
                 it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
@@ -379,6 +391,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the notice composer, M6 step 61).
         LoginFormField.NOTICE_BODY -> PanelRect(0f, 0f, 0f, 0f)
+        // LANDMARK has no form rect either — same discipline
+        // as CHAT (the keyboard opens on it from the landmark
+        // picker, M6 step 77).
+        LoginFormField.LANDMARK -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

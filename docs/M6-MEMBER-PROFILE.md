@@ -1,6 +1,6 @@
 # M6, step 67 — the member-to-profile jump, from VR (Dec 7, 2026)
 
-Remote: <filled after landing>.
+Remote: 4011d0a2c42d2f0a85d8418a978f3075a0aaa275 (tree 61556d490a919714497edebcc6984956998be4a6, parent 115c1444cba63a164afe2257dada7b27ab1e4f44).
 
 The member detail names a member and stops. This step
 adds the jump: a PROFILE button on the detail opens

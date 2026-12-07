@@ -1,6 +1,6 @@
 # M6, step 64 — group-notice accept toggle from VR (Dec 7, 2026)
 
-Remote: — (this doc's landing sha is recorded by the docs follow-up after landing, like step 63).
+Remote: 81d82c63ad34084ddffaee7653127a63d7b3f486 (tree 6848cf55549503c6eac4195e0f35d2bc5d8585fc, parent 8bec2ddc596b422e70d2d7d4b1e719fc8de87ddf).
 
 The older named unlisted piece the step-60 session note
 carried — the `SetGroupAcceptNotices` Low 370 toggle —

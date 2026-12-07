@@ -1,6 +1,6 @@
 # M6, step 75 — edit a group role's description / title from VR
 
-Landed Dec 7, 2026 — remote `TBD` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `602aee12de9ac615dd3066a45e3370e60386b384` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

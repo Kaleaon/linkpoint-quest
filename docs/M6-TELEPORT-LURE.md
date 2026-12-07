@@ -1,6 +1,7 @@
 # M6, step 47 — teleport lures: offer + answer (Dec 6, 2026)
 
-Landed Dec 6, 2026 (remote <REMOTE SHA>). Still
+Landed Dec 6, 2026 (remote
+9152a923bca2f08c06f743be70161d4b18c0ddf9). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The flat viewer has teleport lures: a resident invites you to

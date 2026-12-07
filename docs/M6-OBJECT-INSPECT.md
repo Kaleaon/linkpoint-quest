@@ -1,7 +1,6 @@
 # M6, step 81 — inspect a touched object from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote `` — the docs follow-up fills
-in the sha). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `49f597d869d09f67a9b428958f1ac3132b542a1e`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The viewer could touch an object (step 23), drag it (step

@@ -1,6 +1,7 @@
 # M6, step 46 — the resident profile view (Dec 6, 2026)
 
-Landed Dec 6, 2026 (remote —). Still
+Landed Dec 6, 2026 (remote
+197750f9c2bde69939789e57b2a2d48096372dcc). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The flat viewer has a profile view: a resident's about text,

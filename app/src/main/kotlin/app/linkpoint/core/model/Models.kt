@@ -266,6 +266,27 @@ data class InventoryState(
 
 data class GroupInfo(val id: UUID, val name: String, val acceptNotices: Boolean)
 
+/**
+ * One member of a group (GroupMembersReply, Low 367) —
+ * ported from linkpoint-base Dec 7, 2026 (M6 step 66,
+ * docs/M6-GROUP-MEMBERS.md); the android trunk carries no
+ * group-member model, so this file diverges from the trunk
+ * pin by this class until a trunk re-vendor brings it in.
+ */
+data class GroupMember(
+    val id: UUID,
+    val contribution: Int,
+    /**
+     * The member's online status string as the grid reports
+     * it ("Online" / "Offline" on the UDP path).
+     */
+    val onlineStatus: String,
+    /** The member's group powers in this group (bitmask). */
+    val powers: Long,
+    val title: String,
+    val isOwner: Boolean,
+)
+
 data class ParcelInfo(
     val localId: Int, val name: String, val description: String, val areaSqm: Int, val ownerId: UUID?,
     val maxPrims: Int?, val totalPrims: Int?, val musicUrl: String, val mediaUrl: String,

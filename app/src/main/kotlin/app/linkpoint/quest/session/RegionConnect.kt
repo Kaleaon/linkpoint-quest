@@ -672,6 +672,22 @@ class RegionConnect(
      */
     private val onGroupNoticesList: ((Incoming.GroupNoticesListReply) -> Unit)? = null,
     /**
+     * Called with a group's member list (M6 group members,
+     * step 66 — docs/M6-GROUP-MEMBERS.md): the decoded
+     * `Incoming.GroupMembersData` (GroupMembersReply, Low
+     * 367), as the circuit delivers it. The simulator sends
+     * it in answer to the [requestGroupMembers] this connect
+     * makes — the listener's model replaces that group's
+     * list wholesale, and a reply for a group nobody asked
+     * about replaces its list all the same (the grid only
+     * answers a request, so an unasked reply cannot arrive).
+     * Null means nobody listens: the reply is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onGroupMembers: ((Incoming.GroupMembersData) -> Unit)? = null,
+    /**
      * Called with a group notice as an instant message (M6
      * group notices, step 57 — docs/M6-GROUP-NOTICES.md):
      * the decoded `Incoming.InstantMessage` with dialog
@@ -1743,6 +1759,15 @@ class RegionConnect(
                 // without affecting the connection.
                 onGroupNoticesList?.invoke(m)
             }
+            is Incoming.GroupMembersData -> {
+                // A group's member list (M6 group members, step
+                // 66 — docs/M6-GROUP-MEMBERS.md): the reply goes
+                // to the listener (the activity's member store);
+                // the connect itself never answers a list on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onGroupMembers?.invoke(m)
+            }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
                 // docs/M6-BALANCE.md): the reply goes to the
@@ -2507,6 +2532,34 @@ class RegionConnect(
         c.send(
             Messages.groupNoticeRequest(
                 agentId(), sessionId(), noticeId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one group's member list (M6
+     * group members, step 66 —
+     * docs/M6-GROUP-MEMBERS.md): a reliable
+     * GroupMembersRequest (Low 366) carrying our agent +
+     * session ids, the group id, and a fresh request id
+     * (so the reply can be matched to its request — the
+     * base sends a random UUID the same way). The reply
+     * arrives as `Incoming.GroupMembersData` on the
+     * [onGroupMembers] listener — the caller owns the store
+     * (the activity asks once per view-open for a group
+     * with no list, and re-asks when a leave or a fresh
+     * login drops it). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: a request
+     * before the movement completes, or after a
+     * disconnect, has nowhere to go.
+     */
+    fun requestGroupMembers(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupMembersRequest(
+                agentId(), sessionId(), groupId, UUID.randomUUID(),
             ),
         )
         return true

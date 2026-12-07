@@ -1,0 +1,370 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 66 — the group-members view (docs/M6-GROUP-MEMBERS.md).
+ *
+ * Pure Kotlin, no Android imports: the member store step 66
+ * built ([VrGroupMembers]) becomes something the wearer can
+ * read while in-world. The membership detail (step 55) gains
+ * a MEMBERS button — full width in the free band between the
+ * notices toggle and the composer row — that opens the
+ * member list for that group; a row opens that member — its
+ * name, its title, its donated square meters, whether they
+ * own the group, and whether the grid says they are online
+ * — and the list rides the region connect's
+ * [RegionConnect.requestGroupMembers] path step 66 built (a
+ * reliable `GroupMembersRequest`, Low 366, answered by
+ * `GroupMembersReply`, Low 367). The panel is the same quad
+ * swapchain, the same panel geometry, the same laser +
+ * trigger-click pointer as the form, the keyboard, the
+ * capture view, the chat view, the IM view, the group view,
+ * the offer view, the friend view, the inventory view, the
+ * membership view and the notices view — no native change
+ * rides this step.
+ *
+ * The list view reuses the IM thread list's layout
+ * ([ImPanelLayout]: the rows at y 48..300, BACK at y
+ * 392..436) and its row shape — one list shape, drawn
+ * eight times now, so the views can never drift — with
+ * PREV / NEXT flanking BACK in the footer band, the
+ * move-folder picker's paging shape, because a member list
+ * can hold up to 255 members and nine rows a page cannot
+ * hold them all. The detail view is its own layout
+ * ([GroupMembersDetailLayout]): the details in the log's
+ * area — NAME, TITLE, CONTRIBUTION, OWNER, STATUS — with
+ * BACK on the form's button rect, the mute-list detail's
+ * shape. The detail carries no buttons: a member is read
+ * here, not answered — opening their profile from the row
+ * is a named later chunk.
+ *
+ * List state: a group whose reply has not landed reads
+ * "LOADING..." while its request is out — the activity
+ * asks for the list when the view opens — never an empty
+ * list, and a group whose reply landed empty reads "NO
+ * MEMBERS YET". The title carries the count the grid
+ * reported, so a partial list (more than 255 members, the
+ * reply's cap) reads as "MEMBERS (12 OF 300)", never as
+ * the whole group. The list is the grid's order by name —
+ * the model owns the order, the panel only pages it.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** Which group-members view the panel shows — the member list, or one member. */
+enum class GroupMembersPanelMode {
+    LIST,
+    MEMBER,
+}
+
+/**
+ * One snapshot of the group-members view, as the panel
+ * draws it. [mode] picks the view: LIST draws [members]
+ * (the visible slice of the group's list, by display name
+ * — [membersPageRows] paged at
+ * [GROUP_MEMBERS_PANEL_VISIBLE_ROWS]); MEMBER draws
+ * [member] (the open member, or null when the store
+ * cleared under it — the activity falls back to the list)
+ * with its details. [groupName] is the membership's
+ * display name, so the list names its group without a
+ * lookup. [listedCount] is the full list's size and
+ * [totalCount] the grid's reported total — the title
+ * carries both when they differ, so a partial list never
+ * reads as whole. [hasList] says a reply landed: false
+ * reads "LOADING...", never an empty list. [page] /
+ * [pageCount] drive the PREV / NEXT dimming. [hover] is
+ * the loop thread's live hover. [status] is the one-line
+ * confirmation / refusal shown at the bottom.
+ */
+data class GroupMembersPanelState(
+    val mode: GroupMembersPanelMode,
+    val members: List<GroupMemberRow> = emptyList(),
+    val member: GroupMemberRow? = null,
+    val groupName: String = "",
+    val listedCount: Int = 0,
+    val totalCount: Int? = null,
+    val hasList: Boolean = false,
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the members list — a member row (by visible index) or a footer button. */
+sealed interface GroupMembersPanelHit {
+    /** A tap on the [index]-th visible row — opens that member. */
+    data class Row(val index: Int) : GroupMembersPanelHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : GroupMembersPanelHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : GroupMembersPanelHit
+    /** BACK — returns to the membership detail. */
+    object Back : GroupMembersPanelHit
+}
+
+/**
+ * The members list's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests.
+ * The panel is 1024×512 by default (VrPanelGeometry.DEFAULT);
+ * the fractions are the 1024×512 pixel layout (the rows at y
+ * 48..300 — the IM thread list's area, nine rows at 28 px
+ * pitch — PREV / BACK / NEXT at y 392..436, the form's
+ * button rect, the status line at y 478), so the layout
+ * survives any panel size.
+ */
+object GroupMembersPanelLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The list hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): GroupMembersPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return GroupMembersPanelHit.Back
+        if (prevButton.contains(u, v)) return GroupMembersPanelHit.Prev
+        if (nextButton.contains(u, v)) return GroupMembersPanelHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return GroupMembersPanelHit.Row(row)
+    }
+}
+
+/** One hit of the member detail — BACK only: a member is read here, not answered. */
+sealed interface GroupMembersDetailHit {
+    /** BACK — returns to the member list. */
+    object Back : GroupMembersDetailHit
+}
+
+/**
+ * The member detail's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests. The
+ * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
+ * fractions are the 1024×512 pixel layout (the details at y
+ * 48..300 — the chat log's area, five lines at 28 px pitch:
+ * NAME, TITLE, CONTRIBUTION, OWNER, STATUS — BACK at y
+ * 392..436, the form's button rect, the status line at y
+ * 478), so the layout survives any panel size.
+ */
+object GroupMembersDetailLayout {
+    /** The member details' area — five lines at 28 px pitch, 14 px type. */
+    val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /** BACK — centred under the details, the form's button rect. */
+    val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The detail hit at a click's UV, or null when the click
+     * lands on no hit (title, details, gaps, status line).
+     * A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): GroupMembersDetailHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return GroupMembersDetailHit.Back
+        return null
+    }
+}
+
+/**
+ * The members list's title: "MEMBERS", carrying the grid's
+ * total when one stands — "MEMBERS (12)" when the reply is
+ * whole, "MEMBERS (12 OF 300)" when it is partial — and the
+ * page when there is more than one, so a partial list never
+ * reads as the whole group and a long list never reads as
+ * one page.
+ */
+fun membersTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): String {
+    val count = when {
+        totalCount == null -> ""
+        listedCount < totalCount -> " ($listedCount OF $totalCount)"
+        else -> " ($totalCount)"
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "MEMBERS$count$paging"
+}
+
+/**
+ * Renders the group-members view into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view, the inventory
+ * view, the mute-list view, the membership view and the
+ * notices view, so the upload swizzles R↔B for a BGRA
+ * runtime exactly like the copy does. [width] / [height]
+ * must be positive (a programming error throws); any size
+ * works — the layout is fractional, the font scales with
+ * the height.
+ *
+ * LIST: one row per member — its name, its title when the
+ * grid gave one, and its online mark
+ * ([GroupMemberRow.rowLine]) — all bright, because every
+ * row opens a detail; or "LOADING..." while the reply is
+ * still on its way, "NO MEMBERS YET" when the reply landed
+ * empty, so a slow answer never reads as an empty group.
+ * MEMBER: the member's details — NAME, TITLE,
+ * CONTRIBUTION, OWNER, STATUS — or nothing when the store
+ * cleared under it. A row longer than the list area clips
+ * to its prefix; a status longer than the panel clips to
+ * its centred prefix.
+ */
+fun renderGroupMembersPanelPixels(
+    state: GroupMembersPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    if (state.mode == GroupMembersPanelMode.MEMBER) {
+        val member = state.member
+        // Title, centred — the view, so one member never
+        // reads as the list.
+        drawTextCentred(
+            pixels, width, height, "MEMBER", titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+        if (member != null) {
+            // The details: NAME, TITLE, CONTRIBUTION, OWNER,
+            // STATUS — one line each in the log's area. The
+            // name is the lookup's word (or "Resident" while
+            // unresolved); the title is the grid's own text,
+            // "-" when it gave none; the contribution is the
+            // donated square meters as a plain number; the
+            // owner line names the group's owner; the status
+            // is the grid's online word, never ours.
+            val (lx, ly, lw) = intArrayOf(
+                (GroupMembersDetailLayout.detailArea.x * width).toInt(),
+                (GroupMembersDetailLayout.detailArea.y * height).toInt(),
+                (GroupMembersDetailLayout.detailArea.w * width).toInt(),
+            )
+            val linePitch = pxScale(14, height) * 2
+            val maxChars = max(1, lw / (6 * lineScale))
+            val lines = listOf(
+                "NAME: ${member.displayName}",
+                "TITLE: ${member.title.ifBlank { "-" }}",
+                "CONTRIBUTION: ${member.contribution}",
+                "OWNER: ${if (member.isOwner) "YES" else "NO"}",
+                "STATUS: ${if (member.online) "ONLINE" else "OFFLINE"}",
+            )
+            lines.forEachIndexed { i, line ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                drawText(
+                    pixels, width, height, line.take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+        }
+        // BACK: teal, centred under the details.
+        val (bx, by, bw, bh) = intArrayOf(
+            (GroupMembersDetailLayout.backButton.x * width).toInt(),
+            (GroupMembersDetailLayout.backButton.y * height).toInt(),
+            (GroupMembersDetailLayout.backButton.w * width).toInt(),
+            (GroupMembersDetailLayout.backButton.h * height).toInt(),
+        )
+        val backHovered = state.hover?.let { GroupMembersDetailLayout.backButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, bx, by, bw, bh, if (backHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (backHovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val backY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+    } else {
+        // Title, centred — with the count and the page, so a
+        // partial list never reads as the whole group.
+        val title = membersTitle(state.listedCount, state.totalCount, state.page, state.pageCount)
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The members: one row each, by display name — or
+        // "LOADING..." while the reply is still on its way,
+        // "NO MEMBERS YET" when the reply landed empty.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        if (!state.hasList) {
+            drawTextCentred(
+                pixels, width, height, "LOADING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else if (state.members.isEmpty()) {
+            drawTextCentred(
+                pixels, width, height, "NO MEMBERS YET", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else {
+            val maxChars = max(1, lw / (6 * lineScale))
+            val shown = state.members.take(GROUP_MEMBERS_PANEL_VISIBLE_ROWS)
+            shown.forEachIndexed { i, member ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // Every row draws bright: every row opens a
+                // detail, so none of them is inert.
+                drawText(
+                    pixels, width, height, member.rowLine().take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+        }
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
+        drawFooterButton(GroupMembersPanelLayout.prevButton, "PREV", state.page <= 0)
+        drawFooterButton(GroupMembersPanelLayout.backButton, "BACK", false)
+        drawFooterButton(GroupMembersPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+    }
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

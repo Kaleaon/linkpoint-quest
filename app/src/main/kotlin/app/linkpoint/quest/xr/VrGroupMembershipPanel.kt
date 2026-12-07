@@ -15,14 +15,17 @@ import kotlin.math.max
  * group's detail — its name, its id, whether it has a
  * session, and whether it is the tag — with ACTIVATE,
  * NOTICES, PAY and LEAVE in quarters on the composer row and BACK
- * under them, and the leave rides the region connect's
+ * under them, the notices toggle full width under the four
+ * detail lines, and MEMBERS full width between the toggle
+ * and the composer row (M6 step 66 — the member list opens
+ * from it); the activate rides [RegionConnect
+ * .activateGroup] (reliable `ActivateGroup`, Low 368),
+ * the step-56 tag; the leave rides the region connect's
  * [RegionConnect.leaveGroup] path (reliable
  * `LeaveGroupRequest`, Low 347) through the same
- * [GroupLeave] arm the session view uses, so a group
- * with no session leaves exactly the way a group with
- * one does; the activate rides [RegionConnect
- * .activateGroup] (reliable `ActivateGroup`, Low 368),
- * the step-56 tag; the pay rides [RegionConnect
+ * [GroupLeave] arm the session view uses, so a group with
+ * no session leaves exactly the way a group with one does;
+ * the pay rides [RegionConnect
  * .payGroup] (reliable `MoneyTransferRequest`, Low 311,
  * TRANS_GIFT 5001 with the DEST_GROUP flag), the step-59
  * group gift. The panel is the same quad swapchain, the
@@ -41,7 +44,8 @@ import kotlin.math.max
  * allows up to 70 groups and nine rows a page cannot
  * hold them all. The detail view is its own layout
  * ([MembershipDetailLayout]): the details in the log's
- * area, ACTIVATE, NOTICES, PAY and LEAVE in quarters on the composer
+ * area, MEMBERS full width between the notices toggle and
+ * the composer row, ACTIVATE, NOTICES, PAY and LEAVE in quarters on the composer
  * row (the offer detail's answer-row shape), BACK on the
  * form's button rect — the mute-list detail's shape.
  * ACTIVATE rides the region connect's
@@ -126,7 +130,10 @@ enum class MembershipPanelMode {
  * draws nothing. [activateLit] says this group is the tag,
  * so the button draws lit. [noticesLabel] is the detail's
  * NOTICES label — "NOTICES", opening the group's notices
- * (M6 step 57); null draws nothing. [noticesToggleLabel]
+ * (M6 step 57); null draws nothing. [membersLabel] is the
+ * detail's MEMBERS label (M6 step 66) — "MEMBERS", opening
+ * the group's member list; null draws nothing.
+ * [noticesToggleLabel]
  * is the detail's notices-toggle label (M6 step 64) —
  * "NOTICES: ON" while the group's notices reach us,
  * "NOTICES: OFF" while they do not; null draws nothing,
@@ -151,6 +158,7 @@ data class MembershipPanelState(
     val activateLabel: String? = null,
     val activateLit: Boolean = false,
     val noticesLabel: String? = null,
+    val membersLabel: String? = null,
     val noticesToggleLabel: String? = null,
     val noticesToggleOn: Boolean = false,
     val payArmed: Boolean = false,
@@ -231,6 +239,14 @@ sealed interface MembershipDetailHit {
      * flip is reversible from this same button.
      */
     object ToggleNotices : MembershipDetailHit
+    /**
+     * MEMBERS — opens this group's member list (M6 step 66):
+     * a view, not an answer, so it draws plain teal, lit
+     * only on hover — the NOTICES button's shape, on the
+     * full-width band between the notices toggle and the
+     * composer row.
+     */
+    object Members : MembershipDetailHit
     /** LEAVE — arms the leave, or sends it on the confirming second tap. */
     object Leave : MembershipDetailHit
     /** BACK — returns to the membership list. */
@@ -243,7 +259,7 @@ sealed interface MembershipDetailHit {
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, four lines at 28 px pitch —
- * ACTIVATE / NOTICES / PAY / LEAVE at y 320..372, the composer's row, BACK at y
+ * MEMBERS at y 260..312, full width, ACTIVATE / NOTICES / PAY / LEAVE at y 320..372, the composer's row, BACK at y
  * 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size.
  */
@@ -260,6 +276,15 @@ object MembershipDetailLayout {
      * while on, dim while off.
      */
     val noticesToggleButton = PanelRect(0.0469f, 0.4063f, 0.9062f, 0.1016f)
+    /**
+     * MEMBERS — full width in the free band between the
+     * notices toggle and the composer row (M6 step 66): the
+     * toggle ends at y 260 and the composer row starts at y
+     * 320, so the band at y 260..312 holds the button that
+     * opens this group's member list — the teleport view's
+     * HISTORY shape, full width, teal.
+     */
+    val membersButton = PanelRect(0.0469f, 0.5078f, 0.9062f, 0.1016f)
     /** ACTIVATE — first quarter of the composer row, the offer detail's answer-row shape. */
     val activateButton = PanelRect(0.0469f, 0.625f, 0.2031f, 0.1016f)
     /** NOTICES — second quarter of the composer row (M6 step 57), the offer detail's answer-row shape. */
@@ -282,6 +307,7 @@ object MembershipDetailLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return MembershipDetailHit.Back
         if (noticesToggleButton.contains(u, v)) return MembershipDetailHit.ToggleNotices
+        if (membersButton.contains(u, v)) return MembershipDetailHit.Members
         if (activateButton.contains(u, v)) return MembershipDetailHit.Activate
         if (noticesButton.contains(u, v)) return MembershipDetailHit.Notices
         if (payButton.contains(u, v)) return MembershipDetailHit.Pay
@@ -405,6 +431,28 @@ fun renderMembershipPanelPixels(
                 }
                 val toggleY = ty + (th - 7 * valueScale) / 2
                 drawTextCentred(pixels, width, height, noticesToggleLabel, valueScale, tx + tw / 2, toggleY, BUTTON_TEXT)
+            }
+            // MEMBERS: teal, full width in the free band
+            // between the notices toggle and the composer row
+            // (M6 step 66) — opening the group's member list
+            // never arms or clears anything: it is a view, not
+            // an answer, so it draws plain teal, lit only on
+            // hover.
+            val membersLabel = state.membersLabel
+            if (membersLabel != null) {
+                val (mx, my, mw, mh) = intArrayOf(
+                    (MembershipDetailLayout.membersButton.x * width).toInt(),
+                    (MembershipDetailLayout.membersButton.y * height).toInt(),
+                    (MembershipDetailLayout.membersButton.w * width).toInt(),
+                    (MembershipDetailLayout.membersButton.h * height).toInt(),
+                )
+                val membersHovered = state.hover?.let { MembershipDetailLayout.membersButton.contains(it.u, it.v) } ?: false
+                fillRect(pixels, width, height, mx, my, mw, mh, if (membersHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+                if (membersHovered) {
+                    drawRectOutline(pixels, width, height, mx, my, mw, mh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val membersY = my + (mh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, membersLabel, valueScale, mx + mw / 2, membersY, BUTTON_TEXT)
             }
             // ACTIVATE: teal, first quarter of the composer row —
             // lit while this group is the tag, its label

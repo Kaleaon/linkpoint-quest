@@ -11,6 +11,7 @@ import app.linkpoint.core.model.DirPeopleResult
 import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.EstateCovenantInfo
 import app.linkpoint.core.model.GroupInfo
+import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.InventoryItem
@@ -242,6 +243,7 @@ sealed class Incoming {
     data class AbortXfer(val xferId: Long, val result: Int) : Incoming()
     data class ObjectProperties(val items: List<ObjectInspectInfo>) : Incoming()
     data class GroupProfileReply(val profile: GroupProfile) : Incoming()
+    data class GroupMembersData(val groupId: UUID, val requestId: UUID, val memberCount: Int, val members: List<GroupMember>) : Incoming()
     data class GroupNoticesListReply(val groupId: UUID, val notices: List<GroupNoticeSummary>) : Incoming()
     data class LeaveGroupReply(val groupId: UUID, val success: Boolean) : Incoming()
     data class ReplyTaskInventory(val taskId: UUID, val serial: Int, val filename: String) : Incoming()
@@ -1867,6 +1869,20 @@ object Messages {
         true,
     )
 
+    /**
+     * Ask for a group's members (GroupMembersRequest, Low
+     * 366) — ported from linkpoint-base Dec 7, 2026 (M6
+     * step 66, docs/M6-GROUP-MEMBERS.md); the android trunk
+     * carries no builder for it. The request id is the
+     * caller's fresh UUID, so a reply can be matched to its
+     * request — the base sends `Uuid.random()` the same way.
+     */
+    fun groupMembersRequest(agentId: UUID, sessionId: UUID, groupId: UUID, requestId: UUID): Outgoing = Outgoing(
+        Msg.GroupMembersRequest,
+        agentData(agentId, sessionId).uuid(groupId).uuid(requestId).toByteArray(),
+        true,
+    )
+
     fun groupNoticesListRequest(agentId: UUID, sessionId: UUID, groupId: UUID): Outgoing = Outgoing(
         Msg.GroupNoticesListRequest,
         agentData(agentId, sessionId).uuid(groupId).toByteArray(),
@@ -2329,6 +2345,26 @@ object Messages {
                         roleCount = roleCount,
                     ),
                 )
+            }
+            Msg.GroupMembersReply -> {
+                // A group's member list (GroupMembersReply, Low
+                // 367) — ported from linkpoint-base Dec 7, 2026
+                // (M6 step 66, docs/M6-GROUP-MEMBERS.md); the
+                // android trunk parses no inbound
+                // GroupMembersReply. The member count is the
+                // grid's total; the block carries at most 255
+                // members (the count is a u8), so a larger group
+                // reads as a partial list — the store keeps the
+                // total beside the members, never inventing the
+                // rest.
+                r.uuid() // AgentData
+                val group = r.uuid()
+                val request = r.uuid()
+                val count = r.s32()
+                val members = List(r.u8()) {
+                    GroupMember(r.uuid(), r.s32(), r.str1(), r.u64(), r.str1(), r.bool())
+                }
+                Incoming.GroupMembersData(group, request, count, members)
             }
             Msg.GroupNoticesListReply -> {
                 r.uuid() // AgentID

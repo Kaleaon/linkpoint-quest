@@ -9,6 +9,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.GroupInfo
+import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
@@ -647,6 +648,19 @@ import app.linkpoint.quest.xr.noticesPageCount
 import app.linkpoint.quest.xr.noticesPageRows
 import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
 import app.linkpoint.quest.xr.renderGroupNoticeSendPanelPixels
+import app.linkpoint.quest.xr.GROUP_MEMBERS_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GroupMembersDetailHit
+import app.linkpoint.quest.xr.GroupMembersDetailLayout
+import app.linkpoint.quest.xr.GroupMembersPanelHit
+import app.linkpoint.quest.xr.GroupMembersPanelLayout
+import app.linkpoint.quest.xr.GroupMembersPanelMode
+import app.linkpoint.quest.xr.GroupMembersPanelState
+import app.linkpoint.quest.xr.GroupMemberRow
+import app.linkpoint.quest.xr.VrGroupMembers
+import app.linkpoint.quest.xr.membersPageCount
+import app.linkpoint.quest.xr.membersPageRows
+import app.linkpoint.quest.xr.membersTitle
+import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -1255,7 +1269,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Models blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==
-            "366e329c629541a41c3c18342462248ebabd27a3"
+            "bc3438043481af994c09245f3d34bd2b860bf82c"
     }
     check("build version in sync") {
         QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
@@ -3199,7 +3213,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "f27a16dcf3438f1d8d441e6b8ef9089f3ab170f4"
+        gitBlobSha(bytes) == "85acd7c713b2e2ab2308a06f2764ab36c1293713"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3207,7 +3221,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "a105b7ed014a0d2bf10e433c2e6fe25d078a85d3"
+        gitBlobSha(bytes) == "5a84b43d8706dc8a6b5f4bc15e2c2148964d3475"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -22340,7 +22354,12 @@ fun main(args: Array<String>) {
             MembershipDetailLayout.hitAt(0.6173f, 0.6758f) == MembershipDetailHit.Pay &&
             MembershipDetailLayout.hitAt(0.8517f, 0.6758f) == MembershipDetailHit.Leave &&
             MembershipDetailLayout.hitAt(0.5f, 0.8085f) == MembershipDetailHit.Back &&
-            MembershipDetailLayout.hitAt(0.5f, 0.6055f) == null &&
+            // The MEMBERS band (M6 step 66) sits at v
+            // 0.5078..0.6094, so the old 0.6055 gap probe is
+            // inside it now — the gap probe moves to the
+            // 8 px band between MEMBERS and the composer row.
+            MembershipDetailLayout.hitAt(0.5f, 0.5586f) == MembershipDetailHit.Members &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6155f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipDetailLayout.hitAt(Float.NaN, 0.5f) == null
     }
@@ -23829,8 +23848,14 @@ fun main(args: Array<String>) {
             MembershipDetailLayout.hitAt(0.05f, 0.457f) == MembershipDetailHit.ToggleNotices &&
             MembershipDetailLayout.hitAt(0.95f, 0.457f) == MembershipDetailHit.ToggleNotices &&
             MembershipDetailLayout.hitAt(0.5f, 0.35f) == null &&
-            MembershipDetailLayout.hitAt(0.5f, 0.55f) == null &&
-            MembershipDetailLayout.hitAt(0.5f, 0.6055f) == null &&
+            // The MEMBERS band (M6 step 66) sits at v
+            // 0.5078..0.6094, so the old 0.55 / 0.6055 gap
+            // probes are inside it now — the gap probe moves
+            // to the 8 px band between MEMBERS and the
+            // composer row.
+            MembershipDetailLayout.hitAt(0.5f, 0.55f) == MembershipDetailHit.Members &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6055f) == MembershipDetailHit.Members &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6155f) == null &&
             MembershipDetailLayout.hitAt(0.8517f, 0.6758f) == MembershipDetailHit.Leave &&
             MembershipDetailLayout.hitAt(Float.NaN, 0.457f) == null
     }
@@ -24011,6 +24036,304 @@ fun main(args: Array<String>) {
     check("a membership entry defaults to an unknown listing flag") {
         MembershipEntry(leaveGroupA).listInProfile == null &&
             MembershipEntry(leaveGroupA, listInProfile = true).listInProfile == true
+    }
+
+    // --- 120. M6, step 66 — a group's member list, read
+    // from VR (docs/M6-GROUP-MEMBERS.md): the base's
+    // GroupMembersRequest / GroupMembersReply pair — Low
+    // 366 / 367 — with the request id the trunk never
+    // had, the member rows read by name once the lookup
+    // answers, and the MEMBERS band on the membership
+    // detail.
+    fun groupMembersReplyBody(requestId: UUID = UUID.fromString("44444444-4444-4444-4444-444444444444")): ByteArray {
+        return WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(leaveGroupA).uuid(requestId).s32(300).u8(2)
+            .uuid(memberA).s32(100).str1("Online").u64(1234L).str1("Officer").bool(true)
+            .uuid(memberB).s32(0).str1("Offline").u64(0L).str1("").bool(false)
+            .toByteArray()
+    }
+    fun memberRowsForMembers(names: Map<UUID, String> = mapOf(memberA to "Pyn", memberB to "Sen")) =
+        VrGroupMembers.EMPTY
+            .withMembers(
+                Incoming.GroupMembersData(
+                    leaveGroupA,
+                    UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                    300,
+                    listOf(
+                        GroupMember(memberA, 100, "Online", 1234L, "Officer", true),
+                        GroupMember(memberB, 0, "Offline", 0L, "", false),
+                    ),
+                ),
+            )
+            .listedMembers(leaveGroupA, names)
+    check("groupMembersRequest is a reliable Low 366 with agent, session, group, request in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val request = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val out = Messages.groupMembersRequest(agent, session, leaveGroupA, request)
+        val r = WireReader(out.body)
+        (Msg.GroupMembersRequest and 0xFFFF) == 366 &&
+            out.id == Msg.GroupMembersRequest && out.reliable && out.body.size == 64 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.uuid() == request && r.remaining == 0
+    }
+    check("Messages.parse decodes GroupMembersReply field-for-field") {
+        val parsed = Messages.parse(Msg.GroupMembersReply, groupMembersReplyBody())
+        parsed is Incoming.GroupMembersData &&
+            parsed.groupId == leaveGroupA &&
+            parsed.requestId == UUID.fromString("44444444-4444-4444-4444-444444444444") &&
+            parsed.memberCount == 300 && parsed.members.size == 2 &&
+            parsed.members[0].id == memberA &&
+            parsed.members[0].contribution == 100 &&
+            parsed.members[0].onlineStatus == "Online" &&
+            parsed.members[0].powers == 1234L &&
+            parsed.members[0].title == "Officer" &&
+            parsed.members[0].isOwner &&
+            parsed.members[1].id == memberB &&
+            parsed.members[1].contribution == 0 &&
+            parsed.members[1].onlineStatus == "Offline" &&
+            parsed.members[1].powers == 0L &&
+            parsed.members[1].title == "" &&
+            !parsed.members[1].isOwner
+    }
+    check("Messages.parse decodes an empty GroupMembersReply") {
+        val body = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(leaveGroupA)
+            .uuid(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+            .s32(0).u8(0).toByteArray()
+        val parsed = Messages.parse(Msg.GroupMembersReply, body)
+        parsed is Incoming.GroupMembersData &&
+            parsed.groupId == leaveGroupA && parsed.memberCount == 0 &&
+            parsed.members.isEmpty()
+    }
+    check("requestGroupMembers sends a reliable GroupMembersRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestGroupMembers(leaveGroupA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupMembersRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 64 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA &&
+            r?.uuid() != UUID(0L, 0L) && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestGroupMembers before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.requestGroupMembers(leaveGroupA) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("region connect delivers GroupMembersData to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.GroupMembersData>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupMembers = { seen += it },
+        )
+        runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.GroupMembersReply, groupMembersReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = seen.size == 1 && seen[0].groupId == leaveGroupA &&
+            seen[0].members.size == 2 && seen[0].memberCount == 300
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("GroupMemberRow.fromMember reads the lookup name, Resident while unresolved, and Online only for the grid's Online") {
+        val names = mapOf(memberA to "Pyn")
+        val named = GroupMemberRow.fromMember(GroupMember(memberA, 100, "Online", 1234L, "Officer", true), names)
+        val unresolved = GroupMemberRow.fromMember(GroupMember(memberB, 0, "Offline", 0L, "", false), names)
+        val lower = GroupMemberRow.fromMember(GroupMember(memberA, 0, "online", 0L, "", false), names)
+        val away = GroupMemberRow.fromMember(GroupMember(memberA, 0, "Away", 0L, "", false), names)
+        named.displayName == "Pyn" && named.online && named.title == "Officer" &&
+            named.isOwner && named.contribution == 100 &&
+            unresolved.displayName == "Resident" && !unresolved.online &&
+            lower.online && !away.online
+    }
+    check("GroupMemberRow.rowLine names the title and the online mark") {
+        val titled = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100)
+        val plain = GroupMemberRow(memberB, "Sen", false, "", false, 0)
+        titled.rowLine() == "Pyn - Officer (Online)" &&
+            plain.rowLine() == "Sen (Offline)"
+    }
+    check("VrGroupMembers.withMembers is wholesale per group and listedMembers sorts by name then id") {
+        val second = UUID.fromString("c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4")
+        val names = mapOf(memberA to "zeta", memberB to "Alpha", memberC to "Alpha")
+        val store = VrGroupMembers.EMPTY
+            .withMembers(
+                Incoming.GroupMembersData(
+                    leaveGroupA,
+                    UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                    3,
+                    listOf(
+                        GroupMember(memberA, 0, "Online", 0L, "", false),
+                        GroupMember(memberB, 0, "Offline", 0L, "", false),
+                        GroupMember(memberC, 0, "Offline", 0L, "", false),
+                    ),
+                ),
+            )
+            .withMembers(
+                Incoming.GroupMembersData(
+                    second,
+                    UUID.fromString("55555555-5555-5555-5555-555555555555"),
+                    1,
+                    listOf(GroupMember(memberA, 0, "Online", 0L, "", false)),
+                ),
+            )
+        val listed = store.listedMembers(leaveGroupA, names)
+        store.hasList(leaveGroupA) && store.memberCount(leaveGroupA) == 3 &&
+            store.hasList(second) && store.memberCount(second) == 1 &&
+            listed.map { it.id } == listOf(memberB, memberC, memberA) &&
+            // A fresh reply replaces the old list wholesale —
+            // a member who left the group leaves the store.
+            store.withMembers(
+                Incoming.GroupMembersData(
+                    leaveGroupA,
+                    UUID.fromString("66666666-6666-6666-6666-666666666666"),
+                    1,
+                    listOf(GroupMember(memberB, 0, "Offline", 0L, "", false)),
+                ),
+            ).listedMembers(leaveGroupA, names).map { it.id } == listOf(memberB)
+    }
+    check("VrGroupMembers reads nothing for a group with no list") {
+        val store = VrGroupMembers.EMPTY.withMembers(
+            Incoming.GroupMembersData(
+                leaveGroupA,
+                UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                2,
+                listOf(GroupMember(memberA, 0, "Online", 0L, "", false)),
+            ),
+        )
+        val other = UUID.fromString("c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4")
+        !store.hasList(other) && store.memberCount(other) == null &&
+            store.listedMembers(other, emptyMap()).isEmpty() &&
+            store.member(leaveGroupA, memberB) == null &&
+            store.member(leaveGroupA, memberA)?.id == memberA
+    }
+    check("VrGroupMembers.withoutGroup drops one group's list and count, and a group with nothing returns the same store") {
+        val store = VrGroupMembers.EMPTY.withMembers(
+            Incoming.GroupMembersData(
+                leaveGroupA,
+                UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                2,
+                listOf(GroupMember(memberA, 0, "Online", 0L, "", false)),
+            ),
+        )
+        val dropped = store.withoutGroup(leaveGroupA)
+        val same = store.withoutGroup(UUID.fromString("c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4"))
+        !dropped.hasList(leaveGroupA) && dropped.memberCount(leaveGroupA) == null &&
+            dropped.listedMembers(leaveGroupA, emptyMap()).isEmpty() &&
+            same == store && store.clear() == VrGroupMembers.EMPTY
+    }
+    check("membersPageCount and membersPageRows page at nine and clamp") {
+        val rows = (0 until 10).map {
+            GroupMemberRow(UUID(0L, it.toLong()), "M$it", false, "", false, 0)
+        }
+        membersPageCount(rows) == 2 && membersPageRows(rows, 0).size == 9 &&
+            membersPageRows(rows, 1).size == 1 &&
+            membersPageRows(rows, -1).size == 9 &&
+            membersPageRows(rows, 99).size == 1 &&
+            membersPageCount(emptyList()) == 1 && membersPageRows(emptyList(), 0).isEmpty()
+    }
+    check("membersTitle carries the whole count, the partial count, and the page") {
+        membersTitle(0, null, 0, 1) == "MEMBERS" &&
+            membersTitle(12, 12, 0, 1) == "MEMBERS (12)" &&
+            membersTitle(12, 300, 0, 1) == "MEMBERS (12 OF 300)" &&
+            membersTitle(12, 12, 1, 3) == "MEMBERS (12) (2/3)" &&
+            membersTitle(0, 0, 0, 1) == "MEMBERS (0)"
+    }
+    check("GroupMembersPanelLayout hit-tests rows, footer buttons, and nothing else") {
+        GroupMembersPanelLayout.hitAt(0.5f, 0.12f) == GroupMembersPanelHit.Row(0) &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.56f) == GroupMembersPanelHit.Row(8) &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.8085f) == GroupMembersPanelHit.Back &&
+            GroupMembersPanelLayout.hitAt(0.1641f, 0.8085f) == GroupMembersPanelHit.Prev &&
+            GroupMembersPanelLayout.hitAt(0.836f, 0.8085f) == GroupMembersPanelHit.Next &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupMembersPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("GroupMembersDetailLayout hit-tests BACK and nothing else") {
+        GroupMembersDetailLayout.hitAt(0.5f, 0.8085f) == GroupMembersDetailHit.Back &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupMembersDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("membership detail render draws MEMBERS teal in the free band, and nothing without a label") {
+        val row = MembershipRow(leaveGroupA, "Furries of the Grid", hasSession = true)
+        val withMembers = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE", membersLabel = "MEMBERS",
+            ), 1024, 512,
+        )
+        val without = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        withMembers.size == 1024 * 512 * 4 &&
+            formIs(formPx(withMembers, 1024, 512, 286), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 512, 286), 45, 212, 191) &&
+            !withMembers.contentEquals(without)
+    }
+    check("members list render shows LOADING before the reply, NO MEMBERS YET for an empty list, and rows for a full one") {
+        val loading = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.LIST), 1024, 512,
+        )
+        val empty = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.LIST, hasList = true), 1024, 512,
+        )
+        val listed = memberRowsForMembers()
+        val full = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = listed,
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val paged = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = listed,
+                listedCount = 2, totalCount = 300, hasList = true,
+                page = 1, pageCount = 3,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(loading, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !loading.contentEquals(empty) && !empty.contentEquals(full) &&
+            !full.contentEquals(paged)
+    }
+    check("member detail render draws the name, title, contribution, owner and status lines") {
+        val owner = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val plain = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberB, "Sen", false, "", false, 0),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val noMember = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.MEMBER), 1024, 512,
+        )
+        owner.size == 1024 * 512 * 4 && plain.size == 1024 * 512 * 4 &&
+            !owner.contentEquals(plain) && !owner.contentEquals(noMember)
     }
 
     println()

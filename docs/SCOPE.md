@@ -1709,6 +1709,27 @@ section, docs/M2-RIG-PLACEMENT.md.
   already polls does. Host-verified by ProbeHarness
   section 119 (10 checks, harness 1862 total). Still owed:
   first run on a Quest.
+- [x] A group's member list, read from VR, step 66 (landed Dec 7,
+  2026 — docs/M6-GROUP-MEMBERS.md): the pure-Kotlin
+  `VrGroupMembers` store (the members per group from
+  GroupMembersReply, wholesale per reply, sorted by
+  display name then id, unresolved names reading
+  Resident until the lookup answers) + the region
+  connect's `requestGroupMembers` (a reliable
+  GroupMembersRequest, Low 366, the fresh request id)
+  / the GroupMembersReply decode (Low 367) + the
+  MEMBERS button on the membership detail (full width
+  in the free band between the notices toggle and the
+  composer row) + the members view (nine rows a page,
+  a row tap opens the member detail — NAME / TITLE /
+  CONTRIBUTION / OWNER / STATUS) + the leave arm and
+  the fresh-login clear closing the view. A group over
+  255 members reads as a partial list, the title naming
+  the grid's total; the GroupMemberData capability
+  path and the member-to-profile jump are named later
+  chunks. Host-verified by ProbeHarness section 120
+  (18 checks, harness 1880 total). Still owed: first
+  run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

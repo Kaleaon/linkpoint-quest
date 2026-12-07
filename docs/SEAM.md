@@ -50,7 +50,12 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   linkpoint-base — the android trunk's item carries only the identity
   fields — so the `UpdateInventoryItem` rename writes the item's real
   permissions back instead of zeros; same divergence class as the
-  step-16 port, until a trunk re-vendor brings it in.
+  step-16 port, until a trunk re-vendor brings it in. The blob moved
+  again Dec 7, 2026 (M6 step 66): the file now also carries
+  `GroupMember` (id, contribution, online status, powers, title,
+  owner), ported from linkpoint-base — the android trunk carries no
+  group-member model — same divergence class as the step-16 port.
+  New blob `bc3438043481af994c09245f3d34bd2b860bf82c`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
   — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
   (`Http` interface + `UrlConnectionHttp` over `java.net`)
@@ -398,7 +403,13 @@ Dec 4, 2026 — the remote main head read this run).
   carries `Msg.SetGroupAcceptNotices` (Low 370), ported
   from linkpoint-base — the android trunk has no 370 id —
   same divergence class as the step-16 port. New blob
-  `f27a16dcf3438f1d8d441e6b8ef9089f3ab170f4`.
+  `f27a16dcf3438f1d8d441e6b8ef9089f3ab170f4`. The blob moved
+  again Dec 7, 2026 (M6 step 66): the file now also carries
+  `Msg.GroupMembersRequest` (Low 366) /
+  `Msg.GroupMembersReply` (Low 367), ported from
+  linkpoint-base — the android trunk carries neither id —
+  same divergence class as the step-16 port. New blob
+  `85acd7c713b2e2ab2308a06f2764ab36c1293713`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -459,7 +470,15 @@ Dec 4, 2026 — the remote main head read this run).
   field-for-field from linkpoint-base — the android trunk
   carries no builder for it — same divergence class as
   the step-16 port. New blob
-  `a105b7ed014a0d2bf10e433c2e6fe25d078a85d3`.
+  `a105b7ed014a0d2bf10e433c2e6fe25d078a85d3`. The blob moved
+  again Dec 7, 2026 (M6 step 66): the file now also carries
+  `groupMembersRequest` (Low 366) +
+  `Incoming.GroupMembersData` + its decode arm, ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it and parses no inbound
+  GroupMembersReply — same divergence class as the step-16
+  port. New blob
+  `5a84b43d8706dc8a6b5f4bc15e2c2148964d3475`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

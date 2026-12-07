@@ -196,6 +196,17 @@ object Msg {
     val OfflineNotification = low(323)
     val GroupProfileRequest = low(351)
     val GroupProfileReply = low(352)
+    /**
+     * GroupMembersRequest (Low 366) + GroupMembersReply (Low
+     * 367): a group's member list — ported from
+     * linkpoint-base Dec 7, 2026 (M6 step 66,
+     * docs/M6-GROUP-MEMBERS.md); the android trunk carries
+     * neither id, so this file diverges from the trunk pin
+     * by those two lines until a trunk re-vendor brings
+     * them in.
+     */
+    val GroupMembersRequest = low(366)
+    val GroupMembersReply = low(367)
     val ActivateGroup = low(368)
     /**
      * SetGroupAcceptNotices (Low 370): whether a group's

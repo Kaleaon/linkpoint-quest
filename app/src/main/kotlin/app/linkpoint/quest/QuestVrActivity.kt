@@ -287,6 +287,16 @@ import app.linkpoint.quest.xr.MembershipRow
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.quest.xr.GroupMembersDetailHit
+import app.linkpoint.quest.xr.GroupMembersDetailLayout
+import app.linkpoint.quest.xr.GroupMembersPanelHit
+import app.linkpoint.quest.xr.GroupMembersPanelLayout
+import app.linkpoint.quest.xr.GroupMembersPanelMode
+import app.linkpoint.quest.xr.GroupMembersPanelState
+import app.linkpoint.quest.xr.VrGroupMembers
+import app.linkpoint.quest.xr.membersPageCount
+import app.linkpoint.quest.xr.membersPageRows
+import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
 import app.linkpoint.quest.xr.GroupNoticesDetailLayout
@@ -1068,6 +1078,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupNotices: VrGroupNotices = VrGroupNotices.EMPTY
+
+    /**
+     * The group members this login (M6, step 66 —
+     * docs/M6-GROUP-MEMBERS.md): the member lists per group
+     * from GroupMembersReply + the grid's total count per
+     * group, fed by the region connect's onGroupMembers
+     * listener. Volatile, like groupNotices: the region
+     * scope writes it while the UI thread reads it (the
+     * status line) and the loop thread reads it too (the
+     * pixels provider), and the model is an immutable value,
+     * so one volatile write swaps the whole store — no torn
+     * reads. A fresh login starts empty (a new region is a
+     * new member store); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var groupMembers: VrGroupMembers = VrGroupMembers.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -2406,6 +2433,66 @@ class QuestVrActivity : Activity() {
     private var lastNoticesState: GroupNoticesPanelState? = null
 
     /**
+     * Whether the group-members view is open (M6, step 66 —
+     * docs/M6-GROUP-MEMBERS.md): the member list for one
+     * group, or one member when one is open — a sub-view of
+     * the membership detail (the membership view stays open
+     * underneath, like the membership view over the group
+     * view). Volatile, like [groupNoticesOpen]: the view is
+     * opened from the membership detail's MEMBERS button
+     * (the loop thread, a panel click) and closed by the
+     * fresh-login clear (the UI thread) — the view's own
+     * state (the open member, the page) is stepped on the
+     * loop thread (panel clicks) and read on the loop thread
+     * (the pixels provider) — the same thread, so no
+     * cross-thread write races it. The store itself
+     * ([groupMembers]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var groupMembersOpen: Boolean = false
+        private set
+
+    /**
+     * The group the members view shows, or null when it is
+     * closed (M6, step 66) — loop-thread only, like
+     * [groupMembersOpen].
+     */
+    @Volatile
+    var membersGroupId: UUID? = null
+        private set
+
+    /** The member the members view shows, or null for the member list (M6, step 66) — loop-thread only. */
+    private var membersMemberId: UUID? = null
+
+    /** The members list's page (M6, step 66) — loop-thread only, like the view flags above. */
+    private var membersPage: Int = 0
+
+    /** The members view's status line (M6, step 66) — loop-thread only, like the view flags above. */
+    private var membersStatus: String = ""
+    private var membersStatusError: Boolean = false
+
+    /**
+     * The groups with a member-list request out (M6, step
+     * 66) — the dedup, so opening the view twice never
+     * re-asks for the same group's list: the list is asked
+     * for once per view-open for a group with no list, and
+     * a request that never went out un-marks the group, so
+     * opening the view again retries it (the group-profile
+     * discipline, docs/M6-GROUP-PROFILE.md). Loop-thread
+     * only, like the view flags above.
+     */
+    private var membersListsRequested: Set<UUID> = emptySet()
+
+    /**
+     * The last members pixels rendered for the panel + the
+     * state they were rendered from (M6, step 66) —
+     * loop-thread only, the members half of the membership's
+     * cache above.
+     */
+    private var lastGroupMembersPixels: ByteArray? = null
+    private var lastGroupMembersState: GroupMembersPanelState? = null
+
+    /**
      * Writes a teleport result (M6 step 21) to the view that
      * is open: the landmark picker's status while it is open,
      * the teleport view's otherwise. The teleport listeners
@@ -3226,6 +3313,66 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (groupMembersOpen) {
+            // The members view (M6, step 66): the member list
+            // for one group, or one member when one is open —
+            // the list and the open member are read from the
+            // live store each frame, so a name resolving while
+            // the view is open renames its row at once and a
+            // reply landing while the view is open fills the
+            // list the same frame. A detail whose member left
+            // the store under it falls back to the list, never
+            // a dead view; a view whose group left the
+            // membership falls back to the membership list,
+            // never a dead view either.
+            val groupId = membersGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                groupMembersOpen = false
+                membersGroupId = null
+                membersMemberId = null
+                membersStatus = ""
+            } else {
+                val names = regionConnect?.displayNames?.names ?: emptyMap()
+                val listed = groupMembers.listedMembers(groupId, names)
+                val count = membersPageCount(listed)
+                val page = membersPage.coerceIn(0, count - 1)
+                // The open member comes from the listed join,
+                // not the store alone: a name resolving while
+                // its detail is open renames it the same frame.
+                val openMember = membersMemberId?.let { id -> listed.firstOrNull { it.id == id } }
+                val state = if (openMember != null) {
+                    GroupMembersPanelState(
+                        mode = GroupMembersPanelMode.MEMBER,
+                        member = openMember,
+                        hover = hover,
+                        status = membersStatus,
+                        statusError = membersStatusError,
+                    )
+                } else {
+                    GroupMembersPanelState(
+                        mode = GroupMembersPanelMode.LIST,
+                        members = membersPageRows(listed, page),
+                        listedCount = listed.size,
+                        totalCount = groupMembers.memberCount(groupId),
+                        hasList = groupMembers.hasList(groupId),
+                        page = page,
+                        pageCount = count,
+                        hover = hover,
+                        status = membersStatus,
+                        statusError = membersStatusError,
+                    )
+                }
+                val cached = lastGroupMembersPixels
+                if (cached != null && lastGroupMembersState == state) return cached
+                val pixels = renderGroupMembersPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastGroupMembersPixels = pixels
+                lastGroupMembersState = state
+                return pixels
+            }
+        }
         if (groupMembershipOpen) {
             // The membership view (M6, step 55): the membership
             // list, or one group's detail when one is open —
@@ -3273,6 +3420,11 @@ class QuestVrActivity : Activity() {
                     // open from it, and the row is quarters now
                     // (M6 step 59).
                     noticesLabel = "NOTICES",
+                    // MEMBERS (M6 step 66): the detail's
+                    // full-width button between the notices
+                    // toggle and the composer row — the group's
+                    // member list opens from it.
+                    membersLabel = "MEMBERS",
                     // NOTICES TOGGLE (M6 step 64): the detail's
                     // full-width button under the four detail
                     // lines — "NOTICES: ON" teal while the
@@ -5097,6 +5249,71 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The members view (M6, step 66): the member list, or
+        // one member when one is open — the click goes to its
+        // hits instead. A row opens that member's detail; PREV
+        // / NEXT walk the pages (a no-op past either end); BACK
+        // returns to the membership detail from the list or to
+        // the list from a detail. A detail whose member left
+        // the store under it falls back to the list, never a
+        // dead view.
+        if (groupMembersOpen && keyboardField == null) {
+            val groupId = membersGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                // The group left the membership under the view
+                // — fall back to the membership list, never a
+                // dead view.
+                groupMembersOpen = false
+                membersGroupId = null
+                membersMemberId = null
+                membersStatus = ""
+            } else if (membersMemberId != null) {
+                when (GroupMembersDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupMembersDetailHit.Back -> {
+                        // BACK to the member list — the open
+                        // member goes with it.
+                        membersMemberId = null
+                        membersStatus = ""
+                    }
+                }
+            } else {
+                when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupMembersPanelHit.Back -> {
+                        // BACK to the membership detail — the
+                        // page goes with it, so reopening starts
+                        // at the first page.
+                        groupMembersOpen = false
+                        membersGroupId = null
+                        membersPage = 0
+                        membersStatus = ""
+                    }
+                    GroupMembersPanelHit.Prev -> {
+                        if (membersPage > 0) membersPage--
+                    }
+                    GroupMembersPanelHit.Next -> {
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val listed = groupMembers.listedMembers(groupId, names)
+                        val count = membersPageCount(listed)
+                        if (membersPage < count - 1) membersPage++
+                    }
+                    is GroupMembersPanelHit.Row -> {
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val listed = groupMembers.listedMembers(groupId, names)
+                        val rows = membersPageRows(listed, membersPage)
+                        val row = rows.getOrNull(hit.index) ?: return
+                        // Opening a member marks nothing — the
+                        // detail reads the row the list already
+                        // holds, so no request goes out here.
+                        membersMemberId = row.id
+                        membersStatus = ""
+                    }
+                }
+            }
+            return
+        }
         // The membership view (M6, step 55): the membership
         // list, or one group's detail — the click goes to its
         // hits instead, and never to the keyboard while the
@@ -5160,6 +5377,17 @@ class QuestVrActivity : Activity() {
                             // alone: the two buttons are
                             // independent.
                             openGroupNotices(entry)
+                        }
+                        MembershipDetailHit.Members -> {
+                            // MEMBERS (M6 step 66): the group's
+                            // member list opens — the membership
+                            // view stays open underneath, and the
+                            // list is asked for when the group has
+                            // none. A tap while the leave arm is
+                            // live for this group leaves the arm
+                            // alone: the two buttons are
+                            // independent.
+                            openGroupMembers(entry)
                         }
                         MembershipDetailHit.ToggleNotices -> {
                             // TOGGLE NOTICES (M6 step 64): one
@@ -7132,6 +7360,50 @@ class QuestVrActivity : Activity() {
             noticesListsRequested = noticesListsRequested - groupId
             noticesStatus = "COULD NOT LOAD"
             noticesStatusError = true
+        }
+    }
+
+    /**
+     * Opens the group-members view for one group (M6, step
+     * 66 — docs/M6-GROUP-MEMBERS.md) — loop thread. The
+     * membership view stays open underneath (the view is a
+     * sub-view of the detail, like the notices view over the
+     * detail), and the list is asked for when the group has
+     * none: a group with a list opens straight onto it, so
+     * re-opening never re-asks. A send with nowhere to go
+     * (not connected) un-marks the group and says so on the
+     * view's status line, so opening the view again retries
+     * it — a request that never went out never reads as a
+     * list still coming.
+     */
+    private fun openGroupMembers(entry: MembershipEntry) {
+        membersGroupId = entry.id
+        membersMemberId = null
+        membersPage = 0
+        membersStatus = ""
+        membersStatusError = false
+        groupMembersOpen = true
+        requestGroupMembersFor(entry.id)
+    }
+
+    /**
+     * Asks for one group's member list (M6, step 66) — loop
+     * thread or region scope. A group with a list, or with a
+     * request already out, is never re-asked: the
+     * [membersListsRequested] set is the dedup. The send
+     * itself rides the circuit's thread-safe `send`, so the
+     * loop thread may call it. A send with nowhere to go
+     * (not connected) un-marks the group and says so on the
+     * view's status line, so opening the view again retries
+     * it.
+     */
+    private fun requestGroupMembersFor(groupId: UUID) {
+        if (groupMembers.hasList(groupId) || groupId in membersListsRequested) return
+        membersListsRequested = membersListsRequested + groupId
+        if (regionConnect?.requestGroupMembers(groupId) != true) {
+            membersListsRequested = membersListsRequested - groupId
+            membersStatus = "COULD NOT LOAD"
+            membersStatusError = true
         }
     }
 
@@ -10144,6 +10416,20 @@ class QuestVrActivity : Activity() {
                         noticesStatusError = false
                         noticesListsRequested = emptySet()
                         noticesBodiesRequested = emptySet()
+                        // The group members go with it (M6, step
+                        // 66): same fresh-conversation rule — a
+                        // member list from the old region is not
+                        // this region's list. The view closes
+                        // with it, and a list request in flight
+                        // dies with the store.
+                        groupMembers = VrGroupMembers.EMPTY
+                        groupMembersOpen = false
+                        membersGroupId = null
+                        membersMemberId = null
+                        membersPage = 0
+                        membersStatus = ""
+                        membersStatusError = false
+                        membersListsRequested = emptySet()
                         // The composer goes with it too (M6,
                         // step 61): a draft for the old login's
                         // group has nowhere to go on the new one.
@@ -10974,6 +11260,23 @@ class QuestVrActivity : Activity() {
                                                 noticeAttachStatusError = false
                                                 noticeAttachLoadingFolder = null
                                             }
+                                            // The members view goes
+                                            // with it too (M6 step
+                                            // 66): a left group has
+                                            // no members to read,
+                                            // and its view falls
+                                            // back to the membership
+                                            // list with the detail.
+                                            // The store keeps the
+                                            // list, like the notices
+                                            // store — the fresh-login
+                                            // clear drops it.
+                                            if (membersGroupId == leftId) {
+                                                groupMembersOpen = false
+                                                membersGroupId = null
+                                                membersMemberId = null
+                                                membersStatus = ""
+                                            }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"
                                             groupStatus = "LEFT $name"
@@ -11165,6 +11468,36 @@ class QuestVrActivity : Activity() {
                                         groupNotices = groupNotices.withList(reply.groupId, reply.notices)
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // A group's member list (M6 group
+                                // members, step 66 —
+                                // docs/M6-GROUP-MEMBERS.md): the
+                                // members replace that group's list
+                                // wholesale — the reply is the
+                                // grid's latest list — and the
+                                // unresolved member ids go to the
+                                // display-name lookup the presence
+                                // listener drives the same way, so
+                                // a member reads by name once it
+                                // answers. A muted group's list
+                                // lands all the same (M6 step 63):
+                                // muting quiets a group's
+                                // messages, and the member list is
+                                // a read, not a message — the
+                                // membership stays, so the list
+                                // stays. The callback fires on the
+                                // region scope, so the rewrite posts
+                                // to the UI thread.
+                                onGroupMembers = { reply ->
+                                    groupMembers = groupMembers.withMembers(reply)
+                                    val unresolved = reply.members
+                                        .map { it.id }
+                                        .filter { regionConnect?.displayNames?.names?.get(it) == null }
+                                        .toSet()
+                                    if (unresolved.isNotEmpty()) {
+                                        regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                                    }
+                                    runOnUiThread { renderStatus() }
                                 },
                                 // A group notice as an instant
                                 // message (M6 group notices, step

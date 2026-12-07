@@ -1,6 +1,6 @@
 # M6, step 61 — send a group notice from VR (Dec 7, 2026)
 
-Remote: <sha> (tree <tree>, parent <parent>).
+Remote: a929a2b30d1471a71a6e6e192253a945bf14433a (tree eaebaa9fe0be0594c398b9bd4ed054587d46f666, parent b9cff978d1ac75bd8d3b0e193b542280b2c1edba).
 
 A group notice, sent from VR at last: the notices list
 gains a COMPOSE button — full width in the free band

@@ -1,6 +1,6 @@
 # M6, step 57 — group notices from VR (Dec 7, 2026)
 
-Remote: <REMOTE_SHA> (tree <TREE>, parent <PARENT>).
+Remote: f11c6ecbd289bcc0181429cbd85342418be94d2c (tree c0c90f79a38ca91da8e7e34a52c6ae2f721bdeef, parent f568e97e447de140a23fb55cffcf1802526e95ae).
 
 A group's notices, from VR at last: the membership
 detail's composer row splits into thirds — ACTIVATE /

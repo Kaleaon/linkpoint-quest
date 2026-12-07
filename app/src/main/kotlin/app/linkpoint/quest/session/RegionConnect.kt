@@ -5,6 +5,7 @@ import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.EventQueue
 import app.linkpoint.core.net.GroupRoleChange
+import app.linkpoint.core.net.GroupRoleUpdate
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
@@ -31,6 +32,7 @@ import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
@@ -2344,6 +2346,73 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.groupRoleChanges(agentId(), sessionId(), groupId, listOf(GroupRoleChange(roleId, memberId, add))))
+        return true
+    }
+
+    /**
+     * Rename the role [role] in the group [groupId] to
+     * [newName] (M6 step 73 —
+     * docs/M6-GROUP-ROLE-EDIT.md): a reliable
+     * GroupRoleUpdate (Low 378 — the vendored trunk carried
+     * no 378 id and no builder; ported this step,
+     * docs/SEAM.md) carrying the one RoleData update with
+     * RC_UPDATE_ALL (3) — the viewer's `sendRoleChanges`
+     * sends the whole record with its change type, never a
+     * name alone — so the role's current title, description
+     * and powers ride beside the new name. There is no
+     * reply: the grid never confirms a role update, so the
+     * caller records the rename when this returns true (the
+     * step-38 delete rule). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     * Renaming the Everyone role is refused here too (the
+     * zero UUID — the viewer source's own rule): the grid
+     * would never accept it, so no packet goes out for it.
+     */
+    fun renameGroupRole(groupId: UUID, role: GroupRoleRow, newName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (role.id == UUID(0, 0)) return false
+        c.send(
+            Messages.groupRoleUpdate(
+                agentId(), sessionId(), groupId,
+                listOf(
+                    GroupRoleUpdate(
+                        role.id, newName, role.description, role.title,
+                        role.powers, GroupRoleUpdate.UPDATE_ALL,
+                    ),
+                ),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Delete the role [roleId] from the group [groupId] (M6
+     * step 73 — docs/M6-GROUP-ROLE-EDIT.md): a reliable
+     * GroupRoleUpdate (Low 378) carrying the one RoleData
+     * update with RC_DELETE (5) — empty strings, zero
+     * powers, the viewer source's `deleteRole` and Lumiya's
+     * `DeleteRole` exactly. There is no reply, so the caller
+     * drops the role from the record when this returns true
+     * (the step-38 delete rule). Returns false — and sends
+     * nothing — when not CONNECTED, with no circuit, or for
+     * the Everyone role (the zero UUID): the grid holds
+     * every member in it, and no delete of it can ever land.
+     */
+    fun deleteGroupRole(groupId: UUID, roleId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (roleId == UUID(0, 0)) return false
+        c.send(
+            Messages.groupRoleUpdate(
+                agentId(), sessionId(), groupId,
+                listOf(
+                    GroupRoleUpdate(
+                        roleId, "", "", "", 0L, GroupRoleUpdate.DELETE,
+                    ),
+                ),
+            ),
+        )
         return true
     }
 

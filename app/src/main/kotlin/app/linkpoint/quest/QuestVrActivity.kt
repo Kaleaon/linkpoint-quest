@@ -308,13 +308,19 @@ import app.linkpoint.quest.xr.GroupRolesPanelHit
 import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
+import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.RoleDelete
+import app.linkpoint.quest.xr.RoleDeleteTap
 import app.linkpoint.quest.xr.VrGroupRoles
 import app.linkpoint.quest.xr.VrRoleAssignments
 import app.linkpoint.quest.xr.groupPowerLines
+import app.linkpoint.quest.xr.isEveryoneRole
 import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
+import app.linkpoint.quest.xr.validateRoleDelete
+import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
@@ -2636,6 +2642,28 @@ class QuestVrActivity : Activity() {
     private var rolesStatusError: Boolean = false
 
     /**
+     * The role-delete arm (M6, step 73) — whether DELETE is
+     * latched, and which group id + role id wait for their
+     * confirming second tap. Loop-thread only, like the view
+     * flags above: a fresh login, a leave, or the view
+     * closing disarms it outright.
+     */
+    private var roleDelete: RoleDelete = RoleDelete.EMPTY
+
+    /**
+     * The role-rename draft (M6, step 73) — the VR
+     * keyboard's ROLE_NAME field, prefilled with the open
+     * role's name, with its cursor and the role it belongs
+     * to. Loop-thread only, like the view flags above: the
+     * draft stands across DONE so the wearer sees the new
+     * name before tapping RENAME, and clears on a fresh
+     * login, a leave, or the detail closing.
+     */
+    private var roleRenameDraft: String = ""
+    private var roleRenameCursor: Int = 0
+    private var roleRenameRoleId: UUID? = null
+
+    /**
      * The groups with a role-list request out (M6, step
      * 70) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -3108,6 +3136,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP -> groupDraft
                     LoginFormField.DIALOG -> dialogDraft
                     LoginFormField.RENAME -> renameDraft
+                    LoginFormField.ROLE_NAME -> roleRenameDraft
                     LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
@@ -3125,6 +3154,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP -> groupCursor
                     LoginFormField.DIALOG -> dialogCursor
                     LoginFormField.RENAME -> renameCursor
+                    LoginFormField.ROLE_NAME -> roleRenameCursor
                     LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
@@ -3655,6 +3685,10 @@ class QuestVrActivity : Activity() {
                 groupRolesOpen = false
                 rolesGroupId = null
                 rolesRoleId = null
+                roleDelete = roleDelete.disarm()
+                roleRenameDraft = ""
+                roleRenameCursor = 0
+                roleRenameRoleId = null
                 rolesPowersOpen = false
                 rolesPowersPage = 0
                 rolesStatus = ""
@@ -3707,8 +3741,35 @@ class QuestVrActivity : Activity() {
                         hover = hover,
                         status = rolesStatus,
                         statusError = rolesStatusError,
+                        // The edit state (M6, step 73): the
+                        // Everyone role dims both buttons, DELETE
+                        // reads "DELETE?" lit while its arm is
+                        // live for this role, and RENAME lights
+                        // exactly while a sendable rename draft
+                        // stands for it — the button's light is
+                        // the honest affordance, so a tap on an
+                        // unlit RENAME can only open the
+                        // keyboard, never send a refused rename.
+                        roleIsEveryone = isEveryoneRole(openRole.id),
+                        deleteLabel = if (roleDelete.armed && roleDelete.pendingGroupId == groupId && roleDelete.pendingRoleId == openRole.id) "DELETE?" else "DELETE",
+                        deleteLit = roleDelete.armed && roleDelete.pendingGroupId == groupId && roleDelete.pendingRoleId == openRole.id,
+                        renameLit = roleRenameRoleId == openRole.id &&
+                            validateRoleRename(openRole, roleRenameDraft) == null,
                     )
                 } else {
+                    if (rolesRoleId != null) {
+                        // The open role left the store under its
+                        // detail — the detail is gone, so its edit
+                        // state goes with it: a live delete confirm
+                        // or a rename draft for a role that is no
+                        // longer here never applies to the next
+                        // role opened.
+                        rolesRoleId = null
+                        roleDelete = roleDelete.disarm()
+                        roleRenameDraft = ""
+                        roleRenameCursor = 0
+                        roleRenameRoleId = null
+                    }
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.LIST,
                         roles = rolesPageRows(listed, page),
@@ -5805,6 +5866,10 @@ class QuestVrActivity : Activity() {
                 groupRolesOpen = false
                 rolesGroupId = null
                 rolesRoleId = null
+                roleDelete = roleDelete.disarm()
+                roleRenameDraft = ""
+                roleRenameCursor = 0
+                roleRenameRoleId = null
                 rolesPowersOpen = false
                 rolesPowersPage = 0
                 rolesStatus = ""
@@ -5842,9 +5907,83 @@ class QuestVrActivity : Activity() {
                     null -> return
                     GroupRolesDetailHit.Back -> {
                         // BACK to the role list — the open role
-                        // goes with it.
+                        // goes with it, and the edit state goes
+                        // too: a live delete confirm never
+                        // carries into the list, and a rename
+                        // draft for a role nobody is looking at
+                        // anymore never applies to another one.
                         rolesRoleId = null
+                        roleDelete = roleDelete.disarm()
+                        roleRenameDraft = ""
+                        roleRenameCursor = 0
+                        roleRenameRoleId = null
                         rolesStatus = ""
+                    }
+                    GroupRolesDetailHit.Rename -> {
+                        // RENAME (M6, step 73): with a sendable
+                        // draft standing for this role, this tap
+                        // is the confirm — the rename goes out.
+                        // Without one it opens the VR keyboard
+                        // prefilled with the role's name, so the
+                        // wearer types the new name in place. The
+                        // role comes from the listed join, so a
+                        // role that left the store under its
+                        // detail falls back to the list instead of
+                        // renaming a stale id — and the Everyone
+                        // role refuses before any keyboard opens.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesStatus = ""
+                        } else if (isEveryoneRole(openRole.id)) {
+                            rolesStatus = "CANNOT RENAME EVERYONE"
+                            rolesStatusError = true
+                        } else if (roleRenameRoleId == openRole.id &&
+                            validateRoleRename(openRole, roleRenameDraft) == null
+                        ) {
+                            renameGroupRole(groupId, openRole, roleRenameDraft)
+                        } else {
+                            roleRenameRoleId = openRole.id
+                            roleRenameDraft = openRole.name
+                            roleRenameCursor = openRole.name.length
+                            this.keyboardField = LoginFormField.ROLE_NAME
+                            keyboard.reset()
+                            rolesStatus = "TYPE THE NEW NAME"
+                            rolesStatusError = false
+                        }
+                    }
+                    GroupRolesDetailHit.Delete -> {
+                        // DELETE (M6, step 73): two taps to
+                        // delete this role — the eject arm's
+                        // shape per role. The role comes from the
+                        // listed join, so a role that left the
+                        // store under its detail falls back to the
+                        // list instead of deleting a stale id —
+                        // and the Everyone role refuses before
+                        // the arm ever latches.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesStatus = ""
+                        } else if (isEveryoneRole(openRole.id)) {
+                            rolesStatus = "CANNOT DELETE EVERYONE"
+                            rolesStatusError = true
+                        } else {
+                            val (arm, tap) = roleDelete.tap(groupId, openRole.id)
+                            when (tap) {
+                                RoleDeleteTap.NotArmed -> {
+                                    roleDelete = RoleDelete(armed = true, pendingGroupId = groupId, pendingRoleId = openRole.id)
+                                    rolesStatus = "TAP DELETE AGAIN TO DELETE ${openRole.name}"
+                                    rolesStatusError = false
+                                }
+                                is RoleDeleteTap.FirstTap -> {
+                                    roleDelete = arm
+                                    rolesStatus = "TAP DELETE AGAIN TO DELETE ${openRole.name}"
+                                    rolesStatusError = false
+                                }
+                                is RoleDeleteTap.Confirm -> deleteGroupRole(groupId, openRole)
+                            }
+                        }
                     }
                     GroupRolesDetailHit.Powers -> {
                         // POWERS opens the role's powers list
@@ -6808,6 +6947,27 @@ class QuestVrActivity : Activity() {
                             inventoryStatusError = item == null || refusal != null
                         }
                     }
+                    if (keyboardField == LoginFormField.ROLE_NAME) {
+                        // DONE on the role-rename keyboard returns
+                        // to the role detail with the draft
+                        // standing: the status names the rename to
+                        // apply, so the wearer sees the new name
+                        // before tapping RENAME — or the refusal,
+                        // when the draft cannot be sent. The role
+                        // comes from the listed join, so a role
+                        // that left the store under the keyboard
+                        // reads as gone, never as renamed.
+                        val openRole = rolesGroupId?.let { gid ->
+                            groupRoles.listedRoles(gid).firstOrNull { it.id == rolesRoleId }
+                        }
+                        val refusal = openRole?.let { validateRoleRename(it, roleRenameDraft) }
+                        rolesStatus = when {
+                            openRole == null -> "ROLE NO LONGER HERE"
+                            refusal != null -> refusal
+                            else -> "APPLY RENAME TO $roleRenameDraft"
+                        }
+                        rolesStatusError = openRole == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.NEW_FOLDER) {
                         // DONE on the new-folder keyboard returns
                         // to the inventory view with the draft
@@ -6949,6 +7109,20 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(renameDraft, renameCursor, edit) ?: return
                         renameDraft = result.text.take(RENAME_NAME_MAX_LENGTH)
                         renameCursor = result.cursor.coerceAtMost(renameDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.ROLE_NAME) {
+                        // The role-rename draft is the same, on the
+                        // ROLE_NAME field (M6 step 73): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the role detail, not the form. The
+                        // draft is trimmed to the wire's Variable 1
+                        // field as it is typed, so the name the
+                        // wearer sees is the name the grid gets.
+                        val result = applyKeyboardEdit(roleRenameDraft, roleRenameCursor, edit) ?: return
+                        roleRenameDraft = result.text.take(ROLE_NAME_MAX_LENGTH)
+                        roleRenameCursor = result.cursor.coerceAtMost(roleRenameDraft.length)
                         return
                     }
                     if (keyboardField == LoginFormField.NEW_FOLDER) {
@@ -7141,6 +7315,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the notice
                 // composer, never from a form tap.
                 LoginFormField.NOTICE_BODY -> {}
+                // ROLE NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 73):
+                // the keyboard opens on it from the role detail
+                // view, never from a form tap.
+                LoginFormField.ROLE_NAME -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -8017,6 +8196,10 @@ class QuestVrActivity : Activity() {
     private fun openGroupRoles(entry: MembershipEntry) {
         rolesGroupId = entry.id
         rolesRoleId = null
+        roleDelete = roleDelete.disarm()
+        roleRenameDraft = ""
+        roleRenameCursor = 0
+        roleRenameRoleId = null
         rolesPowersOpen = false
         rolesPowersPage = 0
         rolesPage = 0
@@ -9239,6 +9422,90 @@ class QuestVrActivity : Activity() {
         groupMembership = groupMembership.withAcceptNotices(entry.id, next)
         membershipStatus = if (next) "NOTICES ON $name" else "NOTICES OFF $name"
         membershipStatusError = false
+    }
+
+    /**
+     * Rename one group role from the role detail view (M6
+     * step 73 — docs/M6-GROUP-ROLE-EDIT.md), loop thread.
+     * The rename goes out through the region connect's
+     * `renameGroupRole` (reliable GroupRoleUpdate, Low 378,
+     * RC_UPDATE_ALL carrying the role's current title,
+     * description and powers beside the new name). The
+     * Everyone role, a blank draft or one equal to the
+     * current name is refused with the reason on the status
+     * line — no packet goes out — and a send with nowhere to
+     * go says "NOT CONNECTED", red, and sends nothing,
+     * leaving the draft standing so the wearer retries from
+     * the same role. The local record takes the new name
+     * only when the send returns true (the step-38 delete
+     * rule), the draft drops with it, and the status names
+     * the rename ("RENAMED <name>") the moment the send
+     * succeeds. The detail stays open on the renamed role —
+     * the listed join re-sorts it the same frame. The name
+     * is trimmed to the wire's Variable 1 field here as well
+     * as while typing, so the grid never sees a longer one.
+     */
+    private fun renameGroupRole(groupId: UUID, role: GroupRoleRow, newName: String) {
+        val applied = newName.take(ROLE_NAME_MAX_LENGTH)
+        val refusal = validateRoleRename(role, applied)
+        if (refusal != null) {
+            rolesStatus = refusal
+            rolesStatusError = true
+            return
+        }
+        val sent = regionConnect?.renameGroupRole(groupId, role, applied) ?: false
+        if (!sent) {
+            rolesStatus = "NOT CONNECTED"
+            rolesStatusError = true
+            return
+        }
+        groupRoles = groupRoles.withRenamed(groupId, role.id, applied)
+        roleRenameDraft = ""
+        roleRenameCursor = 0
+        roleRenameRoleId = null
+        rolesStatus = "RENAMED $applied"
+        rolesStatusError = false
+    }
+
+    /**
+     * Delete one group role from the role detail view (M6
+     * step 73 — docs/M6-GROUP-ROLE-EDIT.md), loop thread.
+     * The delete goes out through the region connect's
+     * `deleteGroupRole` (reliable GroupRoleUpdate, Low 378,
+     * RC_DELETE with empty strings and zero powers). The
+     * Everyone role is refused with the reason on the status
+     * line — no packet goes out — and a send with nowhere to
+     * go says "NOT CONNECTED", red, and sends nothing,
+     * leaving the arm standing so the wearer confirms again
+     * from the same role. The local record drops the role
+     * only when the send returns true (the step-38 delete
+     * rule), the arm disarms with it, the detail closes back
+     * to the list (its role is gone), and the status names
+     * the delete ("DELETED <name>") the moment the send
+     * succeeds. A rename draft for the deleted role clears
+     * with it, so it never applies to another role.
+     */
+    private fun deleteGroupRole(groupId: UUID, role: GroupRoleRow) {
+        val refusal = validateRoleDelete(role.id)
+        if (refusal != null) {
+            rolesStatus = refusal
+            rolesStatusError = true
+            return
+        }
+        val sent = regionConnect?.deleteGroupRole(groupId, role.id) ?: false
+        if (!sent) {
+            rolesStatus = "NOT CONNECTED"
+            rolesStatusError = true
+            return
+        }
+        groupRoles = groupRoles.withoutRole(groupId, role.id)
+        roleDelete = roleDelete.disarm()
+        roleRenameDraft = ""
+        roleRenameCursor = 0
+        roleRenameRoleId = null
+        rolesRoleId = null
+        rolesStatus = "DELETED ${role.name}"
+        rolesStatusError = false
     }
 
     private fun deleteInventoryItem(item: InventoryItem) {
@@ -11199,6 +11466,10 @@ class QuestVrActivity : Activity() {
                         groupRolesOpen = false
                         rolesGroupId = null
                         rolesRoleId = null
+                        roleDelete = roleDelete.disarm()
+                        roleRenameDraft = ""
+                        roleRenameCursor = 0
+                        roleRenameRoleId = null
                         rolesPowersOpen = false
                         rolesPowersPage = 0
                         rolesPage = 0
@@ -12094,6 +12365,10 @@ class QuestVrActivity : Activity() {
                                                 groupRolesOpen = false
                                                 rolesGroupId = null
                                                 rolesRoleId = null
+                                                roleDelete = roleDelete.disarm()
+                                                roleRenameDraft = ""
+                                                roleRenameCursor = 0
+                                                roleRenameRoleId = null
                                                 rolesPowersOpen = false
                                                 rolesPowersPage = 0
                                                 rolesStatus = ""

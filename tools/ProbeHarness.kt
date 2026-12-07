@@ -83,6 +83,7 @@ import app.linkpoint.core.xr.XrSessionController
 import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.AgentControl
 import app.linkpoint.core.net.GroupRoleChange
+import app.linkpoint.core.net.GroupRoleUpdate
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
 import app.linkpoint.core.net.ImDialog
@@ -679,11 +680,15 @@ import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.GroupRoleRow
+import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleAssignment
+import app.linkpoint.quest.xr.RoleDelete
+import app.linkpoint.quest.xr.RoleDeleteTap
 import app.linkpoint.quest.xr.VrGroupRoles
 import app.linkpoint.quest.xr.VrRoleAssignments
 import app.linkpoint.quest.xr.groupPowerLines
 import app.linkpoint.quest.xr.groupPowersTitle
+import app.linkpoint.quest.xr.isEveryoneRole
 import app.linkpoint.quest.xr.namedPowerCount
 import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
@@ -693,6 +698,8 @@ import app.linkpoint.quest.xr.rolesForTitle
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
 import app.linkpoint.quest.xr.rolesTitle
+import app.linkpoint.quest.xr.validateRoleDelete
+import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.unknownPowerBits
 import app.linkpoint.quest.xr.unknownPowerBitsLabel
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
@@ -3248,7 +3255,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "c37e7bf277089875a0e047589e786242fde433fa"
+        gitBlobSha(bytes) == "f5b3539e75a5d8fc704860022a9e73b1c25bfcd7"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3256,7 +3263,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "b4bd3fd31dcb51cac8d4e16119ba2d20f3f75bef"
+        gitBlobSha(bytes) == "13fbe621db36f38a49057158f32892bb67c62708"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -25629,6 +25636,250 @@ fun main(args: Array<String>) {
         )
         first.size == 1024 * 512 * 4 && last.size == 1024 * 512 * 4 &&
             !first.contentEquals(last)
+    }
+
+    // --- 127. M6, step 73 — rename + delete group roles
+    // from VR (docs/M6-GROUP-ROLE-EDIT.md): the role
+    // detail's RENAME / DELETE halved row, over
+    // GroupRoleUpdate (Low 378) — RC_UPDATE_ALL (3)
+    // carrying the role's whole record beside the new name,
+    // RC_DELETE (5) with empty strings and zero powers. The
+    // grid sends no reply, so the local record follows the
+    // send; the Everyone role is the zero UUID and refuses
+    // both by id, never by name.
+    check("GroupRoleUpdate is Low 378, and the LLRoleChangeType codes run 0..5") {
+        // Msg.low(n) stores the number with 0xFFFF in the
+        // high half — the wire id, not the bare number — so
+        // the check reads the low 16 bits back out.
+        (Msg.GroupRoleUpdate and 0xFFFF) == 378 &&
+            setOf(
+                Msg.GroupRoleUpdate, Msg.GroupRoleChanges,
+                Msg.GroupRoleDataRequest, Msg.GroupRoleDataReply,
+            ).size == 4 &&
+            GroupRoleUpdate.UPDATE_NONE == 0 &&
+            GroupRoleUpdate.UPDATE_DATA == 1 &&
+            GroupRoleUpdate.UPDATE_POWERS == 2 &&
+            GroupRoleUpdate.UPDATE_ALL == 3 &&
+            GroupRoleUpdate.CREATE == 4 &&
+            GroupRoleUpdate.DELETE == 5
+    }
+    check("groupRoleUpdate builds a reliable Low 378 rename (88 bytes) + delete (80 bytes), read back field-for-field") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val rename = Messages.groupRoleUpdate(
+            agent, session, leaveGroupA,
+            listOf(GroupRoleUpdate(roleA, "Officers", "", "", 0xFFL, GroupRoleUpdate.UPDATE_ALL)),
+        )
+        val delete = Messages.groupRoleUpdate(
+            agent, session, leaveGroupA,
+            listOf(GroupRoleUpdate(roleB, "", "", "", 0L, GroupRoleUpdate.DELETE)),
+        )
+        val both = Messages.groupRoleUpdate(
+            agent, session, leaveGroupA,
+            listOf(
+                GroupRoleUpdate(roleA, "Officers", "", "", 0xFFL, GroupRoleUpdate.UPDATE_ALL),
+                GroupRoleUpdate(roleB, "", "", "", 0L, GroupRoleUpdate.DELETE),
+            ),
+        )
+        val r = WireReader(rename.body)
+        val d = WireReader(delete.body)
+        rename.id == Msg.GroupRoleUpdate && rename.reliable && rename.body.size == 88 &&
+            delete.id == Msg.GroupRoleUpdate && delete.reliable && delete.body.size == 80 &&
+            both.body.size == 119 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA && r.u8() == 1 &&
+            r.uuid() == roleA && r.str1() == "Officers" && r.str1() == "" && r.str1() == "" &&
+            r.u64() == 0xFFL && r.u8() == 3 && r.remaining == 0 &&
+            d.uuid() == agent && d.uuid() == session && d.uuid() == leaveGroupA && d.u8() == 1 &&
+            d.uuid() == roleB && d.str1() == "" && d.str1() == "" && d.str1() == "" &&
+            d.u64() == 0L && d.u8() == 5 && d.remaining == 0
+    }
+    check("groupRoleUpdate requires 1..255 updates") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val emptyThrows = try {
+            Messages.groupRoleUpdate(agent, session, leaveGroupA, emptyList())
+            false
+        } catch (e: IllegalArgumentException) { true }
+        val manyThrows = try {
+            Messages.groupRoleUpdate(
+                agent, session, leaveGroupA,
+                List(256) { GroupRoleUpdate(roleA, "x", "", "", 0L, GroupRoleUpdate.UPDATE_ALL) },
+            )
+            false
+        } catch (e: IllegalArgumentException) { true }
+        emptyThrows && manyThrows
+    }
+    check("isEveryoneRole is the zero UUID only, and the rename/delete refusals name it") {
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val officer = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        isEveryoneRole(UUID(0, 0)) && !isEveryoneRole(roleA) &&
+            ROLE_NAME_MAX_LENGTH == 254 &&
+            validateRoleRename(everyone, "Commanders") == "CANNOT RENAME EVERYONE" &&
+            validateRoleDelete(UUID(0, 0)) == "CANNOT DELETE EVERYONE" &&
+            validateRoleDelete(roleA) == null &&
+            validateRoleRename(officer, "Commanders") == null
+    }
+    check("validateRoleRename refuses blank, unchanged and too-long drafts") {
+        val officer = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        validateRoleRename(officer, "") == "NAME CANNOT BE BLANK" &&
+            validateRoleRename(officer, "   ") == "NAME CANNOT BE BLANK" &&
+            validateRoleRename(officer, "Officers") == "NAME UNCHANGED" &&
+            validateRoleRename(officer, "x".repeat(255)) == "NAME TOO LONG" &&
+            validateRoleRename(officer, "x".repeat(254)) == null
+    }
+    check("RoleDelete arm: toggle, first tap, confirm, re-target, clear, disarm") {
+        val disarmed = RoleDelete.EMPTY
+        val latched = disarmed.toggleArmed()
+        val (pendingA, firstTap) = latched.tap(leaveGroupA, roleA)
+        val (pendingB, retargetTap) = pendingA.tap(leaveGroupA, roleB)
+        val (confirming, confirmTap) = pendingB.tap(leaveGroupA, roleB)
+        val cleared = confirming.clearPending()
+        !disarmed.armed && disarmed.tap(leaveGroupA, roleA).second is RoleDeleteTap.NotArmed &&
+            latched.armed && latched.pendingRoleId == null &&
+            firstTap is RoleDeleteTap.FirstTap &&
+            (firstTap as RoleDeleteTap.FirstTap).let { it.groupId == leaveGroupA && it.roleId == roleA } &&
+            pendingA.pendingRoleId == roleA &&
+            retargetTap is RoleDeleteTap.FirstTap &&
+            (retargetTap as RoleDeleteTap.FirstTap).roleId == roleB &&
+            pendingB.pendingRoleId == roleB &&
+            confirmTap is RoleDeleteTap.Confirm &&
+            (confirmTap as RoleDeleteTap.Confirm).let { it.groupId == leaveGroupA && it.roleId == roleB } &&
+            cleared.armed && cleared.pendingRoleId == null && cleared.pendingGroupId == null &&
+            cleared.disarm() == RoleDelete.EMPTY &&
+            latched.toggleArmed() == RoleDelete.EMPTY
+    }
+    check("VrGroupRoles.withRenamed renames and re-sorts; withoutRole drops and counts down; absent ids are no-ops") {
+        val store = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2)
+        val renamed = store.withRenamed(leaveGroupA, roleA, "zulu")
+        val renamedFirst = store.withRenamed(leaveGroupA, roleA, "aardvark")
+        val dropped = store.withoutRole(leaveGroupA, roleA)
+        renamed.listedRoles(leaveGroupA).map { it.name } == listOf("Zeta", "zulu") &&
+            renamedFirst.listedRoles(leaveGroupA).first().name == "aardvark" &&
+            renamed.roleCount(leaveGroupA) == 2 &&
+            dropped.listedRoles(leaveGroupA).map { it.name } == listOf("Zeta") &&
+            dropped.roleCount(leaveGroupA) == 1 &&
+            store.withRenamed(leaveGroupA, roleB, "Nope").listedRoles(leaveGroupA).map { it.id } ==
+                store.listedRoles(leaveGroupA).map { it.id } &&
+            store.withoutRole(leaveGroupA, UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9")) === store &&
+            store.withRenamed(leaveGroupA, UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9"), "Nope") === store &&
+            dropped.withoutRole(leaveGroupA, roleA) === dropped
+    }
+    check("renameGroupRole sends a reliable GroupRoleUpdate RC_UPDATE_ALL with the role's record") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val sent = rc.renameGroupRole(leaveGroupA, role, "Commanders")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 109 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleA && r?.str1() == "Commanders" && r?.str1() == "Runs things." &&
+            r?.str1() == "Officer" && r?.u64() == 0xFFL && r?.u8() == 3 &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("renameGroupRole before connect sends nothing; the Everyone role refuses without sending") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val beforeConnect = !rc.renameGroupRole(leaveGroupA, role, "Commanders") && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val refused = result2 is RegionConnectResult.Connected &&
+            !rc2.renameGroupRole(leaveGroupA, everyone, "Commanders") &&
+            created2[0].sent.none { it.id == Msg.GroupRoleUpdate }
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && refused
+    }
+    check("deleteGroupRole sends a reliable GroupRoleUpdate RC_DELETE with empty strings and zero powers") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.deleteGroupRole(leaveGroupA, roleA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 80 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleA && r?.str1() == "" && r?.str1() == "" &&
+            r?.str1() == "" && r?.u64() == 0L && r?.u8() == 5 &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("deleteGroupRole before connect sends nothing; the Everyone role refuses without sending") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val beforeConnect = !rc.deleteGroupRole(leaveGroupA, roleA) && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val refused = result2 is RegionConnectResult.Connected &&
+            !rc2.deleteGroupRole(leaveGroupA, UUID(0, 0)) &&
+            created2[0].sent.none { it.id == Msg.GroupRoleUpdate }
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && refused
+    }
+    check("role detail layout: RENAME/DELETE halves, the gaps and non-finite UV read no hit") {
+        GroupRolesDetailLayout.hitAt(0.2618f, 0.5118f) == GroupRolesDetailHit.Rename &&
+            GroupRolesDetailLayout.hitAt(0.7383f, 0.5118f) == GroupRolesDetailHit.Delete &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.5118f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.40f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.61f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.7071f) == GroupRolesDetailHit.Powers &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.8086f) == GroupRolesDetailHit.Back &&
+            GroupRolesDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, Float.POSITIVE_INFINITY) == null
+    }
+    check("role detail render draws RENAME/DELETE teal, dimmed for Everyone, DELETE? lit while armed, RENAME lit while a draft stands") {
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val plain = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role), 1024, 512,
+        )
+        val dimmed = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = everyone, roleIsEveryone = true), 1024, 512,
+        )
+        val armed = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role, deleteLabel = "DELETE?", deleteLit = true), 1024, 512,
+        )
+        val lit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role, renameLit = true), 1024, 512,
+        )
+        val noRole = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE), 1024, 512,
+        )
+        // The probes sit left of each centred label — the
+        // label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal — so the probes
+        // read the fill, never a glyph.
+        formIs(formPx(plain, 1024, 68, 262), 45, 212, 191) &&
+            formIs(formPx(plain, 1024, 556, 262), 45, 212, 191) &&
+            formIs(formPx(dimmed, 1024, 68, 262), 24, 90, 84) &&
+            formIs(formPx(dimmed, 1024, 556, 262), 24, 90, 84) &&
+            formIs(formPx(armed, 1024, 556, 262), 94, 234, 212) &&
+            formIs(formPx(lit, 1024, 68, 262), 94, 234, 212) &&
+            !formIs(formPx(noRole, 1024, 68, 262), 45, 212, 191) &&
+            !formIs(formPx(noRole, 1024, 556, 262), 45, 212, 191) &&
+            !plain.contentEquals(dimmed) && !plain.contentEquals(armed) &&
+            !plain.contentEquals(lit) && !plain.contentEquals(noRole)
     }
 
     println()

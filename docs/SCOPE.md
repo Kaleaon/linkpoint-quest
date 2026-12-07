@@ -1851,6 +1851,30 @@ section, docs/M2-RIG-PLACEMENT.md.
   SHAs `c37e7bf2…` / `b4bd3fd3…`). Host-verified by
   ProbeHarness section 126 (15 checks, harness 1957
   total). Still owed: first run on a Quest.
+- [x] Rename + delete group roles from VR, step 73
+  (landed Dec 7, 2026 — docs/M6-GROUP-ROLE-EDIT.md): the
+  pure-Kotlin `VrGroupRoleEdit` model (`ROLE_NAME_MAX_LENGTH`
+  254, the Everyone role refused by id — the zero UUID,
+  never by name — the `RoleDelete` two-tap arm) +
+  `VrGroupRoles.withRenamed` / `withoutRole` (the record
+  following the send) + the region connect's
+  `renameGroupRole` (a reliable GroupRoleUpdate, Low 378,
+  RC_UPDATE_ALL (3) carrying the role's whole record
+  beside the new name) / `deleteGroupRole` (RC_DELETE (5),
+  empty strings, zero powers) + the role detail's RENAME /
+  DELETE halved row (RENAME opens the VR keyboard prefilled
+  with the role's name, DONE leaves the draft standing, a
+  second RENAME tap applies it; RENAME lights exactly while
+  a sendable draft stands). The 378 number is proven three
+  ways — the template, the SL viewer's `LLRoleChangeType`
+  0..5, Lumiya's decompiled `GroupRoleUpdate` — ported this
+  step, docs/SEAM.md (new blob SHAs `f5b3539e…` /
+  `13fbe621…`). Host-verified by ProbeHarness section 127
+  (13 checks, harness 1970 total). Still owed: first run
+  on a Quest. Next: role creation (step 74) — it needs a
+  powers decision the rename never faces and reuses the
+  step-71 powers picker; `MAX_ROLES = 10` (incl. Everyone)
+  is its constraint.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -273,6 +273,46 @@ data class GroupRoleChange(val roleId: UUID, val memberId: UUID, val add: Boolea
     val changeCode: Long get() = if (add) 0L else 1L
 }
 
+/**
+ * One RoleData entry of GroupRoleUpdate: a role's whole
+ * record — its id, name, description, title and powers —
+ * plus the change type that says what the grid should do
+ * with it. The codes are the SL viewer source's
+ * `LLRoleChangeType` (`roles_constants.h`, proven against
+ * Lumiya's `SetRoleProperties` / `DeleteRole` and the
+ * viewer's `sendRoleChanges` — M6 step 73,
+ * docs/M6-GROUP-ROLE-EDIT.md): 0 none (never sent), 1
+ * update data (name / title / description), 2 update
+ * powers, 3 update all (data + powers — what a rename
+ * sends, carrying the role's current title, description
+ * and powers beside the new name), 4 create (a new role,
+ * with a fresh id the sender picks), 5 delete (empty
+ * strings, zero powers — what a delete sends).
+ */
+data class GroupRoleUpdate(
+    val roleId: UUID,
+    val name: String,
+    val description: String,
+    val title: String,
+    val powers: Long,
+    val updateType: Int,
+) {
+    companion object {
+        /** No change — the viewer's default; never sent. */
+        const val UPDATE_NONE: Int = 0
+        /** Update the name / title / description only. */
+        const val UPDATE_DATA: Int = 1
+        /** Update the powers only. */
+        const val UPDATE_POWERS: Int = 2
+        /** Update data + powers — the rename's code. */
+        const val UPDATE_ALL: Int = 3
+        /** Create a role with this id. */
+        const val CREATE: Int = 4
+        /** Delete the role — empty strings, zero powers. */
+        const val DELETE: Int = 5
+    }
+}
+
 object Messages {
     private val NULL_UUID = UUID(0, 0)
     /** `ELLPath::LL_PATH_CACHE` (`lldir.h`), used by `RequestXfer` when fetching mute list files. */
@@ -1912,6 +1952,29 @@ object Messages {
         val w = agentData(agentId, sessionId).uuid(groupId).u8(changes.size)
         changes.forEach { w.uuid(it.roleId).uuid(it.memberId).u32(it.changeCode) }
         return Outgoing(Msg.GroupRoleChanges, w.toByteArray(), true)
+    }
+
+    /**
+     * Create / rename / delete roles (GroupRoleUpdate, Low
+     * 378) — ported Dec 7, 2026 (M6 step 73,
+     * docs/M6-GROUP-ROLE-EDIT.md); neither the android trunk
+     * nor linkpoint-base carries a builder for it. AgentData
+     * + GroupData / GroupID + a u8 count + one RoleData block
+     * per update (RoleID + Name + Description + Title as
+     * Variable 1 strings + Powers as a u64 + UpdateType as a
+     * u8), the template's layout field-for-field and
+     * Lumiya's pack order. One rename of "Officers" is 88
+     * bytes (48 + 1 + 39); one delete is 80 bytes
+     * (48 + 1 + 31); the count is a u8, so 1..255 updates per
+     * message — the shell sends one at a time.
+     */
+    fun groupRoleUpdate(agentId: UUID, sessionId: UUID, groupId: UUID, updates: List<GroupRoleUpdate>): Outgoing {
+        require(updates.size in 1..255) { "1..255 role updates per message" }
+        val w = agentData(agentId, sessionId).uuid(groupId).u8(updates.size)
+        updates.forEach {
+            w.uuid(it.roleId).str1(it.name).str1(it.description).str1(it.title).u64(it.powers).u8(it.updateType)
+        }
+        return Outgoing(Msg.GroupRoleUpdate, w.toByteArray(), true)
     }
 
     /**

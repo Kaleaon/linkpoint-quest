@@ -187,6 +187,47 @@ data class VrGroupRoles(
         )
 
     /**
+     * Record a rename (M6 step 73): the role in [groupId]
+     * with [roleId] takes [name] — the other fields stand,
+     * so the row re-sorts by name the next time the list is
+     * read, the same way a reply re-sorts it. The record
+     * follows the send (the step-38 delete rule): the caller
+     * applies this only when the GroupRoleUpdate went out.
+     * A group with no such role returns the same store.
+     */
+    fun withRenamed(groupId: UUID, roleId: UUID, name: String): VrGroupRoles {
+        val list = roles[groupId] ?: return this
+        if (list.none { it.id == roleId }) return this
+        return copy(
+            roles = roles + (groupId to list.map {
+                if (it.id == roleId) it.copy(name = name) else it
+            }),
+        )
+    }
+
+    /**
+     * Record a delete (M6 step 73): the role in [groupId]
+     * with [roleId] leaves the list, and the grid's total
+     * count comes down by one — the reply carries no new
+     * count, so the next full reply re-states it (the
+     * member list's idiom, step 69). The record follows the
+     * send (the step-38 delete rule): the caller applies
+     * this only when the GroupRoleUpdate went out. A group
+     * with no such role returns the same store — the count
+     * never moves for a role that was never there.
+     */
+    fun withoutRole(groupId: UUID, roleId: UUID): VrGroupRoles {
+        val list = roles[groupId] ?: return this
+        if (list.none { it.id == roleId }) return this
+        val kept = list.filterNot { it.id == roleId }
+        val count = counts[groupId]
+        return copy(
+            roles = roles + (groupId to kept),
+            counts = if (count == null) counts else counts + (groupId to maxOf(count - 1, kept.size)),
+        )
+    }
+
+    /**
      * Drop everything one group listed (M6 step 70): its
      * roles and its count. A group with nothing here
      * returns the same store — the drop is a no-op for a

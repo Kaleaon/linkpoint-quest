@@ -45,11 +45,15 @@ import kotlin.math.max
  * hold them all. The detail view is its own layout
  * ([GroupRolesDetailLayout]): the details in the log's
  * area — NAME, TITLE, DESCRIPTION (wrapped to two lines),
- * MEMBERS — with BACK on the form's button rect, the
- * mute-list detail's shape. Roles are a read this step:
- * the detail carries no assignment button — assigning
- * members to roles (GroupRoleChanges, Low 342) is a later
- * chunk.
+ * MEMBERS — with RENAME / DELETE halved in the free band
+ * below them (M6, step 73: rename over GroupRoleUpdate's
+ * RC_UPDATE_ALL, delete over RC_DELETE — both dimmed for
+ * the Everyone role, the zero UUID), POWERS full width
+ * below that, and BACK on the form's button rect, the
+ * mute-list detail's shape. Assigning members to roles
+ * (GroupRoleChanges, Low 342) rides the member detail's
+ * ROLES picker instead (M6, step 72) — the role detail
+ * edits the role itself, never its members.
  *
  * List state: a group whose reply has not landed reads
  * "LOADING..." while its request is out — the activity
@@ -111,6 +115,21 @@ data class GroupRolesPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The role detail's edit state (M6, step 73): [roleIsEveryone]
+     * dims RENAME and DELETE for the Everyone role (the zero
+     * UUID — the viewer source's own rule), [deleteLabel] reads
+     * "DELETE?" while the delete arm is live for this role and
+     * "DELETE" otherwise, [deleteLit] lights DELETE while the
+     * arm is live, and [renameLit] lights RENAME exactly while
+     * a sendable rename draft stands for this role — the
+     * pending confirm and the sendable draft both read on the
+     * buttons, never only on the status line.
+     */
+    val roleIsEveryone: Boolean = false,
+    val deleteLabel: String = "DELETE",
+    val deleteLit: Boolean = false,
+    val renameLit: Boolean = false,
 )
 
 /** One hit of the roles list — a role row (by visible index) or a footer button. */
@@ -159,8 +178,12 @@ object GroupRolesPanelLayout {
     }
 }
 
-/** One hit of the role detail — POWERS or BACK: roles are a read this step. */
+/** One hit of the role detail — RENAME, DELETE, POWERS or BACK: roles are a read this step no longer (M6, step 73). */
 sealed interface GroupRolesDetailHit {
+    /** RENAME — opens the VR keyboard for the role's new name, or applies the standing draft. */
+    object Rename : GroupRolesDetailHit
+    /** DELETE — arms the delete, or confirms it on the second tap. */
+    object Delete : GroupRolesDetailHit
     /** POWERS — opens the role's powers list. */
     object Powers : GroupRolesDetailHit
     /** BACK — returns to the role list. */
@@ -182,6 +205,17 @@ sealed interface GroupRolesDetailHit {
 object GroupRolesDetailLayout {
     /** The role details' area — five lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * RENAME — the left half of the halved row in the free
+     * band between the details and POWERS (M6, step 73),
+     * the friend view's ACCEPT / DECLINE halves — the
+     * details end at five lines (y 188 px) and POWERS sits
+     * at y 340 px, so the row at y 240..284 px sits in the
+     * gap with room either side.
+     */
+    val renameButton = PanelRect(0.0469f, 0.4688f, 0.4297f, 0.0859f)
+    /** DELETE — the right half of the same row. */
+    val deleteButton = PanelRect(0.5234f, 0.4688f, 0.4297f, 0.0859f)
     /** POWERS — full width, in the free band between the details and BACK. */
     val powersButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
     /** BACK — centred under the details, the form's button rect. */
@@ -196,6 +230,8 @@ object GroupRolesDetailLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return GroupRolesDetailHit.Back
         if (powersButton.contains(u, v)) return GroupRolesDetailHit.Powers
+        if (renameButton.contains(u, v)) return GroupRolesDetailHit.Rename
+        if (deleteButton.contains(u, v)) return GroupRolesDetailHit.Delete
         return null
     }
 }
@@ -237,12 +273,14 @@ fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): S
  * way, "NO ROLES YET" when the reply landed empty, so a
  * slow answer never reads as an empty group. ROLE: the
  * role's details — NAME, TITLE, DESCRIPTION (wrapped to
- * two lines, "..." on the cut), MEMBERS — plus POWERS,
- * teal, full width in the free band between the details
- * and BACK, badged with the named-power count (the
- * teleport HISTORY button's shape), and BACK, teal,
- * centred under them. POWERS: the role's granted powers
- * under their section headers — a header dim, a power
+ * two lines, "..." on the cut), MEMBERS — plus RENAME /
+ * DELETE halved below them (M6, step 73: RENAME lit while
+ * a draft stands, DELETE "DELETE?" lit while its arm is
+ * live, both dimmed for the Everyone role), POWERS, teal,
+ * full width in the free band between the details and
+ * BACK, badged with the named-power count (the teleport
+ * HISTORY button's shape), and BACK, teal, centred under
+ * them. POWERS: the role's granted powers under their section headers — a header dim, a power
  * bright, the unknown-bits line dim — or "NO POWERS
  * GRANTED" when the mask grants nothing, with PREV /
  * BACK / NEXT in the footer; the rows open nothing, the
@@ -306,6 +344,45 @@ fun renderGroupRolesPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // RENAME / DELETE (M6, step 73): the halved row
+            // in the free band between the details and POWERS
+            // — the friend view's ACCEPT / DECLINE halves.
+            // Both draw dimmed for the Everyone role (the
+            // zero UUID — the viewer source's own rule), so a
+            // role that cannot be renamed or deleted reads as
+            // inert before it is tapped; DELETE reads
+            // "DELETE?" and lights while its arm is live for
+            // this role, and RENAME lights while a rename
+            // draft stands for it.
+            fun drawEditButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (ex, ey, ew, eh) = intArrayOf(
+                    (rect.x * width).toInt(),
+                    (rect.y * height).toInt(),
+                    (rect.w * width).toInt(),
+                    (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit -> BUTTON_FILL_HOVER
+                    hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, ex, ey, ew, eh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = ey + (eh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, ex + ew / 2, labelY, BUTTON_TEXT)
+            }
+            drawEditButton(
+                GroupRolesDetailLayout.renameButton, "RENAME",
+                state.renameLit, state.roleIsEveryone,
+            )
+            drawEditButton(
+                GroupRolesDetailLayout.deleteButton, state.deleteLabel,
+                state.deleteLit, state.roleIsEveryone,
+            )
             // POWERS: teal, full width in the free band
             // between the details and BACK — the teleport
             // HISTORY button's shape — badged with the

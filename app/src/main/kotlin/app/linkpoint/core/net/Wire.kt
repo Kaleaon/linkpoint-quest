@@ -249,6 +249,28 @@ object Msg {
      */
     val GroupRoleChanges = low(342)
     /**
+     * GroupRoleUpdate (Low 378): create / rename / delete a
+     * group's roles — ported Dec 7, 2026 (M6 step 73,
+     * docs/M6-GROUP-ROLE-EDIT.md); neither the android trunk
+     * nor linkpoint-base carries a 378 id or a builder, so
+     * this file diverges from the trunk pin by this one line
+     * until a trunk re-vendor brings it in. The number is
+     * proven three ways: the message template's own
+     * GroupRoleUpdate block (Low 378, AgentData + RoleData /
+     * RoleID + Name + Description + Title + Powers + UpdateType),
+     * the SL viewer source (`roles_constants.h` —
+     * `LLRoleChangeType`: 0 none, 1 data, 2 powers, 3 all, 4
+     * create, 5 delete — and `llgroupmgr.cpp`'s
+     * `sendRoleChanges`, which packs one RoleData block per
+     * pending change), and Lumiya's decompiled
+     * `GroupRoleUpdate` (pack order RoleID, Name, Description,
+     * Title, Powers, UpdateType; `SetRoleProperties` sends 3
+     * for an existing role and 4 for a new one with a fresh
+     * random id, `DeleteRole` sends 5 with empty strings and
+     * zero powers).
+     */
+    val GroupRoleUpdate = low(378)
+    /**
      * EjectGroupMemberRequest (Low 345) +
      * EjectGroupMemberReply (Low 346): ejecting a member
      * from a group — ported from linkpoint-base Dec 7,

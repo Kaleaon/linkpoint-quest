@@ -118,8 +118,10 @@ send a fresh AgentGroupDataUpdate after a membership
 change — until it does, a newly-joined group is missing
 from this list while its sessions still open from its
 first line. Activating a group (the group tag,
-`ActivateGroup`, Low 368 — the trunk builder already
-exists) is a separate step, not this one. The group
+`ActivateGroup`, Low 368) landed as step 56
+(docs/M6-GROUP-ACTIVATE.md): ACTIVATE beside LEAVE on
+the detail's composer row, the zero UUID clearing the
+tag. The group
 profile cache keeps the left group's name (a re-invite
 still names it — true, not a leak); the mute list is
 untouched (muting is separate from membership).

@@ -12,14 +12,17 @@ import kotlin.math.max
  * group list view (M6 step 6) gains a MEMBERSHIP button
  * — bottom-right of BACK, mirroring INVITES
  * bottom-left — that opens the list; a row opens that
- * group's detail — its name, its id, and whether it has
- * a session — with LEAVE on the composer row and BACK
- * under it, and the leave rides the region connect's
+ * group's detail — its name, its id, whether it has a
+ * session, and whether it is the tag — with ACTIVATE and
+ * LEAVE side by side on the composer row and BACK under
+ * them, and the leave rides the region connect's
  * [RegionConnect.leaveGroup] path (reliable
  * `LeaveGroupRequest`, Low 347) through the same
  * [GroupLeave] arm the session view uses, so a group
  * with no session leaves exactly the way a group with
- * one does. The panel is the same quad swapchain, the
+ * one does; the activate rides [RegionConnect
+ * .activateGroup] (reliable `ActivateGroup`, Low 368),
+ * the step-56 tag. The panel is the same quad swapchain, the
  * same panel geometry, the same laser + trigger-click
  * pointer as the form, the keyboard, the capture view,
  * the chat view, the IM view, the group view, the offer
@@ -35,8 +38,14 @@ import kotlin.math.max
  * allows up to 70 groups and nine rows a page cannot
  * hold them all. The detail view is its own layout
  * ([MembershipDetailLayout]): the details in the log's
- * area, LEAVE on the composer row, BACK on the form's
- * button rect — the mute-list detail's shape.
+ * area, ACTIVATE and LEAVE side by side on the composer
+ * row (the offer detail's answer-row shape), BACK on the
+ * form's button rect — the mute-list detail's shape.
+ * ACTIVATE rides the region connect's
+ * [RegionConnect.activateGroup] path (reliable
+ * `ActivateGroup`, Low 368) — the step-56 tag, so a group
+ * with no session activates exactly the way a group with
+ * one does.
  *
  * The membership view is a sub-view of the group view,
  * not a chat-view button: the chat view is full (the
@@ -65,12 +74,14 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One membership row, as the panel draws it: the group id, its display name, and whether it has a session. */
+/** One membership row, as the panel draws it: the group id, its display name, whether it has a session, and whether it is the active group. */
 data class MembershipRow(
     val id: java.util.UUID,
     val displayName: String,
     /** True when the session log holds a session for this group — it has spoken, or been spoken to. */
     val hasSession: Boolean = false,
+    /** True when this group is the wearer's active group — the group tag (M6 step 56). */
+    val isActive: Boolean = false,
 )
 
 /** Which membership view the panel shows — the membership list, or one group's detail. */
@@ -94,7 +105,10 @@ enum class MembershipPanelMode {
  * "LEAVE", "LEAVE?" while the arm is live, "LEAVING" while
  * the grid's answer is in flight; null draws nothing.
  * [leaveArmed] says the arm is live, so the button draws
- * lit.
+ * lit. [activateLabel] is the detail's ACTIVATE label —
+ * "ACTIVATE", "ACTIVE" while this group is the tag; null
+ * draws nothing. [activateLit] says this group is the tag,
+ * so the button draws lit.
  */
 data class MembershipPanelState(
     val mode: MembershipPanelMode,
@@ -107,6 +121,8 @@ data class MembershipPanelState(
     val statusError: Boolean = false,
     val leaveLabel: String? = null,
     val leaveArmed: Boolean = false,
+    val activateLabel: String? = null,
+    val activateLit: Boolean = false,
 )
 
 /** One hit of the membership list — a membership row (by visible index) or a footer button. */
@@ -167,8 +183,10 @@ object MembershipPanelLayout {
     }
 }
 
-/** One hit of the membership detail — LEAVE, or BACK. */
+/** One hit of the membership detail — ACTIVATE, LEAVE, or BACK. */
 sealed interface MembershipDetailHit {
+    /** ACTIVATE — makes this group the tag, or clears the tag when it already is. */
+    object Activate : MembershipDetailHit
     /** LEAVE — arms the leave, or sends it on the confirming second tap. */
     object Leave : MembershipDetailHit
     /** BACK — returns to the membership list. */
@@ -180,29 +198,32 @@ sealed interface MembershipDetailHit {
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
- * 48..300 — the chat log's area, three lines at 28 px pitch —
- * LEAVE at y 320..372, the composer's row, BACK at y
+ * 48..300 — the chat log's area, four lines at 28 px pitch —
+ * ACTIVATE / LEAVE at y 320..372, the composer's row, BACK at y
  * 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size.
  */
 object MembershipDetailLayout {
-    /** The membership details' area — three lines at 28 px pitch, 14 px type. */
+    /** The membership details' area — four lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
-    /** LEAVE — centred on the composer row, the form's button rect. */
-    val leaveButton = PanelRect(0.3828f, 0.625f, 0.2344f, 0.1016f)
-    /** BACK — centred under LEAVE, the form's button rect. */
+    /** ACTIVATE — left half of the composer row, the offer detail's answer-row shape. */
+    val activateButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
+    /** LEAVE — right half of the composer row, the offer detail's answer-row shape. */
+    val leaveButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
+    /** BACK — centred under the answer row, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The detail hit at a click's UV, or null when the click
      * lands on no hit (title, details, gaps, status line).
-     * BACK wins over LEAVE — the rects do not overlap, so
+     * BACK wins over an answer — the rects do not overlap, so
      * the order is only a guard. A non-finite UV is no hit,
      * never a crash.
      */
     fun hitAt(u: Float, v: Float): MembershipDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return MembershipDetailHit.Back
+        if (activateButton.contains(u, v)) return MembershipDetailHit.Activate
         if (leaveButton.contains(u, v)) return MembershipDetailHit.Leave
         return null
     }
@@ -221,17 +242,21 @@ object MembershipDetailLayout {
  *
  * LIST: one row per membership — its display name, with
  * " (CHAT)" while the session log holds a session for it
- * — all bright, because every row opens a detail; or the
+ * and " (ACTIVE)" while it is the wearer's tag — all
+ * bright, because every row opens a detail; or the
  * empty hint when the wearer is in no group yet, so an
  * empty list reads as empty, never as a broken panel. The
  * title carries the page ("MEMBERSHIP (2/3)") when there
  * is more than one. DETAIL: the group's details — NAME,
  * ID (the full UUID, so the wearer can tell two
- * same-named groups apart), and SESSION (OPEN while the
- * session log holds a session for it, NONE otherwise) —
- * with LEAVE teal on the composer row (lit while the arm
- * is live, dimmed while the grid's answer is in flight)
- * and BACK under it. A row longer than the list area clips
+ * same-named groups apart), SESSION (OPEN while the
+ * session log holds a session for it, NONE otherwise) and
+ * ACTIVE (YES while it is the tag, NO otherwise) —
+ * with ACTIVATE teal on the composer row's left half (lit
+ * while the group is the tag, its label reading ACTIVE
+ * then) and LEAVE teal on the right half (lit while the
+ * arm is live, dimmed while the grid's answer is in
+ * flight) and BACK under them. A row longer than the list area clips
  * to its prefix; a status longer than the panel clips to
  * its centred prefix.
  */
@@ -279,6 +304,7 @@ fun renderMembershipPanelPixels(
                 "NAME: ${row.displayName}",
                 "ID: ${row.id}",
                 "SESSION: ${if (row.hasSession) "OPEN" else "NONE"}",
+                "ACTIVE: ${if (row.isActive) "YES" else "NO"}",
             )
             lines.forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
@@ -287,7 +313,31 @@ fun renderMembershipPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
-            // LEAVE: teal, centred on the composer row — lit
+            // ACTIVATE: teal, left half of the composer row —
+            // lit while this group is the tag, its label
+            // reading ACTIVE then; a tap on the active group
+            // clears the tag instead.
+            val activateLabel = state.activateLabel
+            if (activateLabel != null) {
+                val (ux, uy, uw, uh) = intArrayOf(
+                    (MembershipDetailLayout.activateButton.x * width).toInt(),
+                    (MembershipDetailLayout.activateButton.y * height).toInt(),
+                    (MembershipDetailLayout.activateButton.w * width).toInt(),
+                    (MembershipDetailLayout.activateButton.h * height).toInt(),
+                )
+                val activateHovered = state.hover?.let { MembershipDetailLayout.activateButton.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    state.activateLit || activateHovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, ux, uy, uw, uh, fill)
+                if (activateHovered) {
+                    drawRectOutline(pixels, width, height, ux, uy, uw, uh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val activateY = uy + (uh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, activateLabel, valueScale, ux + uw / 2, activateY, BUTTON_TEXT)
+            }
+            // LEAVE: teal, right half of the composer row — lit
             // while the arm is live for this group, dimmed
             // while the grid's answer is in flight (the
             // label reads LEAVING then, and the tap is inert).
@@ -362,7 +412,11 @@ fun renderMembershipPanelPixels(
             val shown = state.rows.take(MEMBERSHIP_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, row ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
-                val text = if (row.hasSession) "${row.displayName} (CHAT)" else row.displayName
+                val text = buildString {
+                    append(row.displayName)
+                    if (row.hasSession) append(" (CHAT)")
+                    if (row.isActive) append(" (ACTIVE)")
+                }
                 // Every row draws bright: every row opens a
                 // detail, so none of them is inert.
                 drawText(

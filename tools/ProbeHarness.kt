@@ -468,6 +468,8 @@ import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
 import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
+import app.linkpoint.quest.xr.GroupActivate
+import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
 import app.linkpoint.quest.xr.GroupLeave
 import app.linkpoint.quest.xr.GroupLeaveTap
 import app.linkpoint.quest.xr.VrFriends
@@ -22281,8 +22283,10 @@ fun main(args: Array<String>) {
             MembershipPanelLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
-    check("MembershipDetailLayout hit-tests LEAVE and BACK, and nothing else") {
-        MembershipDetailLayout.hitAt(0.5f, 0.6758f) == MembershipDetailHit.Leave &&
+    check("MembershipDetailLayout hit-tests ACTIVATE, LEAVE and BACK, and nothing else") {
+        MembershipDetailLayout.hitAt(0.2617f, 0.6758f) == MembershipDetailHit.Activate &&
+            MembershipDetailLayout.hitAt(0.7382f, 0.6758f) == MembershipDetailHit.Leave &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6758f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.8085f) == MembershipDetailHit.Back &&
             MembershipDetailLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipDetailLayout.hitAt(Float.NaN, 0.5f) == null
@@ -22355,21 +22359,97 @@ fun main(args: Array<String>) {
         val none = renderMembershipPanelPixels(
             MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row), 1024, 512,
         )
-        // LEAVE on the composer row (400, 324).
+        // LEAVE on the composer row's right half (700, 324) —
+        // the step-56 ACTIVATE takes the left half, so the old
+        // centred point (400, 324) is the gap between them now.
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
             leaving.size == 1024 * 512 * 4 && noSession.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 400, 324), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 400, 324), 94, 234, 212) &&
-            formIs(formPx(leaving, 1024, 400, 324), 24, 90, 84) &&
+            formIs(formPx(plain, 1024, 700, 324), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 700, 324), 94, 234, 212) &&
+            formIs(formPx(leaving, 1024, 700, 324), 24, 90, 84) &&
             !plain.contentEquals(armed) && !plain.contentEquals(leaving) &&
             !plain.contentEquals(noSession) &&
-            !formIs(formPx(none, 1024, 400, 324), 45, 212, 191)
+            !formIs(formPx(none, 1024, 700, 324), 45, 212, 191)
     }
     check("group list render draws MEMBERSHIP teal on the bottom-right rect") {
         val plain = renderGroupPanelPixels(
             GroupPanelState(mode = GroupPanelMode.LIST, inviteCount = 0), 1024, 512,
         )
         formIs(formPx(plain, 1024, 744, 396), 45, 212, 191)
+    }
+
+    // --- 110. M6, step 56 — activate a group from VR
+    // (docs/M6-GROUP-ACTIVATE.md): the group tag, on the
+    // membership detail's composer row beside LEAVE —
+    // ACTIVATE makes the group the tag, a tap on the tag
+    // clears it with the zero UUID (Lumiya deactivates
+    // exactly that way), and the list marks the tag with
+    // " (ACTIVE)". There is no reply: the grid never
+    // confirms an activation, so the shell records the tag
+    // when the send succeeds.
+    check("GroupActivate records the tag by id, labels it, and clears on deactivate or fresh login") {
+        val groupA = UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1")
+        val groupB = UUID.fromString("d2d2d2d2-d2d2-d2d2-d2d2-d2d2d2d2d2d2")
+        val empty = GroupActivate.EMPTY
+        val active = empty.withActivated(groupA)
+        !empty.isActive && empty.activeId == null && empty.activateLabel(groupA) == "ACTIVATE" &&
+            active.isActive && active.isActive(groupA) && !active.isActive(groupB) &&
+            active.activateLabel(groupA) == "ACTIVE" && active.activateLabel(groupB) == "ACTIVATE" &&
+            active.deactivated() == GroupActivate.EMPTY && active.clear() == GroupActivate.EMPTY &&
+            GROUP_ACTIVATE_ZERO_UUID == UUID(0, 0)
+    }
+    check("activateGroup builds a reliable Low 368 with AgentData + the group id, and the zero UUID clears the tag") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val group = UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1")
+        val out = Messages.activateGroup(agent, session, group)
+        val r = WireReader(out.body)
+        val off = Messages.activateGroup(agent, session, GROUP_ACTIVATE_ZERO_UUID)
+        val rOff = WireReader(off.body)
+        (Msg.ActivateGroup and 0xFFFF) == 368 &&
+            out.id == Msg.ActivateGroup && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == group && r.remaining == 0 &&
+            off.id == Msg.ActivateGroup && off.reliable && off.body.size == 48 &&
+            rOff.uuid() == agent && rOff.uuid() == session && rOff.uuid() == GROUP_ACTIVATE_ZERO_UUID && rOff.remaining == 0
+    }
+    check("membership detail render draws ACTIVATE teal on the left half, lit while the tag, and names ACTIVE") {
+        val row = MembershipRow(memberA, "alpha", hasSession = true)
+        val plain = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE", activateLabel = "ACTIVATE",
+            ), 1024, 512,
+        )
+        val active = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row.copy(isActive = true),
+                leaveLabel = "LEAVE", activateLabel = "ACTIVE", activateLit = true,
+            ), 1024, 512,
+        )
+        val none = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row), 1024, 512,
+        )
+        // ACTIVATE's left half (200, 324), LEAVE's right half (700, 324).
+        plain.size == 1024 * 512 * 4 && active.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 200, 324), 45, 212, 191) &&
+            formIs(formPx(active, 1024, 200, 324), 94, 234, 212) &&
+            formIs(formPx(plain, 1024, 700, 324), 45, 212, 191) &&
+            !plain.contentEquals(active) && !plain.contentEquals(none) &&
+            !formIs(formPx(none, 1024, 200, 324), 45, 212, 191)
+    }
+    check("membership list render marks the tag with (ACTIVE) beside (CHAT)") {
+        val listed = VrMembership.fromGroupData(memberGroups()).listedMemberships()
+        val plain = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST, rows = memberRows(listed)), 1024, 512,
+        )
+        val tagged = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.LIST,
+                rows = memberRows(listed).map { if (it.id == memberA) it.copy(isActive = true) else it },
+            ), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && tagged.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(tagged)
     }
 
     println()

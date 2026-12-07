@@ -1515,6 +1515,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   is step 54's. Host-verified by ProbeHarness section 109
   (9 checks, harness 1748 total). Still owed: first run
   on a Quest.
+- [x] Activate a group from VR, step 56 (landed Dec 7,
+  2026 — docs/M6-GROUP-ACTIVATE.md): the group tag — the
+  pure-Kotlin `GroupActivate` record (the tag by id, the
+  zero UUID clearing it, Lumiya's deactivation) + the
+  region connect's `activateGroup` (reliable
+  `ActivateGroup`, Low 368 — the trunk builder, already
+  vendored byte-identical to linkpoint-base's, so no SEAM
+  entry is owed) + the membership detail's composer row
+  split into ACTIVATE / LEAVE halves (the offer detail's
+  answer-row shape) with a fourth detail line "ACTIVE:
+  YES / NO" and " (ACTIVE)" on the list rows + the
+  activity's `activeGroup` volatile, the fresh-login
+  clear, and the leave reply dropping the tag with the
+  membership. Host-verified by ProbeHarness section 110
+  (4 checks, harness 1752 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

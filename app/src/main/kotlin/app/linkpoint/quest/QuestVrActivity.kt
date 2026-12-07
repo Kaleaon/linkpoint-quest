@@ -210,6 +210,8 @@ import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.GroupLeave
 import app.linkpoint.quest.xr.GroupLeaveTap
+import app.linkpoint.quest.xr.GroupActivate
+import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
@@ -267,6 +269,7 @@ import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrMembership
+import app.linkpoint.quest.xr.MembershipEntry
 import app.linkpoint.quest.xr.MembershipDetailHit
 import app.linkpoint.quest.xr.MembershipDetailLayout
 import app.linkpoint.quest.xr.MembershipPanelHit
@@ -1336,6 +1339,19 @@ class QuestVrActivity : Activity() {
      * is the tap state; the grid's answer is [leavingGroupId].
      */
     private var groupLeave: GroupLeave = GroupLeave.EMPTY
+
+    /**
+     * The active group (M6 step 56 — docs/M6-GROUP-ACTIVATE.md):
+     * which group id — if any — is the wearer's tag this
+     * login. Loop-thread only, like [groupLeave]: the
+     * activation is a toggle on the membership detail, and
+     * the grid sends no reply, so the record follows the
+     * send. A fresh login clears it — the grid's own active
+     * group is not in AgentGroupDataUpdate — and a leave
+     * confirmed by LeaveGroupReply clears it when the left
+     * group was the tag.
+     */
+    private var activeGroup: GroupActivate = GroupActivate.EMPTY
 
     /**
      * The group whose leave is in flight (M6 step 54) —
@@ -2821,6 +2837,7 @@ class QuestVrActivity : Activity() {
                     row = MembershipRow(
                         entry.id, entry.displayName(),
                         groupLog.sessionForGroup(entry.id) != null,
+                        isActive = activeGroup.isActive(entry.id),
                     ),
                     hover = hover,
                     status = membershipStatus,
@@ -2837,6 +2854,12 @@ class QuestVrActivity : Activity() {
                         else if (groupLeave.armed && groupLeave.pendingId == entry.id) "LEAVE?"
                         else "LEAVE",
                     leaveArmed = groupLeave.armed && groupLeave.pendingId == entry.id,
+                    // ACTIVATE (M6 step 56): the detail's
+                    // other composer-row button — "ACTIVE" lit
+                    // while this group is the tag, "ACTIVATE"
+                    // otherwise; a tap on the tag clears it.
+                    activateLabel = activeGroup.activateLabel(entry.id),
+                    activateLit = activeGroup.isActive(entry.id),
                 )
             } else {
                 val listed = groupMembership.listedMemberships()
@@ -2848,6 +2871,7 @@ class QuestVrActivity : Activity() {
                         MembershipRow(
                             it.id, it.displayName(),
                             groupLog.sessionForGroup(it.id) != null,
+                            isActive = activeGroup.isActive(it.id),
                         )
                     },
                     page = page,
@@ -4422,6 +4446,16 @@ class QuestVrActivity : Activity() {
                             membershipGroupId = null
                             groupLeave = groupLeave.clearPending()
                             membershipStatus = ""
+                        }
+                        MembershipDetailHit.Activate -> {
+                            // ACTIVATE (M6 step 56): the tag
+                            // toggles — a tap on the active group
+                            // clears it, a tap on any other group
+                            // makes that one the tag. A tap while
+                            // the leave arm is live for this group
+                            // leaves the arm alone: the two
+                            // buttons are independent.
+                            activateGroupFromMembership(entry)
                         }
                         MembershipDetailHit.Leave -> {
                             if (leavingGroupId == entry.id) return
@@ -6845,6 +6879,42 @@ class QuestVrActivity : Activity() {
         groupStatusError = false
     }
 
+    /**
+     * Toggle the group tag for [entry] (M6 step 56 —
+     * docs/M6-GROUP-ACTIVATE.md): a tap on the active group
+     * clears the tag (the zero UUID goes out, Lumiya's
+     * deactivation), a tap on any other group makes that
+     * one the tag. The grid sends no reply, so the record
+     * follows the send (the step-38 delete rule): a failed
+     * send changes nothing and the status says so, because
+     * the grid still holds the old tag. The status lives
+     * on the membership view — the tag button is only there.
+     */
+    private fun activateGroupFromMembership(entry: MembershipEntry) {
+        val name = entry.displayName()
+        if (activeGroup.isActive(entry.id)) {
+            val sent = regionConnect?.activateGroup(GROUP_ACTIVATE_ZERO_UUID) ?: false
+            if (!sent) {
+                membershipStatus = "NOT CONNECTED"
+                membershipStatusError = true
+                return
+            }
+            activeGroup = activeGroup.deactivated()
+            membershipStatus = "GROUP TAG OFF"
+            membershipStatusError = false
+            return
+        }
+        val sent = regionConnect?.activateGroup(entry.id) ?: false
+        if (!sent) {
+            membershipStatus = "NOT CONNECTED"
+            membershipStatusError = true
+            return
+        }
+        activeGroup = activeGroup.withActivated(entry.id)
+        membershipStatus = "ACTIVE $name"
+        membershipStatusError = false
+    }
+
     private fun deleteInventoryItem(item: InventoryItem) {
         val name = wearDisplayName(item)
         val sent = regionConnect?.removeInventoryItem(item.id) ?: false
@@ -8644,6 +8714,12 @@ class QuestVrActivity : Activity() {
                         // closes with it, and a leave in flight
                         // dies with the list.
                         groupMembership = VrMembership.EMPTY
+                        // The tag goes with it (M6 step 56):
+                        // the grid's own active group is not in
+                        // AgentGroupDataUpdate, so a fresh login
+                        // clears the record instead of replaying
+                        // the old tag.
+                        activeGroup = GroupActivate.EMPTY
                         groupMembershipOpen = false
                         membershipGroupId = null
                         membershipPage = 0
@@ -9411,6 +9487,11 @@ class QuestVrActivity : Activity() {
                                             // this group falls back
                                             // to the list.
                                             groupMembership = groupMembership.withoutGroup(leftId)
+                                            // The tag goes with the
+                                            // membership (M6 step
+                                            // 56): a left group is
+                                            // never still the tag.
+                                            if (activeGroup.isActive(leftId)) activeGroup = activeGroup.deactivated()
                                             if (membershipGroupId == leftId) membershipGroupId = null
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"

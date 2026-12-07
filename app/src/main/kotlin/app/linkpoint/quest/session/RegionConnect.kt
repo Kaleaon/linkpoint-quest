@@ -2082,6 +2082,29 @@ class RegionConnect(
     }
 
     /**
+     * Make [groupId] our active group — the group tag
+     * (M6 step 56 — docs/M6-GROUP-ACTIVATE.md): a reliable
+     * ActivateGroup (Low 368 — the trunk builder, already
+     * vendored byte-identical to linkpoint-base's, so no
+     * SEAM entry is owed) carrying the group id inside
+     * AgentData — the base's `ViewerSession.activateGroup`
+     * sends exactly this. The zero UUID clears the tag
+     * (Lumiya deactivates with `ActivateGroup(ZeroUUID)`).
+     * There is no reply: the grid never confirms an
+     * activation, so the caller records the tag when this
+     * returns true. Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: an activation
+     * before the movement completes, or after a disconnect,
+     * has nowhere to go.
+     */
+    fun activateGroup(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.activateGroup(agentId(), sessionId(), groupId))
+        return true
+    }
+
+    /**
      * Offer [toId] a teleport to where we are (M6, step 47
      * — docs/M6-TELEPORT-LURE.md): a reliable StartLure
      * (Low 70) carrying [message] — the flat viewer's

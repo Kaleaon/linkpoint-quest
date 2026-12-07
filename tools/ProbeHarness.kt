@@ -503,6 +503,7 @@ import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.LURE_MAX_ENTRIES
+import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
 import app.linkpoint.quest.xr.LureAnswerState
@@ -512,6 +513,7 @@ import app.linkpoint.quest.xr.LurePanelHit
 import app.linkpoint.quest.xr.LurePanelLayout
 import app.linkpoint.quest.xr.LurePanelMode
 import app.linkpoint.quest.xr.LurePanelState
+import app.linkpoint.quest.xr.lureMessageToSend
 import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.GROUP_INVITE_MAX_ENTRIES
@@ -26732,6 +26734,85 @@ fun main(args: Array<String>) {
             created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
         scope.cancel()
         before && result is RegionConnectResult.Connected && after
+    }
+
+    // --- 133. M6, step 79 — a custom teleport-lure message from VR
+    // (docs/M6-TELEPORT-LURE.md): the profile view's OFFER TELEPORT
+    // is a two-tap arm now — the first tap opens the VR keyboard
+    // on LURE_MESSAGE, prefilled with "Join me", and the second tap
+    // sends the StartLure with the typed message (a blank draft
+    // sends "Join me", so tapping straight through sends exactly
+    // what step 47 sent). The wire is unchanged: the send path
+    // already took the message as a parameter.
+    check("LURE_MESSAGE_MAX_LENGTH is the wire's str1 cap") {
+        LURE_MESSAGE_MAX_LENGTH == 254
+    }
+    check("lureMessageToSend sends Join me for a blank draft") {
+        lureMessageToSend("") == LURE_OFFER_MESSAGE &&
+            lureMessageToSend("   ") == LURE_OFFER_MESSAGE
+    }
+    check("lureMessageToSend passes a typed message through") {
+        lureMessageToSend("Meet me at the beach") == "Meet me at the beach"
+    }
+    check("lureMessageToSend truncates an over-long draft to the wire cap") {
+        val long = "x".repeat(300)
+        val sent = lureMessageToSend(long)
+        sent.length == LURE_MESSAGE_MAX_LENGTH && sent == long.take(254)
+    }
+    check("offerTeleport with a custom message sends a reliable StartLure carrying it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val message = "Meet me at the beach"
+        val sent = rc.offerTeleport(chatOther, message)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.StartLure }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 52 + message.length &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 0 && r?.str1() == message && r?.u8() == 1 &&
+            r?.uuid() == chatOther && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("offerTeleport with a blank message still sends Join me") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.offerTeleport(chatOther, lureMessageToSend("   "))
+        val msg = created[0].sent.firstOrNull { it.id == Msg.StartLure }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 59 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 0 && r?.str1() == LURE_OFFER_MESSAGE && r?.u8() == 1 &&
+            r?.uuid() == chatOther && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("LURE_MESSAGE has no form rect and its label reads MESSAGE") {
+        LoginFormLayout.rect(LoginFormField.LURE_MESSAGE) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.LURE_MESSAGE !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.LURE_MESSAGE) == "MESSAGE"
+    }
+    check("profile render draws OFFER TELEPORT teal on the composer row, lit while armed") {
+        val plain = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn"), 1024, 512,
+        )
+        val armed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", lureArmed = true),
+            1024, 512,
+        )
+        val (ox, oy, ow, oh) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        val (x, y, w, h) = formRectPx(ProfilePanelLayout.payButton, 1024, 512)
+        formIs(formPx(plain, 1024, ox + 3, oy + 2), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, ox + 3, oy + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, x + 3, y + 2), 45, 212, 191) &&
+            !plain.contentEquals(armed)
     }
 
     println()

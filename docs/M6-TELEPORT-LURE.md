@@ -108,11 +108,6 @@ ACCEPT / DECLINE, and the offer from the profile view.
 
 ## What is NOT here
 
-- A custom lure message: the offer always carries the
-  flat viewer's "Join me". Typing a message on the VR
-  keyboard first is a later chunk — the send path takes
-  the message as a parameter, so the keyboard flow plugs
-  in without touching the wire.
 - A radar-row offer: the flat viewer's RadarTeleportDialog
   offers from the radar; this step offers from the profile
   (one button, one resident, no ambiguity). Offering from a
@@ -142,3 +137,65 @@ and the profile view's OFFER TELEPORT button (teal on the
 composer row, hit-tested). The Android compile + NDK
 compile + host probes + M2 verify ride `verify.sh`, as
 usual. First run on a Quest is still owed.
+
+## Step 79 — a custom lure message (Dec 7, 2026)
+
+Landed Dec 7, 2026 (remote `` — the docs follow-up fills
+in the sha). Still UNVERIFIED-ON-DEVICE: nothing here has
+run on a Quest.
+
+The offer always carried the flat viewer's "Join me" — the
+wearer could invite a resident but never say why, or where
+to. This step closes the gap: OFFER TELEPORT is a two-tap
+arm now (the pay arm's shape, M6 step 49) — the first tap
+latches the arm and opens the VR keyboard on the new
+LURE_MESSAGE field, prefilled with "Join me"; DONE returns
+with the draft standing and the status naming the message
+to send; the second tap sends the StartLure with the draft.
+A blank draft sends "Join me", so a wearer who taps
+straight through sends exactly what step 47 sent.
+
+### What landed
+
+- The pure-Kotlin `lureMessageToSend`
+  (`app/linkpoint/quest/xr/VrTeleportLure.kt`): a blank
+  draft reads as the flat default "Join me" — never a
+  refusal — and an over-long draft truncates to
+  `LURE_MESSAGE_MAX_LENGTH` (254, the trunk's
+  `Messages.startLure` `str1` cap), so the message the
+  wearer sees is the message the grid gets.
+- The `LURE_MESSAGE` keyboard field
+  (`app/linkpoint/quest/xr/LoginFormPixels.kt`): no form
+  rect (the keyboard opens on it from the profile view,
+  never from a form tap), label "MESSAGE" — a separate
+  field from every other draft so the message never
+  shares state.
+- The profile view's lure arm (`QuestVrActivity` +
+  `VrProfilePanel.kt`): `lureArmed` / `lureDraft` /
+  `lureCursor` (loop-thread only, like the pay arm);
+  OFFER TELEPORT lit while armed; the arm disarms and
+  clears on BACK, on the chat panel closing, and on a
+  fresh login, so a standing message can never fire
+  later by surprise. The member-detail profile (M6 step
+  67) rides the same dispatch, so the arm works from a
+  member's profile too.
+- No wire change: the send path already took the message
+  as a parameter (`RegionConnect.offerTeleport(toId,
+  message)`), and the StartLure body grows with the
+  message (52 + length — 59 for "Join me", as step 47
+  pinned).
+
+### Verification
+
+ProbeHarness section 133 (8 checks, harness 2026 total):
+the cap (254, the wire's `str1` cap); the message
+resolution (blank → "Join me", a typed message through,
+an over-long draft truncated to 254); the wire (a custom
+message riding a reliable StartLure with the right body
+size and text, a blank message still sending "Join me"
+at 59 bytes); the field (no form rect, not in
+formFields, label "MESSAGE"); the panel (OFFER TELEPORT
+teal plain, lit while armed, PAY untouched). The Android
+compile + NDK compile + host probes + M2 verify ride
+`verify.sh`, as usual. First run on a Quest is still
+owed.

@@ -160,7 +160,10 @@ import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
+import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
+import app.linkpoint.quest.xr.lureMessageToSend
 import app.linkpoint.quest.xr.LureDetailHit
 import app.linkpoint.quest.xr.LureDetailLayout
 import app.linkpoint.quest.xr.LurePanelHit
@@ -966,6 +969,23 @@ class QuestVrActivity : Activity() {
     private var payArmed: Boolean = false
     private var payDraft: String = ""
     private var payCursor: Int = 0
+
+    /**
+     * The lure arm on the profile view (M6 lure, step 79):
+     * whether OFFER TELEPORT is latched and the message draft
+     * the VR keyboard types. Loop-thread only, like the pay
+     * arm: the first OFFER TELEPORT tap latches the arm and
+     * opens the keyboard on LURE_MESSAGE, prefilled with the
+     * flat viewer's "Join me"; DONE returns with the draft
+     * standing; the second tap sends the offer with the draft
+     * (a blank draft sends "Join me"). Closing the profile
+     * (BACK, or the chat panel) disarms it and clears the
+     * draft, so a standing draft can never fire later by
+     * surprise; a fresh login clears it too.
+     */
+    private var lureArmed: Boolean = false
+    private var lureDraft: String = ""
+    private var lureCursor: Int = 0
 
     /**
      * The group-pay arm on the membership detail (M6 pay,
@@ -3247,6 +3267,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.LANDMARK -> landmarkDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
+                    LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
                     LoginFormField.NOTICE_BODY -> noticeBodyDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
@@ -3269,6 +3290,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.LANDMARK -> landmarkCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
+                    LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
                     LoginFormField.NOTICE_BODY -> noticeBodyCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
@@ -3654,6 +3676,7 @@ class QuestVrActivity : Activity() {
                 statusError = profileStatusError,
                 payArmed = payArmed,
                 payDraft = payDraft,
+                lureArmed = lureArmed,
                 // MUTE reads the live set each frame (M6 step
                 // 53), so a mute landing while the view is open
                 // dims its button the same frame — the same
@@ -5888,6 +5911,12 @@ class QuestVrActivity : Activity() {
                     payArmed = false
                     payDraft = ""
                     payCursor = 0
+                    // The lure arm goes with it too (M6 step
+                    // 79): a standing message can never fire
+                    // later by surprise either.
+                    lureArmed = false
+                    lureDraft = ""
+                    lureCursor = 0
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
                 ProfilePanelHit.Mute -> muteResidentFromProfile()
@@ -7653,6 +7682,21 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = peer == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.LURE_MESSAGE) {
+                        // DONE on the lure-message keyboard returns
+                        // to the profile view with the draft
+                        // standing: the status names the message to
+                        // send, so the wearer sees it before
+                        // tapping OFFER TELEPORT — a blank draft
+                        // sends "Join me", the flat viewer's
+                        // default, so the status names that.
+                        val peer = profilePeer
+                        profileStatus = when {
+                            peer == null -> "NO PROFILE OPEN"
+                            else -> "OFFER: ${lureMessageToSend(lureDraft)}"
+                        }
+                        profileStatusError = peer == null
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // DONE on the group-pay keyboard returns
                         // to the membership detail with the draft
@@ -7861,6 +7905,20 @@ class QuestVrActivity : Activity() {
                         payCursor = result.cursor.coerceAtMost(payDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.LURE_MESSAGE) {
+                        // The lure-message draft is the same, on the
+                        // LURE_MESSAGE field (M6 step 79): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the profile view, not the form. The
+                        // draft is trimmed to the wire's 254-char
+                        // cap as it is typed, so the message the
+                        // wearer sees is the message the grid gets.
+                        val result = applyKeyboardEdit(lureDraft, lureCursor, edit) ?: return
+                        lureDraft = result.text.take(LURE_MESSAGE_MAX_LENGTH)
+                        lureCursor = result.cursor.coerceAtMost(lureDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // The group-pay draft is the same, on the
                         // GROUP_PAY_AMOUNT field (M6 step 59): the
@@ -8009,6 +8067,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the membership
                 // detail, never from a form tap.
                 LoginFormField.GROUP_PAY_AMOUNT -> {}
+                // LURE MESSAGE is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 79):
+                // the keyboard opens on it from the profile
+                // view, never from a form tap.
+                LoginFormField.LURE_MESSAGE -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -9062,22 +9125,41 @@ class QuestVrActivity : Activity() {
 
     /**
      * Offers the profile's peer a teleport to where we are
-     * (M6, step 47 — docs/M6-TELEPORT-LURE.md) — loop thread.
-     * The offer rides the region connect's `offerTeleport`
-     * (StartLure, Low 70, with the flat viewer's "Join me"
-     * message). No peer, or a send with nowhere to go (not
-     * connected), sends nothing — the first says nothing
-     * (there is no peer to offer to), the last says so on the
-     * view's status line; offering ourselves is refused by
-     * the connect and reads "CANNOT OFFER YOURSELF". A sent
-     * offer says "OFFER SENT" — the wearer sees the offer in
-     * the profile, which is the confirmation. The send itself
-     * rides the circuit's thread-safe `send` (atomic sequence
-     * + channel), so the loop thread may call it.
+     * (M6, step 47 — docs/M6-TELEPORT-LURE.md; step 79 adds
+     * the typed message) — loop thread. The first OFFER
+     * TELEPORT tap latches the lure arm and opens the VR
+     * keyboard on LURE_MESSAGE, prefilled with the flat
+     * viewer's "Join me"; DONE returns with the draft
+     * standing and the status naming the message to send.
+     * The second tap sends the offer through the region
+     * connect's `offerTeleport` (StartLure, Low 70) with
+     * the draft — a blank draft sends "Join me", so a
+     * wearer who taps straight through sends exactly what
+     * step 47 sent. No peer sends nothing, silently (there
+     * is no peer to offer to); a send with nowhere to go
+     * (not connected) stays armed, so the wearer retries
+     * instead of starting over; offering ourselves is
+     * refused by the connect and reads "CANNOT OFFER
+     * YOURSELF". A sent offer disarms, clears the draft
+     * and says "OFFER SENT" — the wearer sees the offer in
+     * the profile, which is the confirmation. The send
+     * itself rides the circuit's thread-safe `send` (atomic
+     * sequence + channel), so the loop thread may call it.
      */
     private fun offerTeleportFromProfile() {
         val peer = profilePeer ?: return
-        val sent = regionConnect?.offerTeleport(peer) ?: false
+        if (!lureArmed) {
+            lureArmed = true
+            lureDraft = LURE_OFFER_MESSAGE
+            lureCursor = lureDraft.length
+            this.keyboardField = LoginFormField.LURE_MESSAGE
+            keyboard.reset()
+            profileStatus = "ENTER MESSAGE"
+            profileStatusError = false
+            return
+        }
+        val message = lureMessageToSend(lureDraft)
+        val sent = regionConnect?.offerTeleport(peer, message) ?: false
         if (!sent) {
             profileStatus = if (peer == viewerSession?.agentUuid) {
                 "CANNOT OFFER YOURSELF"
@@ -9087,6 +9169,9 @@ class QuestVrActivity : Activity() {
             profileStatusError = true
             return
         }
+        lureArmed = false
+        lureDraft = ""
+        lureCursor = 0
         profileStatus = "OFFER SENT"
         profileStatusError = false
     }
@@ -11035,6 +11120,10 @@ class QuestVrActivity : Activity() {
         payArmed = false
         payDraft = ""
         payCursor = 0
+        // The lure arm goes with it too (M6 step 79).
+        lureArmed = false
+        lureDraft = ""
+        lureCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -12847,6 +12936,12 @@ class QuestVrActivity : Activity() {
                         payArmed = false
                         payDraft = ""
                         payCursor = 0
+                        // The lure arm disarms with its draft
+                        // too (M6 step 79) — the profile itself
+                        // closes with the panel above.
+                        lureArmed = false
+                        lureDraft = ""
+                        lureCursor = 0
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0

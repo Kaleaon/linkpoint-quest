@@ -76,6 +76,7 @@ data class ProfilePanelState(
     val payArmed: Boolean = false,
     val payDraft: String = "",
     val muted: Boolean = false,
+    val lureArmed: Boolean = false,
 )
 
 /** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, or PAY. */
@@ -85,7 +86,11 @@ sealed interface ProfilePanelHit {
     /**
      * OFFER TELEPORT — invites the peer to teleport to where
      * we are (M6, step 47): the region connect's StartLure
-     * with the flat viewer's "Join me" message.
+     * with the flat viewer's "Join me" message — or the
+     * message the wearer typed, since step 79: the first tap
+     * latches the lure arm and opens the VR keyboard for the
+     * message; the second tap, with the draft standing,
+     * sends the offer.
      */
     object OfferTeleport : ProfilePanelHit
     /**
@@ -311,9 +316,12 @@ fun renderProfilePanelPixels(
     // OFFER TELEPORT: teal, the left third of the composer
     // row — the peer's id is known even while the profile
     // is loading, so the button is live whenever the view
-    // is up. The label is long ("OFFER TELEPORT" is 14
-    // chars) and the third rect is 293 px at the default
-    // panel size, so it fits at value type.
+    // is up. Lit while the lure arm is latched (M6 step 79
+    // — the inventory buttons' discipline), so the wearer
+    // sees the second tap is the send. The label is long
+    // ("OFFER TELEPORT" is 14 chars) and the third rect is
+    // 293 px at the default panel size, so it fits at value
+    // type.
     val (ox, oy, ow, oh) = intArrayOf(
         (ProfilePanelLayout.offerButton.x * width).toInt(),
         (ProfilePanelLayout.offerButton.y * height).toInt(),
@@ -321,7 +329,8 @@ fun renderProfilePanelPixels(
         (ProfilePanelLayout.offerButton.h * height).toInt(),
     )
     val offerHovered = state.hover?.let { ProfilePanelLayout.offerButton.contains(it.u, it.v) } ?: false
-    fillRect(pixels, width, height, ox, oy, ow, oh, if (offerHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    val offerFill = if (state.lureArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, ox, oy, ow, oh, if (offerHovered) BUTTON_FILL_HOVER else offerFill)
     if (offerHovered) {
         drawRectOutline(pixels, width, height, ox, oy, ow, oh, pxScale(2, height), HOVER_OUTLINE)
     }

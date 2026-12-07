@@ -28,8 +28,11 @@ import java.util.UUID
  * rides TeleportLureRequest (Low 71, flags 0) on the lure's
  * session id as the transaction id. The flat viewer's
  * `ViewerSession.offerTeleport` sends the StartLure with the
- * message "Join me" (the wearer types no message here — the
- * flat default stands), and its `acceptOffer` answers a
+ * message "Join me"; step 79 lets the wearer type the
+ * message first on the VR keyboard (docs/M6-TELEPORT-LURE.md)
+ * — a blank draft sends "Join me" still, so the default
+ * stands unless the wearer replaces it — and its
+ * `acceptOffer` answers a
  * lure with TeleportLureRequest after starting a teleport
  * session; its `declineOffer` sends NOTHING for a lure —
  * declining is a local drop, not a message — and this shell
@@ -69,6 +72,26 @@ const val LURE_MAX_ENTRIES: Int = 20
 
 /** The message a lure offer carries when the wearer sends one — the flat viewer's default. */
 const val LURE_OFFER_MESSAGE: String = "Join me"
+
+/**
+ * The longest lure message the wire carries — the trunk's
+ * `Messages.startLure` packs the message as `str1` with
+ * `take(254)`, so a longer draft would lose its tail on the
+ * wire; the keyboard trims to this cap as it is typed.
+ */
+const val LURE_MESSAGE_MAX_LENGTH: Int = 254
+
+/**
+ * The message an offered lure carries (M6, step 79): the
+ * wearer's draft, or the flat viewer's "Join me" when the
+ * draft is blank — a blank message is the default, never a
+ * refusal, so a wearer who arms the offer and taps straight
+ * through sends exactly what step 47 sent. Over-long drafts
+ * truncate to the wire cap, so the message the wearer sees
+ * is the message the grid gets.
+ */
+fun lureMessageToSend(draft: String): String =
+    if (draft.isBlank()) LURE_OFFER_MESSAGE else draft.take(LURE_MESSAGE_MAX_LENGTH)
 
 /** Whether a teleport lure is still waiting for an answer, and which answer it got. */
 enum class LureAnswerState {

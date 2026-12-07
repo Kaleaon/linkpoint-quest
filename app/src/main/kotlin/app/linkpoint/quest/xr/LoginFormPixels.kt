@@ -195,6 +195,17 @@ enum class LoginFormField {
      * prefilled with the region name, not the folder's.
      */
     LANDMARK,
+    /**
+     * The lure-message draft (M6 step 79) — the VR
+     * keyboard's field when it types the message a
+     * teleport-lure offer carries. Same discipline as CHAT:
+     * no form rect, opened from the profile view, never
+     * from a form tap. A separate field from every other
+     * draft so the message never shares state — a lure
+     * typed after a payment starts prefilled with
+     * "Join me", not the amount.
+     */
+    LURE_MESSAGE,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -293,11 +304,12 @@ object LoginFormLayout {
         LoginFormField.NOTICE_SUBJECT -> "SUBJECT"
         LoginFormField.NOTICE_BODY -> "MESSAGE"
         LoginFormField.LANDMARK -> "LANDMARK"
+        LoginFormField.LURE_MESSAGE -> "MESSAGE"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -312,6 +324,7 @@ object LoginFormLayout {
                 it != LoginFormField.ROLE_DESCRIPTION &&
                 it != LoginFormField.ROLE_TITLE &&
                 it != LoginFormField.NEW_FOLDER && it != LoginFormField.LANDMARK &&
+                it != LoginFormField.LURE_MESSAGE &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
                 it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
@@ -395,6 +408,10 @@ object LoginFormLayout {
         // as CHAT (the keyboard opens on it from the landmark
         // picker, M6 step 77).
         LoginFormField.LANDMARK -> PanelRect(0f, 0f, 0f, 0f)
+        // LURE MESSAGE has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the profile view, M6 step 79).
+        LoginFormField.LURE_MESSAGE -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

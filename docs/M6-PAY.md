@@ -1,6 +1,6 @@
 # M6, step 49 — pay L$ to a resident from VR (Dec 6, 2026)
 
-Landed Dec 6, 2026 (remote TBD — docs follow-up after landing). Still
+Landed Dec 6, 2026 (remote 083b9a2a8f89e92f15c3c345332de948a0c47236). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The step-48 balance ("L$ 1234" on the flat status line) told

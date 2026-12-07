@@ -91,4 +91,4 @@ is still owed.
 
 ## Remote sha
 
-<!-- Filled in by the docs follow-up after landing. -->
+Landed Dec 7, 2026 (remote `1ac2c77888057598b697efa50733c7ac2ecbcb16`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.

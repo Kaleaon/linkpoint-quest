@@ -1298,6 +1298,26 @@ section, docs/M2-RIG-PLACEMENT.md.
   picked row reading " (GIVE?)". Host-verified by ProbeHarness
   section 99 (16 checks, harness 1585 total). Still owed: first
   run on a Quest.
+- [x] The resident profile view from VR, step 46 (landed Dec 6,
+  2026 — docs/M6-PROFILE.md): the pure-Kotlin `VrProfile`
+  cache (one `ProfileEntry` per resident — about, born-on,
+  partner id, profile URL, image id — from the trunk's
+  `Incoming.AvatarProperties`, the display name resolving live
+  through the display-name cache, "Resident" while unresolved)
+  + the region connect's `requestProfile` (reliable
+  `AvatarPropertiesRequest`, Low 169 — the trunk's builder) +
+  the `onProfile` listener (the trunk's `AvatarProperties`
+  decode, Low 171 — already vendored, so no SEAM entry is owed)
+  + the profile view on the same quad panel (NAME / BORN /
+  PARTNER / ABOUT wrapped to four lines / URL, "-" for a blank
+  field, no partner for a zero partner id, "LOADING..." while
+  the request is in flight, "COULD NOT LOAD" on a failure)
+  reached from the IM thread view's PROFILE button (top-right,
+  the chat view's IMS rect, which the thread view hides) + the
+  activity's `openProfile` (a cached profile opens without a
+  request; a failed profile retries on reopen). Host-verified
+  by ProbeHarness section 100 (18 checks, harness 1603 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

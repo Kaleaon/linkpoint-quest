@@ -533,6 +533,20 @@ class RegionConnect(
      */
     private val onAvatarAnimation: ((Incoming.AvatarAnimation) -> Unit)? = null,
     /**
+     * Called with a resident's profile (M6 profile view, step
+     * 46 — docs/M6-PROFILE.md): the decoded `Incoming
+     * .AvatarProperties` (AvatarPropertiesReply, Low 171), as
+     * the circuit delivers it. The simulator sends it in answer
+     * to the [requestProfile] this connect makes — the listener's
+     * model caches it by avatar id, and a reply for an avatar
+     * nobody asked about is cached all the same (the grid only
+     * answers a request, so an unasked reply cannot arrive).
+     * Null means nobody listens: the reply is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread itself.
+     */
+    private val onProfile: ((Incoming.AvatarProperties) -> Unit)? = null,
+    /**
      * Called when the simulator starts a teleport we asked for
      * (M6 teleport, step 19 — docs/M6-TELEPORT.md): the decoded
      * `Incoming.TeleportStart`, as the circuit delivers it. The
@@ -1465,6 +1479,15 @@ class RegionConnect(
                 // connection.
                 onAvatarAnimation?.invoke(m)
             }
+            is Incoming.AvatarProperties -> {
+                // A resident's profile (M6 profile view, step 46
+                // — docs/M6-PROFILE.md): the reply goes to the
+                // listener (the activity's profile cache); the
+                // connect itself never answers a profile on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onProfile?.invoke(m)
+            }
             is Incoming.MapBlocks -> {
                 // The region-name lookup's answer (M6 teleport,
                 // step 19 — docs/M6-TELEPORT.md): the blocks go
@@ -1895,6 +1918,31 @@ class RegionConnect(
             Messages.scriptAnswerYes(
                 agentId(), sessionId(), answer.taskId, answer.itemId,
                 answer.questions,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one resident's profile (M6
+     * profile view, step 46 — docs/M6-PROFILE.md): a reliable
+     * AvatarPropertiesRequest (Low 169) carrying our agent +
+     * session ids and the avatar id. The reply arrives as
+     * `Incoming.AvatarProperties` on the [onProfile]
+     * listener — the caller owns the cache (the activity
+     * marks the id loading before this returns, and failed
+     * when it returns false, so a failed send never reads as
+     * a profile still coming). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: a
+     * request before the movement completes, or after a
+     * disconnect, has nowhere to go.
+     */
+    fun requestProfile(avatarId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarPropertiesRequest(
+                agentId(), sessionId(), avatarId,
             ),
         )
         return true

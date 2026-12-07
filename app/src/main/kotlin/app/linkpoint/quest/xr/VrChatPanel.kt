@@ -284,6 +284,16 @@ fun renderChatPanelPixels(
     title: String = "CHAT",
     doneLabel: String = "DONE",
     showImButton: Boolean = true,
+    /**
+     * Whether the PROFILE button draws (M6 profile view, step
+     * 46 — docs/M6-PROFILE.md): the IM thread view passes
+     * true — the thread view hides the IMS button, so the
+     * top-right rect is free, and PROFILE opens the thread's
+     * peer's profile. The chat view, the group session view
+     * and every other caller leave it false — the rect is the
+     * IMS button's there, or the view has no peer to profile.
+     */
+    showProfileButton: Boolean = false,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -424,6 +434,28 @@ fun renderChatPanelPixels(
         }
         val teleportY = ty + (th - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "TELEPORT", valueScale, tx + tw / 2, teleportY, BUTTON_TEXT)
+    }
+
+    // PROFILE — top-right, the IMS button's rect (M6 step 46):
+    // the thread view hides IMS, so the rect is free — PROFILE
+    // opens the thread's peer's profile. Drawn only when the
+    // caller asks (the IM thread view): the chat view's rect is
+    // the IMS button's, and the group session view has no peer
+    // to profile.
+    if (showProfileButton) {
+        val (px, py, pw, ph) = intArrayOf(
+            (ChatPanelLayout.imButton.x * width).toInt(),
+            (ChatPanelLayout.imButton.y * height).toInt(),
+            (ChatPanelLayout.imButton.w * width).toInt(),
+            (ChatPanelLayout.imButton.h * height).toInt(),
+        )
+        val profileHovered = state.hover?.let { ChatPanelLayout.imButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, px, py, pw, ph, if (profileHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (profileHovered) {
+            drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val profileY = py + (ph - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "PROFILE", lineScale, px + pw / 2, profileY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

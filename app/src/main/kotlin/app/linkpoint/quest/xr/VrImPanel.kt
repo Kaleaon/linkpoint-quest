@@ -220,6 +220,10 @@ fun renderImPanelPixels(
             title = state.peerName.ifBlank { CHAT_FALLBACK_SENDER },
             doneLabel = "BACK",
             showImButton = false,
+            // PROFILE (M6 step 46): the thread view hides the
+            // IMS button, so the top-right rect is free — it
+            // opens this peer's profile.
+            showProfileButton = true,
         )
     }
     val pixels = ByteArray(width * height * 4)

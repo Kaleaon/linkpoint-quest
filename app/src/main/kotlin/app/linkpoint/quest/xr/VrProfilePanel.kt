@@ -1,0 +1,259 @@
+package app.linkpoint.quest.xr
+
+import java.util.UUID
+import kotlin.math.max
+
+/**
+ * M6 parity, step 46 — the resident profile view
+ * (docs/M6-PROFILE.md).
+ *
+ * Pure Kotlin, no Android imports: the profile step 46 built
+ * ([VrProfile]) becomes something the wearer can read while
+ * in-world. The IM thread view gains a PROFILE button —
+ * top-right, the chat view's IMS rect, which the thread view
+ * hides — that opens the profile for the thread's peer; the
+ * view is a sub-view of the IM thread view, so BACK returns
+ * to the thread and closing the chat panel closes the profile
+ * with it. The panel is the same quad swapchain, the same
+ * panel geometry, the same laser + trigger-click pointer as
+ * the form, the keyboard, the capture view, the chat view, the
+ * IM view and the rest — no native change rides this step.
+ *
+ * The view: NAME / BORN / PARTNER / ABOUT (wrapped, up to
+ * four lines) / URL — one line each in the log's area, the
+ * offer detail's shape (docs/M6-CHAT.md, step 9), so the
+ * detail views can never drift. A blank field reads "-" —
+ * never a blank row, and never an invented value: a blank
+ * born-on is no date, a zero partner id is no partner (the
+ * PARTNER row reads "-" either way — the row never claims a
+ * partner the grid did not name), a blank URL is no link.
+ * The display name and the partner's name come from the
+ * region connect's display-name cache at render time (the
+ * friends list's discipline) — an unresolved name reads
+ * "Resident", never a UUID. While the request is in flight
+ * the view reads "LOADING..."; a failed request reads
+ * "COULD NOT LOAD" — the wearer reopens the view to retry,
+ * never a stale error.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One snapshot of the profile view, as the panel draws it.
+ * [displayName] is the peer's resolved name ("Resident" while
+ * unresolved); [entry] the cached profile, or null while it
+ * has not arrived; [partnerName] the partner's resolved name
+ * ("Resident" while unresolved, blank when there is no
+ * partner); [loading] while the request is in flight;
+ * [failed] when the last request failed. [hover] is the loop
+ * thread's live hover. [status] is the one-line confirmation /
+ * refusal shown at the bottom.
+ */
+data class ProfilePanelState(
+    val displayName: String = "",
+    val entry: ProfileEntry? = null,
+    val partnerName: String = "",
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the profile view — BACK, the only action. */
+sealed interface ProfilePanelHit {
+    /** BACK — returns to the IM thread. */
+    object Back : ProfilePanelHit
+}
+
+/**
+ * The profile view's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests. The
+ * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
+ * fractions are the 1024×512 pixel layout (title at y 20, the
+ * fields at y 52..292 — NAME 52, BORN 84, PARTNER 116, the
+ * ABOUT label 148, the wrapped ABOUT lines 176..260, URL 292
+ * — BACK at y 392..436, the form's button rect, the status
+ * line at y 478), so the layout survives any panel size. The
+ * rows sit in the log's area, at the log's 28 px pitch, so the
+ * profile reads as a detail view, not a new shape.
+ */
+object ProfilePanelLayout {
+    /** NAME — the peer's resolved name. */
+    val nameRow = PanelRect(0.0469f, 0.1016f, 0.9062f, 0.0547f)
+    /** BORN — the grid's born-on string, or "-" when blank. */
+    val bornRow = PanelRect(0.0469f, 0.1641f, 0.9062f, 0.0547f)
+    /** PARTNER — the partner's resolved name, or "-" when none. */
+    val partnerRow = PanelRect(0.0469f, 0.2266f, 0.9062f, 0.0547f)
+    /** ABOUT — the label row; the wrapped lines live below it. */
+    val aboutLabelRow = PanelRect(0.0469f, 0.2891f, 0.9062f, 0.0547f)
+    /** The wrapped ABOUT lines — four lines at 28 px pitch. */
+    val aboutArea = PanelRect(0.0469f, 0.3438f, 0.9062f, 0.2188f)
+    /** URL — the profile URL, or "-" when blank. */
+    val urlRow = PanelRect(0.0469f, 0.5703f, 0.9062f, 0.0547f)
+
+    /**
+     * The profile hit at a click's UV, or null when the click
+     * lands on no hit (title, fields, gaps, status line).
+     * BACK is the only action — the fields are read, not
+     * pressed. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): ProfilePanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
+        return null
+    }
+}
+
+/**
+ * Renders the profile view into RGBA8 pixels, top row first —
+ * the same convention as the form, the keyboard, the capture
+ * view and the chat view, so the upload swizzles R↔B for a BGRA
+ * runtime exactly like the copy does. [width] / [height] must
+ * be positive (a programming error throws); any size works —
+ * the layout is fractional, the font scales with the height.
+ *
+ * Loading reads "LOADING..." in the rows' area; a failed
+ * request — or no entry with no request in flight — reads
+ * "COULD NOT LOAD", so an empty profile never reads as a
+ * broken panel. A loaded profile draws NAME / BORN / PARTNER /
+ * ABOUT / URL — one line each, a field longer than the rows'
+ * area clipping to its prefix, the ABOUT wrapped to four
+ * lines with "..." on the cut. A status longer than the panel
+ * clips to its centred prefix.
+ */
+fun renderProfilePanelPixels(
+    state: ProfilePanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "PROFILE", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The rows' area — the log's area, so the loading / failed
+    // hint sits where the fields will.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    val entry = state.entry
+    when {
+        state.loading -> {
+            drawTextCentred(
+                pixels, width, height, "LOADING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        }
+        entry == null || state.failed -> {
+            drawTextCentred(
+                pixels, width, height, "COULD NOT LOAD", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        }
+        else -> {
+            val maxChars = max(1, lw / (6 * lineScale))
+            // NAME / BORN / PARTNER — one line each, in the
+            // layout's rows. A blank born-on reads "-"; a
+            // partner reads "-" when the grid named none (the
+            // zero UUID) — the row never claims a partner the
+            // grid did not name.
+            val nameLine = "NAME: ${state.displayName.ifBlank { "Resident" }}"
+            val bornLine = "BORN: ${entry.bornOn.ifBlank { "-" }}"
+            val partnerLine = if (entry.partnerId == UUID(0, 0)) {
+                "PARTNER: -"
+            } else {
+                "PARTNER: ${state.partnerName.ifBlank { "Resident" }}"
+            }
+            val fieldLines = listOf(
+                ProfilePanelLayout.nameRow to nameLine,
+                ProfilePanelLayout.bornRow to bornLine,
+                ProfilePanelLayout.partnerRow to partnerLine,
+            )
+            fieldLines.forEach { (row, line) ->
+                val y = (row.y * height).toInt() +
+                    (linePitch - 7 * lineScale) / 2
+                drawText(
+                    pixels, width, height, line.take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+            // ABOUT — the label row, then the wrapped lines in
+            // the ABOUT area; a blank about reads "-" on the
+            // label row and draws no lines below it.
+            val aboutLabelY = (ProfilePanelLayout.aboutLabelRow.y * height).toInt() +
+                (linePitch - 7 * lineScale) / 2
+            if (entry.aboutText.isBlank()) {
+                drawText(
+                    pixels, width, height, "ABOUT: -",
+                    lineScale, lx, aboutLabelY, VALUE_TEXT,
+                )
+            } else {
+                drawText(
+                    pixels, width, height, "ABOUT:",
+                    lineScale, lx, aboutLabelY, VALUE_TEXT,
+                )
+                val aboutLines = profileAboutLines(entry.aboutText, maxChars)
+                val aboutY = (ProfilePanelLayout.aboutArea.y * height).toInt()
+                aboutLines.forEachIndexed { i, line ->
+                    val y = aboutY + i * linePitch + (linePitch - 7 * lineScale) / 2
+                    drawText(
+                        pixels, width, height, line.take(maxChars),
+                        lineScale, lx, y, VALUE_TEXT,
+                    )
+                }
+            }
+            // URL — the profile URL, or "-" when the grid sent none.
+            val urlY = (ProfilePanelLayout.urlRow.y * height).toInt() +
+                (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height,
+                "URL: ${entry.profileUrl.ifBlank { "-" }}".take(maxChars),
+                lineScale, lx, urlY, VALUE_TEXT,
+            )
+        }
+    }
+
+    // BACK: teal, centred under the rows.
+    val (bx, by, bw, bh) = intArrayOf(
+        (ImPanelLayout.backButton.x * width).toInt(),
+        (ImPanelLayout.backButton.y * height).toInt(),
+        (ImPanelLayout.backButton.w * width).toInt(),
+        (ImPanelLayout.backButton.h * height).toInt(),
+    )
+    val backHovered = state.hover?.let { ImPanelLayout.backButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, bx, by, bw, bh, if (backHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (backHovered) {
+        drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val backY = by + (bh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

@@ -464,6 +464,15 @@ import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
 import app.linkpoint.quest.xr.VrFriends
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
+import app.linkpoint.quest.xr.PROFILE_ABOUT_MAX_LINES
+import app.linkpoint.quest.xr.ProfileEntry
+import app.linkpoint.quest.xr.ProfilePanelHit
+import app.linkpoint.quest.xr.ProfilePanelLayout
+import app.linkpoint.quest.xr.ProfilePanelState
+import app.linkpoint.quest.xr.VrProfile
+import app.linkpoint.quest.xr.profileAboutLines
+import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -11899,7 +11908,7 @@ fun main(args: Array<String>) {
         formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
             formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
     }
-    check("im thread render draws the peer title, the lines, and BACK, and hides the IMS button") {
+    check("im thread render draws the peer title, the lines, and BACK, and PROFILE where IMS was") {
         val log = VrImLog.EMPTY
             .appendIncoming(
                 imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
@@ -11918,7 +11927,10 @@ fun main(args: Array<String>) {
         formCount(pixels, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0 &&
             formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
             formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
-            formCount(pixels, 1024, ix, iy, iw, ih, 45, 212, 191) == 0
+            // PROFILE (M6 step 46) wears the IMS rect on the
+            // thread view — the IMS button is hidden, the
+            // rect is not empty: it carries PROFILE's teal.
+            formCount(pixels, 1024, ix, iy, iw, ih, 45, 212, 191) > 0
     }
     check("im thread render dims SEND while the draft is blank") {
         val blank = renderImPanelPixels(
@@ -19886,6 +19898,231 @@ fun main(args: Array<String>) {
         val ok = !rc.giveInventoryItem(item, otherId, "Pyn") && created.isEmpty()
         scope.cancel()
         ok
+    }
+
+    // --- 100. M6, step 46 — the resident profile view
+    // (docs/M6-PROFILE.md): the IM thread view gains a PROFILE
+    // button — top-right, the chat view's IMS rect, which the
+    // thread view hides — that opens the peer's profile: the
+    // dataserver's AvatarPropertiesReply (Low 171) over the
+    // trunk's AvatarPropertiesRequest (Low 169, reliable) +
+    // AvatarProperties decode, cached by avatar id for the
+    // login, the view showing NAME / BORN / PARTNER / ABOUT
+    // (wrapped, four lines) / URL with "-" for a blank field
+    // and no partner for a zero partner id. A cached profile
+    // opens without a request; a failed request retries when
+    // the wearer reopens the view; the partner's name resolves
+    // through the display-name cache, "Resident" while it has
+    // not.
+    val profilePeerId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+    val profilePartnerId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+    val profileImageId = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    fun profileReplyBody(
+        avatar: UUID = profilePeerId,
+        partner: UUID = profilePartnerId,
+        about: String = "Builder of small worlds.",
+        born: String = "2007-03-14",
+        url: String = "https://example.invalid/pyn",
+    ) = WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .uuid(avatar).uuid(profileImageId).uuid(UUID(0, 0)).uuid(partner)
+        .str2(about).str1("").str1(born).str1(url).bin1(byteArrayOf(0))
+        .u32(0L).toByteArray()
+    check("profileEntryOf keeps the wire fields and nothing invented") {
+        val props = Incoming.AvatarProperties(
+            profilePeerId, profileImageId, profilePartnerId,
+            "Builder of small worlds.", "2007-03-14",
+            "https://example.invalid/pyn", 0L,
+        )
+        val entry = profileEntryOf(props)
+        entry == ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+    }
+    check("VrProfile starts empty: no entry, nothing loading, nothing failed") {
+        val cache = VrProfile.EMPTY
+        cache.entryFor(profilePeerId) == null &&
+            !cache.isLoading(profilePeerId) && !cache.hasFailed(profilePeerId)
+    }
+    check("markLoading clears a failure so a retry is never stuck on the old error") {
+        val cache = VrProfile.EMPTY.markFailed(profilePeerId).markLoading(profilePeerId)
+        cache.isLoading(profilePeerId) && !cache.hasFailed(profilePeerId) &&
+            cache.entryFor(profilePeerId) == null
+    }
+    check("markFailed clears loading and keeps the cache otherwise") {
+        val cache = VrProfile.EMPTY.markLoading(profilePeerId).markFailed(profilePeerId)
+        cache.hasFailed(profilePeerId) && !cache.isLoading(profilePeerId)
+    }
+    check("withEntry caches the profile and clears loading and failed alike") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val cache = VrProfile.EMPTY.markLoading(profilePeerId)
+            .markFailed(profilePeerId).markLoading(profilePeerId)
+            .withEntry(entry)
+        cache.entryFor(profilePeerId) == entry &&
+            !cache.isLoading(profilePeerId) && !cache.hasFailed(profilePeerId)
+    }
+    check("profileAboutLines wraps on word boundaries and caps at four lines with ...") {
+        val long = "one two three four five six seven eight nine ten eleven twelve " +
+            "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+        val lines = profileAboutLines(long, 20)
+        lines.size == PROFILE_ABOUT_MAX_LINES &&
+            lines.last().endsWith("...") &&
+            lines.all { it.length <= 20 }
+    }
+    check("profileAboutLines leaves a short about whole and a blank about empty") {
+        profileAboutLines("Builder of small worlds.", 40) == listOf("Builder of small worlds.") &&
+            profileAboutLines("", 40).isEmpty() &&
+            profileAboutLines("   ", 40).isEmpty()
+    }
+    check("profileAboutLines does not mark an about that fits in four lines") {
+        val four = "aaa bbb ccc\nddd eee fff\nggg hhh iii\njjj kkk lll"
+        val lines = profileAboutLines(four, 20)
+        lines.size == 4 && lines.none { it.endsWith("...") }
+    }
+    check("avatarPropertiesRequest is reliable Low 169 with agent, session, avatar in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.avatarPropertiesRequest(agent, session, profilePeerId)
+        val r = WireReader(out.body)
+        out.id == Msg.AvatarPropertiesRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == profilePeerId &&
+            r.remaining == 0
+    }
+    check("Messages.parse decodes AvatarPropertiesReply field-for-field") {
+        val parsed = Messages.parse(Msg.AvatarPropertiesReply, profileReplyBody())
+        parsed is Incoming.AvatarProperties &&
+            parsed.avatarId == profilePeerId && parsed.imageId == profileImageId &&
+            parsed.partnerId == profilePartnerId &&
+            parsed.aboutText == "Builder of small worlds." &&
+            parsed.bornOn == "2007-03-14" &&
+            parsed.profileUrl == "https://example.invalid/pyn" && parsed.flags == 0L
+    }
+    check("requestProfile sends a reliable AvatarPropertiesRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestProfile(profilePeerId)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.AvatarPropertiesRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profilePeerId && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestProfile before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.requestProfile(profilePeerId) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("region connect delivers AvatarProperties to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.AvatarProperties>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onProfile = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.AvatarPropertiesReply, profileReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 &&
+            seen[0].avatarId == profilePeerId &&
+            seen[0].aboutText == "Builder of small worlds." &&
+            seen[0].partnerId == profilePartnerId
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("region connect without a profile listener drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.AvatarPropertiesReply, profileReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("profile layout: BACK hits the form button rect and nothing else hits") {
+        ProfilePanelLayout.hitAt(0.5f, 0.8086f) == ProfilePanelHit.Back &&
+            ProfilePanelLayout.hitAt(0.5f, 0.5f) == null &&
+            ProfilePanelLayout.hitAt(0.1f, 0.8086f) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.8086f) == null
+    }
+    check("profile render: loading, failed and loaded are three different panels") {
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", loading = true), 1024, 512,
+        )
+        val failed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
+        )
+        val loaded = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    profilePeerId, "Builder of small worlds.", "2007-03-14",
+                    profilePartnerId, "https://example.invalid/pyn", profileImageId,
+                ),
+                partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        loading.size == 1024 * 512 * 4 && failed.size == 1024 * 512 * 4 &&
+            loaded.size == 1024 * 512 * 4 &&
+            !loading.contentEquals(failed) && !loading.contentEquals(loaded) &&
+            !failed.contentEquals(loaded)
+    }
+    check("profile render draws BACK teal and a no-partner profile differs from a partnered one") {
+        val partnered = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    profilePeerId, "Builder.", "2007-03-14",
+                    profilePartnerId, "", profileImageId,
+                ),
+                partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        val single = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    profilePeerId, "Builder.", "2007-03-14",
+                    UUID(0, 0), "", profileImageId,
+                ),
+            ),
+            1024, 512,
+        )
+        partnered.size == 1024 * 512 * 4 && single.size == 1024 * 512 * 4 &&
+            formIs(formPx(partnered, 1024, 400, 394), 45, 212, 191) &&
+            !partnered.contentEquals(single)
+    }
+    check("thread view draws PROFILE teal in the IMS rect only when asked") {
+        val state = ChatPanelState(lines = emptyList())
+        val plain = renderChatPanelPixels(
+            state, 1024, 512, title = "Pyn", doneLabel = "BACK", showImButton = false,
+        )
+        val withProfile = renderChatPanelPixels(
+            state, 1024, 512, title = "Pyn", doneLabel = "BACK", showImButton = false,
+            showProfileButton = true,
+        )
+        plain.size == 1024 * 512 * 4 && withProfile.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(withProfile) &&
+            formIs(formPx(withProfile, 1024, 850, 11), 45, 212, 191)
     }
 
     println()

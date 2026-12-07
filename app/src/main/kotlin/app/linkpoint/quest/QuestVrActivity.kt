@@ -142,6 +142,12 @@ import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
 import app.linkpoint.quest.xr.VrFriends
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
+import app.linkpoint.quest.xr.ProfilePanelHit
+import app.linkpoint.quest.xr.ProfilePanelLayout
+import app.linkpoint.quest.xr.ProfilePanelState
+import app.linkpoint.quest.xr.VrProfile
+import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -714,6 +720,23 @@ class QuestVrActivity : Activity() {
     private var friends: VrFriends = VrFriends.EMPTY
 
     /**
+     * The profiles this login (M6 profile view, step 46 —
+     * docs/M6-PROFILE.md): one entry per resident whose
+     * profile the grid sent, fed by the region connect's
+     * onProfile listener (AvatarPropertiesReply). Volatile,
+     * like imLog: the region scope writes it while the loop
+     * thread reads it (the pixels provider) and the loop
+     * thread writes it too (opening a profile marks it
+     * loading), and the cache is an immutable value, so one
+     * volatile write swaps the whole cache — no torn reads. A
+     * fresh login starts an empty cache (a new account is a
+     * new set of profiles); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var profiles: VrProfile = VrProfile.EMPTY
+
+    /**
      * The typing presence (M6 chat, step 7 —
      * docs/M6-CHAT.md): which correspondents are typing right
      * now, fed by the region connect's onTyping listener
@@ -1025,6 +1048,45 @@ class QuestVrActivity : Activity() {
      */
     private var lastFriendListPixels: ByteArray? = null
     private var lastFriendListState: FriendListPanelState? = null
+
+    /**
+     * Whether the panel shows the resident profile instead of
+     * the IM thread (M6 profile view, step 46 —
+     * docs/M6-PROFILE.md) — a sub-view of the IM thread view,
+     * so [imOpen] stays true while it is up. Volatile: the
+     * frame loop thread reads it (the pixels provider) while
+     * the loop thread writes it (a panel click, the thread
+     * view's PROFILE button); the loop thread also writes it
+     * so the next frame's pixels switch at once. The profile
+     * itself ([profilePeer]) is loop-thread only, like
+     * [imPeer]; the cache ([profiles]) is the region scope's
+     * volatile swap.
+     */
+    @Volatile
+    var profileOpen: Boolean = false
+        private set
+
+    /**
+     * The avatar whose profile the profile view shows, or null
+     * when no profile is open (M6 step 46) — loop-thread only,
+     * like [profileOpen].
+     */
+    @Volatile
+    var profilePeer: UUID? = null
+        private set
+
+    /** The profile view's status line (M6 step 46) — loop-thread only, like the view flags above. */
+    private var profileStatus: String = ""
+    private var profileStatusError: Boolean = false
+
+    /**
+     * The last profile pixels rendered for the panel + the
+     * state they were rendered from (M6 step 46) —
+     * loop-thread only, the profile half of the IM cache
+     * above.
+     */
+    private var lastProfilePixels: ByteArray? = null
+    private var lastProfileState: ProfilePanelState? = null
 
     /**
      * Whether the panel shows the group view instead of the
@@ -2371,6 +2433,45 @@ class QuestVrActivity : Activity() {
             )
             lastFriendListPixels = pixels
             lastFriendListState = state
+            return pixels
+        }
+        if (profileOpen) {
+            // The resident profile (M6 step 46): the peer's
+            // cached profile, or the loading / failed state
+            // while the request is in flight — the names come
+            // from the region connect's display-name cache,
+            // read live each frame, so a name resolving while
+            // the view is open renames the panel at once. An
+            // unresolved peer reads "Resident", never a UUID;
+            // a partner with no resolved name reads "Resident"
+            // the same way, and a zero partner id reads as no
+            // partner (the panel's "-" — the state carries a
+            // blank partner name for it, never "Resident").
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val peer = profilePeer
+            val entry = peer?.let { profiles.entryFor(it) }
+            val partnerId = entry?.partnerId
+            val state = ProfilePanelState(
+                displayName = peer?.let { names[it] } ?: "Resident",
+                entry = entry,
+                partnerName = if (partnerId == null || partnerId == UUID(0, 0)) {
+                    ""
+                } else {
+                    names[partnerId] ?: "Resident"
+                },
+                loading = peer != null && profiles.isLoading(peer),
+                failed = peer != null && profiles.hasFailed(peer),
+                hover = hover,
+                status = profileStatus,
+                statusError = profileStatusError,
+            )
+            val cached = lastProfilePixels
+            if (cached != null && lastProfileState == state) return cached
+            val pixels = renderProfilePanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastProfilePixels = pixels
+            lastProfileState = state
             return pixels
         }
         if (imOpen) {
@@ -3766,6 +3867,22 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The resident profile (M6 step 46): BACK returns to
+        // the IM thread — the profile is a sub-view of it, so
+        // the thread stands underneath. The branch runs before
+        // the IM view's: while the profile is up, no click
+        // reaches the thread underneath it.
+        if (profileOpen && keyboardField == null) {
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                ProfilePanelHit.Back -> {
+                    profileOpen = false
+                    profilePeer = null
+                    profileStatus = ""
+                }
+            }
+            return
+        }
         // The IM view (M6 step 4): the thread list, or one
         // thread's log + composer — but only when the keyboard
         // is not up from it (the keyboard's keys are panel
@@ -3774,6 +3891,15 @@ class QuestVrActivity : Activity() {
         if (imOpen && keyboardField == null) {
             val peer = imPeer
             if (peer != null) {
+                // PROFILE (M6 step 46) — top-right, the chat
+                // view's IMS rect: the thread view hides IMS,
+                // so the rect is free. Checked before itemAt,
+                // which would read the rect as IMS (ignored
+                // below) — the profile opens instead.
+                if (ChatPanelLayout.imButton.contains(click.u, click.v)) {
+                    openProfile(peer)
+                    return
+                }
                 // One thread: the chat view's shape — the log,
                 // the composer, SEND, and BACK (its DONE slot).
                 val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
@@ -5006,6 +5132,35 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one resident's profile (M6 step 46) — loop thread.
+     * The view opens at once (the panel shows "LOADING..." while
+     * the request is in flight); a cached profile opens without
+     * a request — the grid's profiles do not change under the
+     * wearer — and a failed profile retries on reopen (the
+     * loading mark clears the old failure). A request with
+     * nowhere to go (not connected) marks the profile failed
+     * and says so on the view's status line, so a dead request
+     * never reads as a profile still coming. The send itself
+     * rides the circuit's thread-safe `send`, so the loop thread
+     * may call it; the cache write is one volatile swap, like
+     * the region scope's own merges.
+     */
+    private fun openProfile(peerId: UUID) {
+        profilePeer = peerId
+        profileOpen = true
+        profileStatus = ""
+        profileStatusError = false
+        if (profiles.entryFor(peerId) != null) return
+        profiles = profiles.markLoading(peerId)
+        profileStatus = "LOADING..."
+        if (regionConnect?.requestProfile(peerId) != true) {
+            profiles = profiles.markFailed(peerId)
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+        }
+    }
+
+    /**
      * Sends the group draft (M6 step 6) — loop thread. The draft
      * parses to a send ([GroupSend.parse]); a blank draft sends
      * nothing and says so on the view's status line; a send with
@@ -5812,6 +5967,14 @@ class QuestVrActivity : Activity() {
         // opens it again from the IM list's FRIENDS button.
         friendsOpen = false
         friendListStatus = ""
+        // The resident profile goes with it too (M6 step 46)
+        // — it is a sub-view of the IM thread view, so it
+        // closes with the chat panel; the cache stands, and
+        // the wearer opens it again from a thread's PROFILE
+        // button.
+        profileOpen = false
+        profilePeer = null
+        profileStatus = ""
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -7229,6 +7392,17 @@ class QuestVrActivity : Activity() {
                         friendsOpen = false
                         friendListStatus = ""
                         friendListStatusError = false
+                        // The resident profile goes with it (M6
+                        // step 46): it is a sub-view of the IM
+                        // thread view, so it closes with the
+                        // thread list — and the cache clears, so
+                        // a new account never reads the old
+                        // one's profiles.
+                        profileOpen = false
+                        profilePeer = null
+                        profiles = VrProfile.EMPTY
+                        profileStatus = ""
+                        profileStatusError = false
                         groupOpen = false
                         groupSessionId = null
                         groupDraft = ""
@@ -7637,6 +7811,33 @@ class QuestVrActivity : Activity() {
                                         playingAnimationIds = animation.animations.toSet()
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // A resident's profile (M6 profile
+                                // view, step 46 —
+                                // docs/M6-PROFILE.md): the reply
+                                // joins this login's profile cache
+                                // by avatar id, so the view shows
+                                // it the same frame it lands — a
+                                // reply for an avatar nobody asked
+                                // about is cached all the same (the
+                                // grid only answers a request, so an
+                                // unasked reply cannot arrive). A
+                                // partner id with no name yet asks
+                                // for one now — the lookup dedups —
+                                // so the view names the partner once
+                                // the grid answers instead of
+                                // reading "Resident". The callback
+                                // fires on the region scope, so the
+                                // rewrite posts to the UI thread.
+                                onProfile = { props ->
+                                    profiles = profiles.withEntry(profileEntryOf(props))
+                                    val partner = props.partnerId
+                                    if (partner != UUID(0, 0) &&
+                                        regionConnect?.displayNames?.names?.get(partner) == null
+                                    ) {
+                                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(partner)) }
+                                    }
+                                    runOnUiThread { renderStatus() }
                                 },
                                 // Teleport progress (M6 teleport, step 19 —
                                 // docs/M6-TELEPORT.md): the simulator's

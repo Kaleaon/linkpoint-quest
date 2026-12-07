@@ -1,6 +1,6 @@
 # M6, step 72 — assign roles to a group member from VR
 
-Landed Dec 7, 2026 — remote `PENDING` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `2a534ff91e4aed10ed44a46df4ad2ac73a0cfd87` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

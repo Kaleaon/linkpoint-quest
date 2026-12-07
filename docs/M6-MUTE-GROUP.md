@@ -1,6 +1,6 @@
 # M6, step 63 — mute a group from VR (Dec 7, 2026)
 
-Remote: TBD (docs follow-up records the landed commit).
+Remote: 0826258025207365e09808fe6ea20815879c91fa (tree 951ed7e254a33b2ac36e8b83dfe71295c8d7c45b, parent bdfc4fdc347fee99f3983a2045e8b7600d0cc76b).
 
 The object mute's group half, closing the gap the step-53
 doc named ("No muting of groups or by-name entries — the

@@ -140,8 +140,7 @@ usual. First run on a Quest is still owed.
 
 ## Step 79 — a custom lure message (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote `` — the docs follow-up fills
-in the sha). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `974bcd2c82dfee32d721e26e65f3cdae13a5a2ab`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The offer always carried the flat viewer's "Join me" — the

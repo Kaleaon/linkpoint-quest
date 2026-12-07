@@ -1,6 +1,6 @@
 # M6, step 59 — pay L$ to a group from VR (Dec 7, 2026)
 
-Remote: (landed — see STATE.md).
+Remote: 4bba6088d9bb87e22da1da692991dcf4bb7a269b (tree 5cdf829a811a5ebb7332c11ed1166c949bf03488, parent db22a77730ba86420a237633a58f0398e5f3a10b).
 
 Paying a group, from VR at last: the membership detail
 (step 55) gains PAY on its composer row, and a tap sends

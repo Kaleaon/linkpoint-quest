@@ -1,6 +1,6 @@
 # M6, step 58 — take a group notice's attachment into inventory from VR (Dec 7, 2026)
 
-Remote: (landed — see STATE.md).
+Remote: 3b98d4f7cf4b5bc1ee3ae8fddee7a04763c6dee0 (tree 7698fdba62b13fa5af52e547c165ab3cea0136f1, parent abe10885072d44d114f25f673adc4a3fa5061569).
 
 A notice's attachment, taken at last: the notice detail
 (step 57) gains ACCEPT / DECLINE on the offer detail's

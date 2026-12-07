@@ -879,6 +879,29 @@ class QuestVrActivity : Activity() {
     private var payCursor: Int = 0
 
     /**
+     * The group-pay arm on the membership detail (M6 pay,
+     * step 59 — docs/M6-PAY-GROUP.md): the profile pay
+     * arm's shape, on the group instead of a resident —
+     * whether PAY is latched and the amount draft the VR
+     * keyboard types. Loop-thread only, like the profile
+     * view flags: the first PAY tap latches the arm and
+     * opens the keyboard on GROUP_PAY_AMOUNT; DONE returns
+     * with the draft standing; the second PAY tap sends
+     * the gift. The target is always the open detail's
+     * group (membershipGroupId) — no group id rides the
+     * arm itself. Closing the detail (BACK, or the
+     * membership view) disarms it and clears the draft, so
+     * a standing draft can never fire later by surprise; a
+     * fresh login clears it too. A payment already in
+     * flight, already sent, is untouched by any of those
+     * (its confirmation still lands on the flat status
+     * line).
+     */
+    private var groupPayArmed: Boolean = false
+    private var groupPayDraft: String = ""
+    private var groupPayCursor: Int = 0
+
+    /**
      * The typing presence (M6 chat, step 7 —
      * docs/M6-CHAT.md): which correspondents are typing right
      * now, fed by the region connect's onTyping listener
@@ -2714,6 +2737,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RENAME -> renameDraft
                     LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
+                    LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
                     LoginFormField.TELEPORT_X -> teleportForm.x
                     LoginFormField.TELEPORT_Y -> teleportForm.y
@@ -2728,6 +2752,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RENAME -> renameCursor
                     LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
+                    LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
                     LoginFormField.TELEPORT_X -> teleportForm.xCursor
                     LoginFormField.TELEPORT_Y -> teleportForm.yCursor
@@ -3023,10 +3048,17 @@ class QuestVrActivity : Activity() {
                     // otherwise; a tap on the tag clears it.
                     activateLabel = activeGroup.activateLabel(entry.id),
                     activateLit = activeGroup.isActive(entry.id),
-                    // NOTICES (M6 step 57): the detail's middle
+                    // NOTICES (M6 step 57): the detail's second
                     // composer-row button — the group's notices
-                    // open from it, and the row is thirds now.
+                    // open from it, and the row is quarters now
+                    // (M6 step 59).
                     noticesLabel = "NOTICES",
+                    // PAY (M6 step 59): the detail's third
+                    // composer-row button — the group's gift,
+                    // lit while the pay arm is live, its label
+                    // naming the draft once one stands.
+                    payArmed = groupPayArmed,
+                    payDraft = groupPayDraft,
                 )
             } else {
                 val listed = groupMembership.listedMemberships()
@@ -4663,17 +4695,19 @@ class QuestVrActivity : Activity() {
         }
         // The membership view (M6, step 55): the membership
         // list, or one group's detail — the click goes to its
-        // hits instead, and never to the keyboard (the
-        // membership view has no composer, so no keyboard ever
-        // opens from it). A row opens that group's detail;
-        // PREV / NEXT walk the pages (a no-op past either
-        // end); BACK returns to the group list from the list
-        // or to the list from a detail; LEAVE arms the leave
-        // on the first tap and sends it on the second, through
-        // the same GroupLeave arm the session view uses — a
-        // leave in flight makes the tap inert, and a tap while
-        // the arm is live for another group re-targets to this
-        // one, never confirming the other.
+        // hits instead, and never to the keyboard while the
+        // keyboard is down (the detail's PAY opens the keyboard
+        // on GROUP_PAY_AMOUNT, M6 step 59 — while it is up the
+        // keyboard block above owns the clicks). A row opens
+        // that group's detail; PREV / NEXT walk the pages (a
+        // no-op past either end); BACK returns to the group
+        // list from the list or to the list from a detail;
+        // LEAVE arms the leave on the first tap and sends it
+        // on the second, through the same GroupLeave arm the
+        // session view uses — a leave in flight makes the tap
+        // inert, and a tap while the arm is live for another
+        // group re-targets to this one, never confirming the
+        // other.
         if (groupMembershipOpen && keyboardField == null) {
             val openId = membershipGroupId
             if (openId != null) {
@@ -4692,8 +4726,14 @@ class QuestVrActivity : Activity() {
                             // leave arm's pending mark goes with
                             // it (M6 step 54): a live confirm
                             // never carries into another group.
+                            // The group-pay arm goes with it too
+                            // (M6 step 59): a standing draft can
+                            // never fire later by surprise.
                             membershipGroupId = null
                             groupLeave = groupLeave.clearPending()
+                            groupPayArmed = false
+                            groupPayDraft = ""
+                            groupPayCursor = 0
                             membershipStatus = ""
                         }
                         MembershipDetailHit.Activate -> {
@@ -4716,6 +4756,16 @@ class QuestVrActivity : Activity() {
                             // alone: the two buttons are
                             // independent.
                             openGroupNotices(entry)
+                        }
+                        MembershipDetailHit.Pay -> {
+                            // PAY (M6 step 59): the group's gift
+                            // — the first tap arms the pay and
+                            // opens the keyboard, the second sends
+                            // it. A tap while the leave arm is
+                            // live for this group leaves the arm
+                            // alone: the two buttons are
+                            // independent.
+                            payFromGroup()
                         }
                         MembershipDetailHit.Leave -> {
                             if (leavingGroupId == entry.id) return
@@ -4746,10 +4796,16 @@ class QuestVrActivity : Activity() {
                 null -> return
                 MembershipPanelHit.Back -> {
                     // BACK to the group list — the leave arm's
-                    // pending mark goes with the view.
+                    // pending mark goes with the view, and the
+                    // group-pay arm with it (M6 step 59): a
+                    // standing draft can never fire later by
+                    // surprise.
                     groupMembershipOpen = false
                     membershipGroupId = null
                     groupLeave = groupLeave.clearPending()
+                    groupPayArmed = false
+                    groupPayDraft = ""
+                    groupPayCursor = 0
                     membershipStatus = ""
                 }
                 MembershipPanelHit.Prev -> {
@@ -5540,6 +5596,38 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = peer == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
+                        // DONE on the group-pay keyboard returns
+                        // to the membership detail with the draft
+                        // standing (M6 step 59): the status names
+                        // the payment to apply, so the wearer sees
+                        // the amount before tapping PAY — or the
+                        // refusal, when the draft cannot be sent.
+                        // The group's name comes from the live
+                        // membership ("Group chat" when the detail
+                        // closed under the keyboard — the list's
+                        // own fallback discipline).
+                        val openId = membershipGroupId
+                        val entry = openId?.let { groupMembership.member(it) }
+                        val result = if (entry == null) {
+                            null
+                        } else {
+                            validatePayAmount(
+                                groupPayDraft, balance.balance, entry.id,
+                                viewerSession?.agentUuid, isResident = false,
+                            )
+                        }
+                        val refusal = result?.let { payRefusal(it) }
+                        val name = entry?.displayName() ?: "Group chat"
+                        membershipStatus = when {
+                            entry == null -> "NO GROUP OPEN"
+                            refusal != null -> refusal
+                            result is PaymentValidationResult.Valid ->
+                                payApplyLine(result.amount, name)
+                            else -> "INVALID AMOUNT"
+                        }
+                        membershipStatusError = entry == null || refusal != null
+                    }
                     this.keyboardField = null
                     keyboard.reset()
                 }
@@ -5637,6 +5725,26 @@ class QuestVrActivity : Activity() {
                         payCursor = result.cursor.coerceAtMost(payDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
+                        // The group-pay draft is the same, on the
+                        // GROUP_PAY_AMOUNT field (M6 step 59): the
+                        // edit applies here, on the loop thread,
+                        // and the next frame's pixels show it.
+                        // DONE returns to the membership detail,
+                        // not the form. The draft is trimmed to
+                        // the 9-digit amount cap as it is typed,
+                        // so the amount the wearer sees is the
+                        // amount the grid gets — and a non-digit
+                        // draft is refused on DONE, never trimmed
+                        // here (the wearer sees what they typed).
+                        // The group draft is separate state from
+                        // the resident one, so a group payment
+                        // typed after a resident one starts empty.
+                        val result = applyKeyboardEdit(groupPayDraft, groupPayCursor, edit) ?: return
+                        groupPayDraft = result.text.take(PAY_AMOUNT_MAX_LENGTH)
+                        groupPayCursor = result.cursor.coerceAtMost(groupPayDraft.length)
+                        return
+                    }
                     if (
                         keyboardField == LoginFormField.TELEPORT_REGION ||
                         keyboardField == LoginFormField.TELEPORT_X ||
@@ -5732,6 +5840,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.PAY_AMOUNT -> {}
+                // GROUP PAY AMOUNT is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step 59):
+                // the keyboard opens on it from the membership
+                // detail, never from a form tap.
+                LoginFormField.GROUP_PAY_AMOUNT -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -6602,6 +6715,82 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Pays the open membership detail's group L$ (M6, step
+     * 59 — docs/M6-PAY-GROUP.md) — loop thread. The profile
+     * pay's shape, on a group: the first PAY tap latches
+     * the group-pay arm and opens the VR keyboard on
+     * GROUP_PAY_AMOUNT for the amount (the draft starts
+     * empty — a payment has no current value to prefill,
+     * unlike a rename, and the group draft is separate
+     * state from the resident one); DONE returns with the
+     * draft standing and the status naming the payment to
+     * apply, or the refusal. The second PAY tap validates
+     * the draft ([validatePayAmount] with the group shape —
+     * the trunk's PaymentValidator, no self check: a group
+     * id is never the wearer) and sends the gift through
+     * the region connect's `payGroup` (MoneyTransferRequest,
+     * Low 311, TRANS_GIFT 5001 with the DEST_GROUP flag).
+     * No open group sends nothing, silently (there is no
+     * group to pay — the detail closed under the view); a
+     * payment already in flight refuses with "PAYMENT IN
+     * FLIGHT" (one payment at a time — the confirmation
+     * match needs it); a refused draft stays armed, so the
+     * wearer corrects the amount instead of starting over;
+     * a send with nowhere to go (not connected) stays armed
+     * too. A sent gift records the pending payment
+     * (destination + amount + isGroup — the confirmation
+     * match, and the line's name source), disarms, clears
+     * the draft, and says "PAYING L$ N..." — the
+     * confirmation itself arrives asynchronously on the
+     * MoneyBalanceReply and rewrites the status (and the
+     * flat line) from the onMoneyBalance listener. The send
+     * itself rides the circuit's thread-safe `send`, so the
+     * loop thread may call it.
+     */
+    private fun payFromGroup() {
+        val openId = membershipGroupId ?: return
+        val entry = groupMembership.member(openId) ?: return
+        if (pendingPayment != null) {
+            membershipStatus = "PAYMENT IN FLIGHT"
+            membershipStatusError = true
+            return
+        }
+        if (!groupPayArmed) {
+            groupPayArmed = true
+            groupPayDraft = ""
+            groupPayCursor = 0
+            this.keyboardField = LoginFormField.GROUP_PAY_AMOUNT
+            keyboard.reset()
+            membershipStatus = "ENTER AMOUNT"
+            membershipStatusError = false
+            return
+        }
+        val result = validatePayAmount(
+            groupPayDraft, balance.balance, entry.id,
+            viewerSession?.agentUuid, isResident = false,
+        )
+        val refusal = payRefusal(result)
+        if (refusal != null) {
+            membershipStatus = refusal
+            membershipStatusError = true
+            return
+        }
+        val amount = (result as PaymentValidationResult.Valid).amount
+        val sent = regionConnect?.payGroup(entry.id, amount) ?: false
+        if (!sent) {
+            membershipStatus = "NOT CONNECTED"
+            membershipStatusError = true
+            return
+        }
+        pendingPayment = PendingPayment(entry.id, amount, isGroup = true)
+        groupPayArmed = false
+        groupPayDraft = ""
+        groupPayCursor = 0
+        membershipStatus = "PAYING L$ $amount..."
+        membershipStatusError = false
+    }
+
+    /**
      * Mutes the profile's peer (M6 step 53 —
      * docs/M6-MUTE-RESIDENT.md) — loop thread. The
      * peer joins this login's resident set at once
@@ -6667,6 +6856,30 @@ class QuestVrActivity : Activity() {
             regionConnect?.displayNames?.names?.get(id) ?: "Resident"
         } ?: ""
         profileStatusError = error
+    }
+
+    /**
+     * Writes a classified payment notice onto the membership
+     * detail's status line (M6, step 59) — UI thread only.
+     * Only when the membership detail is open on the group
+     * the notice names: a confirmation landing while
+     * another group's detail is up (or none is) stays on
+     * the flat status line only, never on the wrong group's
+     * view. The name resolves from the live membership
+     * ("Group chat" when the group left the list — the
+     * list's own fallback discipline). The profile view's
+     * [showPaymentOnProfile] is called beside this one for
+     * every notice — each no-ops unless its own view is
+     * open on that id, so a group notice never writes onto
+     * a resident's profile and a resident notice never
+     * writes onto a group's detail.
+     */
+    private fun showPaymentOnMembership(notice: PayNotice, groupId: UUID, error: Boolean) {
+        if (!groupMembershipOpen || membershipGroupId != groupId) return
+        membershipStatus = payNoticeLine(notice) { id ->
+            groupMembership.member(id)?.displayName() ?: "Group chat"
+        } ?: ""
+        membershipStatusError = error
     }
 
     /**
@@ -8267,13 +8480,27 @@ class QuestVrActivity : Activity() {
      * from the live display-name cache, so a name resolving
      * after the notice renames the line at once (the
      * friends-list discipline — "Resident" until resolved,
-     * never a UUID). The line stands until the next notice
+     * never a UUID) — or from the live membership for a
+     * group gift's confirmation (M6 step 59 —
+     * docs/M6-PAY-GROUP.md), "Group chat" when the group
+     * left the list. The line stands until the next notice
      * or a fresh login — a payment is account history, not
      * a momentary event.
      */
     private fun payLine(): String {
-        val line = payNoticeLine(paymentNotice) { id ->
-            regionConnect?.displayNames?.names?.get(id) ?: "Resident"
+        val notice = paymentNotice
+        val line = payNoticeLine(notice) { id ->
+            // A group gift's confirmation names the group from
+            // the live membership (M6 step 59) — "Group chat"
+            // when the group left the list, the list's own
+            // fallback discipline — never from the display-name
+            // cache, which holds residents only. Any other
+            // notice names a resident from the cache.
+            if (notice is PayNotice.Confirmed && notice.isGroup) {
+                groupMembership.member(id)?.displayName() ?: "Group chat"
+            } else {
+                regionConnect?.displayNames?.names?.get(id) ?: "Resident"
+            }
         } ?: return ""
         return " — $line"
     }
@@ -9118,6 +9345,12 @@ class QuestVrActivity : Activity() {
                         membershipPage = 0
                         membershipStatus = ""
                         membershipStatusError = false
+                        // The group-pay arm goes with the view
+                        // (M6 step 59): a standing draft can
+                        // never fire later by surprise.
+                        groupPayArmed = false
+                        groupPayDraft = ""
+                        groupPayCursor = 0
                         // The offer log goes with it (M6 chat,
                         // step 8): same fresh-conversation rule —
                         // an offer from the old region is not
@@ -9418,6 +9651,9 @@ class QuestVrActivity : Activity() {
                         payArmed = false
                         payDraft = ""
                         payCursor = 0
+                        groupPayArmed = false
+                        groupPayDraft = ""
+                        groupPayCursor = 0
                         groupOpen = false
                         groupSessionId = null
                         groupDraft = ""
@@ -10174,11 +10410,17 @@ class QuestVrActivity : Activity() {
                                                 showPaymentOnProfile(
                                                     notice, notice.destId, false,
                                                 )
+                                                showPaymentOnMembership(
+                                                    notice, notice.destId, false,
+                                                )
                                             }
                                             is PayNotice.Failed -> {
                                                 pendingPayment = null
                                                 paymentNotice = notice
                                                 showPaymentOnProfile(
+                                                    notice, notice.destId, true,
+                                                )
+                                                showPaymentOnMembership(
                                                     notice, notice.destId, true,
                                                 )
                                             }

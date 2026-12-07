@@ -1587,6 +1587,24 @@ section, docs/M2-RIG-PLACEMENT.md.
   to linkpoint-base's. Host-verified by ProbeHarness
   section 112 (7 checks, harness 1777 total). Still owed:
   first run on a Quest.
+- [x] Pay L$ to a group from VR, step 59 (landed Dec 7, 2026 —
+  docs/M6-PAY-GROUP.md): the pure-Kotlin group gift — the
+  membership detail's PAY button on the composer row's
+  third quarter (the row is quarters now — ACTIVATE /
+  NOTICES / PAY / LEAVE) + the region connect's `payGroup`
+  (reliable MoneyTransferRequest, Low 311, TRANS_GIFT
+  5001 with the DEST_GROUP flag — the base's
+  `ViewerSession.payGroup`) + the trunk's
+  `moneyTransferRequest` gaining the flags byte (default
+  0, the resident gift — the base's parameter order, so
+  docs/SEAM.md records the divergence) + the
+  `PendingPayment` / `PayNotice` isGroup carry so the
+  confirmation line names the group from the membership
+  list + the group-shaped validation (no self check — a
+  group id is never the wearer) + the GROUP_PAY_AMOUNT
+  keyboard field, separate state from the resident one.
+  Host-verified by ProbeHarness section 113 (10 checks,
+  harness 1787 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

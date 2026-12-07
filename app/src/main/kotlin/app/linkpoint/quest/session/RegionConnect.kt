@@ -51,6 +51,7 @@ import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TeleportFinishFacts
 import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
@@ -2540,7 +2541,43 @@ class RegionConnect(
         c.send(
             Messages.moneyTransferRequest(
                 agentId(), sessionId(), toId, amount,
-                PaymentValidator.TRANS_GIFT, description,
+                PaymentValidator.TRANS_GIFT, 0, description,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Pay [amount] L$ to the group [groupId] as a gift (M6
+     * pay, step 59 — docs/M6-PAY-GROUP.md): the same
+     * reliable MoneyTransferRequest (Low 311) carrying
+     * TRANS_GIFT (5001) as [payResident], differing only
+     * by the DEST_GROUP flag bit (2) — the base's
+     * `ViewerSession.payGroup`, which is `transferMoney`
+     * with the gift type and the DEST_GROUP flag. The
+     * trunk's builder carries the flags byte (default 0,
+     * the resident gift) — this call passes 2, so the
+     * bytes are the base's for an empty description. The
+     * same guards as [payResident] (not CONNECTED, no
+     * circuit, non-positive amount, null destination —
+     * false, sending nothing) and the same send-once
+     * rule: the confirmation arrives asynchronously as a
+     * MoneyBalanceReply carrying a TransactionInfo block,
+     * on the [onMoneyBalance] listener (the activity's
+     * pending-payment match, which carries the group
+     * shape). The caller owns the payment state (the
+     * activity records the pending payment only after
+     * this returns true, so a failed send never reads as
+     * paid).
+     */
+    fun payGroup(groupId: UUID, amount: Int, description: String = ""): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (amount <= 0 || groupId == UUID(0, 0)) return false
+        c.send(
+            Messages.moneyTransferRequest(
+                agentId(), sessionId(), groupId, amount,
+                PaymentValidator.TRANS_GIFT, TRANSACTION_FLAGS_DEST_GROUP, description,
             ),
         )
         return true

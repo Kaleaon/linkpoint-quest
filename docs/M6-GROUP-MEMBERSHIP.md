@@ -123,8 +123,11 @@ first line. Activating a group (the group tag,
 the detail's composer row, the zero UUID clearing the
 tag. Reading a group's notices landed as step 57
 (docs/M6-GROUP-NOTICES.md): NOTICES in the middle of the
-detail's composer row — the row is thirds now — opening
-the notice list for that group. The group
+detail's composer row, opening the notice list for that
+group. Paying the group landed as step 59
+(docs/M6-PAY-GROUP.md): PAY in the third quarter of the
+detail's composer row — the row is quarters now — sending
+a group gift through the region connect's `payGroup`. The group
 profile cache keeps the left group's name (a re-invite
 still names it — true, not a leak); the mute list is
 untouched (muting is separate from membership).

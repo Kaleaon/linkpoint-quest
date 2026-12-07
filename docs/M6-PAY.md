@@ -126,8 +126,8 @@ our own payment, its failure, or a payment someone sent us.
   `payResident` takes one; this step sends "").
 - Paying an object (its pay buttons / default price —
   the trunk already has `requestPayPrice` / `PayPriceReply`;
-  the UI is a later chunk) and paying a group
-  (the base's `payGroup` — the DEST_GROUP flag).
+  the UI is a later chunk). Paying a group landed as step
+  59 (docs/M6-PAY-GROUP.md).
 - A manual balance refresh from VR (a BALANCE button or a
   refresh gesture) — `requestMoneyBalance()` is public and
   ready for it (step 48's owed item, still open).

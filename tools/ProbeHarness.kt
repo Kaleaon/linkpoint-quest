@@ -179,6 +179,7 @@ import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.TOUCH_BUTTON_MENU
 import app.linkpoint.quest.xr.TOUCH_BUTTON_PRIMARY
 import app.linkpoint.quest.xr.TOUCH_BUTTON_SECONDARY
+import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.TouchHand
 import app.linkpoint.quest.xr.TouchState
 import app.linkpoint.quest.xr.LoaderMissingXrCopyBridge
@@ -3179,7 +3180,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "88fbfe976265b768ef3faa24dd7ff08d76cd30eb"
+        gitBlobSha(bytes) == "9a89706ba3053a1801196e27758473f3713dfd46"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -20860,7 +20861,7 @@ fun main(args: Array<String>) {
         val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
         val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
         val out = Messages.moneyTransferRequest(
-            agent, session, payPeerId, 50, PaymentValidator.TRANS_GIFT, "",
+            agent, session, payPeerId, 50, PaymentValidator.TRANS_GIFT, 0, "",
         )
         val r = WireReader(out.body)
         out.id == Msg.MoneyTransferRequest && out.reliable && out.body.size == 77 &&
@@ -22302,10 +22303,11 @@ fun main(args: Array<String>) {
             MembershipPanelLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
-    check("MembershipDetailLayout hit-tests ACTIVATE, NOTICES, LEAVE and BACK, and nothing else") {
-        MembershipDetailLayout.hitAt(0.1979f, 0.6758f) == MembershipDetailHit.Activate &&
-            MembershipDetailLayout.hitAt(0.5f, 0.6758f) == MembershipDetailHit.Notices &&
-            MembershipDetailLayout.hitAt(0.8021f, 0.6758f) == MembershipDetailHit.Leave &&
+    check("MembershipDetailLayout hit-tests ACTIVATE, NOTICES, PAY, LEAVE and BACK, and nothing else") {
+        MembershipDetailLayout.hitAt(0.1485f, 0.6758f) == MembershipDetailHit.Activate &&
+            MembershipDetailLayout.hitAt(0.3829f, 0.6758f) == MembershipDetailHit.Notices &&
+            MembershipDetailLayout.hitAt(0.6173f, 0.6758f) == MembershipDetailHit.Pay &&
+            MembershipDetailLayout.hitAt(0.8517f, 0.6758f) == MembershipDetailHit.Leave &&
             MembershipDetailLayout.hitAt(0.5f, 0.8085f) == MembershipDetailHit.Back &&
             MembershipDetailLayout.hitAt(0.5f, 0.6055f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.02f) == null &&
@@ -22379,17 +22381,17 @@ fun main(args: Array<String>) {
         val none = renderMembershipPanelPixels(
             MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row), 1024, 512,
         )
-        // LEAVE on the composer row's right half (700, 324) —
-        // the step-56 ACTIVATE takes the left half, so the old
-        // centred point (400, 324) is the gap between them now.
+        // LEAVE on the composer row's fourth quarter (872, 324) —
+        // the step-59 PAY takes the third quarter, so the old
+        // right-half point (700, 324) is PAY's rect now.
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
             leaving.size == 1024 * 512 * 4 && noSession.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 700, 324), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 700, 324), 94, 234, 212) &&
-            formIs(formPx(leaving, 1024, 700, 324), 24, 90, 84) &&
+            formIs(formPx(plain, 1024, 872, 324), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 872, 324), 94, 234, 212) &&
+            formIs(formPx(leaving, 1024, 872, 324), 24, 90, 84) &&
             !plain.contentEquals(armed) && !plain.contentEquals(leaving) &&
             !plain.contentEquals(noSession) &&
-            !formIs(formPx(none, 1024, 700, 324), 45, 212, 191)
+            !formIs(formPx(none, 1024, 872, 324), 45, 212, 191)
     }
     check("group list render draws MEMBERSHIP teal on the bottom-right rect") {
         val plain = renderGroupPanelPixels(
@@ -22432,7 +22434,7 @@ fun main(args: Array<String>) {
             off.id == Msg.ActivateGroup && off.reliable && off.body.size == 48 &&
             rOff.uuid() == agent && rOff.uuid() == session && rOff.uuid() == GROUP_ACTIVATE_ZERO_UUID && rOff.remaining == 0
     }
-    check("membership detail render draws ACTIVATE teal on the left half, lit while the tag, and names ACTIVE") {
+    check("membership detail render draws ACTIVATE teal in the first quarter, lit while the tag, and names ACTIVE") {
         val row = MembershipRow(memberA, "alpha", hasSession = true)
         val plain = renderMembershipPanelPixels(
             MembershipPanelState(
@@ -22449,14 +22451,16 @@ fun main(args: Array<String>) {
         val none = renderMembershipPanelPixels(
             MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row), 1024, 512,
         )
-        // ACTIVATE's left third (200, 324), NOTICES' middle
-        // third (512, 324), LEAVE's right third (700, 324).
+        // ACTIVATE's first quarter (152, 324), LEAVE's
+        // fourth quarter (872, 324) — the step-59 PAY takes
+        // the third quarter, so the old right-half point
+        // (700, 324) probes PAY's teal now, not LEAVE's.
         plain.size == 1024 * 512 * 4 && active.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 200, 324), 45, 212, 191) &&
-            formIs(formPx(active, 1024, 200, 324), 94, 234, 212) &&
-            formIs(formPx(plain, 1024, 700, 324), 45, 212, 191) &&
+            formIs(formPx(plain, 1024, 152, 324), 45, 212, 191) &&
+            formIs(formPx(active, 1024, 152, 324), 94, 234, 212) &&
+            formIs(formPx(plain, 1024, 872, 324), 45, 212, 191) &&
             !plain.contentEquals(active) && !plain.contentEquals(none) &&
-            !formIs(formPx(none, 1024, 200, 324), 45, 212, 191)
+            !formIs(formPx(none, 1024, 152, 324), 45, 212, 191)
     }
     check("membership list render marks the tag with (ACTIVE) beside (CHAT)") {
         val listed = VrMembership.fromGroupData(memberGroups()).listedMemberships()
@@ -22729,7 +22733,7 @@ fun main(args: Array<String>) {
             !withBody.contentEquals(loading) && !withBody.contentEquals(plain) &&
             !loading.contentEquals(plain)
     }
-    check("membership detail render draws NOTICES teal in the middle third") {
+    check("membership detail render draws NOTICES teal in the second quarter") {
         val row = MembershipRow(memberA, "alpha", hasSession = true)
         val withNotices = renderMembershipPanelPixels(
             MembershipPanelState(
@@ -22744,8 +22748,8 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         withNotices.size == 1024 * 512 * 4 &&
-            formIs(formPx(withNotices, 1024, 512, 324), 45, 212, 191) &&
-            !formIs(formPx(without, 1024, 512, 324), 45, 212, 191) &&
+            formIs(formPx(withNotices, 1024, 392, 324), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 392, 324), 45, 212, 191) &&
             !withNotices.contentEquals(without)
     }
 
@@ -22867,6 +22871,156 @@ fun main(args: Array<String>) {
             formCount(plain, 1024, ax, ay, aw, ah, 45, 212, 191) == 0 &&
             formCount(plain, 1024, dx, dy, dw, dh, 45, 212, 191) == 0 &&
             !unanswered.contentEquals(taken) && !unanswered.contentEquals(plain)
+    }
+
+    // --- 113. M6, step 59 — pay L$ to a group from VR
+    // (docs/M6-PAY-GROUP.md): the membership detail's PAY
+    // button sends a group gift — the base's
+    // `ViewerSession.payGroup` (MoneyTransferRequest, Low
+    // 311, TRANS_GIFT 5001 with the DEST_GROUP flag), the
+    // resident gift's shape with only the flags byte
+    // different — validated first by the trunk's
+    // `PaymentValidator` with the group shape (no self
+    // check: a group id is never the wearer), and the
+    // MoneyBalanceReply's TransactionInfo block confirms
+    // it through the same pending-payment match, the notice
+    // carrying isGroup so the flat line names the group
+    // from the membership list. The trunk's
+    // `moneyTransferRequest` gains the flags byte (default
+    // 0, the resident gift — the base's parameter order),
+    // so docs/SEAM.md records the divergence; the
+    // section-103 call now passes its flags explicitly.
+    val payGroupId = UUID.fromString("15151515-1515-1515-1515-151515151515")
+    check("TRANSACTION_FLAGS_DEST_GROUP is the base's DEST_GROUP bit 2") {
+        TRANSACTION_FLAGS_DEST_GROUP == 2
+    }
+    check("moneyTransferRequest writes the flags byte, defaulting to 0") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val grouped = Messages.moneyTransferRequest(
+            agent, session, payGroupId, 50, PaymentValidator.TRANS_GIFT,
+            TRANSACTION_FLAGS_DEST_GROUP, "",
+        )
+        val r = WireReader(grouped.body)
+        grouped.id == Msg.MoneyTransferRequest && grouped.reliable && grouped.body.size == 77 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == agent &&
+            r.uuid() == payGroupId && r.u8() == TRANSACTION_FLAGS_DEST_GROUP && r.s32() == 50 &&
+            r.u8() == 0 && r.u8() == 0 && r.s32() == PaymentValidator.TRANS_GIFT &&
+            r.str1() == "" && r.remaining == 0
+    }
+    check("moneyTransferRequest with no flags still writes 0") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(agent, session, payPeerId, 50)
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid(); r.uuid(); r.uuid(); r.u8() == 0
+    }
+    check("validatePayAmount with the group shape accepts a whole amount and never refuses self") {
+        validatePayAmount("50", 100, payGroupId, paySelfId, isResident = false) ==
+            PaymentValidationResult.Valid(50) &&
+            validatePayAmount("50", 100, paySelfId, paySelfId, isResident = false) ==
+            PaymentValidationResult.Valid(50)
+    }
+    check("validatePayAmount with the group shape still refuses a blank draft and more than the balance") {
+        validatePayAmount("", 100, payGroupId, paySelfId, isResident = false) ==
+            PaymentValidationResult.EmptyAmount &&
+            validatePayAmount("150", 100, payGroupId, paySelfId, isResident = false) ==
+            PaymentValidationResult.InsufficientBalance(100, 150)
+    }
+    check("payGroup sends a reliable MoneyTransferRequest with flags 2 and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.payGroup(payGroupId, 50)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyTransferRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 77 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == payGroupId && r?.u8() == TRANSACTION_FLAGS_DEST_GROUP && r?.s32() == 50 &&
+            r?.u8() == 0 && r?.u8() == 0 &&
+            r?.s32() == PaymentValidator.TRANS_GIFT &&
+            r?.str1() == "" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.payGroup(payGroupId, 50)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("payGroup sends nothing for a zero amount or a null destination") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val before = created[0].sent.count { it.id == Msg.MoneyTransferRequest }
+        val zeroAmount = rc.payGroup(payGroupId, 0)
+        val zeroDest = rc.payGroup(UUID(0, 0), 50)
+        val after = created[0].sent.count { it.id == Msg.MoneyTransferRequest }
+        rc.disconnect(); scope.cancel()
+        result is RegionConnectResult.Connected &&
+            !zeroAmount && !zeroDest && before == after
+    }
+    check("classifyPayNotice confirms and fails a group pending, carrying isGroup") {
+        val pending = PendingPayment(payGroupId, 50, isGroup = true)
+        classifyPayNotice(payReply(dest = payGroupId), paySelfId, pending) ==
+            PayNotice.Confirmed(payGroupId, 50, isGroup = true) &&
+            classifyPayNotice(payReply(dest = payGroupId, success = false), paySelfId, pending) ==
+            PayNotice.Failed(payGroupId, 50, isGroup = true) &&
+            PendingPayment(payGroupId, 50).isGroup == false
+    }
+    check("payNoticeLine names a group gift from the membership resolver") {
+        payNoticeLine(PayNotice.Confirmed(payGroupId, 50, isGroup = true)) { "Furries of the Grid" } ==
+            "PAID L\$ 50 TO Furries of the Grid" &&
+            payNoticeLine(PayNotice.Failed(payGroupId, 50, isGroup = true)) { "Furries of the Grid" } ==
+            "PAYMENT FAILED"
+    }
+    check("membership detail hitAt maps ACTIVATE, NOTICES, PAY and LEAVE on their quarters, BACK first") {
+        val activate = MembershipDetailLayout.hitAt(0.148f, 0.6758f)
+        val notices = MembershipDetailLayout.hitAt(0.383f, 0.6758f)
+        val pay = MembershipDetailLayout.hitAt(0.617f, 0.6758f)
+        val leave = MembershipDetailLayout.hitAt(0.852f, 0.6758f)
+        val back = MembershipDetailLayout.hitAt(0.5f, 0.8086f)
+        activate == MembershipDetailHit.Activate &&
+            notices == MembershipDetailHit.Notices &&
+            pay == MembershipDetailHit.Pay &&
+            leave == MembershipDetailHit.Leave &&
+            back == MembershipDetailHit.Back &&
+            // The gaps between the quarters are not buttons.
+            MembershipDetailLayout.hitAt(0.265f, 0.6758f) == null &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6758f) == null &&
+            MembershipDetailLayout.hitAt(0.734f, 0.6758f) == null &&
+            MembershipDetailLayout.hitAt(0.5f, 0.3f) == null &&
+            MembershipDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("membership detail render draws PAY teal in the third quarter, lit while armed with the draft") {
+        fun rendered(armed: Boolean, draft: String) = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL,
+                row = MembershipRow(payGroupId, "Furries of the Grid"),
+                activateLabel = "ACTIVATE",
+                noticesLabel = "NOTICES",
+                leaveLabel = "LEAVE",
+                payArmed = armed,
+                payDraft = draft,
+            ),
+            1024, 512,
+        )
+        val plain = rendered(false, "")
+        val armed = rendered(true, "50")
+        val (x, y, w, h) = formRectPx(MembershipDetailLayout.payButton, 1024, 512)
+        val (ax, ay, aw, ah) = formRectPx(MembershipDetailLayout.activateButton, 1024, 512)
+        formIs(formPx(plain, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, x + 3, y + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, ax + 3, ay + 2), 45, 212, 191) &&
+            !plain.contentEquals(armed)
+    }
+    check("GROUP_PAY_AMOUNT has no form rect and its label reads L\$ AMOUNT") {
+        LoginFormLayout.rect(LoginFormField.GROUP_PAY_AMOUNT) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_PAY_AMOUNT !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_PAY_AMOUNT) == "L\$ AMOUNT"
     }
 
     println()

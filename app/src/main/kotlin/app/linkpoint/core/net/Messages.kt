@@ -676,20 +676,21 @@ object Messages {
     fun requestPayPrice(objectId: UUID): Outgoing =
         Outgoing(Msg.RequestPayPrice, WireWriter().uuid(objectId).toByteArray(), true)
 
-    /** Pay L$ to an object or resident (MoneyTransferRequest, Low 311). */
+    /** Pay L$ to an object, resident or group (MoneyTransferRequest, Low 311). */
     fun moneyTransferRequest(
         agentId: UUID,
         sessionId: UUID,
         destId: UUID,
         amount: Int,
         transactionType: Int = 5008, // TRANS_PAY_OBJECT (5001 for gift)
+        flags: Int = 0, // TransactionFlags.NONE (2 = DEST_GROUP, a group gift)
         description: String = "",
     ): Outgoing = Outgoing(
         Msg.MoneyTransferRequest,
         agentData(agentId, sessionId)
             .uuid(agentId)
             .uuid(destId)
-            .u8(0)
+            .u8(flags)
             .s32(amount)
             .u8(0)
             .u8(0)

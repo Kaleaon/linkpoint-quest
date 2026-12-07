@@ -59,6 +59,16 @@ import java.util.UUID
  * someone else, is a received payment ("L$ 50 FROM Pyn");
  * a self-to-self notice reads as no notice at all.
  *
+ * Step 59 (docs/M6-PAY-GROUP.md) extends the same model
+ * to a group gift: the region connect's `payGroup` sends
+ * the identical request with only the DEST_GROUP flag bit
+ * set (the base's `payGroup`), the pending payment carries
+ * [PendingPayment.isGroup] so the confirmation line names
+ * the group from the membership list, and the validation
+ * runs with the group shape (no self check — a group id
+ * is never the wearer). The match, the send-once rule and
+ * the one-payment-at-a-time rule are unchanged.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -66,21 +76,38 @@ import java.util.UUID
 const val PAY_AMOUNT_MAX_LENGTH = 9
 
 /**
+ * The DEST_GROUP bit of MoneyTransferRequest's Flags byte —
+ * the base's `TransactionFlags.DEST_GROUP`
+ * (`core/money/Money.kt`): a group gift differs from a
+ * resident gift *only* by this bit (the official viewer's
+ * `give_money` packs `pack_transaction_flags(false,
+ * is_group)`, and LibreMetaverse's GiveGroupMoney is Gift +
+ * DestGroup). The trunk's `moneyTransferRequest` carries
+ * the flags byte (default 0, the resident gift); the region
+ * connect's `payGroup` passes this.
+ */
+const val TRANSACTION_FLAGS_DEST_GROUP = 2
+
+/**
  * One payment in flight — the destination and amount the
  * confirmation notice must match. The transaction id is
  * the grid's, never ours: the request carries no id the
  * reply could echo, so type + destination + amount is the
  * match (the base's `MoneyTransaction` carries the same
- * three fields for exactly this).
+ * three fields for exactly this). [isGroup] says the
+ * destination is a group (M6 step 59 — docs/M6-PAY-GROUP.md):
+ * the match is the same either way, but the confirmation
+ * line names a group from the membership list, never from
+ * the display-name cache, so the notice carries it.
  */
-data class PendingPayment(val destId: UUID, val amount: Int)
+data class PendingPayment(val destId: UUID, val amount: Int, val isGroup: Boolean = false)
 
 /** What one MoneyBalanceReply means as a payment, if anything. */
 sealed interface PayNotice {
     /** Our pending gift confirmed (the reply said it succeeded). */
-    data class Confirmed(val destId: UUID, val amount: Int) : PayNotice
+    data class Confirmed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
     /** Our pending gift refused (the reply said it failed). */
-    data class Failed(val destId: UUID, val amount: Int) : PayNotice
+    data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
     /** Someone else paid us — the source and the amount. */
     data class Received(val sourceId: UUID, val amount: Int) : PayNotice
     /** No payment in this reply — a plain balance answer or someone else's money. */
@@ -91,26 +118,31 @@ sealed interface PayNotice {
  * Validate a typed pay amount against the known balance
  * and the peer — the trunk's `PaymentValidator`, the flat
  * viewer's pay floater's rule, called with the resident
- * shape (isResident, no pay-price): a blank draft is
+ * shape (isResident, no pay-price) by default: a blank draft is
  * EmptyAmount, a non-digit / zero / negative / decimal /
  * overflowing draft is InvalidAmount, an unknown balance
  * is BalanceUnavailable, more than the balance is
  * InsufficientBalance, and the peer being ourselves is
  * SelfTransferNotAllowed — in the validator's own order
- * (self first, then the amount, then the balance).
+ * (self first, then the amount, then the balance). Called
+ * with isResident false for a group gift (M6 step 59 —
+ * docs/M6-PAY-GROUP.md): the self check is skipped — a
+ * group id is never the wearer — and no pay-price rules
+ * apply, so the same amount / balance rules decide alone.
  */
 fun validatePayAmount(
     raw: String,
     balance: Int?,
     targetId: UUID,
     selfId: UUID?,
+    isResident: Boolean = true,
 ): PaymentValidationResult {
     val amount = PaymentValidator.parsePositiveAmount(raw)
     return PaymentValidator.validate(
         amount = amount,
         rawInputEmpty = raw.isBlank(),
         currentBalance = balance,
-        isResident = true,
+        isResident = isResident,
         targetId = targetId,
         selfId = selfId,
     )
@@ -167,9 +199,9 @@ fun classifyPayNotice(
         reply.amount == pending.amount
     ) {
         return if (reply.success) {
-            PayNotice.Confirmed(pending.destId, pending.amount)
+            PayNotice.Confirmed(pending.destId, pending.amount, pending.isGroup)
         } else {
-            PayNotice.Failed(pending.destId, pending.amount)
+            PayNotice.Failed(pending.destId, pending.amount, pending.isGroup)
         }
     }
     if (selfId != null && reply.success &&

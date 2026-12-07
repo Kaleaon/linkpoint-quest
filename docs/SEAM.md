@@ -401,7 +401,7 @@ Dec 4, 2026 — the remote main head read this run).
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `88fbfe976265b768ef3faa24dd7ff08d76cd30eb`
+  — blob `9a89706ba3053a1801196e27758473f3713dfd46`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
@@ -442,7 +442,15 @@ Dec 4, 2026 — the remote main head read this run).
   field-for-field from linkpoint-base — the android trunk
   carries no builder for it and parses no inbound
   TerminateFriendship — same divergence class as the
-  step-16 port.
+  step-16 port. The blob moved again Dec 7, 2026 (M6 step
+  59): the file's `moneyTransferRequest` now also carries
+  the `flags` byte (default 0, the resident gift — the
+  base's parameter order, `transactionType, flags,
+  description`), ported field-for-field from
+  linkpoint-base — the android trunk carries no flags
+  parameter, so a group gift (DEST_GROUP, 2) had no wire
+  — same divergence class as the step-16 port. New blob
+  `9a89706ba3053a1801196e27758473f3713dfd46`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

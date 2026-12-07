@@ -115,6 +115,17 @@ enum class LoginFormField {
      * profile view, never from a form tap.
      */
     PAY_AMOUNT,
+    /**
+     * The group pay amount draft (M6 step 59) — the VR
+     * keyboard's field when it types the L$ amount to pay
+     * a group. Same discipline as CHAT: no form rect,
+     * opened from the membership detail, never from a form
+     * tap. A separate field from PAY_AMOUNT so the two
+     * drafts never share state — a group payment typed
+     * after a resident one starts empty, not prefilled
+     * with the resident's amount.
+     */
+    GROUP_PAY_AMOUNT,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -205,13 +216,14 @@ object LoginFormLayout {
         LoginFormField.RENAME -> "RENAME"
         LoginFormField.NEW_FOLDER -> "NEW FOLDER"
         LoginFormField.PAY_AMOUNT -> "L$ AMOUNT"
+        LoginFormField.GROUP_PAY_AMOUNT -> "L$ AMOUNT"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, NEW_FOLDER, PAY_AMOUNT, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, NEW_FOLDER, PAY_AMOUNT, GROUP_PAY_AMOUNT, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / inventory / profile / teleport views, never from a
+     * chat / IM / group / dialog / inventory / profile / membership / teleport views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
@@ -220,6 +232,7 @@ object LoginFormLayout {
             it != LoginFormField.CHAT && it != LoginFormField.IM && it != LoginFormField.GROUP &&
                 it != LoginFormField.DIALOG && it != LoginFormField.RENAME &&
                 it != LoginFormField.NEW_FOLDER && it != LoginFormField.PAY_AMOUNT &&
+                it != LoginFormField.GROUP_PAY_AMOUNT &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
                 it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
         }
@@ -268,6 +281,10 @@ object LoginFormLayout {
         // as CHAT (the keyboard opens on it from the profile
         // view, M6 step 49).
         LoginFormField.PAY_AMOUNT -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP PAY AMOUNT has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the membership detail, M6 step 59).
+        LoginFormField.GROUP_PAY_AMOUNT -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

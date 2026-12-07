@@ -1,6 +1,6 @@
 # M6, step 55 — the group membership list view (Dec 7, 2026)
 
-Remote: TBD (tree TBD, parent 49964171aa823575ae311f67b13c1df9025b771c).
+Remote: 7bb9aaeb4f1b17664e878144b709fd4c1b483514 (tree 777e6c8625c1af0fe06a53712b42971396d5d953, parent 49964171aa823575ae311f67b13c1df9025b771c).
 
 The wearer's whole group list, from AgentGroupDataUpdate —
 every group they are in, whether or not it has a session —

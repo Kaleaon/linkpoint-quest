@@ -1,6 +1,6 @@
 # M6, step 53 — mute residents from VR (Dec 6, 2026)
 
-Remote: TBD (tree TBD, parent 00eaf45697248f7b5081bb0380010b5c9393fcf5).
+Remote: ce93ab50733613f5a16cb1ba4a382b70163888a8 (tree 305513eae032be7b6efd11169f534c13f7ef34f2, parent 00eaf45697248f7b5081bb0380010b5c9393fcf5).
 
 The object mute's resident half: a resident muted from VR
 goes quiet in every surface that carries their id — their

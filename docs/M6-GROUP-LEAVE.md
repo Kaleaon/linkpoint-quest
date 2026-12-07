@@ -1,6 +1,6 @@
 # M6, step 54 — leave a group from VR (Dec 6, 2026)
 
-Remote: TBD (tree TBD, parent ee2f37e6b2a06071eb1ca2292e168cd0172faba6).
+Remote: 4351161591efacd3e19a145c33ae0e7ad560dc99 (tree 33e9727b2783356002dbab46b5f71fa7906518a5, parent ee2f37e6b2a06071eb1ca2292e168cd0172faba6).
 
 LEAVE on the group session view: two taps to end the
 membership — first tap arms it for that session's group,

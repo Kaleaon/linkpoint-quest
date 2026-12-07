@@ -485,6 +485,7 @@ import app.linkpoint.quest.xr.LurePanelMode
 import app.linkpoint.quest.xr.LurePanelState
 import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.VrBalance
 import app.linkpoint.quest.xr.VrLureLog
 import app.linkpoint.quest.xr.listedLures
 import app.linkpoint.quest.xr.toPendingOffer
@@ -20571,6 +20572,148 @@ fun main(args: Array<String>) {
             ProfilePanelLayout.hitAt(0.5f, 0.9f) == null &&
             ProfilePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
             ProfilePanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+
+    // --- 102. M6, step 48 — the wearer's L$ balance
+    // (docs/M6-BALANCE.md): the flat viewer's status-bar
+    // balance — "L$ 1234", "L$ —" while unknown — asked
+    // once per connect (the base's ViewerSession rule: the
+    // request goes out with the connect, a re-enter
+    // re-requests) and riding the flat status line. The
+    // request is the trunk's MoneyBalanceRequest (Low 313,
+    // reliable); the reply is the trunk's MoneyBalance
+    // decode (Low 314), byte-identical to linkpoint-base's,
+    // so no SEAM entry is owed. A failed reply never wipes
+    // a balance already seen; a payment notice (a reply
+    // carrying a TransactionInfo block) updates the number
+    // exactly like a plain answer.
+    val moneyTxId = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    val moneySourceId = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val moneyDestId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    fun moneyReplyBody(
+        balance: Int = 1234,
+        success: Boolean = true,
+        description: String = "Balance: L$ 1,234",
+        withTxBlock: Boolean = false,
+    ): ByteArray {
+        val w = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(moneyTxId).bool(success).s32(balance).s32(0).s32(0).str1(description)
+        if (withTxBlock) {
+            w.s32(2).uuid(moneySourceId).bool(false).uuid(moneyDestId).bool(false)
+                .s32(50).str1("Test payment")
+        }
+        return w.toByteArray()
+    }
+    check("VrBalance starts unknown and reads L$ —") {
+        val empty = VrBalance.EMPTY
+        empty.balance == null && empty.balanceText() == "L$ —"
+    }
+    check("withReply on success records the balance and reads L$ 1234") {
+        val known = VrBalance.EMPTY.withReply(Incoming.MoneyBalance(1234, true, "Balance: L$ 1,234"))
+        known.balance == 1234 && known.balanceText() == "L$ 1234"
+    }
+    check("withReply on failure leaves the record untouched, known or unknown") {
+        val refused = Incoming.MoneyBalance(999, false, "Refused")
+        VrBalance.EMPTY.withReply(refused) == VrBalance.EMPTY &&
+            VrBalance(1234).withReply(refused).balance == 1234
+    }
+    check("zero is a balance, not an unknown") {
+        VrBalance.EMPTY.withReply(Incoming.MoneyBalance(0, true, "Balance: L$ 0")).balanceText() == "L$ 0"
+    }
+    check("a payment notice updates the balance like a plain answer and keeps no notice") {
+        val notice = Incoming.MoneyBalance(
+            1284, true, "", moneyTxId, 2, moneySourceId, moneyDestId, 50, "Test payment",
+        )
+        val known = VrBalance(1234).withReply(notice)
+        known.balance == 1284 && known.balanceText() == "L$ 1284"
+    }
+    check("moneyBalanceRequest is reliable Low 313 with agent, session, zero UUID in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyBalanceRequest(agent, session)
+        val r = WireReader(out.body)
+        out.id == Msg.MoneyBalanceRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == UUID(0, 0) &&
+            r.remaining == 0
+    }
+    check("Messages.parse decodes MoneyBalanceReply field-for-field, short form") {
+        val parsed = Messages.parse(Msg.MoneyBalanceReply, moneyReplyBody())
+        parsed is Incoming.MoneyBalance &&
+            parsed.balance == 1234 && parsed.success &&
+            parsed.description == "Balance: L$ 1,234" && parsed.transactionId == moneyTxId &&
+            parsed.transactionType == 0 && parsed.amount == 0 &&
+            parsed.itemDescription == ""
+    }
+    check("Messages.parse decodes MoneyBalanceReply with its TransactionInfo block") {
+        val parsed = Messages.parse(Msg.MoneyBalanceReply, moneyReplyBody(withTxBlock = true))
+        parsed is Incoming.MoneyBalance &&
+            parsed.balance == 1234 && parsed.success &&
+            parsed.transactionId == moneyTxId && parsed.transactionType == 2 &&
+            parsed.sourceId == moneySourceId && parsed.destId == moneyDestId &&
+            parsed.amount == 50 && parsed.itemDescription == "Test payment"
+    }
+    check("connect asks for the balance once per connect, reliable Low 313") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val msgs = created[0].sent.filter { it.id == Msg.MoneyBalanceRequest }
+        val r = msgs.firstOrNull()?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected &&
+            msgs.size == 1 && msgs.all { it.reliable } && msgs[0].body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID(0, 0) && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestMoneyBalance sends a reliable MoneyBalanceRequest and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestMoneyBalance()
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyBalanceRequest }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            created[0].sent.count { it.id == Msg.MoneyBalanceRequest } == 2
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.requestMoneyBalance()
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("region connect delivers MoneyBalance to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.MoneyBalance>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onMoneyBalance = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.MoneyBalanceReply, moneyReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 &&
+            seen[0].balance == 1234 && seen[0].success &&
+            seen[0].description == "Balance: L$ 1,234" &&
+            seen[0].transactionId == moneyTxId
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("region connect without a money-balance listener drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.MoneyBalanceReply, moneyReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

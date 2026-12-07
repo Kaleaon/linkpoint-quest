@@ -565,6 +565,21 @@ class RegionConnect(
      */
     private val onProfile: ((Incoming.AvatarProperties) -> Unit)? = null,
     /**
+     * Called with the wearer's L$ balance (M6 balance, step 48 —
+     * docs/M6-BALANCE.md): the decoded `Incoming.MoneyBalance`
+     * (MoneyBalanceReply, Low 314), as the circuit delivers it.
+     * The simulator sends it in answer to the
+     * [requestMoneyBalance] this connect makes with the connect
+     * — and again whenever money moves, as a payment notice
+     * carrying a TransactionInfo block: the listener's model
+     * takes the balance from either shape, on success only,
+     * and never invents a notice from the fields. Null means
+     * nobody listens: the reply is dropped, the connect itself
+     * is unaffected. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onMoneyBalance: ((Incoming.MoneyBalance) -> Unit)? = null,
+    /**
      * Called when the simulator starts a teleport we asked for
      * (M6 teleport, step 19 — docs/M6-TELEPORT.md): the decoded
      * `Incoming.TeleportStart`, as the circuit delivers it. The
@@ -1010,6 +1025,14 @@ class RegionConnect(
                 // cached CRC, so the simulator usually answers
                 // UseCachedMuteList instead of a download.
                 requestMuteListSeed()
+                // The wearer's L$ balance (M6 step 48 —
+                // docs/M6-BALANCE.md): the request goes out
+                // with the connect, like the mute seed — the
+                // flat viewer's rule (the base's ViewerSession
+                // asks at connect), so the status line reads
+                // the balance once the reply lands, and a
+                // re-enter re-requests it from the new sim.
+                requestMoneyBalance()
                 result
             }
             is RegionConnectResult.Failed -> {
@@ -1516,6 +1539,18 @@ class RegionConnect(
                 // own, and a missing listener drops the reply
                 // without affecting the connection.
                 onProfile?.invoke(m)
+            }
+            is Incoming.MoneyBalance -> {
+                // The wearer's L$ balance (M6 balance, step 48 —
+                // docs/M6-BALANCE.md): the reply goes to the
+                // listener (the activity's balance record); the
+                // connect itself never answers a balance on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection. A payment
+                // notice rides the same reply shape — the
+                // listener's model takes the balance from it
+                // and keeps no notice.
+                onMoneyBalance?.invoke(m)
             }
             is Incoming.MapBlocks -> {
                 // The region-name lookup's answer (M6 teleport,
@@ -2025,6 +2060,30 @@ class RegionConnect(
                 agentId(), sessionId(), avatarId,
             ),
         )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for the wearer's L$ balance (M6
+     * balance, step 48 — docs/M6-BALANCE.md): a reliable
+     * MoneyBalanceRequest (Low 313) carrying our agent +
+     * session ids and the zero UUID — the trunk's builder,
+     * byte-identical to linkpoint-base's. The reply arrives
+     * as `Incoming.MoneyBalance` on the [onMoneyBalance]
+     * listener — the caller owns the record (the activity
+     * keeps the balance until a successful reply replaces
+     * it). Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a request before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go. The connect itself calls this once per connect
+     * (the flat viewer's rule — a re-enter re-requests), so
+     * the public method is the manual refresh, the base's
+     * `refreshBalance()`.
+     */
+    fun requestMoneyBalance(): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.moneyBalanceRequest(agentId(), sessionId()))
         return true
     }
 

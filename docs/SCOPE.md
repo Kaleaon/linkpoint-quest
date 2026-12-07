@@ -1341,6 +1341,21 @@ section, docs/M2-RIG-PLACEMENT.md.
   `lureLine` on the flat status line + the fresh-login clear.
   Host-verified by ProbeHarness section 101 (29 checks,
   harness 1632 total). Still owed: first run on a Quest.
+- [x] The wearer's L$ balance, step 48 (landed Dec 6, 2026 —
+  docs/M6-BALANCE.md): the pure-Kotlin `VrBalance` record
+  (null until the first successful MoneyBalanceReply lands, a
+  failed reply never wiping a balance already seen, "L$ 1234"
+  / "L$ —" in the flat viewer's exact strings) + the region
+  connect's `requestMoneyBalance` (reliable MoneyBalanceRequest,
+  Low 313, asked once per connect like the flat viewer — a
+  re-enter re-requests) + the `onMoneyBalance` listener (the
+  trunk's `Incoming.MoneyBalance` decode, Low 314) + the
+  activity's volatile `balance` + `balanceLine()` on the flat
+  status line + the fresh-login clear. A payment notice rides
+  the same reply shape — its balance field updates the number,
+  the notice itself not surfaced yet. Host-verified by
+  ProbeHarness section 102 (12 checks, harness 1644 total).
+  Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

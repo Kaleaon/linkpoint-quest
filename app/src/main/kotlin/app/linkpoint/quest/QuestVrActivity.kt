@@ -145,6 +145,7 @@ import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.ProfilePanelHit
 import app.linkpoint.quest.xr.ProfilePanelLayout
 import app.linkpoint.quest.xr.ProfilePanelState
+import app.linkpoint.quest.xr.VrBalance
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -745,6 +746,21 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var profiles: VrProfile = VrProfile.EMPTY
+
+    /**
+     * The wearer's L$ balance (M6 balance, step 48 —
+     * docs/M6-BALANCE.md): the balance the grid last reported,
+     * fed by the region connect's onMoneyBalance listener
+     * (MoneyBalanceReply). Volatile, like profiles: the region
+     * scope writes it while the loop thread reads it (the
+     * status line), and the record is an immutable value, so
+     * one volatile write swaps the whole balance — no torn
+     * reads. A fresh login starts unknown again (a new account
+     * is a new balance); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var balance: VrBalance = VrBalance.EMPTY
 
     /**
      * The typing presence (M6 chat, step 7 —
@@ -6540,6 +6556,7 @@ class QuestVrActivity : Activity() {
             sitLine() +
             indicatorLine(loop) +
             presenceLine() +
+            balanceLine() +
             chatLine() +
             imLine() +
             groupLine() +
@@ -6690,6 +6707,19 @@ class QuestVrActivity : Activity() {
         if (presence.residents.isEmpty()) return ""
         return " — ${presence.describe()}"
     }
+
+    /**
+     * " — L$ 1234" once the grid has answered the balance
+     * request, " — L$ —" while the answer is still coming
+     * (M6 balance, step 48 — docs/M6-BALANCE.md) — the flat
+     * viewer's exact strings, so the wearer reads the same
+     * balance in VR as on the flat viewer. The line always
+     * stands once the loop runs (unlike the event lines,
+     * which read "" before their first event): the balance
+     * is account state, and "L$ —" says plainly that no
+     * answer has landed yet instead of hiding the question.
+     */
+    private fun balanceLine(): String = " — ${balance.balanceText()}"
 
     /**
      * " — chat: Pyn: hello" while the log holds a line, or ""
@@ -7680,6 +7710,13 @@ class QuestVrActivity : Activity() {
                         profiles = VrProfile.EMPTY
                         profileStatus = ""
                         profileStatusError = false
+                        // The L$ balance goes with it (M6 step
+                        // 48): the record clears, so a new
+                        // account never reads the old one's
+                        // balance — the connect re-requests it
+                        // and the line reads "L$ —" until the
+                        // answer lands.
+                        balance = VrBalance.EMPTY
                         groupOpen = false
                         groupSessionId = null
                         groupDraft = ""
@@ -8128,6 +8165,24 @@ class QuestVrActivity : Activity() {
                                     ) {
                                         regionScope.launch { regionConnect?.resolveDisplayNames(setOf(partner)) }
                                     }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // The wearer's L$ balance (M6
+                                // balance, step 48 —
+                                // docs/M6-BALANCE.md): the reply
+                                // joins this login's balance
+                                // record — on success only, so a
+                                // failed reply never wipes a
+                                // balance the wearer already saw
+                                // — and the status line re-renders
+                                // with it. A payment notice rides
+                                // the same reply shape; the record
+                                // takes its balance and keeps no
+                                // notice. The callback fires on
+                                // the region scope, so the rewrite
+                                // posts to the UI thread.
+                                onMoneyBalance = { reply ->
+                                    balance = balance.withReply(reply)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Teleport progress (M6 teleport, step 19 —

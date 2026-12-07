@@ -1,6 +1,6 @@
 # M6, step 65 — the real profile-listing flag on the notices toggle from VR (Dec 7, 2026)
 
-Remote: — (this doc's landing sha is recorded by the docs follow-up after landing, like step 64).
+Remote: 63937939ce57d96825eb9752d25bf9e2edabfdd6 (tree 61a31ad765dd788f75660a0f48aedaca08d0dca4, parent ec834c7718f2f56dae63b6c4ff099742703b6352).
 
 The step-64 toggle sent the profile-listing flag as a
 hardcoded true, the grid default, because the shell held

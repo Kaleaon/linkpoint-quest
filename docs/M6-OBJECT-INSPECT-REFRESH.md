@@ -79,5 +79,5 @@ LOADING... nor the COULD NOT LOAD panel). The Android
 compile + NDK compile + host probes + M2 verify ride
 `verify.sh`, as usual. First run on a Quest is still owed.
 
-Landed Dec 7, 2026 (remote `<sha>`). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `9619f7007b12a4c016e855ec742e4dddb9299b00`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.

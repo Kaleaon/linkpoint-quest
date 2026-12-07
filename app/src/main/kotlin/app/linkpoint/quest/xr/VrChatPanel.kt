@@ -294,6 +294,20 @@ fun renderChatPanelPixels(
      * IMS button's there, or the view has no peer to profile.
      */
     showProfileButton: Boolean = false,
+    /**
+     * The LEAVE button's label (M6 leave a group, step 54 —
+     * docs/M6-GROUP-LEAVE.md): the group session view passes
+     * "LEAVE" — the session view hides the IMS button, so the
+     * top-right rect is free, and LEAVE arms the leave for
+     * that session's group. Null draws nothing: the chat
+     * view, the IM thread view and every other caller leave
+     * it null — the rect is the IMS / PROFILE button's there,
+     * or the view has no group to leave. [leaveArmed] says
+     * the arm is live — the button draws lit, so the wearer
+     * sees the arm before tapping LEAVE again to confirm.
+     */
+    leaveLabel: String? = null,
+    leaveArmed: Boolean = false,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -456,6 +470,35 @@ fun renderChatPanelPixels(
         }
         val profileY = py + (ph - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, "PROFILE", lineScale, px + pw / 2, profileY, BUTTON_TEXT)
+    }
+
+    // LEAVE — top-right, at the IMS button's rect (M6 step
+    // 54): the group session view hides IMS, so the rect is
+    // free — LEAVE arms the leave for that session's group,
+    // and a second tap on it confirms. The label is the
+    // caller's ("LEAVE", "LEAVE?" while the arm is live,
+    // "LEAVING" while the grid's answer is in flight), and
+    // the button draws lit while armed, like the inventory
+    // view's DELETE / MOVE / COPY / GIVE / RENAME arms, so
+    // the wearer sees the arm is live before tapping again.
+    // Drawn only when the caller asks (the group session
+    // view): the chat view's rect is the IMS button's, and
+    // the IM thread view's is PROFILE's.
+    if (leaveLabel != null) {
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ChatPanelLayout.imButton.x * width).toInt(),
+            (ChatPanelLayout.imButton.y * height).toInt(),
+            (ChatPanelLayout.imButton.w * width).toInt(),
+            (ChatPanelLayout.imButton.h * height).toInt(),
+        )
+        val leaveHovered = state.hover?.let { ChatPanelLayout.imButton.contains(it.u, it.v) } ?: false
+        val leaveFill = if (leaveArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, lx, ly, lw, lh, if (leaveHovered) BUTTON_FILL_HOVER else leaveFill)
+        if (leaveHovered) {
+            drawRectOutline(pixels, width, height, lx, ly, lw, lh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val leaveY = ly + (lh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, leaveLabel, lineScale, lx + lw / 2, leaveY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

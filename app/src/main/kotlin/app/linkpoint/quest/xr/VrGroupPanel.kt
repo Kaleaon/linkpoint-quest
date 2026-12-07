@@ -90,6 +90,16 @@ data class GroupPanelState(
      * wearer sees it before opening the list.
      */
     val inviteCount: Int = 0,
+    /**
+     * The LEAVE button's label on the session view (M6 step
+     * 54 — leaving a group, docs/M6-GROUP-LEAVE.md): "LEAVE",
+     * "LEAVE?" while the arm is live, "LEAVING" while the
+     * grid's answer is in flight. Null draws nothing — the
+     * list view has no session to leave. [leaveArmed] says
+     * the arm is live, so the button draws lit.
+     */
+    val leaveLabel: String? = null,
+    val leaveArmed: Boolean = false,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -195,6 +205,8 @@ fun renderGroupPanelPixels(
             title = state.groupName.ifBlank { GROUP_FALLBACK_NAME },
             doneLabel = "BACK",
             showImButton = false,
+            leaveLabel = state.leaveLabel,
+            leaveArmed = state.leaveArmed,
         )
     }
     val pixels = ByteArray(width * height * 4)

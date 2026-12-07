@@ -1472,6 +1472,28 @@ section, docs/M2-RIG-PLACEMENT.md.
   their id (the wire's from-agent id is the group id), so there is no
   id to match. Host-verified by ProbeHarness section 107 (18 checks,
   harness 1729 total). Still owed: first run on a Quest.
+- [x] Leave a group from VR, step 54 (landed Dec 6, 2026 —
+  docs/M6-GROUP-LEAVE.md): LEAVE on the group session view's
+  top-right rect (the IMS button's rect, free there — the
+  session view hides IMS), mirroring PROFILE on the IM
+  thread view — the pure-Kotlin `GroupLeave` arm (two taps
+  to end the membership, the confirm by group id, never by
+  name) + `VrGroupLog.withoutSession` / `sessionForGroup` /
+  `withoutGroup` (a leave ends every session of the group,
+  the latest re-pointing) + the region connect's
+  `leaveGroup` (reliable LeaveGroupRequest, Low 347) + the
+  `onLeaveGroupReply` listener (the session drops only when
+  the grid answers success; a refusal reads "CANNOT LEAVE
+  - <name>" and the session stays) + the activity's
+  `leaveGroup` helper ("LEAVING <name>" on the send,
+  "NOT CONNECTED" on a failed one) + the "Left <name>"
+  notice on the flat status line. The vendored trunk
+  carried 393/394 for the LeaveGroup numbers — corrected
+  this step to the template's 347/348 (linkpoint-base's
+  consecutive 340–352 group block + Lumiya's
+  SLMessageFactory keys, docs/SEAM.md records the move).
+  Host-verified by ProbeHarness section 108 (10 checks,
+  harness 1739 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

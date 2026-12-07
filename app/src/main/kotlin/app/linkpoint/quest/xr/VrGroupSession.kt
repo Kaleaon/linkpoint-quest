@@ -251,6 +251,63 @@ data class VrGroupLog(
     }
 
     /**
+     * One session dropped (M6 step 54 — leaving a group,
+     * docs/M6-GROUP-LEAVE.md): the session leaves the log
+     * outright — its lines go with it, a leave is a leave —
+     * and the latest re-points to the newest remaining
+     * session, or null when none stands. A session id the
+     * log never held drops nothing: the log returns itself,
+     * so a stale or foreign reply can never invent a drop.
+     * Returns this log unchanged when the session is absent.
+     */
+    fun withoutSession(sessionId: UUID): VrGroupLog {
+        if (!sessions.containsKey(sessionId)) return this
+        val kept = sessions - sessionId
+        return copy(sessions = kept, latestSessionId = repointLatest(kept))
+    }
+
+    /**
+     * One group by its group id (M6 step 54): the first
+     * session addressed to [groupId], or null when no
+     * session speaks for that group. Sessions are keyed by
+     * the wire session id — the group id is the address, and
+     * the two are never assumed equal — so the leave, which
+     * is by group, finds its session this way.
+     */
+    fun sessionForGroup(groupId: UUID): GroupSession? =
+        sessions.values.firstOrNull { it.groupId == groupId }
+
+    /**
+     * Every session of one group dropped (M6 step 54):
+     * leaving a group ends all its conversations, not just
+     * the open one — and the latest re-points to the newest
+     * remaining session, or null when none stands. A group
+     * id the log never held drops nothing: the log returns
+     * itself, so a stale or foreign reply can never invent
+     * a drop. Returns this log unchanged when no session
+     * speaks for the group.
+     */
+    fun withoutGroup(groupId: UUID): VrGroupLog {
+        if (sessions.values.none { it.groupId == groupId }) return this
+        val kept = sessions.filterValues { it.groupId != groupId }
+        return copy(sessions = kept, latestSessionId = repointLatest(kept))
+    }
+
+    /**
+     * The latest of [kept] after a drop: the standing latest
+     * when it survived, else the newest-created remaining
+     * session, or null when none stands. The log holds no
+     * per-session timestamp, so "newest" is the map's
+     * insertion order reversed, like [listedSessions] — a
+     * session is created by its first message, so insertion
+     * order is first-message order.
+     */
+    private fun repointLatest(kept: Map<UUID, GroupSession>): UUID? {
+        if (latestSessionId != null && kept.containsKey(latestSessionId)) return latestSessionId
+        return kept.values.toList().asReversed().firstOrNull()?.sessionId
+    }
+
+    /**
      * The sessions of one group named (M6 step 6 — the
      * group-name resolution): every session whose groupId is
      * [groupId] takes [name] through [GroupSession.named]. A

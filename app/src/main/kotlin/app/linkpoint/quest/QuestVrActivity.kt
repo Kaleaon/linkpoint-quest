@@ -208,6 +208,8 @@ import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
+import app.linkpoint.quest.xr.GroupLeave
+import app.linkpoint.quest.xr.GroupLeaveTap
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
@@ -1296,6 +1298,38 @@ class QuestVrActivity : Activity() {
     /** The group view's status line (M6 step 6) — loop-thread only, like the view flags above. */
     private var groupStatus: String = ""
     private var groupStatusError: Boolean = false
+
+    /**
+     * The leave arm (M6 step 54 — docs/M6-GROUP-LEAVE.md):
+     * whether LEAVE is latched on the open session, and
+     * which group id waits for its confirming second tap —
+     * loop-thread only, like the view flags above. The arm
+     * is the tap state; the grid's answer is [leavingGroupId].
+     */
+    private var groupLeave: GroupLeave = GroupLeave.EMPTY
+
+    /**
+     * The group whose leave is in flight (M6 step 54) —
+     * the grid's LeaveGroupReply has not answered yet — or
+     * null when no leave is outstanding. Loop-thread only,
+     * like [groupLeave]: the reply arrives on the region
+     * scope and the listener posts the rewrite to the UI
+     * thread, which never touches this var. A fresh login
+     * clears it with the log.
+     */
+    private var leavingGroupId: UUID? = null
+
+    /**
+     * "LEFT <name>" after the grid confirms a leave, or ""
+     * before the first one (M6 step 54) — the flat status
+     * line's record of the leave, standing until a fresh
+     * login clears it: the group is gone either way, and the
+     * status line is not a reader. Volatile: the reply
+     * listener writes it from the region scope while the
+     * status line reads it on the UI thread.
+     */
+    @Volatile
+    private var groupLeftNotice: String = ""
 
     /**
      * The last group pixels rendered for the panel + the state
@@ -2714,6 +2748,18 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = groupStatus,
                     statusError = groupStatusError,
+                    // LEAVE (M6 step 54): the session view's
+                    // top-right button — "LEAVING" while the
+                    // grid's answer is in flight, "LEAVE?"
+                    // lit while the arm is live for this
+                    // group, "LEAVE" otherwise. A tap while
+                    // the arm is live for another group
+                    // re-targets to this one, never confirms
+                    // the other.
+                    leaveLabel = if (leavingGroupId == session.groupId) "LEAVING"
+                        else if (groupLeave.armed && groupLeave.pendingId == session.groupId) "LEAVE?"
+                        else "LEAVE",
+                    leaveArmed = groupLeave.armed && groupLeave.pendingId == session.groupId,
                 )
             } else {
                 GroupPanelState(
@@ -4224,15 +4270,45 @@ class QuestVrActivity : Activity() {
                     ChatPanelItem.DONE -> {
                         // BACK to the session list — the draft
                         // stands, like the chat draft across
-                        // close.
+                        // close. The leave arm's pending mark
+                        // goes with it (M6 step 54): a live
+                        // confirm never carries into another
+                        // session — the arm itself stays
+                        // latched, so the wearer re-arms from
+                        // the new session with one tap.
                         groupSessionId = null
+                        groupLeave = groupLeave.clearPending()
                         groupStatus = ""
                     }
-                    // The IMS and GROUPS buttons are the chat
-                    // view's, not the session's — neither draws
-                    // here, so a hit on either rect is a tap on
-                    // empty title row.
-                    ChatPanelItem.IMS -> return
+                    // LEAVE (M6 step 54) rides the IMS rect: the
+                    // session view hides IMS, so the top-right
+                    // button is LEAVE — first tap arms it for
+                    // this session's group, second tap sends
+                    // the leave. A leave in flight makes the
+                    // tap inert — the grid's answer is
+                    // outstanding. LEAVE is the arm and the tap
+                    // in one control (unlike the friends list,
+                    // where REMOVE arms and a row confirms), so
+                    // an unarmed tap arms with this group
+                    // pending instead of doing nothing.
+                    ChatPanelItem.IMS -> {
+                        val open = groupLog.session(sessionId) ?: return
+                        if (leavingGroupId == open.groupId) return
+                        val (arm, tap) = groupLeave.tap(open.groupId)
+                        when (tap) {
+                            GroupLeaveTap.NotArmed -> {
+                                groupLeave = GroupLeave(armed = true, pendingId = open.groupId)
+                                groupStatus = "TAP LEAVE AGAIN TO LEAVE ${open.displayName()}"
+                                groupStatusError = false
+                            }
+                            is GroupLeaveTap.FirstTap -> {
+                                groupLeave = arm
+                                groupStatus = "TAP LEAVE AGAIN TO LEAVE ${open.displayName()}"
+                                groupStatusError = false
+                            }
+                            is GroupLeaveTap.Confirm -> leaveGroup(open.groupId, open.displayName())
+                        }
+                    }
                     ChatPanelItem.GROUPS -> return
                     // The OFFERS button is the chat view's too —
                     // same discipline as IMS / GROUPS (M6 step 9).
@@ -4276,8 +4352,15 @@ class QuestVrActivity : Activity() {
                 null -> return
                 GroupPanelHit.Back -> {
                     // BACK to the chat view — the draft stands.
+                    // The leave arm goes with the view (M6 step
+                    // 54): closing the view disarms outright,
+                    // so a live confirm never fires later by
+                    // surprise — a leave in flight, already
+                    // sent, is untouched (its reply still lands
+                    // on the flat status line).
                     groupOpen = false
                     groupSessionId = null
+                    groupLeave = GroupLeave.EMPTY
                     groupStatus = ""
                 }
                 is GroupPanelHit.SessionRow -> {
@@ -6490,6 +6573,36 @@ class QuestVrActivity : Activity() {
         friendListStatusError = false
     }
 
+    /**
+     * Leave one group from the group session view (M6 step
+     * 54 — docs/M6-GROUP-LEAVE.md), loop thread. The leave
+     * goes out through the region connect's `leaveGroup`
+     * (reliable LeaveGroupRequest, Low 347, carrying the
+     * group id — the base's `ViewerSession.leaveGroup`). A
+     * send with nowhere to go says "NOT CONNECTED", red, and
+     * sends nothing, leaving the arm latched so the wearer
+     * retries from the same session. A successful send
+     * disarms the arm and marks the leave in flight — the
+     * session drops only when the grid's LeaveGroupReply
+     * answers success (see the `onLeaveGroupReply`
+     * listener): the protocol sends a confirmation here, and
+     * a refused leave must not silently lose the session.
+     * The status names the send ("LEAVING <name>…") — the
+     * reply names the outcome.
+     */
+    private fun leaveGroup(groupId: UUID, groupName: String) {
+        val sent = regionConnect?.leaveGroup(groupId) ?: false
+        if (!sent) {
+            groupStatus = "NOT CONNECTED"
+            groupStatusError = true
+            return
+        }
+        groupLeave = GroupLeave.EMPTY
+        leavingGroupId = groupId
+        groupStatus = "LEAVING $groupName"
+        groupStatusError = false
+    }
+
     private fun deleteInventoryItem(item: InventoryItem) {
         val name = wearDisplayName(item)
         val sent = regionConnect?.removeInventoryItem(item.id) ?: false
@@ -7293,6 +7406,7 @@ class QuestVrActivity : Activity() {
             chatLine() +
             imLine() +
             groupLine() +
+            groupLeftLine() +
             offerLine() +
             friendLine() +
             friendRemovedLine() +
@@ -7561,6 +7675,19 @@ class QuestVrActivity : Activity() {
      */
     private fun friendRemovedLine(): String {
         val notice = friendRemovedNotice
+        if (notice.isEmpty()) return ""
+        return " — $notice"
+    }
+
+    /**
+     * " — Left <name>" after the grid confirms a leave (M6
+     * step 54), or "" before the first one — the flat status
+     * line's record of the leave. The notice stands until a
+     * fresh login clears it: the group is gone either way,
+     * and the status line is not a reader.
+     */
+    private fun groupLeftLine(): String {
+        val notice = groupLeftNotice
         if (notice.isEmpty()) return ""
         return " — $notice"
     }
@@ -8419,6 +8546,16 @@ class QuestVrActivity : Activity() {
                         // old account too.
                         friendRemove = FriendRemove.EMPTY
                         friendRemovedNotice = ""
+                        // The leave arm goes with it (M6, step
+                        // 54): it names a group from the old
+                        // account's sessions, so a fresh login
+                        // disarms it instead of offering the old
+                        // group's confirm — and a leave in
+                        // flight dies with the log, its notice
+                        // going with the old account too.
+                        groupLeave = GroupLeave.EMPTY
+                        leavingGroupId = null
+                        groupLeftNotice = ""
                         // The move arm goes with it too (M6,
                         // step 40): it names an item from the
                         // old account's inventory, so a fresh
@@ -8966,6 +9103,51 @@ class QuestVrActivity : Activity() {
                                     }
                                     friendRemovedNotice = "$name REMOVED YOU"
                                     runOnUiThread { renderStatus() }
+                                },
+                                // The grid's answer to leaving a
+                                // group (M6 step 54 —
+                                // docs/M6-GROUP-LEAVE.md): success
+                                // drops the session from the log —
+                                // its lines go with it — and the
+                                // view falls back to the list when
+                                // the open session was the one left;
+                                // a refusal names itself on the
+                                // view's status line and the session
+                                // stays (a sole owner cannot leave,
+                                // per the wiki). A reply for a group
+                                // with no leave in flight is not
+                                // ours — the log stands. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onLeaveGroupReply = { reply ->
+                                    val leftId = leavingGroupId
+                                    if (leftId != null && reply.groupId == leftId) {
+                                        leavingGroupId = null
+                                        // The session is keyed by
+                                        // the wire session id, the
+                                        // leave by the group id —
+                                        // the two are never assumed
+                                        // equal, so the name comes
+                                        // from the session addressed
+                                        // to this group, and the drop
+                                        // takes every session of it.
+                                        val name = groupLog.sessionForGroup(leftId)?.displayName() ?: "Group chat"
+                                        if (reply.success) {
+                                            groupLog = groupLog.withoutGroup(leftId)
+                                            if (groupSessionId != null && groupLog.session(groupSessionId!!) == null) {
+                                                groupSessionId = null
+                                            }
+                                            groupLeave = GroupLeave.EMPTY
+                                            groupLeftNotice = "Left $name"
+                                            groupStatus = "LEFT $name"
+                                            groupStatusError = false
+                                        } else {
+                                            groupStatus = "CANNOT LEAVE - $name"
+                                            groupStatusError = true
+                                        }
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // Script dialogs (M6 step 29 —
                                 // docs/M6-SCRIPT-DIALOG.md): an

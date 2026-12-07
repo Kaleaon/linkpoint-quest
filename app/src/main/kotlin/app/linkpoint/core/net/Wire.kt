@@ -204,8 +204,27 @@ object Msg {
     val AgentCachedTexture = low(384)
     val AgentDataUpdateRequest = low(386)
     val AgentGroupDataUpdate = low(389)
-    val LeaveGroupRequest = low(393)
-    val LeaveGroupReply = low(394)
+    /**
+     * LeaveGroupRequest (Low 347) + LeaveGroupReply (Low
+     * 348): the template's own group block runs 340–352
+     * (CreateGroupReply 340 … GroupProfileReply 352), and
+     * linkpoint-base ports it field-for-field — the vendored
+     * trunk carried 393/394 here, which the template leaves
+     * unassigned and no other message owns; corrected Dec 6,
+     * 2026 (M6 step 54, docs/M6-GROUP-LEAVE.md), proven
+     * against Lumiya's SLMessageFactory sparse-switch keys
+     * (LeaveGroupRequest -0xfea5, LeaveGroupReply -0xfea4 —
+     * the key is the number minus 65536, calibrated against
+     * GroupProfileRequest -0xfea1 = 351 and
+     * InviteGroupRequest -0xfea3 = 349). The builder body
+     * (AgentData + GroupData/GroupID) and the reply decode
+     * (AgentID, GroupID, success) were already
+     * field-for-field right — only the numbers were wrong,
+     * so a leave built on them would have gone out on a
+     * number the grid never answers.
+     */
+    val LeaveGroupRequest = low(347)
+    val LeaveGroupReply = low(348)
     val RezSingleAttachmentFromInv = low(395)
     val DetachAttachmentIntoInv = low(397)
     val MapNameRequest = low(408)

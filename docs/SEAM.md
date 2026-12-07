@@ -369,7 +369,7 @@ Dec 4, 2026 — the remote main head read this run).
   (`AttachmentPoint.fromState` — the state-byte → point map
   the decoder applies)
 - `core/src/main/kotlin/app/linkpoint/core/net/Wire.kt`
-  — blob `5a5bb98453f81452fc1f1b5a769aedd6b74ccff9`
+  — blob `8dc4b32fb04fbd7a72b307cb7135e3dcaab3ad51`
   (`Msg` ids, `Packet` / `PacketCodec` / `PacketFlags`,
   `WireReader` / `WireWriter`, `AgentControl`). The blob
   moved from the trunk's `ba88bf43…` Dec 5, 2026 (M6 step
@@ -384,7 +384,17 @@ Dec 4, 2026 — the remote main head read this run).
   moved again Dec 6, 2026 (M6 step 44): the file now also
   carries `Msg.CopyInventoryItem` (Low 269), ported from
   linkpoint-base — the android trunk has no 269 id — same
-  divergence class as the step-16 port.
+  divergence class as the step-16 port. The blob moved
+  again Dec 6, 2026 (M6 step 54): the file's
+  `Msg.LeaveGroupRequest` / `Msg.LeaveGroupReply` are
+  corrected 393/394 → 347/348 — the trunk's numbers were
+  wrong (the template leaves 393/394 unassigned; the
+  template's own group block runs 340–352 and
+  linkpoint-base ports it, and Lumiya's SLMessageFactory
+  keys prove 347/348 — docs/M6-GROUP-LEAVE.md). The
+  builder body and the reply decode were already
+  field-for-field right; only the numbers moved. New blob
+  `8dc4b32fb04fbd7a72b307cb7135e3dcaab3ad51`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store

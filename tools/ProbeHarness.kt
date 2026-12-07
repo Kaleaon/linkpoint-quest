@@ -468,6 +468,8 @@ import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
 import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
+import app.linkpoint.quest.xr.GroupLeave
+import app.linkpoint.quest.xr.GroupLeaveTap
 import app.linkpoint.quest.xr.VrFriends
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.PROFILE_ABOUT_MAX_LINES
@@ -3135,7 +3137,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "5a5bb98453f81452fc1f1b5a769aedd6b74ccff9"
+        gitBlobSha(bytes) == "8dc4b32fb04fbd7a72b307cb7135e3dcaab3ad51"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -22018,6 +22020,185 @@ fun main(args: Array<String>) {
             // carries the kind, not just the title.
             formCount(residentDetail, 1024, lx, ly, lw, lh, 235, 240, 245) >
                 formCount(objectDetail, 1024, lx, ly, lw, lh, 235, 240, 245)
+    }
+
+    // --- 108. M6, step 54 — leave a group from VR
+    // (docs/M6-GROUP-LEAVE.md): LEAVE on the group session
+    // view — two taps to end the membership, the grid's
+    // `LeaveGroupRequest` (Low 347) going out on the second
+    // one, and the session dropping only when the grid's
+    // `LeaveGroupReply` (Low 348) answers success. The
+    // vendored trunk carried 393/394 for these two numbers
+    // — the template leaves 393/394 unassigned, and
+    // linkpoint-base's consecutive 340–352 group block plus
+    // Lumiya's SLMessageFactory keys (-0xfea5 → 347,
+    // -0xfea4 → 348, calibrated against GroupProfileRequest
+    // -0xfea1 → 351) prove 347/348; the numbers are
+    // corrected this step, the builder body and the reply
+    // decode having been field-for-field right all along.
+    val leaveGroupA = UUID.fromString("a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1")
+    val leaveGroupB = UUID.fromString("b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2")
+    val leaveSessA = UUID.fromString("a3a3a3a3-a3a3-a3a3-a3a3-a3a3a3a3a3a3")
+    val leaveSessB = UUID.fromString("b4b4b4b4-b4b4-b4b4-b4b4-b4b4b4b4b4b4")
+    fun leaveLog(): VrGroupLog {
+        val sessA = GroupSession.forGroup(leaveSessA, leaveGroupA).appendOwn("hello", "Pyn")
+        val sessB = GroupSession.forGroup(leaveSessB, leaveGroupB).appendOwn("hi", "Sen")
+        return VrGroupLog(
+            sessions = mapOf(leaveSessA to sessA, leaveSessB to sessB),
+            latestSessionId = leaveSessB,
+        )
+    }
+    check("LeaveGroupRequest is Low 347 and LeaveGroupReply Low 348, inside the template's 340-352 group block") {
+        // Msg.low(n) stores the number with 0xFFFF in the
+        // high half — the wire id, not the bare number — so
+        // the check reads the low 16 bits back out.
+        (Msg.LeaveGroupRequest and 0xFFFF) == 347 && (Msg.LeaveGroupReply and 0xFFFF) == 348 &&
+            (Msg.GroupProfileRequest and 0xFFFF) == 351 && (Msg.GroupProfileReply and 0xFFFF) == 352 &&
+            (Msg.ActivateGroup and 0xFFFF) == 368 && (Msg.AgentGroupDataUpdate and 0xFFFF) == 389 &&
+            setOf(
+                Msg.LeaveGroupRequest, Msg.LeaveGroupReply,
+                Msg.GroupProfileRequest, Msg.GroupProfileReply,
+            ).size == 4
+    }
+    check("leaveGroupRequest builds a reliable Low 347 with AgentData + the group id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.leaveGroupRequest(agent, session, leaveGroupA)
+        val r = WireReader(out.body)
+        out.id == Msg.LeaveGroupRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA && r.remaining == 0
+    }
+    check("Messages.parse decodes LeaveGroupReply into group id + success, true and false") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val yes = WireWriter().uuid(agent).uuid(leaveGroupA).bool(true).toByteArray()
+        val no = WireWriter().uuid(agent).uuid(leaveGroupA).bool(false).toByteArray()
+        val mYes = Messages.parse(Msg.LeaveGroupReply, yes)
+        val mNo = Messages.parse(Msg.LeaveGroupReply, no)
+        mYes is Incoming.LeaveGroupReply && mYes.groupId == leaveGroupA && mYes.success &&
+            mNo is Incoming.LeaveGroupReply && mNo.groupId == leaveGroupA && !mNo.success
+    }
+    check("GroupLeave arm toggles, first-taps, confirms on the same group, re-targets, disarms") {
+        val armed = GroupLeave.EMPTY.toggleArmed()
+        val (first, firstTap) = armed.tap(leaveGroupA)
+        val (confirm, confirmTap) = first.tap(leaveGroupA)
+        val (retarget, retargetTap) = first.tap(leaveGroupB)
+        val off = armed.toggleArmed()
+        armed.armed && armed.pendingId == null &&
+            firstTap is GroupLeaveTap.FirstTap && firstTap.groupId == leaveGroupA &&
+            first.pendingId == leaveGroupA &&
+            confirmTap is GroupLeaveTap.Confirm && confirmTap.groupId == leaveGroupA &&
+            retargetTap is GroupLeaveTap.FirstTap && retargetTap.groupId == leaveGroupB &&
+            retarget.pendingId == leaveGroupB &&
+            !off.armed && off.pendingId == null &&
+            GroupLeave.EMPTY.tap(leaveGroupA).second is GroupLeaveTap.NotArmed &&
+            first.clearPending().pendingId == null && first.clearPending().armed &&
+            first.disarm() == GroupLeave.EMPTY
+    }
+    check("VrGroupLog.withoutSession drops one session and re-points the latest; an absent id is a no-op") {
+        val log = leaveLog()
+        val dropped = log.withoutSession(leaveSessB)
+        val kept = log.withoutSession(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        dropped.sessions.size == 1 && dropped.session(leaveSessA) != null &&
+            dropped.session(leaveSessB) == null &&
+            dropped.latestSessionId == leaveSessA && dropped.latestSession?.groupId == leaveGroupA &&
+            kept === log && kept.sessions.size == 2
+    }
+    check("VrGroupLog.sessionForGroup finds by group id and withoutGroup drops every session of the group") {
+        val log = leaveLog()
+        val found = log.sessionForGroup(leaveGroupA)
+        val dropped = log.withoutGroup(leaveGroupA)
+        val kept = log.withoutGroup(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        found?.sessionId == leaveSessA &&
+            dropped.sessions.size == 1 && dropped.session(leaveSessB) != null &&
+            dropped.session(leaveSessA) == null &&
+            dropped.latestSessionId == leaveSessB &&
+            log.sessionForGroup(UUID.fromString("44444444-4444-4444-4444-444444444444")) == null &&
+            kept === log && kept.sessions.size == 2
+    }
+    check("leaveGroup sends a reliable LeaveGroupRequest and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.leaveGroup(leaveGroupA)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.LeaveGroupRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.leaveGroup(leaveGroupA)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("connect delivers LeaveGroupReply to onLeaveGroupReply, success and refusal") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.LeaveGroupReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onLeaveGroupReply = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.LeaveGroupReply,
+            WireWriter().uuid(chatOwn).uuid(leaveGroupA).bool(true).toByteArray(),
+        )
+        created[0].emitReceived(
+            Msg.LeaveGroupReply,
+            WireWriter().uuid(chatOwn).uuid(leaveGroupB).bool(false).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 2 && heard[0].groupId == leaveGroupA && heard[0].success &&
+            heard[1].groupId == leaveGroupB && !heard[1].success
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onLeaveGroupReply drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.LeaveGroupReply,
+            WireWriter().uuid(chatOwn).uuid(leaveGroupA).bool(true).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("session render draws LEAVE teal on the top-right rect, lit while armed, absent with no label") {
+        val session = GroupSession.forGroup(leaveSessA, leaveGroupA).named("Titans")
+        val plain = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = session.displayName(),
+                lines = session.panelLines(), leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        val armed = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = session.displayName(),
+                lines = session.panelLines(), leaveLabel = "LEAVE?", leaveArmed = true,
+            ), 1024, 512,
+        )
+        val none = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = session.displayName(),
+                lines = session.panelLines(),
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ChatPanelLayout.imButton, 1024, 512)
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            none.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(armed) && !plain.contentEquals(none) &&
+            formIs(formPx(plain, 1024, lx + 3, ly + 2), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, lx + 3, ly + 2), 94, 234, 212) &&
+            !formIs(formPx(none, 1024, lx + 3, ly + 2), 45, 212, 191)
     }
 
     println()

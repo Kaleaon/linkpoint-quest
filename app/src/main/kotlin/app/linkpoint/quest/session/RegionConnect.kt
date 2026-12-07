@@ -546,6 +546,22 @@ class RegionConnect(
      */
     private val onFriendshipTerminated: ((Incoming.FriendshipTerminated) -> Unit)? = null,
     /**
+     * Called with the grid's answer to leaving a group (M6
+     * step 54 — docs/M6-GROUP-LEAVE.md): the decoded
+     * `Incoming.LeaveGroupReply` (LeaveGroupReply, Low 348),
+     * as the circuit delivers it. The simulator answers
+     * every LeaveGroupRequest — success true when the
+     * membership ended, false when it refused (a sole owner
+     * cannot leave, per the wiki) — so the listener's model
+     * drops the session only on success, and a reply for a
+     * group nobody left is ignored there, never invented
+     * into a leave. Null means nobody listens: the reply is
+     * dropped, the connect itself is unaffected. Invoked on
+     * the circuit's collection scope — the activity posts to
+     * the UI thread itself.
+     */
+    private val onLeaveGroupReply: ((Incoming.LeaveGroupReply) -> Unit)? = null,
+    /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
      * (AgentGroupDataUpdate), as the circuit delivers it. The
@@ -1524,6 +1540,15 @@ class RegionConnect(
                 // without affecting the connection.
                 onFriendshipTerminated?.invoke(m)
             }
+            is Incoming.LeaveGroupReply -> {
+                // The grid's answer to leaving a group (M6
+                // step 54 — docs/M6-GROUP-LEAVE.md): the
+                // reply goes to the listener (the activity's
+                // group view); the connect itself never
+                // answers it, and a missing listener drops it
+                // without affecting the connection.
+                onLeaveGroupReply?.invoke(m)
+            }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file
                 // (M6 step 36 — docs/M6-MUTE-SEED.md): start
@@ -2030,6 +2055,29 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.terminateFriendship(agentId(), sessionId(), friendId))
+        return true
+    }
+
+    /**
+     * Leave the group [groupId] (M6 step 54 —
+     * docs/M6-GROUP-LEAVE.md): a reliable LeaveGroupRequest
+     * (Low 347 — the vendored trunk carried 393/394, which
+     * the template leaves unassigned; corrected this step,
+     * docs/SEAM.md) carrying the group id — the base's
+     * `ViewerSession.leaveGroup` sends exactly this, and the
+     * grid answers with LeaveGroupReply (Low 348). Returns
+     * false — and sends nothing — when not CONNECTED or with
+     * no circuit: a leave before the movement completes, or
+     * after a disconnect, has nowhere to go. The caller owns
+     * the session state (the activity drops the session only
+     * when the reply answers success, so a refused leave
+     * never reads as left — the base drops at once and
+     * ignores the reply, the shell waits for it).
+     */
+    fun leaveGroup(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.leaveGroupRequest(agentId(), sessionId(), groupId))
         return true
     }
 

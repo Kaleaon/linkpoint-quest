@@ -38,11 +38,12 @@ package app.linkpoint.quest.xr
  * broken. A re-fetch of the parent would list it anyway (the
  * trunk's wholesale rule: a re-fetch replaces the folder's
  * contents), so the local folder is only the immediate echo
- * of a send. Arming NEW FOLDER disarms the delete, move and
- * rename arms (and arming any of them disarms the create
- * arm) — the activity enforces it — so the four arms are one
- * radio, and a row tap is never both a create and a delete,
- * a move or a rename.
+ * of a send. Arming NEW FOLDER disarms the delete, move,
+ * copy (M6 step 44) and give (M6 step 45) and rename arms
+ * (and arming any of them disarms the create arm) — the
+ * activity enforces it — so the six arms are one radio,
+ * and a row tap is never both a create and a delete, a
+ * move, a copy, a give or a rename.
  *
  * Honesty rules, all harness-checked:
  * - The arm is the only state here: the draft lives on the

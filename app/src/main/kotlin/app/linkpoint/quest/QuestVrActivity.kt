@@ -160,6 +160,13 @@ import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryCopy
 import app.linkpoint.quest.xr.InventoryCopyTap
 import app.linkpoint.quest.xr.copyFolders
+import app.linkpoint.quest.xr.GiveRecipientPanelState
+import app.linkpoint.quest.xr.InventoryGive
+import app.linkpoint.quest.xr.InventoryGiveTap
+import app.linkpoint.quest.xr.giveRecipientPageCount
+import app.linkpoint.quest.xr.giveRecipientPageRows
+import app.linkpoint.quest.xr.giveRecipients
+import app.linkpoint.quest.xr.renderGiveRecipientPanelPixels
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryMove
@@ -1421,6 +1428,16 @@ class QuestVrActivity : Activity() {
     private var inventoryCopy: InventoryCopy = InventoryCopy.EMPTY
 
     /**
+     * The inventory give arm (M6 step 45 —
+     * docs/M6-INVENTORY.md): whether GIVE is latched and
+     * which item id is picked for its recipient.
+     * Loop-thread only, like the view flags above — the
+     * pixels provider reads it, panel clicks step it, a
+     * fresh login disarms it.
+     */
+    private var inventoryGive: InventoryGive = InventoryGive.EMPTY
+
+    /**
      * The inventory rename arm (M6 step 41 —
      * docs/M6-INVENTORY.md): whether RENAME is latched and
      * which item id waits for its new name. Loop-thread
@@ -1521,6 +1538,37 @@ class QuestVrActivity : Activity() {
      */
     private var lastCopyFolderPixels: ByteArray? = null
     private var lastCopyFolderState: MoveFolderPanelState? = null
+
+    /**
+     * Whether the panel shows the give-recipient picker
+     * instead of the inventory view (M6 step 45) — the
+     * nearby residents for the picked item, the move
+     * picker's shape with a "GIVE TO" title. A sub-view of
+     * the inventory view: the inventory stays open
+     * underneath (the pixels provider checks this flag
+     * first, the click dispatch too), and BACK from the
+     * picker returns to it with the pick standing. Volatile:
+     * the frame loop thread reads it (the pixels provider)
+     * while the loop thread writes it (a panel click, an
+     * item row tap while the give arm is latched).
+     */
+    @Volatile
+    var giveRecipientOpen: Boolean = false
+        private set
+    private var giveRecipientPage: Int = 0
+
+    /** The give-recipient picker's status line (M6 step 45) — loop-thread only, like the view flags above. */
+    private var giveRecipientStatus: String = ""
+    private var giveRecipientStatusError: Boolean = false
+
+    /**
+     * The last give-recipient pixels rendered for the panel +
+     * the state they were rendered from (M6 step 45) —
+     * loop-thread only, the give-recipient half of the
+     * inventory's cache above.
+     */
+    private var lastGiveRecipientPixels: ByteArray? = null
+    private var lastGiveRecipientState: GiveRecipientPanelState? = null
 
     /**
      * The folder whose contents a fetch is in flight for, or
@@ -2445,6 +2493,39 @@ class QuestVrActivity : Activity() {
             lastMuteListState = state
             return pixels
         }
+        if (giveRecipientOpen) {
+            // The give-recipient picker (M6 step 45): the
+            // nearby residents for the picked item, read
+            // live each frame, so a resident walking in or
+            // out, or a name resolving, moves their row at
+            // once. The page clamps against the live list, so
+            // a feed that shrank it never reads past the
+            // end. The pick stands underneath — BACK returns
+            // to the inventory view with the picked row still
+            // marked. The title reads "GIVE TO": the move
+            // picker's shape, the give verb — and unlike the
+            // folder pickers, the rows are residents, so the
+            // picker carries its own state + renderer.
+            val all = giveRecipients(lastPresence)
+            val count = giveRecipientPageCount(all)
+            val page = giveRecipientPage.coerceIn(0, count - 1)
+            val state = GiveRecipientPanelState(
+                rows = giveRecipientPageRows(all, page),
+                page = page,
+                pageCount = count,
+                hover = hover,
+                status = giveRecipientStatus,
+                statusError = giveRecipientStatusError,
+            )
+            val cached = lastGiveRecipientPixels
+            if (cached != null && lastGiveRecipientState == state) return cached
+            val pixels = renderGiveRecipientPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastGiveRecipientPixels = pixels
+            lastGiveRecipientState = state
+            return pixels
+        }
         if (copyFolderOpen) {
             // The copy-folder picker (M6 step 44): the
             // destination folders for the picked item, read
@@ -2542,6 +2623,8 @@ class QuestVrActivity : Activity() {
                 pendingMoveId = inventoryMove.pendingId,
                 copyArmed = inventoryCopy.armed,
                 pendingCopyId = inventoryCopy.pendingId,
+                giveArmed = inventoryGive.armed,
+                pendingGiveId = inventoryGive.pendingId,
                 renameArmed = inventoryRename.armed,
                 pendingRenameId = inventoryRename.pendingId,
                 newFolderArmed = inventoryFolderCreate.armed,
@@ -3024,6 +3107,48 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The give-recipient picker (M6 step 45): the
+        // nearby residents for the picked item — but only
+        // when the keyboard is not up from it (the view opens
+        // no keyboard, so this is the whole branch). A
+        // resident row gives the picked item to them; PREV /
+        // NEXT walk the pages; BACK returns to the inventory
+        // view with the pick standing, so the wearer can pick
+        // a different resident instead of starting over.
+        // The hit test is the move-folder picker's
+        // (`MoveFolderPanelLayout.hitAt`) — the same rows at
+        // the same pitch, the same footer — so a FolderRow
+        // index reads as a recipient row index here.
+        if (giveRecipientOpen && keyboardField == null) {
+            val pendingId = inventoryGive.pendingId
+            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MoveFolderHit.Back -> {
+                    giveRecipientOpen = false
+                    giveRecipientStatus = ""
+                    giveRecipientStatusError = false
+                }
+                MoveFolderHit.Prev -> {
+                    giveRecipientPage = (giveRecipientPage - 1).coerceAtLeast(0)
+                }
+                MoveFolderHit.Next -> {
+                    val rows = giveRecipients(lastPresence)
+                    giveRecipientPage = (giveRecipientPage + 1)
+                        .coerceAtMost(giveRecipientPageCount(rows) - 1)
+                }
+                is MoveFolderHit.FolderRow -> {
+                    val rows = giveRecipients(lastPresence)
+                    val count = giveRecipientPageCount(rows)
+                    val page = giveRecipientPage.coerceIn(0, count - 1)
+                    val row = giveRecipientPageRows(rows, page).getOrNull(hit.index) ?: return
+                    val item = pendingId?.let { id ->
+                        inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                    } ?: return
+                    giveInventoryItem(item, row.agentId, row.label)
+                }
+            }
+            return
+        }
         // The copy-folder picker (M6 step 44): the
         // destination folders for the picked item — but only
         // when the keyboard is not up from it (the view opens
@@ -3134,13 +3259,15 @@ class QuestVrActivity : Activity() {
                     // confirm; disarming clears the status, so
                     // a stale "TAP AGAIN" never stands. Arming
                     // DELETE disarms MOVE (M6 step 40), COPY
-                    // (M6 step 44), RENAME (M6 step 41) and NEW
-                    // FOLDER (M6 step 42) — the five arms are a
-                    // radio, so a row tap is never both a delete
-                    // and a move, a copy, a rename or a create.
+                    // (M6 step 44), GIVE (M6 step 45), RENAME
+                    // (M6 step 41) and NEW FOLDER (M6 step 42)
+                    // — the six arms are a radio, so a row tap
+                    // is never both a delete and a move, a copy,
+                    // a give, a rename or a create.
                     inventoryDelete = inventoryDelete.toggleArmed()
                     inventoryMove = inventoryMove.disarm()
                     inventoryCopy = inventoryCopy.disarm()
+                    inventoryGive = inventoryGive.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
                     renameCursor = 0
@@ -3149,6 +3276,7 @@ class QuestVrActivity : Activity() {
                     newFolderCursor = 0
                     moveFolderOpen = false
                     copyFolderOpen = false
+                    giveRecipientOpen = false
                     inventoryStatus =
                         if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
@@ -3160,13 +3288,15 @@ class QuestVrActivity : Activity() {
                     // pick; disarming clears the status, so a
                     // stale "PICK THE DESTINATION" never stands.
                     // Arming MOVE disarms DELETE, COPY (M6 step
-                    // 44), RENAME (M6 step 41) and NEW FOLDER
-                    // (M6 step 42) — the five arms are a radio,
-                    // so a row tap is never both a move and a
-                    // delete, a copy, a rename or a create.
+                    // 44), GIVE (M6 step 45), RENAME (M6 step
+                    // 41) and NEW FOLDER (M6 step 42) — the six
+                    // arms are a radio, so a row tap is never
+                    // both a move and a delete, a copy, a give,
+                    // a rename or a create.
                     inventoryMove = inventoryMove.toggleArmed()
                     inventoryDelete = inventoryDelete.disarm()
                     inventoryCopy = inventoryCopy.disarm()
+                    inventoryGive = inventoryGive.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
                     renameCursor = 0
@@ -3174,6 +3304,7 @@ class QuestVrActivity : Activity() {
                     newFolderDraft = ""
                     newFolderCursor = 0
                     copyFolderOpen = false
+                    giveRecipientOpen = false
                     inventoryStatus =
                         if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
@@ -3184,14 +3315,16 @@ class QuestVrActivity : Activity() {
                     // mark, so a re-arm never carries a stale
                     // pick; disarming clears the status, so a
                     // stale "PICK THE DESTINATION" never stands.
-                    // Arming COPY disarms DELETE, MOVE, RENAME
-                    // (M6 step 41) and NEW FOLDER (M6 step 42)
-                    // — the five arms are a radio, so a row tap
-                    // is never both a copy and a delete, a move,
-                    // a rename or a create.
+                    // Arming COPY disarms DELETE, MOVE, GIVE
+                    // (M6 step 45), RENAME (M6 step 41) and NEW
+                    // FOLDER (M6 step 42) — the six arms are a
+                    // radio, so a row tap is never both a copy
+                    // and a delete, a move, a give, a rename or
+                    // a create.
                     inventoryCopy = inventoryCopy.toggleArmed()
                     inventoryDelete = inventoryDelete.disarm()
                     inventoryMove = inventoryMove.disarm()
+                    inventoryGive = inventoryGive.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
                     renameCursor = 0
@@ -3199,8 +3332,37 @@ class QuestVrActivity : Activity() {
                     newFolderDraft = ""
                     newFolderCursor = 0
                     moveFolderOpen = false
+                    giveRecipientOpen = false
                     inventoryStatus =
                         if (inventoryCopy.armed) "COPY ARMED — TAP AN ITEM" else ""
+                    inventoryStatusError = false
+                }
+                InventoryPanelHit.Give -> {
+                    // GIVE: latch — or drop — the give arm
+                    // (M6 step 45). Arming clears any picked
+                    // mark, so a re-arm never carries a stale
+                    // pick; disarming clears the status, so a
+                    // stale "PICK WHO GETS IT" never stands.
+                    // Arming GIVE disarms DELETE, MOVE, COPY
+                    // (M6 step 44), RENAME (M6 step 41) and NEW
+                    // FOLDER (M6 step 42) — the six arms are a
+                    // radio, so a row tap is never both a give
+                    // and a delete, a move, a copy, a rename or
+                    // a create.
+                    inventoryGive = inventoryGive.toggleArmed()
+                    inventoryDelete = inventoryDelete.disarm()
+                    inventoryMove = inventoryMove.disarm()
+                    inventoryCopy = inventoryCopy.disarm()
+                    inventoryRename = inventoryRename.disarm()
+                    renameDraft = ""
+                    renameCursor = 0
+                    inventoryFolderCreate = inventoryFolderCreate.disarm()
+                    newFolderDraft = ""
+                    newFolderCursor = 0
+                    moveFolderOpen = false
+                    copyFolderOpen = false
+                    inventoryStatus =
+                        if (inventoryGive.armed) "GIVE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
                 }
                 InventoryPanelHit.Rename -> {
@@ -3211,10 +3373,11 @@ class QuestVrActivity : Activity() {
                     // the arm drops with it. Without a pending
                     // draft it toggles the arm, clearing any
                     // stale draft; arming RENAME disarms DELETE,
-                    // MOVE, COPY (M6 step 44) and NEW FOLDER
-                    // (M6 step 42) — the five arms are a radio,
-                    // so a row tap is never both a rename and
-                    // a delete, a move, a copy or a create.
+                    // MOVE, COPY (M6 step 44), GIVE (M6 step
+                    // 45) and NEW FOLDER (M6 step 42) — the six
+                    // arms are a radio, so a row tap is never
+                    // both a rename and a delete, a move, a copy,
+                    // a give or a create.
                     val pendingId = inventoryRename.pendingId
                     if (inventoryRename.armed && pendingId != null) {
                         if (inventoryRename.pendingKind == RenamePendingKind.FOLDER) {
@@ -3246,8 +3409,10 @@ class QuestVrActivity : Activity() {
                         inventoryDelete = inventoryDelete.disarm()
                         inventoryMove = inventoryMove.disarm()
                         inventoryCopy = inventoryCopy.disarm()
+                        inventoryGive = inventoryGive.disarm()
                         moveFolderOpen = false
                         copyFolderOpen = false
+                        giveRecipientOpen = false
                         renameDraft = ""
                         renameCursor = 0
                         inventoryFolderCreate = inventoryFolderCreate.disarm()
@@ -3269,9 +3434,9 @@ class QuestVrActivity : Activity() {
                     // can be fixed in place instead of sending a
                     // packet the grid would reject. Without the
                     // arm it latches it — disarming DELETE, MOVE,
-                    // COPY (M6 step 44) and RENAME, the five
-                    // arms are a radio — and opens the keyboard
-                    // on an empty draft.
+                    // COPY (M6 step 44), GIVE (M6 step 45) and
+                    // RENAME, the six arms are a radio — and
+                    // opens the keyboard on an empty draft.
                     val refusal = validateNewFolderName(newFolderDraft)
                     if (inventoryFolderCreate.armed && refusal == null) {
                         createInventoryFolder(newFolderDraft)
@@ -3281,11 +3446,13 @@ class QuestVrActivity : Activity() {
                             inventoryDelete = inventoryDelete.disarm()
                             inventoryMove = inventoryMove.disarm()
                             inventoryCopy = inventoryCopy.disarm()
+                            inventoryGive = inventoryGive.disarm()
                             inventoryRename = inventoryRename.disarm()
                             renameDraft = ""
                             renameCursor = 0
                             moveFolderOpen = false
                             copyFolderOpen = false
+                            giveRecipientOpen = false
                         }
                         this.keyboardField = LoginFormField.NEW_FOLDER
                         keyboard.reset()
@@ -3311,6 +3478,7 @@ class QuestVrActivity : Activity() {
                     inventoryDelete = inventoryDelete.clearPending()
                     inventoryMove = inventoryMove.clearPending()
                     inventoryCopy = inventoryCopy.clearPending()
+                    inventoryGive = inventoryGive.clearPending()
                     inventoryRename = inventoryRename.clearPending()
                     renameDraft = ""
                     renameCursor = 0
@@ -3324,6 +3492,7 @@ class QuestVrActivity : Activity() {
                         inventoryDelete = inventoryDelete.disarm()
                         inventoryMove = inventoryMove.disarm()
                         inventoryCopy = inventoryCopy.disarm()
+                        inventoryGive = inventoryGive.disarm()
                         inventoryRename = inventoryRename.disarm()
                         renameDraft = ""
                         renameCursor = 0
@@ -3332,6 +3501,7 @@ class QuestVrActivity : Activity() {
                         newFolderCursor = 0
                         moveFolderOpen = false
                         copyFolderOpen = false
+                        giveRecipientOpen = false
                         inventoryStatus = ""
                     } else {
                         openInventoryFolder(parent)
@@ -3356,16 +3526,21 @@ class QuestVrActivity : Activity() {
                     // item row picks it up and opens the folder
                     // picker for its destination, the move
                     // picker's shape with a "COPY TO" title — or
-                    // the rename arm is latched (M6 step 41): then an item
-                    // row opens the VR keyboard prefilled with
-                    // that item's name — and a folder row opens
-                    // the keyboard prefilled with the folder's
-                    // name instead of opening it (M6 step 43),
-                    // or refuses when the folder is protected
-                    // or the root — or the new-folder arm
-                    // is latched (M6 step 42): then a folder
-                    // opens and clears the draft, and an item
-                    // row abandons the create and wears.
+                    // the give arm is latched (M6 step 45): then
+                    // a folder opens and clears the picked mark,
+                    // and an item row picks it up and opens the
+                    // recipient picker for the resident who gets
+                    // it — or the rename arm is latched (M6 step
+                    // 41): then an item row opens the VR keyboard
+                    // prefilled with that item's name — and a
+                    // folder row opens the keyboard prefilled
+                    // with the folder's name instead of opening
+                    // it (M6 step 43), or refuses when the folder
+                    // is protected or the root — or the
+                    // new-folder arm is latched (M6 step 42):
+                    // then a folder opens and clears the draft,
+                    // and an item row abandons the create and
+                    // wears.
                     when (entry) {
                         is InventoryEntry.Folder -> {
                             // A folder opens — unless the rename
@@ -3399,6 +3574,7 @@ class QuestVrActivity : Activity() {
                                     inventoryDelete = inventoryDelete.clearPending()
                                     inventoryMove = inventoryMove.clearPending()
                                     inventoryCopy = inventoryCopy.clearPending()
+                                    inventoryGive = inventoryGive.clearPending()
                                     inventoryRename = inventoryRename.clearPending()
                                     renameDraft = ""
                                     renameCursor = 0
@@ -3436,39 +3612,51 @@ class QuestVrActivity : Activity() {
                                 inventoryStatus = "TYPE THE NEW NAME"
                                 inventoryStatusError = false
                             } else {
-                                val (nextCopy, copyTap) = inventoryCopy.tap(entry.item.id)
-                                inventoryCopy = nextCopy
-                                when (copyTap) {
-                                    InventoryCopyTap.NotArmed -> {
-                                        val (nextMove, moveTap) = inventoryMove.tap(entry.item.id)
-                                        inventoryMove = nextMove
-                                        when (moveTap) {
-                                            InventoryMoveTap.NotArmed -> {
-                                                val (next, tap) = inventoryDelete.tap(entry.item.id)
-                                                inventoryDelete = next
-                                                when (tap) {
-                                                    InventoryDeleteTap.NotArmed -> wearItem(entry.item)
-                                                    is InventoryDeleteTap.FirstTap -> {
-                                                        inventoryStatus =
-                                                            "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
-                                                        inventoryStatusError = false
+                                val (nextGive, giveTap) = inventoryGive.tap(entry.item.id)
+                                inventoryGive = nextGive
+                                when (giveTap) {
+                                    InventoryGiveTap.NotArmed -> {
+                                        val (nextCopy, copyTap) = inventoryCopy.tap(entry.item.id)
+                                        inventoryCopy = nextCopy
+                                        when (copyTap) {
+                                            InventoryCopyTap.NotArmed -> {
+                                                val (nextMove, moveTap) = inventoryMove.tap(entry.item.id)
+                                                inventoryMove = nextMove
+                                                when (moveTap) {
+                                                    InventoryMoveTap.NotArmed -> {
+                                                        val (next, tap) = inventoryDelete.tap(entry.item.id)
+                                                        inventoryDelete = next
+                                                        when (tap) {
+                                                            InventoryDeleteTap.NotArmed -> wearItem(entry.item)
+                                                            is InventoryDeleteTap.FirstTap -> {
+                                                                inventoryStatus =
+                                                                    "TAP AGAIN TO DELETE ${wearDisplayName(entry.item)}"
+                                                                inventoryStatusError = false
+                                                            }
+                                                            is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
+                                                        }
                                                     }
-                                                    is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
+                                                    is InventoryMoveTap.Picked -> {
+                                                        moveFolderOpen = true
+                                                        moveFolderPage = 0
+                                                        moveFolderStatus = "PICK THE DESTINATION FOLDER"
+                                                        moveFolderStatusError = false
+                                                    }
                                                 }
                                             }
-                                            is InventoryMoveTap.Picked -> {
-                                                moveFolderOpen = true
-                                                moveFolderPage = 0
-                                                moveFolderStatus = "PICK THE DESTINATION FOLDER"
-                                                moveFolderStatusError = false
+                                            is InventoryCopyTap.Picked -> {
+                                                copyFolderOpen = true
+                                                copyFolderPage = 0
+                                                copyFolderStatus = "PICK THE DESTINATION FOLDER"
+                                                copyFolderStatusError = false
                                             }
                                         }
                                     }
-                                    is InventoryCopyTap.Picked -> {
-                                        copyFolderOpen = true
-                                        copyFolderPage = 0
-                                        copyFolderStatus = "PICK THE DESTINATION FOLDER"
-                                        copyFolderStatusError = false
+                                    is InventoryGiveTap.Picked -> {
+                                        giveRecipientOpen = true
+                                        giveRecipientPage = 0
+                                        giveRecipientStatus = "PICK WHO GETS IT"
+                                        giveRecipientStatusError = false
                                     }
                                 }
                             }
@@ -5267,6 +5455,42 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Gives one inventory item to one nearby resident (M6
+     * step 45 — docs/M6-INVENTORY.md), through the region
+     * connect's `giveInventoryItem`: a reliable
+     * ImprovedInstantMessage, dialog 4, carrying the item's
+     * name and its asset-type + id bucket. The offer is an
+     * offer — the recipient answers it in their own viewer,
+     * and the grid decides the transfer — so the local
+     * record takes no echo: the item's folder is re-fetched
+     * after a successful send, and the merge lands the
+     * truth (a copyable item stays, a no-copy one leaves).
+     * A send with nowhere to go ("NOT CONNECTED") leaves
+     * the picker open with the refusal on its status line,
+     * so the wearer retries from the same row instead of
+     * losing it; a successful send clears the pick, closes
+     * the picker, and says who got what on the inventory
+     * view's status line. Runs on the loop thread.
+     */
+    private fun giveInventoryItem(item: InventoryItem, toId: UUID, toLabel: String) {
+        val name = wearDisplayName(item)
+        val sent = regionConnect?.giveInventoryItem(item, toId, viewerSession?.avatarName ?: "") ?: false
+        if (!sent) {
+            giveRecipientStatus = "NOT CONNECTED"
+            giveRecipientStatusError = true
+            return
+        }
+        val folderId = inventoryFolderId ?: inventory.rootId
+        inventoryGive = inventoryGive.clearPending()
+        giveRecipientOpen = false
+        giveRecipientStatus = ""
+        giveRecipientStatusError = false
+        inventoryStatus = "GAVE $name TO $toLabel"
+        inventoryStatusError = false
+        if (folderId != null) refetchInventoryFolder(folderId)
+    }
+
+    /**
      * Re-fetches one folder's contents even when they are
      * already loaded (M6 step 44): the copy's new item id
      * comes from the grid, so after a copy send the
@@ -5613,6 +5837,13 @@ class QuestVrActivity : Activity() {
         // the same way.
         copyFolderOpen = false
         copyFolderStatus = ""
+        // The give-recipient picker goes with it too (M6
+        // step 45) — the move picker's shape with a "GIVE
+        // TO" title, a sub-view of the inventory view like
+        // the folder pickers, so it closes with the chat
+        // panel the same way.
+        giveRecipientOpen = false
+        giveRecipientStatus = ""
         panelController?.hide()
     }
 
@@ -6925,6 +7156,16 @@ class QuestVrActivity : Activity() {
                         copyFolderOpen = false
                         copyFolderStatus = ""
                         copyFolderStatusError = false
+                        // The give arm goes with it too (M6,
+                        // step 45): it names an item from the
+                        // old account's inventory, so a fresh
+                        // login disarms it instead of offering
+                        // the old item's pick — and the picker
+                        // closes with it.
+                        inventoryGive = InventoryGive.EMPTY
+                        giveRecipientOpen = false
+                        giveRecipientStatus = ""
+                        giveRecipientStatusError = false
                         // The rename arm goes with it too (M6,
                         // step 41): it names an item from the
                         // old account's inventory, so a fresh

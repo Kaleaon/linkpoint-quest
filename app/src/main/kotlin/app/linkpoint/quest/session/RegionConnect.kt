@@ -25,6 +25,7 @@ import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
+import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
@@ -2027,6 +2028,35 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.copyInventoryItem(agentId(), sessionId(), agentId(), itemId, folderId))
+        return true
+    }
+
+    /**
+     * Give one inventory item to another resident on the
+     * grid (M6 step 45 — docs/M6-INVENTORY.md): a reliable
+     * ImprovedInstantMessage, dialog 4
+     * (`ImDialog.INVENTORY_OFFERED`), to the recipient,
+     * carrying the item's name as the text and `[S8
+     * assetType][UUID itemId]` as the binary bucket — the
+     * grid's own inventory-offer shape, the same bucket
+     * the incoming-offer log parses, so the recipient's
+     * viewer shows the gift exactly like one sent from the
+     * flat viewer. The session id is the deterministic
+     * `imSessionId(agentId, toId)` the builder supplies —
+     * the same session the recipient's answer rides back
+     * on. Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit. The caller owns the
+     * local record — and like a copy, the local record
+     * takes no echo here: the offer is an offer, the grid
+     * decides the transfer, and a copyable item stays
+     * while a no-copy one leaves — so the caller
+     * re-fetches the item's folder after a successful send
+     * instead of guessing which.
+     */
+    fun giveInventoryItem(item: InventoryItem, toId: UUID, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(InventoryGiveSend(item, toId).toOutgoing(agentId(), sessionId(), fromName))
         return true
     }
 

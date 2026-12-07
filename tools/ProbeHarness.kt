@@ -353,6 +353,15 @@ import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
 import app.linkpoint.quest.xr.InventoryCopy
 import app.linkpoint.quest.xr.InventoryCopyTap
 import app.linkpoint.quest.xr.copyFolders
+import app.linkpoint.quest.xr.GiveRecipientPanelState
+import app.linkpoint.quest.xr.GiveRecipientRow
+import app.linkpoint.quest.xr.InventoryGive
+import app.linkpoint.quest.xr.InventoryGiveSend
+import app.linkpoint.quest.xr.InventoryGiveTap
+import app.linkpoint.quest.xr.giveRecipientPageCount
+import app.linkpoint.quest.xr.giveRecipientPageRows
+import app.linkpoint.quest.xr.giveRecipients
+import app.linkpoint.quest.xr.renderGiveRecipientPanelPixels
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryMove
@@ -18892,7 +18901,7 @@ fun main(args: Array<String>) {
             merged.withMoved(invItemZebra, invRoot) == merged
     }
     check("inventory layout: MOVE hits the band between the rows and the bottom row") {
-        InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
+        InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
             InventoryPanelLayout.hitAt(0.8360f, 0.8086f) == InventoryPanelHit.Delete &&
             InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
             InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back &&
@@ -18908,8 +18917,8 @@ fun main(args: Array<String>) {
             InventoryPanelState(hasInventory = true, moveArmed = true), 1024, 512,
         )
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 392, 360), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 392, 360), 94, 234, 212)
+            formIs(formPx(plain, 1024, 303, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 303, 360), 94, 234, 212)
     }
     check("move-folder picker hit: row, footer, and misses") {
         MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0) &&
@@ -19135,9 +19144,9 @@ fun main(args: Array<String>) {
             r.s32() == 1700000000 && r.u32() == 1469473303L && r.remaining == 0
     }
     check("inventory layout: RENAME hits the band left of MOVE") {
-        InventoryPanelLayout.hitAt(0.1641f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.2617f, 0.7030f) == null &&
+        InventoryPanelLayout.hitAt(0.1143f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.2051f, 0.7030f) == null &&
             InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
             InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back
     }
@@ -19273,9 +19282,9 @@ fun main(args: Array<String>) {
     }
     check("inventory layout: NEW FOLDER hits the band right of MOVE") {
         InventoryPanelLayout.hitAt(0.8360f, 0.7030f) == InventoryPanelHit.NewFolder &&
-            InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.1641f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.5039f, 0.7030f) == null
+            InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.1143f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.3868f, 0.7030f) == null
     }
     check("inventory render draws NEW FOLDER teal in the band, lit while armed") {
         val plain = renderInventoryPanelPixels(
@@ -19575,14 +19584,16 @@ fun main(args: Array<String>) {
             rows.none { it.folderId == invRoot } &&
             rows.map { it.folderId }.toSet().size == 5
     }
-    check("inventory layout: COPY hits the band right of MOVE, the four arms in order") {
-        InventoryPanelLayout.hitAt(0.1406f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.3828f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.6250f, 0.7029f) == InventoryPanelHit.Copy &&
+    check("inventory layout: COPY hits the band right of MOVE, the five arms in order") {
+        InventoryPanelLayout.hitAt(0.1143f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.4777f, 0.7029f) == InventoryPanelHit.Copy &&
+            InventoryPanelLayout.hitAt(0.6594f, 0.7029f) == InventoryPanelHit.Give &&
             InventoryPanelLayout.hitAt(0.8672f, 0.7030f) == InventoryPanelHit.NewFolder &&
-            InventoryPanelLayout.hitAt(0.2617f, 0.7030f) == null &&
-            InventoryPanelLayout.hitAt(0.5039f, 0.7030f) == null &&
-            InventoryPanelLayout.hitAt(0.7461f, 0.7030f) == null
+            InventoryPanelLayout.hitAt(0.2051f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.3868f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.5685f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.7501f, 0.7030f) == null
     }
     check("inventory render draws COPY teal in the band, lit while armed") {
         val plain = renderInventoryPanelPixels(
@@ -19592,8 +19603,8 @@ fun main(args: Array<String>) {
             InventoryPanelState(hasInventory = true, copyArmed = true), 1024, 512,
         )
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 640, 360), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 640, 360), 94, 234, 212)
+            formIs(formPx(plain, 1024, 489, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 489, 360), 94, 234, 212)
     }
     check("copy-folder picker render titles COPY TO, not MOVE TO") {
         val move = renderMoveFolderPanelPixels(MoveFolderPanelState(), 1024, 512)
@@ -19661,6 +19672,218 @@ fun main(args: Array<String>) {
         val scope = connectScope()
         val rc = RegionConnect(feedSession(), scope, connectFactory(created))
         val ok = !rc.copyInventoryItem(dialogId(1), invCards) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+
+    // --- 99. M6, step 45 — give inventory items to another
+    // resident from VR (docs/M6-INVENTORY.md): GIVE on the
+    // inventory view (the band between the rows and the
+    // bottom row, now five arms: RENAME / MOVE / COPY /
+    // GIVE / NEW FOLDER) latches the give arm; a tap on an
+    // item row picks it up and opens the recipient picker
+    // — the nearby residents, nearest first, the move
+    // picker's shape with a "GIVE TO" title; a tap on a
+    // resident there gives the item through a reliable
+    // ImprovedInstantMessage, dialog 4, carrying the item's
+    // name and its asset-type + id bucket (the grid's own
+    // inventory-offer shape — the flat viewer has no give
+    // UI, so this is new UX on the grid's wire), and the
+    // item's folder is re-fetched after a successful send
+    // because only the grid knows whether the item stays
+    // or leaves. BACK from the picker returns with the pick
+    // standing, a folder tap or BACK in the inventory view
+    // clears it, and a fresh login disarms outright.
+    check("give arm starts disarmed with nothing picked") {
+        val arm = InventoryGive.EMPTY
+        !arm.armed && arm.pendingId == null
+    }
+    check("GIVE toggles the arm and a re-arm clears the picked mark") {
+        val armed = InventoryGive.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val rearmed = picked.toggleArmed()
+        val disarmed = rearmed.toggleArmed()
+        armed.armed && picked.pendingId == invItemZebra &&
+            !rearmed.armed && rearmed.pendingId == null &&
+            disarmed.armed && disarmed.pendingId == null
+    }
+    check("a tap while disarmed is not a give tap") {
+        val (next, tap) = InventoryGive.EMPTY.tap(invItemZebra)
+        tap is InventoryGiveTap.NotArmed && next == InventoryGive.EMPTY
+    }
+    check("a tap picks the item and a tap on a different item re-targets the pick") {
+        val armed = InventoryGive.EMPTY.toggleArmed()
+        val (picked, first) = armed.tap(invItemZebra)
+        val (retargeted, second) = picked.tap(invItemApple)
+        val (_, third) = retargeted.tap(invItemZebra)
+        first is InventoryGiveTap.Picked &&
+            (first as InventoryGiveTap.Picked).itemId == invItemZebra &&
+            picked.pendingId == invItemZebra &&
+            second is InventoryGiveTap.Picked &&
+            (second as InventoryGiveTap.Picked).itemId == invItemApple &&
+            retargeted.pendingId == invItemApple &&
+            third is InventoryGiveTap.Picked &&
+            (third as InventoryGiveTap.Picked).itemId == invItemZebra
+    }
+    check("BACK clears the picked mark but keeps the arm; disarm clears both") {
+        val armed = InventoryGive.EMPTY.toggleArmed()
+        val (picked, _) = armed.tap(invItemZebra)
+        val backed = picked.clearPending()
+        backed.armed && backed.pendingId == null &&
+            picked.disarm() == InventoryGive.EMPTY
+    }
+    check("giveRecipients lists nearby residents nearest first, named with distances") {
+        val thirdId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(2L, thirdId, 12f),
+                avatarObject(1L, otherId, 5f),
+            ),
+            ownId, presenceHead,
+            mapOf(otherId to "Alice", thirdId to "Bob"),
+        )
+        val rows = giveRecipients(presence)
+        rows.map { it.label } == listOf("Alice (5 m)", "Bob (12 m)") &&
+            rows.map { it.agentId } == listOf(otherId, thirdId)
+    }
+    check("giveRecipients reads an unresolved resident as Resident and never lists our own avatar") {
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(1L, otherId, 5f),
+                avatarObject(2L, ownId, 3f),
+            ),
+            ownId, presenceHead,
+        )
+        val rows = giveRecipients(presence)
+        rows.size == 1 && rows[0].agentId == otherId && rows[0].label == "Resident (5 m)"
+    }
+    check("giveRecipients on an empty or null presence lists nobody") {
+        giveRecipients(ResidentPresence.EMPTY).isEmpty() &&
+            giveRecipients(null).isEmpty() &&
+            giveRecipients(
+                presenceFromSnapshot(presenceSnapshot(), ownId, presenceHead),
+            ).isEmpty()
+    }
+    check("inventory layout: GIVE hits the band right of COPY, between its gaps") {
+        InventoryPanelLayout.hitAt(0.6594f, 0.7029f) == InventoryPanelHit.Give &&
+            InventoryPanelLayout.hitAt(0.4777f, 0.7029f) == InventoryPanelHit.Copy &&
+            InventoryPanelLayout.hitAt(0.5685f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.7501f, 0.7030f) == null
+    }
+    check("inventory render draws GIVE teal in the band, lit while armed") {
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true), 1024, 512,
+        )
+        val armed = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, giveArmed = true), 1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 675, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 675, 360), 94, 234, 212)
+    }
+    check("inventory render marks a picked give on its row") {
+        val entries = invMerged().listedEntries(invRoot)
+        val plain = renderInventoryPanelPixels(
+            InventoryPanelState(hasInventory = true, entries = entries), 1024, 512,
+        )
+        val marked = renderInventoryPanelPixels(
+            InventoryPanelState(
+                hasInventory = true, entries = entries, pendingGiveId = invItemZebra,
+            ),
+            1024, 512,
+        )
+        plain.size == 1024 * 512 * 4 && marked.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(marked)
+    }
+    check("give-recipient picker render titles GIVE TO and reads empty as NO RESIDENTS NEARBY") {
+        val empty = renderGiveRecipientPanelPixels(GiveRecipientPanelState(), 1024, 512)
+        val one = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(
+                rows = listOf(
+                    GiveRecipientRow(otherId, "Alice (5 m)"),
+                ),
+            ),
+            1024, 512,
+        )
+        val move = renderMoveFolderPanelPixels(MoveFolderPanelState(), 1024, 512)
+        val paged = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(pageCount = 2, page = 1), 1024, 512,
+        )
+        empty.size == 1024 * 512 * 4 && one.size == 1024 * 512 * 4 &&
+            !empty.contentEquals(one) && !empty.contentEquals(move) &&
+            !empty.contentEquals(paged)
+    }
+    check("giveRecipientPageRows pages nine a page and clamps a stale page") {
+        val rows = (1..10).map { n ->
+            GiveRecipientRow(
+                dialogId(n), "Resident ($n m)",
+            )
+        }
+        giveRecipientPageCount(rows) == 2 &&
+            giveRecipientPageRows(rows, 0).size == 9 &&
+            giveRecipientPageRows(rows, 1).size == 1 &&
+            giveRecipientPageRows(rows, 9).size == 1 &&
+            giveRecipientPageRows(rows, -1).size == 9 &&
+            giveRecipientPageCount(emptyList()) == 1 &&
+            giveRecipientPageRows(emptyList(), 0).isEmpty()
+    }
+    check("InventoryGiveSend writes dialog 4, the item name, the bucket and the XOR session id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("66666666-6666-6666-6666-666666666666")
+        val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "", invItemAsset)
+        val out = InventoryGiveSend(item, otherId).toOutgoing(agent, session, "Pyn")
+        val r = WireReader(out.body)
+        // 16 + 16 agent/session, 1 fromGroup, 16 toId, 4,
+        // 16 NULL, 12 vec3, 1 offline, 1 dialog, 16 session
+        // id, 4, 5 for "Pyn" (str1 length + 3 chars + NUL),
+        // 8 for "Zebra" (str2 length + 5 chars + NUL), 19
+        // for the bucket (bin2 length + 1 type byte + 16 id),
+        // 4 estate.
+        out.id == Msg.ImprovedInstantMessage && out.reliable && out.body.size == 139 &&
+            r.uuid() == agent && r.uuid() == session &&
+            !r.bool() && r.uuid() == otherId && r.u32() == 0L &&
+            r.uuid() == UUID(0, 0) &&
+            r.vec3().contentEquals(floatArrayOf(0f, 0f, 0f)) &&
+            r.u8() == 0 && r.u8() == ImDialog.INVENTORY_OFFERED &&
+            r.uuid() == UUID.fromString("33333333-3333-3333-3333-333333333333") &&
+            r.u32() == 0L && r.str1() == "Pyn" && r.str2() == "Zebra" &&
+            r.bin2().contentEquals(
+                Messages.encodeInventoryOfferBucket(0, invItemZebra),
+            ) &&
+            r.u32() == 0L && r.remaining == 0
+    }
+    check("giveInventoryItem sends a reliable ImprovedInstantMessage dialog 4 with the ids and name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "", invItemAsset)
+        val sent = rc.giveInventoryItem(item, otherId, "Pyn")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.bool() == false && r?.uuid() == otherId && r?.u32() == 0L &&
+            r?.uuid() == UUID(0, 0) &&
+            r?.vec3()?.contentEquals(floatArrayOf(0f, 0f, 0f)) == true &&
+            r?.u8() == 0 && r?.u8() == ImDialog.INVENTORY_OFFERED &&
+            r?.uuid() == UUID.fromString("33333333-3333-3333-3333-333333333333") &&
+            r?.u32() == 0L && r?.str1() == "Pyn" && r?.str2() == "Zebra" &&
+            r?.bin2()?.contentEquals(
+                Messages.encodeInventoryOfferBucket(0, invItemZebra),
+            ) == true &&
+            r?.u32() == 0L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("giveInventoryItem before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "", invItemAsset)
+        val ok = !rc.giveInventoryItem(item, otherId, "Pyn") && created.isEmpty()
         scope.cancel()
         ok
     }

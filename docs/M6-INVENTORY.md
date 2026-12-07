@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -18,6 +18,116 @@ checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 (12 checks, harness 1554 total) + 98 (15 checks, harness 1569 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+
+## Step 45 — giving inventory items to another resident from the view
+
+The inventory view could move, rename, copy and delete
+items and create and rename folders — but never give one
+away: handing a texture or a gesture to the resident
+standing next to you meant leaving VR for the flat
+viewer. This step is the item give. Giving is not
+destructive in the shell's hands: the offer is an offer —
+the recipient accepts or declines it in their own viewer,
+and the grid decides the transfer — but the give is still
+a two-tap act, never a single tap: GIVE latches the give
+arm; a tap on an item row picks it up and opens the
+recipient picker — the nearby residents, nearest first,
+the move picker's shape with a "GIVE TO" title; a tap on
+a resident there sends the gift. The flat viewer has no
+give UI of its own — this is new UX, not a port — but the
+wire is the grid's own inventory-offer shape, so the
+recipient's viewer shows the gift exactly like one sent
+from any viewer.
+
+- **The wire (vendored trunk — nothing re-derived)**
+  — an ImprovedInstantMessage, dialog 4
+  (`ImDialog.INVENTORY_OFFERED`), to the recipient,
+  carrying the item's name as the text and `[S8
+  assetType][UUID itemId]` as the binary bucket — the
+  trunk's `Messages.encodeInventoryOfferBucket`, the same
+  bucket the incoming-offer log parses
+  (`Messages.parseInventoryOfferBucket`), over the
+  trunk's `Messages.instantMessage` (Low 254, reliable).
+  The session id is the deterministic
+  `imSessionId(agentId, toId)` the builder supplies by
+  default — the same session the recipient's answer rides
+  back on, so the simulator can match the answer to this
+  offer. No SEAM divergence rides this step: the trunk
+  already carries the builder and the bucket encoder.
+- **The model** — new
+  `app/linkpoint/quest/xr/VrInventoryGive.kt`:
+  `InventoryGive` (armed + pendingId — the copy arm's
+  shape: toggleArmed / disarm / clearPending / tap) +
+  `InventoryGiveTap` (NotArmed / Picked) +
+  `GiveRecipientRow` (agentId + label — the id is the
+  address, the label only ever a display) +
+  `giveRecipients` (the presence's residents, nearest
+  first — the presence already sorts that way and
+  already excludes our own avatar — each row "NAME (N
+  m)" in whole metres, an unresolved name reading
+  "Resident" until the lookup answers, never a UUID
+  fragment dressed up as a name; an empty or null
+  presence lists nobody) + `InventoryGiveSend` (the
+  item + the recipient, `toOutgoing` building the dialog-4
+  message). No local echo: the give takes no `withGiven`
+  — a copyable item stays and a no-copy one leaves, and
+  only the grid knows which — so the shell never removes
+  the item on send. The worn / active / playing sets are
+  not touched either: a copyable worn item stays worn,
+  a no-copy one leaves with its row when the refetch
+  lands, and a stale mark on a row that no longer exists
+  is invisible.
+- **The connect** — `RegionConnect.giveInventoryItem`
+  (reliable ImprovedInstantMessage dialog 4, false +
+  nothing sent when not CONNECTED or with no circuit —
+  carrying the item, the recipient's id and our display
+  name). The caller owns the local record — and like a
+  copy, the local record takes no echo: the offer is an
+  offer, the grid decides the transfer, and a copyable
+  item stays while a no-copy one leaves — so the caller
+  re-fetches the item's folder after a successful send
+  instead of guessing which.
+- **The activity** — the give arm rides the
+  `inventoryGive` loop-thread var, and the six arms are
+  a radio now: arming GIVE disarms DELETE, MOVE, COPY,
+  RENAME and NEW FOLDER, and arming any of those disarms
+  GIVE — so a row tap is never both a give and something
+  else. The item-row tap chain tries the give tap after
+  the rename tap and before the copy tap (the arms are a
+  radio, so only one can be latched — the order is only a
+  guard); a picked item opens the recipient picker
+  ("PICK WHO GETS IT"). The picker branch mirrors the
+  folder pickers' (the move picker's layout and hit test
+  — a FolderRow index reads as a recipient row index —
+  PREV / NEXT / BACK), dispatching a resident row to
+  `giveInventoryItem`. The give helper is the copy
+  helper's twin (send-first; "NOT CONNECTED" leaves the
+  picker open so the wearer retries from the same row;
+  "GAVE <name> TO <recipient>" on success, the picked
+  mark clearing and the picker closing with it) plus the
+  copy step's `refetchInventoryFolder` on the item's own
+  folder — a fetch that runs even when the folder is
+  already loaded, so the merge lands the truth when the
+  reply arrives. A fetch whose reply predates the grid
+  processing the gift simply lands the old list; the item
+  leaves on the next open. Every disarm site (the five
+  other arms, BACK, opening a folder, closing the view,
+  a fresh login) clears the give arm and closes the
+  recipient picker with the folder pickers'.
+- **The view** — the band holds five arms now: RENAME /
+  MOVE / COPY / GIVE / NEW FOLDER. The four short verbs
+  share one width (0.1661) and NEW FOLDER keeps its own
+  (0.2188) so its ten-character label still fits — the
+  short verbs shifted sideways to make room, keeping
+  their order, and NEW FOLDER does not move at all; the
+  bottom row is untouched. GIVE draws teal in the band,
+  lit while armed. A picked item's row reads " (GIVE?)"
+  after its name, the copy mark's mirror. The picker
+  reuses the move picker's layout and hit test — the same
+  nine rows a page, the same PREV / BACK / NEXT footer —
+  with its own state + renderer for resident rows, titled
+  "GIVE TO" (with the page when there is more than one),
+  and an empty region reads "NO RESIDENTS NEARBY".
 
 ## Step 44 — copying inventory items from the view
 
@@ -92,10 +202,11 @@ id.
   folder after a successful send instead of inventing an
   id.
 - **The activity** — the copy arm rides the
-  `inventoryCopy` loop-thread var, and the five arms are
-  a radio now: arming COPY disarms DELETE, MOVE, RENAME
-  and NEW FOLDER, and arming any of those disarms COPY —
-  so a row tap is never both a copy and something else.
+  `inventoryCopy` loop-thread var, and the arms are a
+  radio: arming COPY disarms DELETE, MOVE, RENAME and NEW
+  FOLDER, and arming any of those disarms COPY — so a row
+  tap is never both a copy and something else. (Five-way
+  at this step; six-way since step 45, with GIVE.)
   The item-row tap chain tries the copy tap after the
   rename tap and before the move tap (the arms are a
   radio, so only one can be latched — the order is only a
@@ -119,13 +230,18 @@ id.
   a folder, closing the view, a fresh login) clears the
   copy arm and closes the copy picker with the move
   picker's.
-- **The view** — the band holds four arms now: RENAME /
-  MOVE / COPY / NEW FOLDER. The three existing buttons
-  shifted sideways to make room (each 0.2188 wide on
-  0.0234 gaps — "NEW FOLDER" still fits, ten characters
-  at the value scale are 180 px of a 224 px button),
-  keeping their order; the bottom row is untouched. COPY
-  draws teal in the band, lit while armed. A picked
+- **The view** — the band held four arms at this step:
+  RENAME / MOVE / COPY / NEW FOLDER. The three existing
+  buttons shifted sideways to make room (each 0.2188 wide
+  on 0.0234 gaps — "NEW FOLDER" still fits, ten
+  characters at the value scale are 180 px of a 224 px
+  button), keeping their order; the bottom row is
+  untouched. Step 45 re-laid the band to five arms
+  (RENAME / MOVE / COPY / GIVE / NEW FOLDER): the four
+  short verbs share one width (0.1661) and NEW FOLDER
+  keeps its own (0.2188), so the layout this paragraph
+  describes is the step-44 one, not the current one.
+  COPY draws teal in the band, lit while armed. A picked
   item's row reads " (COPY?)" after its name, the move
   mark's mirror. The picker reuses the move picker's
   shape — the same layout, the same hit test, the same
@@ -1444,7 +1560,7 @@ two skeleton folders — Calling Cards (type 2) and Trash
   returns true, under the open folder, type -1, version 0) +
   the NEW FOLDER button in the band right of MOVE, lit while
   armed — and the DELETE/MOVE/RENAME/NEW FOLDER four-way radio
-  (five-way since step 44, with COPY).
+  (six-way since step 45, with GIVE).
 - Renaming inventory folders from the view — LANDED as step
   43 above (Dec 6, 2026): the step-41 rename arm extended to
   folder rows (a tap on a folder row while RENAME is latched
@@ -1472,5 +1588,19 @@ two skeleton folders — Calling Cards (type 2) and Trash
   with the picked row reading " (COPY?)" and the folder
   picker ("COPY TO", the move picker's shape, nine rows a
   page) — and the DELETE/MOVE/COPY/RENAME/NEW FOLDER
-  five-way radio.
+  six-way radio.
+- Giving inventory items to another resident from the view —
+  LANDED as step 45 above (Dec 6, 2026): the pure-Kotlin give arm
+  (GIVE latches, a tap on an item row picks it up, a tap on a
+  resident in the picker sends the gift) + the region connect's
+  `giveInventoryItem` (reliable ImprovedInstantMessage, dialog 4
+  — the grid's own inventory-offer shape, the flat viewer having
+  no give UI of its own) + the activity's send-first give (no
+  local echo — only the grid knows whether the item stays or
+  leaves, so the item's folder is re-fetched after a successful
+  send) + the GIVE button in the band right of COPY, lit while
+  armed, with the picked row reading " (GIVE?)" and the
+  recipient picker ("GIVE TO", the move picker's shape, nine rows
+  a page) — and the DELETE/MOVE/COPY/GIVE/RENAME/NEW FOLDER
+  six-way radio.
 - First run on a Quest.

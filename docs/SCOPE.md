@@ -1274,11 +1274,30 @@ section, docs/M2-RIG-PLACEMENT.md.
   SEAM.md) + the activity's send-first copy (no local echo —
   the copy's new id comes from the grid, so the destination
   folder is re-fetched after a successful send) + the COPY
-  button in the band right of MOVE (the band holds four
-  arms now: RENAME / MOVE / COPY / NEW FOLDER), lit while
+  button in the band right of MOVE (the band held four
+  arms at this step: RENAME / MOVE / COPY / NEW FOLDER —
+  five since step 45, with GIVE), lit while
   armed, with the picked row reading " (COPY?)". Host-verified
   by ProbeHarness section 98 (15 checks, harness 1569 total).
   Still owed: first run on a Quest.
+- [x] Give inventory items to another resident from VR, step 45
+  (landed Dec 6, 2026 — docs/M6-INVENTORY.md): the pure-Kotlin
+  `InventoryGive` arm (GIVE latches it, a tap on an item row
+  picks it up, a tap on a resident in the picker sends the
+  gift — the picker reuses the move-folder picker layout and
+  hit test with a "GIVE TO" title, and the rows are the nearby
+  residents, nearest first) + the region connect's
+  `giveInventoryItem` (reliable ImprovedInstantMessage, dialog
+  4 — the grid's own inventory-offer shape, the flat viewer
+  having no give UI of its own, so no SEAM divergence) + the
+  activity's send-first give (no local echo — only the grid
+  knows whether the item stays or leaves, so the item's folder
+  is re-fetched after a successful send) + the GIVE button in
+  the band right of COPY (the band holds five arms now: RENAME
+  / MOVE / COPY / GIVE / NEW FOLDER), lit while armed, with the
+  picked row reading " (GIVE?)". Host-verified by ProbeHarness
+  section 99 (16 checks, harness 1585 total). Still owed: first
+  run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

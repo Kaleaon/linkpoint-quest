@@ -30,17 +30,18 @@ import java.util.UUID
  * from the grid — the shell never invents one — so after
  * a successful send the activity re-fetches the
  * destination folder and the merge lands the copy under
- * its real id. Arming COPY disarms the delete, move,
- * rename and new-folder arms (and arming any of those
- * disarms the copy arm) — the activity enforces it — so a
- * row tap is never both a copy and something else.
+ * its real id. Arming COPY disarms the delete, move, give
+ * (M6 step 45), rename and new-folder arms (and arming any
+ * of those disarms the copy arm) — the activity enforces
+ * it — so a row tap is never both a copy and something
+ * else.
  *
  * The picker is the move picker's shape with a "COPY TO"
  * title ([MoveFolderPanelState] + `renderMoveFolderPanelPixels`,
  * the same layout and hit test, the same nine rows a page):
- * the band holds four arms now, so the picker reuses the
- * one the wearer already knows instead of growing a
- * second. It differs from the move picker in one rule:
+ * the band holds five arms now (M6 step 45), so the picker
+ * reuses the one the wearer already knows instead of growing
+ * a second. It differs from the move picker in one rule:
  * the item's own folder is listed — a copy into the same
  * folder is a legitimate duplicate, not a no-op — so
  * [copyFolders] excludes nothing.

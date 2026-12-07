@@ -219,6 +219,17 @@ data class InventoryPanelState(
     val copyArmed: Boolean = false,
     val pendingCopyId: UUID? = null,
     /**
+     * The give arm (M6, step 45 —
+     * docs/M6-INVENTORY.md): [giveArmed] says GIVE is
+     * latched, and [pendingGiveId] is the item id picked
+     * for its recipient, if any. The picked row reads
+     * " (GIVE?)" after its name, so the pick the wearer
+     * is about to complete is visible on the row itself,
+     * not only on the status line.
+     */
+    val giveArmed: Boolean = false,
+    val pendingGiveId: UUID? = null,
+    /**
      * The new-folder arm (M6, step 42 —
      * docs/M6-INVENTORY.md): [newFolderArmed] says NEW
      * FOLDER is latched — the keyboard has been opened for
@@ -229,7 +240,7 @@ data class InventoryPanelState(
     val newFolderArmed: Boolean = false,
 )
 
-/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the COPY button, the RENAME button, the NEW FOLDER button, or BACK. */
+/** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the COPY button, the GIVE button, the RENAME button, the NEW FOLDER button, or BACK. */
 sealed interface InventoryPanelHit {
     /** A tap on the [index]-th visible entry row — opens that folder, or wears / detaches that item. */
     data class EntryRow(val index: Int) : InventoryPanelHit
@@ -267,6 +278,15 @@ sealed interface InventoryPanelHit {
      * check the arm.
      */
     object Copy : InventoryPanelHit
+    /**
+     * The GIVE button (M6 step 45, docs/M6-INVENTORY.md)
+     * — latches the give arm; a tap on an item row then
+     * picks it up, and the recipient picker opens for the
+     * resident who gets it. The button draws even when
+     * nothing is armed — the wearer arms it to give, not
+     * only to check the arm.
+     */
+    object Give : InventoryPanelHit
     /**
      * The RENAME button (M6 step 41, docs/M6-INVENTORY.md)
      * — latches the rename arm, or applies the standing
@@ -326,26 +346,39 @@ object InventoryPanelLayout {
      * the thread area's bottom (0.5860) and the bottom row
      * starts at 0.7656 — so the button sits in the band,
      * the same size as BACK, without moving anything the
-     * wearer's hand already knows. The band holds four arms
-     * now (M6 step 44): RENAME / MOVE / COPY / NEW FOLDER,
-     * each 0.2188 wide on 0.0234 gaps — narrower than the
-     * three-button band, but "NEW FOLDER" still fits (ten
-     * characters at the value scale are 180 px of a 224 px
-     * button) — so MOVE, RENAME and NEW FOLDER shifted
-     * sideways to make room, keeping their order.
+     * wearer's hand already knows. The band holds five arms
+     * now (M6 step 45): RENAME / MOVE / COPY / GIVE / NEW
+     * FOLDER — the four short verbs share one width
+     * (0.1661), NEW FOLDER keeps its own (0.2188) so its
+     * ten-character label still fits, and only the short
+     * verbs shifted sideways to make room, keeping their
+     * order.
      */
-    val moveButton = PanelRect(0.2734f, 0.6600f, 0.2188f, 0.0859f)
+    val moveButton = PanelRect(0.2129f, 0.6600f, 0.1661f, 0.0859f)
 
     /**
      * COPY — the band between the rows and the bottom row
      * (M6 step 44, docs/M6-INVENTORY.md): latches the copy
      * arm. It sits right of MOVE in the band — the fourth
      * arm, which is why the band went from three buttons
-     * to four — the same size as the other three, without
-     * moving anything the wearer's hand already knows
-     * except the sideways shift the fourth button costs.
+     * to four — the same size as the other three short
+     * verbs, without moving anything the wearer's hand
+     * already knows except the sideways shift the fifth
+     * button costs (M6 step 45).
      */
-    val copyButton = PanelRect(0.5156f, 0.6600f, 0.2188f, 0.0859f)
+    val copyButton = PanelRect(0.3946f, 0.6600f, 0.1661f, 0.0859f)
+
+    /**
+     * GIVE — the band between the rows and the bottom row
+     * (M6 step 45, docs/M6-INVENTORY.md): latches the give
+     * arm. It sits right of COPY in the band — the fifth
+     * arm, which is why the band went from four buttons to
+     * five — the same size as the other three short verbs,
+     * without moving anything the wearer's hand already
+     * knows except the sideways shift the fifth button
+     * costs; NEW FOLDER does not move at all.
+     */
+    val giveButton = PanelRect(0.5763f, 0.6600f, 0.1661f, 0.0859f)
 
     /**
      * RENAME — the band between the rows and the bottom row
@@ -355,24 +388,24 @@ object InventoryPanelLayout {
      * slot on the bottom row — the same size as BACK, without
      * moving anything the wearer's hand already knows.
      */
-    val renameButton = PanelRect(0.0312f, 0.6600f, 0.2188f, 0.0859f)
+    val renameButton = PanelRect(0.0312f, 0.6600f, 0.1661f, 0.0859f)
 
     /**
      * NEW FOLDER — the band between the rows and the bottom
      * row (M6 step 42, docs/M6-INVENTORY.md): opens the VR
      * keyboard for the new folder's name, or applies the
      * standing draft when one is pending. It sits right of
-     * COPY in the band — the mirror of DELETE's slot on the
+     * GIVE in the band — the mirror of DELETE's slot on the
      * bottom row — the same size as BACK, without moving
      * anything the wearer's hand already knows. The band is
-     * full now: RENAME / MOVE / COPY / NEW FOLDER.
+     * full now: RENAME / MOVE / COPY / GIVE / NEW FOLDER.
      */
     val newFolderButton = PanelRect(0.7578f, 0.6600f, 0.2188f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). MUTED,
-     * DELETE, MOVE, COPY, RENAME and NEW FOLDER win over a row — the rects do not
+     * DELETE, MOVE, COPY, GIVE, RENAME and NEW FOLDER win over a row — the rects do not
      * overlap, so the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): InventoryPanelHit? {
@@ -381,6 +414,7 @@ object InventoryPanelLayout {
         if (deleteButton.contains(u, v)) return InventoryPanelHit.Delete
         if (moveButton.contains(u, v)) return InventoryPanelHit.Move
         if (copyButton.contains(u, v)) return InventoryPanelHit.Copy
+        if (giveButton.contains(u, v)) return InventoryPanelHit.Give
         if (renameButton.contains(u, v)) return InventoryPanelHit.Rename
         if (newFolderButton.contains(u, v)) return InventoryPanelHit.NewFolder
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
@@ -421,14 +455,18 @@ object InventoryPanelLayout {
  * picker waits for its destination (M6 step 40); COPY
  * latches the copy arm from the same band, right of MOVE,
  * and a picked item's row reads " (COPY?)" while the folder
- * picker waits for its destination (M6 step 44); RENAME
- * latches the rename arm from the same band, left of MOVE,
- * and a pending rename's row reads " (RENAME?)" while the
- * new name waits to be applied (M6 step 41); NEW FOLDER
- * opens the VR keyboard for the new folder's name from the
- * same band, right of COPY, and a tap on it applies the
- * standing draft (M6 step 42). The band holds four arms
- * now (M6 step 44): RENAME / MOVE / COPY / NEW FOLDER. Or the empty hint when
+ * picker waits for its destination (M6 step 44); GIVE
+ * latches the give arm from the same band, right of COPY,
+ * and a picked item's row reads " (GIVE?)" while the
+ * recipient picker waits for its resident (M6 step 45);
+ * RENAME latches the rename arm from the same band, left
+ * of MOVE, and a pending rename's row reads " (RENAME?)"
+ * while the new name waits to be applied (M6 step 41);
+ * NEW FOLDER opens the VR keyboard for the new folder's
+ * name from the same band, right of GIVE, and a tap on it
+ * applies the standing draft (M6 step 42). The band holds
+ * five arms now (M6 step 45): RENAME / MOVE / COPY / GIVE
+ * / NEW FOLDER. Or the empty hint when
  * the folder has nothing to show yet: "NO INVENTORY" when login
  * carried no inventory at all, "LOADING..." while a fetch for
  * the folder is in flight, "EMPTY FOLDER" when the folder
@@ -517,7 +555,10 @@ fun renderInventoryPanelPixels(
             // folder the draft belongs to. A picked copy's row
             // reads " (COPY?)" after its name while the arm
             // waits for its destination folder (M6 step 44) —
-            // the same mark, the other verb.
+            // the same mark, the other verb. A picked give's
+            // row reads " (GIVE?)" after its name while the
+            // arm waits for its recipient (M6 step 45) — the
+            // same mark, the other verb.
             val text = entry.describe() +
                 if (entry is InventoryEntry.Item && entry.item.id in state.wornItemIds) " (WORN)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.assetId != null &&
@@ -527,6 +568,7 @@ fun renderInventoryPanelPixels(
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingCopyId) " (COPY?)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingGiveId) " (GIVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else "" +
                 if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingRenameId) " (RENAME?)" else ""
             drawText(
@@ -636,6 +678,27 @@ fun renderInventoryPanelPixels(
     }
     val copyY = cy + (ch - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "COPY", valueScale, cx + cw / 2, copyY, BUTTON_TEXT)
+
+    // GIVE: teal, the band between the rows and the bottom
+    // row, right of COPY — latches the give arm (M6 step 45,
+    // docs/M6-INVENTORY.md); lit while armed, so the wearer
+    // sees the arm is live before tapping a row. It draws
+    // even when disarmed, so the wearer arms it to give,
+    // not only to check the arm.
+    val (gx, gy, gw, gh) = intArrayOf(
+        (InventoryPanelLayout.giveButton.x * width).toInt(),
+        (InventoryPanelLayout.giveButton.y * height).toInt(),
+        (InventoryPanelLayout.giveButton.w * width).toInt(),
+        (InventoryPanelLayout.giveButton.h * height).toInt(),
+    )
+    val giveHovered = state.hover?.let { InventoryPanelLayout.giveButton.contains(it.u, it.v) } ?: false
+    val giveFill = if (state.giveArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, gx, gy, gw, gh, if (giveHovered) BUTTON_FILL_HOVER else giveFill)
+    if (giveHovered) {
+        drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val giveY = gy + (gh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "GIVE", valueScale, gx + gw / 2, giveY, BUTTON_TEXT)
 
     // RENAME: teal, the band between the rows and the bottom
     // row, left of MOVE — latches the rename arm, or applies

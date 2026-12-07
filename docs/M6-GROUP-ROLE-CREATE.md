@@ -1,6 +1,6 @@
 # M6, step 74 — create group roles from VR
 
-Landed Dec 7, 2026 — remote `TBD` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `bc98aaa4eb27b0e2c4ea0928d7e5ba3bf58d59a7` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

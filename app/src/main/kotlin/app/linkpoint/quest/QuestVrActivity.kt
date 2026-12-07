@@ -217,6 +217,8 @@ import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.GroupLeave
 import app.linkpoint.quest.xr.GroupLeaveTap
+import app.linkpoint.quest.xr.MemberEject
+import app.linkpoint.quest.xr.MemberEjectTap
 import app.linkpoint.quest.xr.GroupActivate
 import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
 import app.linkpoint.quest.xr.InventoryMove
@@ -270,6 +272,7 @@ import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.PanelClick
+import app.linkpoint.quest.xr.CHAT_FALLBACK_SENDER
 import app.linkpoint.quest.xr.VrChatLog
 import app.linkpoint.quest.xr.VrFriendLog
 import app.linkpoint.quest.xr.VrGroupLog
@@ -1476,6 +1479,40 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupLeftNotice: String = ""
+
+    /**
+     * The eject arm (M6 step 69 —
+     * docs/M6-GROUP-MEMBER-EJECT.md): whether EJECT is
+     * latched on the open member, and which group id +
+     * member id wait for their confirming second tap —
+     * loop-thread only, like the view flags above. The arm
+     * is the tap state; the grid's answer is
+     * [ejectingMember].
+     */
+    private var memberEject: MemberEject = MemberEject.EMPTY
+
+    /**
+     * The member whose eject is in flight (M6 step 69) —
+     * the grid's EjectGroupMemberReply has not answered yet
+     * — or null when no eject is outstanding. Loop-thread
+     * only, like [memberEject]: the reply arrives on the
+     * region scope and the listener posts the rewrite to the
+     * UI thread, which never touches this var. A fresh login
+     * clears it with the log.
+     */
+    private var ejectingMember: Pair<UUID, UUID>? = null
+
+    /**
+     * "Ejected <name>" after the grid confirms an eject, or
+     * "" before the first one (M6 step 69) — the flat status
+     * line's record of the eject, standing until a fresh
+     * login clears it: the member is gone either way, and
+     * the status line is not a reader. Volatile: the reply
+     * listener writes it from the region scope while the
+     * status line reads it on the UI thread.
+     */
+    @Volatile
+    private var memberEjectedNotice: String = ""
 
     /**
      * The last group pixels rendered for the panel + the state
@@ -3382,6 +3419,7 @@ class QuestVrActivity : Activity() {
                 groupMembersOpen = false
                 membersGroupId = null
                 membersMemberId = null
+                memberEject = MemberEject.EMPTY
                 membersStatus = ""
             } else {
                 val names = regionConnect?.displayNames?.names ?: emptyMap()
@@ -3399,6 +3437,18 @@ class QuestVrActivity : Activity() {
                         hover = hover,
                         status = membersStatus,
                         statusError = membersStatusError,
+                        // EJECT (M6 step 69's arm, shared):
+                        // the detail's composer-row button —
+                        // "EJECTING" while the grid's answer is
+                        // in flight, "EJECT?" lit while the arm
+                        // is live for this member, "EJECT"
+                        // otherwise. A tap while the arm is live
+                        // for another member re-targets to this
+                        // one, never confirming the other.
+                        ejectLabel = if (ejectingMember?.first == groupId && ejectingMember?.second == openMember.id) "EJECTING"
+                            else if (memberEject.armed && memberEject.pendingGroupId == groupId && memberEject.pendingMemberId == openMember.id) "EJECT?"
+                            else "EJECT",
+                        ejectLit = memberEject.armed && memberEject.pendingGroupId == groupId && memberEject.pendingMemberId == openMember.id,
                     )
                 } else {
                     GroupMembersPanelState(
@@ -5303,14 +5353,19 @@ class QuestVrActivity : Activity() {
                 groupMembersOpen = false
                 membersGroupId = null
                 membersMemberId = null
+                memberEject = MemberEject.EMPTY
                 membersStatus = ""
             } else if (membersMemberId != null) {
                 when (GroupMembersDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupMembersDetailHit.Back -> {
                         // BACK to the member list — the open
-                        // member goes with it.
+                        // member goes with it, and the eject
+                        // arm's pending mark with it (M6 step
+                        // 69): a standing confirm can never
+                        // fire later by surprise.
                         membersMemberId = null
+                        memberEject = memberEject.clearPending()
                         membersStatus = ""
                     }
                     GroupMembersDetailHit.Profile -> {
@@ -5333,6 +5388,43 @@ class QuestVrActivity : Activity() {
                             openProfile(openMember.id)
                         }
                     }
+                    GroupMembersDetailHit.Eject -> {
+                        // EJECT (M6 step 69): two taps to eject
+                        // this member — the leave arm's shape
+                        // per member. The member comes from the
+                        // listed join, not the stored id alone,
+                        // so a member who left the store under
+                        // the view falls back to the list instead
+                        // of ejecting a stale id. An eject in
+                        // flight makes the tap inert, and a tap
+                        // while the arm is live for another
+                        // member re-targets to this one, never
+                        // confirming the other.
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val listed = groupMembers.listedMembers(groupId, names)
+                        val openMember = listed.firstOrNull { it.id == membersMemberId }
+                        if (openMember == null) {
+                            membersMemberId = null
+                            membersStatus = ""
+                        } else if (ejectingMember?.first == groupId && ejectingMember?.second == openMember.id) {
+                            return
+                        } else {
+                            val (arm, tap) = memberEject.tap(groupId, openMember.id)
+                            when (tap) {
+                                MemberEjectTap.NotArmed -> {
+                                    memberEject = MemberEject(armed = true, pendingGroupId = groupId, pendingMemberId = openMember.id)
+                                    membersStatus = "TAP EJECT AGAIN TO EJECT ${openMember.displayName}"
+                                    membersStatusError = false
+                                }
+                                is MemberEjectTap.FirstTap -> {
+                                    memberEject = arm
+                                    membersStatus = "TAP EJECT AGAIN TO EJECT ${openMember.displayName}"
+                                    membersStatusError = false
+                                }
+                                is MemberEjectTap.Confirm -> ejectMember(groupId, openMember.id, openMember.displayName)
+                            }
+                        }
+                    }
                 }
             } else {
                 when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
@@ -5340,9 +5432,13 @@ class QuestVrActivity : Activity() {
                     GroupMembersPanelHit.Back -> {
                         // BACK to the membership detail — the
                         // page goes with it, so reopening starts
-                        // at the first page.
+                        // at the first page, and the eject arm
+                        // disarms with the view (M6 step 69): a
+                        // standing confirm can never fire later
+                        // by surprise.
                         groupMembersOpen = false
                         membersGroupId = null
+                        memberEject = MemberEject.EMPTY
                         membersPage = 0
                         membersStatus = ""
                     }
@@ -8495,6 +8591,47 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Eject one member from one group from the member
+     * detail (M6 step 69 — docs/M6-GROUP-MEMBER-EJECT.md),
+     * loop thread. The eject goes out through the region
+     * connect's `ejectGroupMember`
+     * (reliable EjectGroupMemberRequest, Low 345, carrying
+     * the group id + the one ejectee — the base's
+     * `ViewerSession.ejectGroupMember`). A send with
+     * nowhere to go says "NOT CONNECTED", red, and sends
+     * nothing, leaving the arm latched so the wearer
+     * retries from the same member. Ejecting ourselves is
+     * refused at the connect (it returns false for our own
+     * id — leaving is the way to remove ourselves), so the
+     * status says "CANNOT EJECT YOURSELF", red, and the arm
+     * disarms: retrying would fail the same way. A
+     * successful send disarms the arm and marks the eject
+     * in flight — the member drops only when the grid's
+     * EjectGroupMemberReply answers success (see the
+     * `onGroupMemberEjected` listener): the protocol sends
+     * a confirmation here, and a refused eject must not
+     * silently lose the member. The status names the send
+     * ("EJECTING <name>…") — the reply names the outcome.
+     */
+    private fun ejectMember(groupId: UUID, memberId: UUID, memberName: String) {
+        val sent = regionConnect?.ejectGroupMember(groupId, memberId) ?: false
+        if (!sent) {
+            if (memberId == viewerSession?.agentUuid) {
+                memberEject = MemberEject.EMPTY
+                membersStatus = "CANNOT EJECT YOURSELF"
+            } else {
+                membersStatus = "NOT CONNECTED"
+            }
+            membersStatusError = true
+            return
+        }
+        memberEject = MemberEject.EMPTY
+        ejectingMember = groupId to memberId
+        membersStatus = "EJECTING $memberName"
+        membersStatusError = false
+    }
+
+    /**
      * Toggle the group tag for [entry] (M6 step 56 —
      * docs/M6-GROUP-ACTIVATE.md): a tap on the active group
      * clears the tag (the zero UUID goes out, Lumiya's
@@ -9363,6 +9500,7 @@ class QuestVrActivity : Activity() {
             imLine() +
             groupLine() +
             groupLeftLine() +
+            memberEjectedLine() +
             offerLine() +
             friendLine() +
             friendRemovedLine() +
@@ -9659,6 +9797,19 @@ class QuestVrActivity : Activity() {
      */
     private fun groupLeftLine(): String {
         val notice = groupLeftNotice
+        if (notice.isEmpty()) return ""
+        return " — $notice"
+    }
+
+    /**
+     * " — Ejected <name>" after the grid confirms an eject
+     * (M6 step 69), or "" before the first one — the flat
+     * status line's record of the eject. The notice stands
+     * until a fresh login clears it: the member is gone
+     * either way, and the status line is not a reader.
+     */
+    private fun memberEjectedLine(): String {
+        val notice = memberEjectedNotice
         if (notice.isEmpty()) return ""
         return " — $notice"
     }
@@ -10632,6 +10783,16 @@ class QuestVrActivity : Activity() {
                         groupLeave = GroupLeave.EMPTY
                         leavingGroupId = null
                         groupLeftNotice = ""
+                        // The eject arm goes with it too (M6,
+                        // step 69): it names a member from the
+                        // old account's groups, so a fresh login
+                        // disarms it instead of offering the old
+                        // member's confirm — and an eject in
+                        // flight dies with the log, its notice
+                        // going with the old account too.
+                        memberEject = MemberEject.EMPTY
+                        ejectingMember = null
+                        memberEjectedNotice = ""
                         // The move arm goes with it too (M6,
                         // step 40): it names an item from the
                         // old account's inventory, so a fresh
@@ -11331,6 +11492,16 @@ class QuestVrActivity : Activity() {
                                                 groupMembersOpen = false
                                                 membersGroupId = null
                                                 membersMemberId = null
+                                                // The eject arm goes
+                                                // with the view (M6,
+                                                // step 69): it named
+                                                // a member of the
+                                                // left group, and an
+                                                // eject in flight
+                                                // dies with the
+                                                // membership.
+                                                memberEject = MemberEject.EMPTY
+                                                ejectingMember = null
                                                 membersStatus = ""
                                             }
                                             groupLeave = GroupLeave.EMPTY
@@ -11344,6 +11515,46 @@ class QuestVrActivity : Activity() {
                                             groupStatusError = true
                                             membershipStatus = "CANNOT LEAVE - $name"
                                             membershipStatusError = true
+                                        }
+                                        runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // The grid's answer to ejecting a
+                                // member (M6 step 69 — docs/M6-
+                                // GROUP-MEMBER-EJECT.md): success
+                                // drops the member from the list and
+                                // closes the detail back to the list
+                                // — the member is gone, so the
+                                // detail has nobody to show — and
+                                // the flat status line records it;
+                                // a refusal names itself on the
+                                // view's status line and the member
+                                // stays (the wearer lacks the eject
+                                // power, or the member owns the
+                                // group, per the wiki). A reply for
+                                // a member with no eject in flight
+                                // is not ours — the list stands. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onGroupMemberEjected = { reply ->
+                                    val ejecting = ejectingMember
+                                    if (ejecting != null && reply.groupId == ejecting.first) {
+                                        ejectingMember = null
+                                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                                        val name = groupMembers.listedMembers(reply.groupId, names)
+                                            .firstOrNull { it.id == ejecting.second }?.displayName
+                                            ?: CHAT_FALLBACK_SENDER
+                                        if (reply.success) {
+                                            groupMembers = groupMembers.withoutMember(reply.groupId, ejecting.second)
+                                            if (membersMemberId == ejecting.second) membersMemberId = null
+                                            memberEject = MemberEject.EMPTY
+                                            memberEjectedNotice = "Ejected $name"
+                                            membersStatus = "EJECTED $name"
+                                            membersStatusError = false
+                                        } else {
+                                            membersStatus = "CANNOT EJECT - $name"
+                                            membersStatusError = true
                                         }
                                         runOnUiThread { renderStatus() }
                                     }

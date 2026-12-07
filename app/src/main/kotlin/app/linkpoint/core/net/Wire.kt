@@ -218,6 +218,23 @@ object Msg {
      * re-vendor brings it in.
      */
     val SetGroupAcceptNotices = low(370)
+    /**
+     * EjectGroupMemberRequest (Low 345) +
+     * EjectGroupMemberReply (Low 346): ejecting a member
+     * from a group — ported from linkpoint-base Dec 7,
+     * 2026 (M6 step 69, docs/M6-GROUP-MEMBER-EJECT.md);
+     * the android trunk carries neither id, so this file
+     * diverges from the trunk pin by those two lines until
+     * a trunk re-vendor brings them in. The numbers sit in
+     * the template's own group block (340–352, the step-54
+     * LeaveGroup proof: CreateGroupReply 340 …
+     * GroupProfileReply 352), and the SL wiki's
+     * EjectGroupMemberRequest layout (AgentData + GroupData
+     * / GroupID + EjectData / EjecteeID, variable) matches
+     * the base's builder field-for-field.
+     */
+    val EjectGroupMemberRequest = low(345)
+    val EjectGroupMemberReply = low(346)
     val AgentWearablesRequest = low(381)
     /** AgentWearablesUpdate: Low 382, Trusted, Zerocoded (message_template.msg). What the dataserver says our own avatar is wearing — the full worn set, serial-guarded. NEVER sent from viewer to sim; the viewer-to-sim twin is AgentIsNowWearing (Low 383). */
     val AgentWearablesUpdate = low(382)

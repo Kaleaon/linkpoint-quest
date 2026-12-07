@@ -658,6 +658,8 @@ import app.linkpoint.quest.xr.GroupMembersPanelLayout
 import app.linkpoint.quest.xr.GroupMembersPanelMode
 import app.linkpoint.quest.xr.GroupMembersPanelState
 import app.linkpoint.quest.xr.GroupMemberRow
+import app.linkpoint.quest.xr.MemberEject
+import app.linkpoint.quest.xr.MemberEjectTap
 import app.linkpoint.quest.xr.VrGroupMembers
 import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
@@ -3215,7 +3217,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "85acd7c713b2e2ab2308a06f2764ab36c1293713"
+        gitBlobSha(bytes) == "32254f1e0957f66f581774e4a71c1af8b2dbf83c"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3223,7 +3225,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "5a84b43d8706dc8a6b5f4bc15e2c2148964d3475"
+        gitBlobSha(bytes) == "b2428a2b4b79d0f2e10dab9b421bbd9516f95a64"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -24344,8 +24346,10 @@ fun main(args: Array<String>) {
     // that member's id — the profile branch sits over the
     // members view in the activity, so BACK on the profile
     // returns to the member underneath it.
-    check("GroupMembersDetailLayout hit-tests PROFILE in the composer band, BACK below it, and nothing else") {
-        GroupMembersDetailLayout.hitAt(0.5f, 0.6758f) == GroupMembersDetailHit.Profile &&
+    check("GroupMembersDetailLayout hit-tests PROFILE and EJECT halved in the composer band, BACK below it, and nothing else") {
+        GroupMembersDetailLayout.hitAt(0.2656f, 0.6758f) == GroupMembersDetailHit.Profile &&
+            GroupMembersDetailLayout.hitAt(0.7344f, 0.6758f) == GroupMembersDetailHit.Eject &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.6758f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.8085f) == GroupMembersDetailHit.Back &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.6055f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.7461f) == null &&
@@ -24384,7 +24388,7 @@ fun main(args: Array<String>) {
                 mode = GroupMembersPanelMode.MEMBER,
                 member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
                 listedCount = 2, totalCount = 300, hasList = true,
-                hover = LoginFormHover(0.5f, 0.6758f),
+                hover = LoginFormHover(0.2656f, 0.6758f),
             ), 1024, 512,
         )
         val plain = renderGroupMembersPanelPixels(
@@ -24644,6 +24648,187 @@ fun main(args: Array<String>) {
         )
         caps.size == 1024 * 512 * 4 && !caps.contentEquals(online) &&
             !caps.contentEquals(offline) && !online.contentEquals(offline)
+    }
+
+    // --- 123. M6, step 69 — eject a group member from VR
+    // (docs/M6-GROUP-MEMBER-EJECT.md): EJECT on the member
+    // detail — two taps to end the membership, the grid's
+    // `EjectGroupMemberRequest` (Low 345) going out on the
+    // second one, and the member dropping only when the
+    // grid's `EjectGroupMemberReply` (Low 346) answers
+    // success. The vendored trunk carried neither 345 nor
+    // 346 — the template's own group block runs 340–352
+    // (the step-54 LeaveGroup proof) and the SL wiki's
+    // EjectGroupMemberRequest layout (AgentData + GroupData
+    // / GroupID + EjectData / EjecteeID, variable) matches
+    // the base's builder field-for-field; the numbers are
+    // ported this step, the builder body and the reply
+    // decode with them.
+    check("EjectGroupMemberRequest is Low 345 and EjectGroupMemberReply Low 346, inside the template's 340-352 group block") {
+        // Msg.low(n) stores the number with 0xFFFF in the
+        // high half — the wire id, not the bare number — so
+        // the check reads the low 16 bits back out.
+        (Msg.EjectGroupMemberRequest and 0xFFFF) == 345 && (Msg.EjectGroupMemberReply and 0xFFFF) == 346 &&
+            (Msg.LeaveGroupRequest and 0xFFFF) == 347 && (Msg.LeaveGroupReply and 0xFFFF) == 348 &&
+            (Msg.GroupProfileRequest and 0xFFFF) == 351 && (Msg.GroupProfileReply and 0xFFFF) == 352 &&
+            setOf(
+                Msg.EjectGroupMemberRequest, Msg.EjectGroupMemberReply,
+                Msg.LeaveGroupRequest, Msg.LeaveGroupReply,
+            ).size == 4
+    }
+    check("ejectGroupMemberRequest builds a reliable Low 345 with AgentData + group + count + one ejectee") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.ejectGroupMemberRequest(agent, session, leaveGroupA, listOf(memberA))
+        val r = WireReader(out.body)
+        out.id == Msg.EjectGroupMemberRequest && out.reliable && out.body.size == 65 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.u8() == 1 && r.uuid() == memberA && r.remaining == 0
+    }
+    check("ejectGroupMemberRequest carries two ejectees with a count of 2 and refuses an empty list") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.ejectGroupMemberRequest(agent, session, leaveGroupA, listOf(memberA, memberB))
+        val r = WireReader(out.body)
+        out.body.size == 81 && r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.u8() == 2 && r.uuid() == memberA && r.uuid() == memberB && r.remaining == 0 &&
+            runCatching { Messages.ejectGroupMemberRequest(agent, session, leaveGroupA, emptyList()) }.isFailure
+    }
+    check("Messages.parse decodes EjectGroupMemberReply into group id + success, true and false") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val yes = WireWriter().uuid(agent).uuid(leaveGroupA).bool(true).toByteArray()
+        val no = WireWriter().uuid(agent).uuid(leaveGroupA).bool(false).toByteArray()
+        val mYes = Messages.parse(Msg.EjectGroupMemberReply, yes)
+        val mNo = Messages.parse(Msg.EjectGroupMemberReply, no)
+        mYes is Incoming.GroupMemberEjected && mYes.groupId == leaveGroupA && mYes.success &&
+            mNo is Incoming.GroupMemberEjected && mNo.groupId == leaveGroupA && !mNo.success
+    }
+    check("MemberEject arm toggles, first-taps, confirms on the same member, re-targets, disarms") {
+        val armed = MemberEject.EMPTY.toggleArmed()
+        val (first, firstTap) = armed.tap(leaveGroupA, memberA)
+        val (confirm, confirmTap) = first.tap(leaveGroupA, memberA)
+        val (retarget, retargetTap) = first.tap(leaveGroupA, memberB)
+        val (regroup, regroupTap) = first.tap(leaveGroupB, memberA)
+        val off = armed.toggleArmed()
+        armed.armed && armed.pendingGroupId == null && armed.pendingMemberId == null &&
+            firstTap is MemberEjectTap.FirstTap && firstTap.groupId == leaveGroupA && firstTap.memberId == memberA &&
+            first.pendingGroupId == leaveGroupA && first.pendingMemberId == memberA &&
+            confirmTap is MemberEjectTap.Confirm && confirmTap.groupId == leaveGroupA && confirmTap.memberId == memberA &&
+            retargetTap is MemberEjectTap.FirstTap && retargetTap.groupId == leaveGroupA && retargetTap.memberId == memberB &&
+            retarget.pendingGroupId == leaveGroupA && retarget.pendingMemberId == memberB &&
+            regroupTap is MemberEjectTap.FirstTap && regroupTap.groupId == leaveGroupB && regroupTap.memberId == memberA &&
+            !off.armed && off.pendingGroupId == null && off.pendingMemberId == null &&
+            MemberEject.EMPTY.tap(leaveGroupA, memberA).second is MemberEjectTap.NotArmed &&
+            first.clearPending().pendingGroupId == null && first.clearPending().pendingMemberId == null && first.clearPending().armed &&
+            first.disarm() == MemberEject.EMPTY
+    }
+    check("VrGroupMembers.withoutMember drops one member and counts the total down; absent ids are no-ops") {
+        val members = listOf(
+            GroupMember(memberA, 100, "Online", 4L, "Officer", true),
+            GroupMember(memberB, 0, "Offline", 9L, "Member", false),
+            GroupMember(memberC, 0, "Offline", 9L, "Member", false),
+        )
+        val store = VrGroupMembers.EMPTY.withMembers(leaveGroupA, members, 3)
+        val dropped = store.withoutMember(leaveGroupA, memberB)
+        val kept = store.withoutMember(leaveGroupA, UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        val otherGroup = store.withoutMember(leaveGroupB, memberA)
+        dropped.listedMembers(leaveGroupA).map { it.id } == listOf(memberA, memberC) &&
+            dropped.memberCount(leaveGroupA) == 2 &&
+            kept === store && otherGroup === store && store.memberCount(leaveGroupA) == 3
+    }
+    check("ejectGroupMember sends a reliable EjectGroupMemberRequest and returns true; before connect false; self false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.ejectGroupMember(leaveGroupA, memberA)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.EjectGroupMemberRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val selfRefused = !rc.ejectGroupMember(leaveGroupA, chatOwn)
+        val selfSent = created[0].sent.count { it.id == Msg.EjectGroupMemberRequest }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 65 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 && r?.uuid() == memberA && r?.remaining == 0 &&
+            selfRefused && selfSent == 1
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.ejectGroupMember(leaveGroupA, memberA)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("connect delivers EjectGroupMemberReply to onGroupMemberEjected, success and refusal") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.GroupMemberEjected>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupMemberEjected = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.EjectGroupMemberReply,
+            WireWriter().uuid(chatOwn).uuid(leaveGroupA).bool(true).toByteArray(),
+        )
+        created[0].emitReceived(
+            Msg.EjectGroupMemberReply,
+            WireWriter().uuid(chatOwn).uuid(leaveGroupB).bool(false).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 2 && heard[0].groupId == leaveGroupA && heard[0].success &&
+            heard[1].groupId == leaveGroupB && !heard[1].success
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onGroupMemberEjected drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.EjectGroupMemberReply,
+            WireWriter().uuid(chatOwn).uuid(leaveGroupA).bool(true).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("member detail render draws EJECT teal on the right half, lit while armed, dimmed while ejecting") {
+        val plain = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val lit = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+                ejectLabel = "EJECT?", ejectLit = true,
+            ), 1024, 512,
+        )
+        val ejecting = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+                ejectLabel = "EJECTING",
+            ), 1024, 512,
+        )
+        // The probe sits left of the centred EJECT label on
+        // the right half — the label's own glyphs are
+        // BUTTON_TEXT, the fill around them is the button
+        // teal, lit, or dimmed.
+        plain.size == 1024 * 512 * 4 && lit.size == 1024 * 512 * 4 && ejecting.size == 1024 * 512 * 4 &&
+            formIs(formPx(plain, 1024, 560, 346), 45, 212, 191) &&
+            formIs(formPx(lit, 1024, 560, 346), 94, 234, 212) &&
+            formIs(formPx(ejecting, 1024, 560, 346), 24, 90, 84) &&
+            !plain.contentEquals(lit) && !plain.contentEquals(ejecting)
     }
 
     println()

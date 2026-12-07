@@ -1764,6 +1764,29 @@ section, docs/M2-RIG-PLACEMENT.md.
   changed, no SEAM entry owed. Host-verified by
   ProbeHarness section 122 (14 checks, harness 1897
   total). Still owed: first run on a Quest.
+- [x] Eject a group member from VR, step 69 (landed Dec 7,
+  2026 — docs/M6-GROUP-MEMBER-EJECT.md): the pure-Kotlin
+  `MemberEject` arm (two taps on EJECT on the member
+  detail's composer-row right half, PROFILE on the left —
+  the step-49 halved-composer-row idiom, the step-54 leave
+  arm's shape per member, confirm by group id + member id,
+  never by name) + `VrGroupMembers.withoutMember` (the
+  member drops and the grid's total counts down by one on a
+  successful reply) + the region connect's
+  `ejectGroupMember` (a reliable EjectGroupMemberRequest,
+  Low 345, refusing our own id — the step-47 lure's
+  self-refusal — and false with no circuit) + the
+  `onGroupMemberEjected` listener (the member drops only
+  when the grid's EjectGroupMemberReply, Low 346, answers
+  success; a refusal names itself and the member stays;
+  the detail closes back to the list on success). The
+  vendored trunk carried neither 345 nor 346 — the numbers
+  sit in the template's 340–352 group block and the wiki's
+  layout matches the base's builder field-for-field —
+  ported this step, docs/SEAM.md (new blob SHAs
+  `32254f1e…` / `b2428a2b…`). Host-verified by
+  ProbeHarness section 123 (10 checks, harness 1907
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

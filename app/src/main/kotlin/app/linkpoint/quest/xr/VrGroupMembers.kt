@@ -237,6 +237,30 @@ data class VrGroupMembers(
         return copy(members = members - groupId, counts = counts - groupId)
     }
 
+    /**
+     * Drop one member from one group's list (M6 step 69 —
+     * docs/M6-GROUP-MEMBER-EJECT.md): the grid's
+     * `EjectGroupMemberReply` (Low 346) answered success,
+     * so the member leaves the list — the step-54
+     * confirm-by-reply rule, a refused eject never drops
+     * the member. The grid's total count drops with the
+     * member when one stands (the reply carries no new
+     * count, so the store counts down the one it holds —
+     * the next full reply re-states it). A group with no
+     * list, or a member it never held, returns the same
+     * store — the drop is a no-op, never a fresh object.
+     */
+    fun withoutMember(groupId: UUID, memberId: UUID): VrGroupMembers {
+        val list = members[groupId] ?: return this
+        if (list.none { it.id == memberId }) return this
+        val kept = list.filterNot { it.id == memberId }
+        val count = counts[groupId]?.let { (it - 1).coerceAtLeast(0) }
+        return copy(
+            members = members + (groupId to kept),
+            counts = if (count == null) counts else counts + (groupId to count),
+        )
+    }
+
     /** The store emptied (a fresh login clears it — a new region is a new member store). */
     fun clear(): VrGroupMembers = EMPTY
 

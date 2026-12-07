@@ -409,7 +409,13 @@ Dec 4, 2026 — the remote main head read this run).
   `Msg.GroupMembersReply` (Low 367), ported from
   linkpoint-base — the android trunk carries neither id —
   same divergence class as the step-16 port. New blob
-  `85acd7c713b2e2ab2308a06f2764ab36c1293713`.
+  `85acd7c713b2e2ab2308a06f2764ab36c1293713`. The blob moved
+  again Dec 7, 2026 (M6 step 69): the file now also carries
+  `Msg.EjectGroupMemberRequest` (Low 345) /
+  `Msg.EjectGroupMemberReply` (Low 346), ported from
+  linkpoint-base — the android trunk carries neither id —
+  same divergence class as the step-16 port. New blob
+  `32254f1e0957f66f581774e4a71c1af8b2dbf83c`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -478,7 +484,15 @@ Dec 4, 2026 — the remote main head read this run).
   carries no builder for it and parses no inbound
   GroupMembersReply — same divergence class as the step-16
   port. New blob
-  `5a84b43d8706dc8a6b5f4bc15e2c2148964d3475`.
+  `5a84b43d8706dc8a6b5f4bc15e2c2148964d3475`. The blob moved
+  again Dec 7, 2026 (M6 step 69): the file now also carries
+  `ejectGroupMemberRequest` (Low 345) +
+  `Incoming.GroupMemberEjected` + its decode arm, ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it and parses no inbound
+  EjectGroupMemberReply — same divergence class as the
+  step-16 port. New blob
+  `b2428a2b4b79d0f2e10dab9b421bbd9516f95a64`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

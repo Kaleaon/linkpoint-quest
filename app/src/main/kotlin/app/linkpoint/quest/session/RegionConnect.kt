@@ -569,6 +569,25 @@ class RegionConnect(
      */
     private val onLeaveGroupReply: ((Incoming.LeaveGroupReply) -> Unit)? = null,
     /**
+     * Called with the grid's answer to ejecting a member
+     * from a group (M6 step 69 —
+     * docs/M6-GROUP-MEMBER-EJECT.md): the decoded
+     * `Incoming.GroupMemberEjected`
+     * (EjectGroupMemberReply, Low 346), as the circuit
+     * delivers it. The simulator answers every
+     * EjectGroupMemberRequest — success true when the
+     * member left the group, false when it refused (the
+     * wearer lacks the eject power, or the member owns the
+     * group, per the wiki) — so the listener's model drops
+     * the member only on success, and a reply for a group
+     * with no eject in flight is ignored there, never
+     * invented into an eject. Null means nobody listens:
+     * the reply is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope
+     * — the activity posts to the UI thread itself.
+     */
+    private val onGroupMemberEjected: ((Incoming.GroupMemberEjected) -> Unit)? = null,
+    /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
      * (AgentGroupDataUpdate), as the circuit delivers it. The
@@ -1684,6 +1703,16 @@ class RegionConnect(
                 // without affecting the connection.
                 onLeaveGroupReply?.invoke(m)
             }
+            is Incoming.GroupMemberEjected -> {
+                // The grid's answer to ejecting a member (M6
+                // step 69 — docs/M6-GROUP-MEMBER-EJECT.md):
+                // the reply goes to the listener (the
+                // activity's members view); the connect
+                // itself never answers it, and a missing
+                // listener drops it without affecting the
+                // connection.
+                onGroupMemberEjected?.invoke(m)
+            }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file
                 // (M6 step 36 — docs/M6-MUTE-SEED.md): start
@@ -2231,6 +2260,34 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.leaveGroupRequest(agentId(), sessionId(), groupId))
+        return true
+    }
+
+    /**
+     * Eject [memberId] from the group [groupId] (M6 step 69
+     * — docs/M6-GROUP-MEMBER-EJECT.md): a reliable
+     * EjectGroupMemberRequest (Low 345 — the vendored trunk
+     * carried neither 345 nor 346; ported this step,
+     * docs/SEAM.md) carrying the group id + the one
+     * ejectee — the base's `ViewerSession.ejectGroupMember`
+     * sends exactly this, and the grid answers with
+     * EjectGroupMemberReply (Low 346). Returns false — and
+     * sends nothing — when not CONNECTED, with no circuit,
+     * or when the member is ourselves: ejecting ourselves
+     * is leaving's job (the step-47 lure's self-refusal,
+     * the same shape — the connect knows its own agent id,
+     * so the guard lives here, not in the caller). The
+     * caller owns the member state (the activity drops the
+     * member only when the reply answers success, so a
+     * refused eject never reads as ejected — the base
+     * drops at once and ignores the reply, the shell waits
+     * for it).
+     */
+    fun ejectGroupMember(groupId: UUID, memberId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (memberId == agentId()) return false
+        c.send(Messages.ejectGroupMemberRequest(agentId(), sessionId(), groupId, listOf(memberId)))
         return true
     }
 

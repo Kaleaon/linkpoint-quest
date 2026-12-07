@@ -246,6 +246,8 @@ sealed class Incoming {
     data class GroupMembersData(val groupId: UUID, val requestId: UUID, val memberCount: Int, val members: List<GroupMember>) : Incoming()
     data class GroupNoticesListReply(val groupId: UUID, val notices: List<GroupNoticeSummary>) : Incoming()
     data class LeaveGroupReply(val groupId: UUID, val success: Boolean) : Incoming()
+    /** The dataserver's answer to an ejection (EjectGroupMemberReply, Low 346). */
+    data class GroupMemberEjected(val groupId: UUID, val success: Boolean) : Incoming()
     data class ReplyTaskInventory(val taskId: UUID, val serial: Int, val filename: String) : Incoming()
     data class ScriptRunningReply(val objectId: UUID, val itemId: UUID, val running: Boolean, val mono: Boolean) : Incoming()
     data class AvatarNotesReply(val targetId: UUID, val notes: String) : Incoming()
@@ -1895,6 +1897,22 @@ object Messages {
         true,
     )
 
+    /**
+     * Eject members from a group (EjectGroupMemberRequest,
+     * Low 345) — ported from linkpoint-base Dec 7, 2026 (M6
+     * step 69, docs/M6-GROUP-MEMBER-EJECT.md); the android
+     * trunk carries no builder for it. AgentData + GroupData
+     * / GroupID + EjectData / EjecteeID, the wiki's layout
+     * field-for-field; the count is a u8, so 1..255 ejectees
+     * per message — the shell ejects one at a time.
+     */
+    fun ejectGroupMemberRequest(agentId: UUID, sessionId: UUID, groupId: UUID, ejecteeIds: List<UUID>): Outgoing {
+        require(ejecteeIds.size in 1..255) { "1..255 ejectees per message" }
+        val w = agentData(agentId, sessionId).uuid(groupId).u8(ejecteeIds.size)
+        ejecteeIds.forEach { w.uuid(it) }
+        return Outgoing(Msg.EjectGroupMemberRequest, w.toByteArray(), true)
+    }
+
     fun leaveGroupRequest(agentId: UUID, sessionId: UUID, groupId: UUID): Outgoing = Outgoing(
         Msg.LeaveGroupRequest,
         agentData(agentId, sessionId).uuid(groupId).toByteArray(),
@@ -2382,6 +2400,19 @@ object Messages {
                     )
                 }
                 Incoming.GroupNoticesListReply(gid, notices)
+            }
+            Msg.EjectGroupMemberReply -> {
+                // The grid's answer to an ejection
+                // (EjectGroupMemberReply, Low 346) — ported
+                // from linkpoint-base Dec 7, 2026 (M6 step
+                // 69, docs/M6-GROUP-MEMBER-EJECT.md); the
+                // android trunk parses no inbound
+                // EjectGroupMemberReply. AgentID, GroupID,
+                // success — the reply carries no member id,
+                // so the caller matches it to the eject in
+                // flight by group.
+                r.uuid() // AgentID
+                Incoming.GroupMemberEjected(groupId = r.uuid(), success = r.bool())
             }
             Msg.LeaveGroupReply -> {
                 r.uuid() // AgentID

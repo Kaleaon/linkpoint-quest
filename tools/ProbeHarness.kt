@@ -508,6 +508,19 @@ import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.OBJECT_INSPECT_DESCRIPTION_MAX_LINES
+import app.linkpoint.quest.xr.ObjectInspectEntry
+import app.linkpoint.quest.xr.ObjectInspectPanelHit
+import app.linkpoint.quest.xr.ObjectInspectPanelLayout
+import app.linkpoint.quest.xr.ObjectInspectPanelState
+import app.linkpoint.quest.xr.ObjectPermBits
+import app.linkpoint.quest.xr.VrObjectInspect
+import app.linkpoint.quest.xr.inspectPermsLine
+import app.linkpoint.quest.xr.inspectSaleLine
+import app.linkpoint.quest.xr.objectInspectDescriptionLines
+import app.linkpoint.quest.xr.objectInspectEntryOf
+import app.linkpoint.quest.xr.permWords
+import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
 import app.linkpoint.quest.xr.LURE_MAX_ENTRIES
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
@@ -27034,6 +27047,195 @@ fun main(args: Array<String>) {
             rc.state == RegionConnectState.CONNECTED
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 135. M6, step 81 — inspect a touched object from VR
+    // (docs/M6-OBJECT-INSPECT.md): a tap (a short hold, never
+    // a drag) opens the inspector for the object the grab
+    // recorded — the grid's name, description, owner, group,
+    // permissions and sale state over the trunk's
+    // RequestObjectPropertiesFamily (Medium 5, request flags 0
+    // for a plain request) / ObjectPropertiesFamily (Medium 10)
+    // pair. The PERMS line reads the owner mask in the wiki's
+    // PERM_ALL order (Move/Modify/Copy/Transfer); the SALE line
+    // names no sale type past "not for sale".
+    val inspectObjectId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+    val inspectOwnerId = UUID.fromString("55555555-5555-5555-5555-555555555555")
+    val inspectGroupId = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    fun familyIncoming(): Incoming.ObjectPropertiesFamily = Incoming.ObjectPropertiesFamily(
+        requestFlags = 0L,
+        objectId = inspectObjectId,
+        ownerId = inspectOwnerId,
+        groupId = inspectGroupId,
+        name = "Oak Table",
+        description = "A sturdy table",
+        baseMask = 0x7FFFFFFFL,
+        ownerMask = ObjectPermBits.COPY or ObjectPermBits.MODIFY,
+        groupMask = 0L,
+        everyoneMask = ObjectPermBits.MOVE,
+        nextOwnerMask = ObjectPermBits.TRANSFER,
+        saleType = 2,
+        salePrice = 250,
+    )
+    fun familyBody(): ByteArray = WireWriter().u32(0L)
+        .uuid(inspectObjectId).uuid(inspectOwnerId).uuid(inspectGroupId)
+        .u32(0x7FFFFFFFL).u32(ObjectPermBits.COPY or ObjectPermBits.MODIFY)
+        .u32(0L).u32(ObjectPermBits.MOVE).u32(ObjectPermBits.TRANSFER)
+        .s32(0).u8(2).s32(250).u32(0L)
+        .uuid(UUID(0, 0)).str1("Oak Table").str1("A sturdy table")
+        .toByteArray()
+    check("ObjectPermBits are the wiki's four bits") {
+        ObjectPermBits.MOVE == 0x00080000L &&
+            ObjectPermBits.MODIFY == 0x00004000L &&
+            ObjectPermBits.COPY == 0x00008000L &&
+            ObjectPermBits.TRANSFER == 0x00002000L
+    }
+    check("permWords reads the wiki's PERM_ALL order and an empty mask reads no words") {
+        permWords(0x7FFFFFFFL) == listOf("MOVE", "MODIFY", "COPY", "TRANSFER") &&
+            permWords(0L).isEmpty() &&
+            permWords(ObjectPermBits.COPY) == listOf("COPY") &&
+            permWords(ObjectPermBits.TRANSFER or ObjectPermBits.MOVE) == listOf("MOVE", "TRANSFER")
+    }
+    check("objectInspectEntryOf maps the wire fields") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        entry.objectId == inspectObjectId && entry.ownerId == inspectOwnerId &&
+            entry.groupId == inspectGroupId && entry.name == "Oak Table" &&
+            entry.description == "A sturdy table" &&
+            entry.baseMask == 0x7FFFFFFFL &&
+            entry.ownerMask == ObjectPermBits.COPY or ObjectPermBits.MODIFY &&
+            entry.groupMask == 0L && entry.everyoneMask == ObjectPermBits.MOVE &&
+            entry.nextOwnerMask == ObjectPermBits.TRANSFER &&
+            entry.saleType == 2 && entry.salePrice == 250
+    }
+    check("inspectPermsLine reads the owner mask and NONE when it grants nothing") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectPermsLine(entry) == "PERMS: MODIFY COPY" &&
+            inspectPermsLine(entry.copy(ownerMask = 0L)) == "PERMS: NONE"
+    }
+    check("inspectSaleLine names the price while listed and NOT FOR SALE otherwise") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectSaleLine(entry) == "SALE: L$ 250" &&
+            inspectSaleLine(entry.copy(saleType = 0)) == "SALE: NOT FOR SALE"
+    }
+    check("objectInspectDescriptionLines wraps to two lines with ... on the cut") {
+        val lines = objectInspectDescriptionLines("one two three four five six seven", 9)
+        lines.size == 2 && lines[0] == "one two" && lines[1].endsWith("...") &&
+            objectInspectDescriptionLines("", 20).isEmpty() &&
+            objectInspectDescriptionLines("short", 20) == listOf("short")
+    }
+    check("VrObjectInspect cache marks loading, fails, records, and retries clear the failure") {
+        val loading = VrObjectInspect.EMPTY.markLoading(inspectObjectId)
+        val failed = loading.markFailed(inspectObjectId)
+        val retried = failed.markLoading(inspectObjectId)
+        val recorded = retried.withEntry(objectInspectEntryOf(familyIncoming()))
+        loading.isLoading(inspectObjectId) && !loading.hasFailed(inspectObjectId) &&
+            failed.hasFailed(inspectObjectId) && !failed.isLoading(inspectObjectId) &&
+            retried.isLoading(inspectObjectId) && !retried.hasFailed(inspectObjectId) &&
+            recorded.entryFor(inspectObjectId)?.name == "Oak Table" &&
+            !recorded.isLoading(inspectObjectId) && !recorded.hasFailed(inspectObjectId) &&
+            VrObjectInspect.EMPTY.entryFor(inspectObjectId) == null
+    }
+    check("requestObjectProperties sends a reliable Medium 5 with flags 0 and the object id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestObjectProperties(inspectObjectId)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.RequestObjectPropertiesFamily }
+        val r = msg?.let { WireReader(it.body) }
+        val agent = r?.uuid()
+        val sess = r?.uuid()
+        val flags = r?.u32()
+        val objectId = r?.uuid()
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 52 &&
+            agent == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            flags == 0L && objectId == inspectObjectId && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestObjectProperties returns false before connect") {
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val ok = !cold.requestObjectProperties(inspectObjectId)
+        cold.disconnect()
+        ok
+    }
+    check("connect delivers ObjectPropertiesFamily to onObjectPropertiesFamily") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.ObjectPropertiesFamily>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onObjectPropertiesFamily = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.ObjectPropertiesFamily, familyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].objectId == inspectObjectId &&
+            heard[0].name == "Oak Table" && heard[0].description == "A sturdy table" &&
+            heard[0].ownerId == inspectOwnerId && heard[0].groupId == inspectGroupId &&
+            heard[0].ownerMask == ObjectPermBits.COPY or ObjectPermBits.MODIFY &&
+            heard[0].saleType == 2 && heard[0].salePrice == 250
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onObjectPropertiesFamily drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.ObjectPropertiesFamily, familyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("inspector render draws LOADING, COULD NOT LOAD, and a loaded entry as distinct panels with a teal BACK") {
+        val loading = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(loading = true), 1024, 512,
+        )
+        val failed = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(failed = true), 1024, 512,
+        )
+        val loaded = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()),
+                ownerName = "Pyn", groupName = "Builders",
+            ),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ImPanelLayout.backButton, 1024, 512)
+        formIs(formPx(loaded, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            !loading.contentEquals(failed) && !loading.contentEquals(loaded) &&
+            !failed.contentEquals(loaded)
+    }
+    check("inspector render draws BACK teal, lit on hover") {
+        val plain = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming())),
+            1024, 512,
+        )
+        val hovered = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()),
+                hover = LoginFormHover(0.5f, 0.8f),
+            ),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ImPanelLayout.backButton, 1024, 512)
+        formIs(formPx(plain, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formIs(formPx(hovered, 1024, bx + 3, by + 2), 94, 234, 212) &&
+            !plain.contentEquals(hovered)
+    }
+    check("inspector hitAt reads BACK on the back rect and null elsewhere") {
+        val back = ImPanelLayout.backButton
+        val (bx, by, bw, bh) = formRectPx(back, 1024, 512)
+        ObjectInspectPanelLayout.hitAt(back.x + back.w / 2, back.y + back.h / 2) ==
+            ObjectInspectPanelHit.Back &&
+            ObjectInspectPanelLayout.hitAt(0.5f, 0.1f) == null &&
+            ObjectInspectPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
 
     println()

@@ -1,0 +1,256 @@
+package app.linkpoint.quest.xr
+
+import java.util.UUID
+import kotlin.math.max
+
+/**
+ * M6 parity, step 81 — the object inspector view
+ * (docs/M6-OBJECT-INSPECT.md).
+ *
+ * Pure Kotlin, no Android imports: the tap on an in-world
+ * object (M6 steps 23/24) becomes something the wearer can
+ * read while in-world. A tap opens this view for the object
+ * the grab recorded — a drag never does, a drag is a move —
+ * and BACK closes it again; the view is a layer over the
+ * chat view, so Y opening the chat view underneath it leaves
+ * the inspector showing until BACK returns to the chat view,
+ * and X (the radar toggle) closes the panel with it. The
+ * panel is the same quad swapchain, the same panel geometry,
+ * the same laser + trigger-click pointer as the form, the
+ * keyboard, the capture view, the chat view, the IM view and
+ * the rest — no native change rides this step.
+ *
+ * The view: NAME / DESCRIPTION (wrapped, up to two lines) /
+ * OWNER / GROUP / PERMS / SALE — one line each in the log's
+ * area, the offer detail's shape (docs/M6-CHAT.md, step 9),
+ * so the detail views can never drift — plus BACK on the
+ * form's button rect. A blank field reads "-" — never a
+ * blank row, and never an invented value: a blank name is no
+ * name, a zero group id is no group (the GROUP row reads "-"
+ * for it — the row never claims a group the grid did not
+ * name), and an unnamed group reads "..." until the grid
+ * answers. The owner and group names come from the region
+ * connect's display-name and group-name caches at render time
+ * (the friends list's and the invite rows' discipline) — an
+ * unresolved owner reads "Resident", never a UUID. While the
+ * request is in flight the view reads "LOADING..."; a failed
+ * request reads "COULD NOT LOAD" — the wearer reopens the
+ * view to retry, never a stale error.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One snapshot of the inspector view, as the panel draws it.
+ * [entry] the cached properties, or null while they have not
+ * arrived; [ownerName] the owner's resolved name ("Resident"
+ * while unresolved); [groupName] the group's resolved name
+ * ("..." while unresolved, "-" when the object has no group);
+ * [loading] while the request is in flight; [failed] when the
+ * last request failed. [hover] is the loop thread's live
+ * hover. [status] is the one-line confirmation / refusal shown
+ * at the bottom.
+ */
+data class ObjectInspectPanelState(
+    val entry: ObjectInspectEntry? = null,
+    val ownerName: String = "",
+    val groupName: String = "",
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the inspector view — BACK, and nothing else. */
+sealed interface ObjectInspectPanelHit {
+    /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
+    object Back : ObjectInspectPanelHit
+}
+
+/**
+ * The inspector view's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests. The
+ * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
+ * fractions are the 1024×512 pixel layout (title at y 20, the
+ * fields at y 52..284 — NAME 52, DESCRIPTION label 84, the
+ * wrapped DESCRIPTION lines 116..172, OWNER 188, GROUP 220,
+ * PERMS 252, SALE 284 — BACK at y 392..436, the form's button
+ * rect, the status line at y 478), so the layout survives any
+ * panel size. The rows sit in the log's area, at the log's 28
+ * px pitch, so the inspector reads as a detail view, not a
+ * new shape.
+ */
+object ObjectInspectPanelLayout {
+    /** NAME — the object's name, or "-" when the grid sent none. */
+    val nameRow = PanelRect(0.0469f, 0.1016f, 0.9062f, 0.0547f)
+    /** DESCRIPTION — the label row; the wrapped lines live below it. */
+    val descriptionLabelRow = PanelRect(0.0469f, 0.1641f, 0.9062f, 0.0547f)
+    /** The wrapped DESCRIPTION lines — two lines at 28 px pitch. */
+    val descriptionArea = PanelRect(0.0469f, 0.2266f, 0.9062f, 0.1094f)
+    /** OWNER — the owner's resolved name, or "Resident" while unresolved. */
+    val ownerRow = PanelRect(0.0469f, 0.3672f, 0.9062f, 0.0547f)
+    /** GROUP — the group's resolved name, "..." while unresolved, "-" when none. */
+    val groupRow = PanelRect(0.0469f, 0.4297f, 0.9062f, 0.0547f)
+    /** PERMS — the owner mask's words, or "NONE" when it grants nothing. */
+    val permsRow = PanelRect(0.0469f, 0.4922f, 0.9062f, 0.0547f)
+    /** SALE — "L$ <price>" while the grid lists it, "NOT FOR SALE" otherwise. */
+    val saleRow = PanelRect(0.0469f, 0.5547f, 0.9062f, 0.0547f)
+
+    /**
+     * The inspector hit at a click's UV, or null when the click
+     * lands on no hit (title, fields, gaps, status line).
+     * BACK is the only hit. A non-finite UV is no hit, never a
+     * crash.
+     */
+    fun hitAt(u: Float, v: Float): ObjectInspectPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
+        return null
+    }
+}
+
+/**
+ * Renders the inspector view into RGBA8 pixels, top row first —
+ * the same convention as the form, the keyboard, the capture
+ * view and the chat view, so the upload swizzles R↔B for a BGRA
+ * runtime exactly like the copy does. [width] / [height] must
+ * be positive (a programming error throws); any size works —
+ * the layout is fractional, the font scales with the height.
+ *
+ * Loading reads "LOADING..." in the rows' area; a failed
+ * request — or no entry with no request in flight — reads
+ * "COULD NOT LOAD", so an empty inspector never reads as a
+ * broken panel. A loaded entry draws NAME / DESCRIPTION /
+ * OWNER / GROUP / PERMS / SALE — one line each, a field longer
+ * than the rows' area clipping to its prefix, the DESCRIPTION
+ * wrapped to two lines with "..." on the cut. A status longer
+ * than the panel clips to its centred prefix.
+ */
+fun renderObjectInspectPanelPixels(
+    state: ObjectInspectPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "OBJECT", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The rows' area — the log's area, so the loading / failed
+    // hint sits where the fields will.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    val entry = state.entry
+    when {
+        state.loading -> {
+            drawTextCentred(
+                pixels, width, height, "LOADING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        }
+        entry == null || state.failed -> {
+            drawTextCentred(
+                pixels, width, height, "COULD NOT LOAD", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        }
+        else -> {
+            val maxChars = max(1, lw / (6 * lineScale))
+            // NAME / OWNER / GROUP / PERMS / SALE — one line
+            // each, in the layout's rows. A blank name reads "-";
+            // the owner reads "Resident" while unresolved (the
+            // state carries the resolved name, never a UUID);
+            // the group reads "..." while unresolved and "-"
+            // when the object has no group (the state carries
+            // the distinction, never an invented name).
+            val nameLine = "NAME: ${entry.name.ifBlank { "-" }}"
+            val ownerLine = "OWNER: ${state.ownerName.ifBlank { "Resident" }}"
+            val groupLine = "GROUP: ${state.groupName.ifBlank { "..." }}"
+            val fieldLines = listOf(
+                ObjectInspectPanelLayout.nameRow to nameLine,
+                ObjectInspectPanelLayout.ownerRow to ownerLine,
+                ObjectInspectPanelLayout.groupRow to groupLine,
+                ObjectInspectPanelLayout.permsRow to inspectPermsLine(entry),
+                ObjectInspectPanelLayout.saleRow to inspectSaleLine(entry),
+            )
+            fieldLines.forEach { (row, line) ->
+                val y = (row.y * height).toInt() +
+                    (linePitch - 7 * lineScale) / 2
+                drawText(
+                    pixels, width, height, line.take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+            // DESCRIPTION — the label row, then the wrapped lines
+            // in the DESCRIPTION area; a blank description reads
+            // "-" on the label row and draws no lines below it.
+            val descriptionLabelY = (ObjectInspectPanelLayout.descriptionLabelRow.y * height).toInt() +
+                (linePitch - 7 * lineScale) / 2
+            if (entry.description.isBlank()) {
+                drawText(
+                    pixels, width, height, "DESCRIPTION: -",
+                    lineScale, lx, descriptionLabelY, VALUE_TEXT,
+                )
+            } else {
+                drawText(
+                    pixels, width, height, "DESCRIPTION:",
+                    lineScale, lx, descriptionLabelY, VALUE_TEXT,
+                )
+                val descriptionLines = objectInspectDescriptionLines(entry.description, maxChars)
+                val descriptionY = (ObjectInspectPanelLayout.descriptionArea.y * height).toInt()
+                descriptionLines.forEachIndexed { i, line ->
+                    val y = descriptionY + i * linePitch + (linePitch - 7 * lineScale) / 2
+                    drawText(
+                        pixels, width, height, line.take(maxChars),
+                        lineScale, lx, y, VALUE_TEXT,
+                    )
+                }
+            }
+        }
+    }
+
+    // BACK: teal, centred under the rows.
+    val (bx, by, bw, bh) = intArrayOf(
+        (ImPanelLayout.backButton.x * width).toInt(),
+        (ImPanelLayout.backButton.y * height).toInt(),
+        (ImPanelLayout.backButton.w * width).toInt(),
+        (ImPanelLayout.backButton.h * height).toInt(),
+    )
+    val backHovered = state.hover?.let { ImPanelLayout.backButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, bx, by, bw, bh, if (backHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (backHovered) {
+        drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val backY = by + (bh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

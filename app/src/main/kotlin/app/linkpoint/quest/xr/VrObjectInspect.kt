@@ -1,0 +1,245 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.net.Incoming
+import java.util.UUID
+
+/**
+ * M6 parity, step 81 — inspect a touched object from VR
+ * (docs/M6-OBJECT-INSPECT.md).
+ *
+ * Pure Kotlin, no Android imports: a tap on an in-world object
+ * (M6 steps 23/24 — a tap is a short hold, a drag is a move)
+ * opens the inspector for it — the object's name, description,
+ * owner, group, permissions and sale state as the grid sent
+ * them, over the trunk's RequestObjectPropertiesFamily
+ * (Medium 5) / ObjectPropertiesFamily (Medium 10) pair, the
+ * lightweight hover/inspect path the flat viewer's
+ * `ViewerSession.requestObjectProperties` rides with
+ * requestFlags 0 for a plain request. The panel is the same
+ * quad swapchain, the same panel geometry, the same laser +
+ * trigger-click pointer as the form, the keyboard, the chat
+ * view and the rest — no native change rides this step.
+ *
+ * The record is the wire fields, by object id: the name, the
+ * description, the owner and group ids, the five permission
+ * masks, and the sale type + price. The owner and group names
+ * are NOT here: names resolve live through the region
+ * connect's display-name cache (the friends list's discipline
+ * — docs/M6-FRIENDS-LIST.md) and the group-name cache (the
+ * invite rows' discipline — docs/M6-GROUP-INVITES.md), so a
+ * name resolving while the view is open renames the panel at
+ * once, and an unresolved owner reads "Resident", never a
+ * UUID. A zero group id means no group — the panel reads "-",
+ * never "..." — while an unnamed group reads "..." until the
+ * grid answers.
+ *
+ * The PERMS line reads the owner mask — the object's current
+ * owner permissions, the same reading the flat viewer's
+ * properties floater leads with. The everyone and next-owner
+ * masks are kept on the record for the later chunk that
+ * renders them; a wearer who wants to know what *they* can do
+ * with an object they do not own reads the owner mask here
+ * and the everyone mask there.
+ *
+ * The cache is this login's: an object inspected once is kept
+ * for the login (the grid's properties do not change under
+ * the wearer — a re-inspect after a sale or a perm change
+ * re-asks, because a cached entry opens without a request),
+ * a fresh login starts empty, and a failed request stays
+ * failed until the wearer reopens the view — the retry is a
+ * fresh request, never a stale error. A request that went out
+ * but was never answered stays loading: the simulator answers
+ * every plain request, and a reply that never arrives is a
+ * grid problem the shell cannot distinguish from a slow one,
+ * so the view says LOADING... until the wearer closes it —
+ * the profile's discipline, not a timeout the shell invented.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many wrapped DESCRIPTION lines the inspect view shows. */
+const val OBJECT_INSPECT_DESCRIPTION_MAX_LINES: Int = 2
+
+/**
+ * The SL permission-mask bits (SL wiki, llGetObjectPermMask /
+ * llGetInventoryPermMask — PERM_ALL 0x7FFFFFFF is
+ * Move/Modify/Copy/Transfer): the four bits a mask can carry.
+ * MOVE is 0x80000, not the 0x1000 a reader might guess from
+ * the other three — the wiki's table is the authority, and
+ * the harness pins all four.
+ */
+object ObjectPermBits {
+    /** Move permission. */
+    const val MOVE: Long = 0x00080000L
+    /** Modify permission. */
+    const val MODIFY: Long = 0x00004000L
+    /** Copy permission. */
+    const val COPY: Long = 0x00008000L
+    /** Transfer permission. */
+    const val TRANSFER: Long = 0x00002000L
+}
+
+/**
+ * One object's inspected properties as the grid sent them:
+ * the object id, the owner and group ids, the name and
+ * description, the five permission masks, and the sale type
+ * (0 = not for sale, per the template) + price. A blank name
+ * stays blank (the panel reads it as "-"); a zero group id
+ * stays zero (the panel reads it as no group).
+ */
+data class ObjectInspectEntry(
+    val objectId: UUID,
+    val ownerId: UUID,
+    val groupId: UUID,
+    val name: String,
+    val description: String,
+    val baseMask: Long = 0L,
+    val ownerMask: Long = 0L,
+    val groupMask: Long = 0L,
+    val everyoneMask: Long = 0L,
+    val nextOwnerMask: Long = 0L,
+    val saleType: Int = 0,
+    val salePrice: Int = 0,
+)
+
+/**
+ * The wire reply as the shell's record — the fields the
+ * simulator sent, nothing invented: a blank name stays blank
+ * (the panel reads it as "-"), a zero group stays zero (the
+ * panel reads it as no group), and the masks ride as the
+ * reply carried them.
+ */
+fun objectInspectEntryOf(props: Incoming.ObjectPropertiesFamily): ObjectInspectEntry =
+    ObjectInspectEntry(
+        objectId = props.objectId,
+        ownerId = props.ownerId,
+        groupId = props.groupId,
+        name = props.name,
+        description = props.description,
+        baseMask = props.baseMask,
+        ownerMask = props.ownerMask,
+        groupMask = props.groupMask,
+        everyoneMask = props.everyoneMask,
+        nextOwnerMask = props.nextOwnerMask,
+        saleType = props.saleType,
+        salePrice = props.salePrice,
+    )
+
+/**
+ * The permission words set in [mask], in the wiki's PERM_ALL
+ * order — Move, Modify, Copy, Transfer — so a full mask reads
+ * "MOVE MODIFY COPY TRANSFER" and a reader comparing against
+ * the wiki finds the same order. An empty mask reads no words.
+ */
+fun permWords(mask: Long): List<String> {
+    val words = ArrayList<String>(4)
+    if (mask and ObjectPermBits.MOVE != 0L) words += "MOVE"
+    if (mask and ObjectPermBits.MODIFY != 0L) words += "MODIFY"
+    if (mask and ObjectPermBits.COPY != 0L) words += "COPY"
+    if (mask and ObjectPermBits.TRANSFER != 0L) words += "TRANSFER"
+    return words
+}
+
+/**
+ * The PERMS line for [entry] — the owner mask's words, or
+ * "PERMS: NONE" when the owner mask grants nothing. The
+ * owner mask is the reading: the object's current owner
+ * permissions, the same line the flat viewer's properties
+ * floater leads with.
+ */
+fun inspectPermsLine(entry: ObjectInspectEntry): String {
+    val words = permWords(entry.ownerMask)
+    return if (words.isEmpty()) "PERMS: NONE" else "PERMS: ${words.joinToString(" ")}"
+}
+
+/**
+ * The SALE line for [entry] — "SALE: L$ <price>" while the
+ * grid lists it, "SALE: NOT FOR SALE" otherwise. The sale
+ * type is not named: the template's SaleType U8 says 0 is
+ * not for sale and the shell renders nothing past that — the
+ * type word (original / copy / contents) is a later chunk's
+ * verification, not a guess.
+ */
+fun inspectSaleLine(entry: ObjectInspectEntry): String =
+    if (entry.saleType == 0) "SALE: NOT FOR SALE" else "SALE: L$ ${entry.salePrice}"
+
+/**
+ * The DESCRIPTION wrapped to [OBJECT_INSPECT_DESCRIPTION_MAX_LINES]
+ * lines, "..." on the cut — the profile's ABOUT discipline
+ * ([profileAboutLines]), at two lines instead of four: the
+ * inspect view has seven rows to show, and the description is
+ * one of them. A blank description reads no lines; the panel
+ * draws "DESCRIPTION: -" for it.
+ */
+fun objectInspectDescriptionLines(description: String, maxChars: Int): List<String> {
+    if (description.isBlank()) return emptyList()
+    val wrapped = wrapDialogMessage(description, maxChars)
+    if (wrapped.size <= OBJECT_INSPECT_DESCRIPTION_MAX_LINES) return wrapped
+    val shown = wrapped.take(OBJECT_INSPECT_DESCRIPTION_MAX_LINES).toMutableList()
+    val last = shown.last()
+    shown[shown.lastIndex] = when {
+        last.length + 3 <= maxChars -> "$last..."
+        maxChars > 3 -> last.dropLast(3) + "..."
+        else -> last
+    }
+    return shown
+}
+
+/**
+ * The inspected objects this login, keyed by object id — an
+ * immutable value, so one volatile write swaps the whole cache
+ * (the profile discipline): the region scope writes it (the
+ * object-properties listener) while the loop thread reads it
+ * (the pixels provider) and the loop thread writes it too
+ * (opening an inspector marks it loading) — no torn reads.
+ * [loading] is the ids with a request in flight; [failed] the
+ * ids whose last request failed (a failed id retries when the
+ * wearer reopens the view — [markLoading] clears the failure,
+ * so a retry is never stuck on a stale error). A fresh login
+ * starts empty.
+ */
+data class VrObjectInspect(
+    val entries: Map<UUID, ObjectInspectEntry> = emptyMap(),
+    val loading: Set<UUID> = emptySet(),
+    val failed: Set<UUID> = emptySet(),
+) {
+    companion object {
+        val EMPTY = VrObjectInspect()
+    }
+
+    /** The cached properties for [id], or null when none arrived yet. */
+    fun entryFor(id: UUID): ObjectInspectEntry? = entries[id]
+
+    /** True while a request for [id] is in flight. */
+    fun isLoading(id: UUID): Boolean = id in loading
+
+    /** True when [id]'s last request failed (and no retry is in flight). */
+    fun hasFailed(id: UUID): Boolean = id in failed
+
+    /**
+     * Mark [id] loading — a fresh request, or a retry after a
+     * failure (the failure clears, so the retry is never stuck
+     * on the old error). A cached entry stands: a re-request
+     * never drops the properties the wearer already saw.
+     */
+    fun markLoading(id: UUID): VrObjectInspect =
+        copy(loading = loading + id, failed = failed - id)
+
+    /**
+     * Mark [id] failed — the request had nowhere to go (not
+     * connected) — and no longer loading, so the view reads
+     * "COULD NOT LOAD" instead of "LOADING..." forever. A
+     * cached entry stands: a failed re-request never drops the
+     * properties the wearer already saw.
+     */
+    fun markFailed(id: UUID): VrObjectInspect =
+        copy(loading = loading - id, failed = failed + id)
+
+    /** Record [entry], clearing its loading mark (and any failure — the answer arrived). */
+    fun withEntry(entry: ObjectInspectEntry): VrObjectInspect =
+        copy(
+            entries = entries + (entry.objectId to entry),
+            loading = loading - entry.objectId,
+            failed = failed - entry.objectId,
+        )
+}

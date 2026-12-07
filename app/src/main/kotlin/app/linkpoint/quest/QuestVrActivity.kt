@@ -160,6 +160,12 @@ import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.ObjectInspectPanelHit
+import app.linkpoint.quest.xr.ObjectInspectPanelLayout
+import app.linkpoint.quest.xr.ObjectInspectPanelState
+import app.linkpoint.quest.xr.VrObjectInspect
+import app.linkpoint.quest.xr.objectInspectEntryOf
+import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
@@ -925,6 +931,23 @@ class QuestVrActivity : Activity() {
     private var profiles: VrProfile = VrProfile.EMPTY
 
     /**
+     * The inspected objects this login (M6 object inspector,
+     * step 81 — docs/M6-OBJECT-INSPECT.md): the properties the
+     * grid sent, by object id, fed by the region connect's
+     * onObjectPropertiesFamily listener. Volatile, like
+     * profiles: the region scope writes it while the loop
+     * thread reads it (the pixels provider) and the loop
+     * thread writes it too (opening an inspector marks it
+     * loading), and the cache is an immutable value, so one
+     * volatile write swaps the whole cache — no torn reads. A
+     * fresh login starts an empty cache (a new account is a
+     * new set of properties); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var objectInspect: VrObjectInspect = VrObjectInspect.EMPTY
+
+    /**
      * The wearer's L$ balance (M6 balance, step 48 —
      * docs/M6-BALANCE.md): the balance the grid last reported,
      * fed by the region connect's onMoneyBalance listener
@@ -1547,6 +1570,52 @@ class QuestVrActivity : Activity() {
      */
     private var lastProfilePixels: ByteArray? = null
     private var lastProfileState: ProfilePanelState? = null
+
+    /**
+     * Whether the panel shows the object inspector instead of
+     * the world (M6 step 81 — docs/M6-OBJECT-INSPECT.md) —
+     * the tapped object's properties. Volatile: the frame loop
+     * thread reads it (the pixels provider) while the loop
+     * thread writes it (a tap opens it, BACK closes it); the
+     * loop thread also writes it so the next frame's pixels
+     * switch at once. The inspector itself ([inspectObjectId])
+     * is loop-thread only, like [profilePeer]; the cache
+     * ([objectInspect]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var inspectOpen: Boolean = false
+        private set
+
+    /**
+     * The object whose properties the inspector view shows,
+     * or null when no inspector is open (M6 step 81) —
+     * loop-thread only, like [inspectOpen].
+     */
+    @Volatile
+    var inspectObjectId: UUID? = null
+        private set
+
+    /**
+     * True when the inspector summoned the panel itself (M6
+     * step 81): a tap happens with no panel up, so the view
+     * needs one — closing the inspector hides the panel again
+     * when it opened it, the dialog's discipline.
+     * Loop-thread only, like [inspectOpen].
+     */
+    private var inspectOpenedPanel: Boolean = false
+
+    /** The inspector view's status line (M6 step 81) — loop-thread only, like the view flags above. */
+    private var inspectStatus: String = ""
+    private var inspectStatusError: Boolean = false
+
+    /**
+     * The last inspector pixels rendered for the panel + the
+     * state they were rendered from (M6 step 81) —
+     * loop-thread only, the inspector half of the profile
+     * cache above.
+     */
+    private var lastInspectPixels: ByteArray? = null
+    private var lastInspectState: ObjectInspectPanelState? = null
 
     /**
      * Whether the panel shows the group view instead of the
@@ -3411,6 +3480,54 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (inspectOpen) {
+            // The object inspector (M6 step 81): the tapped
+            // object's cached properties, or the loading /
+            // failed state while the request is in flight —
+            // the names come from the region connect's
+            // display-name and group-name caches, read live
+            // each frame, so a name resolving while the view
+            // is open renames the panel at once. An unresolved
+            // owner reads "Resident", never a UUID; an
+            // unnamed group reads "...", and a zero group id
+            // reads as no group (the panel's "-" — the state
+            // carries a blank group name for it, never
+            // "..."). The branch sits over the chat, radar
+            // and teleport views (the question branch above
+            // runs first: while a script question is up the
+            // inspector waits behind it, and shows when the
+            // question closes) — and under the dialog, so an
+            // inbound dialog still takes the panel first.
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val id = inspectObjectId
+            if (id == null) {
+                inspectOpen = false
+            } else {
+                val entry = objectInspect.entryFor(id)
+                val groupId = entry?.groupId
+                val state = ObjectInspectPanelState(
+                    entry = entry,
+                    ownerName = entry?.ownerId?.let { names[it] } ?: "Resident",
+                    groupName = when {
+                        groupId == null || groupId == UUID(0, 0) -> "-"
+                        else -> groupProfiles.nameFor(groupId) ?: "..."
+                    },
+                    loading = objectInspect.isLoading(id),
+                    failed = objectInspect.hasFailed(id),
+                    hover = hover,
+                    status = inspectStatus,
+                    statusError = inspectStatusError,
+                )
+                val cached = lastInspectPixels
+                if (cached != null && lastInspectState == state) return cached
+                val pixels = renderObjectInspectPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastInspectPixels = pixels
+                lastInspectState = state
+                return pixels
+            }
+        }
         if (offerOpen) {
             // The offer view (M6 step 9): the offer list, or
             // one offer when an offer is open — the offer is
@@ -4905,6 +5022,21 @@ class QuestVrActivity : Activity() {
                     ScriptQuestionPanelHit.Deny -> answerQuestion(entry, grant = false)
                     ScriptQuestionPanelHit.Mute -> muteQuestion(entry)
                 }
+            }
+            return
+        }
+        // The object inspector (M6 step 81): BACK is its only
+        // hit — it closes the inspector, returning to the world
+        // (or the chat view underneath it, when Y opened one
+        // while the inspector was up). The inspector is a layer
+        // over the other views, so its branch runs after the
+        // dialog's and the question's: while either is up, no
+        // click reaches the inspector underneath it. A click
+        // that lands on no hit sends nothing at all.
+        if (inspectOpen && keyboardField == null) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                ObjectInspectPanelHit.Back -> closeInspectPanel()
             }
             return
         }
@@ -8980,6 +9112,63 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens the object inspector for [objectId] (M6 object
+     * inspector, step 81 — docs/M6-OBJECT-INSPECT.md) — loop
+     * thread. The view opens at once (the panel shows
+     * "LOADING..." while the request is in flight); a cached
+     * entry opens without a request — the grid's properties do
+     * not change under the wearer — and a failed entry retries
+     * on reopen (the loading mark clears the old failure). A
+     * request with nowhere to go (not connected) marks the
+     * entry failed and says so on the view's status line, so a
+     * dead request never reads as properties still coming. The
+     * tap happened with no panel up, so the view summons the
+     * panel when it is down (the dialog's discipline — the
+     * flag remembers it summoned it, so closing the inspector
+     * hides the panel again). The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread may call
+     * it; the cache write is one volatile swap, like the region
+     * scope's own merges.
+     */
+    private fun openObjectInspect(objectId: UUID) {
+        inspectObjectId = objectId
+        inspectOpen = true
+        inspectStatus = ""
+        inspectStatusError = false
+        if (panelController?.visible != true) {
+            inspectOpenedPanel = true
+            panelController?.show()
+        }
+        if (objectInspect.entryFor(objectId) != null) return
+        objectInspect = objectInspect.markLoading(objectId)
+        inspectStatus = "LOADING..."
+        if (regionConnect?.requestObjectProperties(objectId) != true) {
+            objectInspect = objectInspect.markFailed(objectId)
+            inspectStatus = "NOT CONNECTED"
+            inspectStatusError = true
+        }
+    }
+
+    /**
+     * Closes the object inspector (M6 step 81) — loop thread.
+     * The panel hides with it when the inspector summoned it;
+     * when the inspector opened over a panel that was already
+     * up (the chat view underneath), the panel stays, showing
+     * the view underneath. The cache stands: the wearer opens
+     * the same object again from its next tap without a
+     * request.
+     */
+    private fun closeInspectPanel() {
+        inspectOpen = false
+        inspectObjectId = null
+        inspectStatus = ""
+        if (inspectOpenedPanel) {
+            inspectOpenedPanel = false
+            panelController?.hide()
+        }
+    }
+
+    /**
      * Ask the dataserver for one group's name (M6
      * group-profile lookup, step 52 —
      * docs/M6-GROUP-PROFILE.md) — loop thread or region
@@ -11260,6 +11449,16 @@ class QuestVrActivity : Activity() {
         profileOpen = false
         profilePeer = null
         profileStatus = ""
+        // The object inspector goes with it too (M6 step 81)
+        // — it is a layer over the world a tap opened, so it
+        // closes with the chat panel; the cache stands, and
+        // the wearer opens it again from the object's next
+        // tap. The panel hides with the chat panel, so the
+        // summoned flag clears with it.
+        inspectOpen = false
+        inspectObjectId = null
+        inspectOpenedPanel = false
+        inspectStatus = ""
         // The pay arm goes with the profile (M6 step 49) —
         // a standing draft can never fire later by surprise.
         // A payment in flight, already sent, is untouched
@@ -11431,6 +11630,26 @@ class QuestVrActivity : Activity() {
                     !sent -> "NOT CONNECTED"
                     event.updatesSent > 0 -> "MOVED ${event.hit.localId}"
                     else -> "TOUCHED ${event.hit.localId} face ${event.hit.faceIndex}"
+                }
+                // A tap (M6 object inspector, step 81 —
+                // docs/M6-OBJECT-INSPECT.md): the hold never
+                // moved the object, so the wearer selected it
+                // — open the inspector for the object the grab
+                // recorded. The guard is the local id: a grab
+                // with no full id (the snapshot never carried
+                // one) leaves the sit target standing, so the
+                // match is what keeps a stale target from
+                // opening the wrong object's inspector. A drag
+                // never opens it — a drag is a move, not a
+                // selection — and a release that sent nothing
+                // still opens it: the inspector says NOT
+                // CONNECTED itself when the request has nowhere
+                // to go, the profile's discipline.
+                if (event.updatesSent == 0) {
+                    val target = sitState.touchedObjectId
+                    if (target != null && sitState.touchedObjectLocalId == event.hit.localId) {
+                        openObjectInspect(target)
+                    }
                 }
                 runOnUiThread { renderStatus() }
             }
@@ -13091,6 +13310,17 @@ class QuestVrActivity : Activity() {
                         profiles = VrProfile.EMPTY
                         profileStatus = ""
                         profileStatusError = false
+                        // The object inspector goes with it (M6
+                        // step 81): it closes with the thread
+                        // list — and the cache clears, so a new
+                        // account never reads the old one's
+                        // properties.
+                        inspectOpen = false
+                        inspectObjectId = null
+                        inspectOpenedPanel = false
+                        objectInspect = VrObjectInspect.EMPTY
+                        inspectStatus = ""
+                        inspectStatusError = false
                         // The L$ balance goes with it (M6 step
                         // 48): the record clears, so a new
                         // account never reads the old one's
@@ -13981,6 +14211,41 @@ class QuestVrActivity : Activity() {
                                         regionConnect?.displayNames?.names?.get(partner) == null
                                     ) {
                                         regionScope.launch { regionConnect?.resolveDisplayNames(setOf(partner)) }
+                                    }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // An object's properties (M6 object
+                                // inspector, step 81 —
+                                // docs/M6-OBJECT-INSPECT.md): the
+                                // reply joins this login's inspect
+                                // cache by object id, so the view
+                                // shows it the same frame it lands —
+                                // a reply for an object nobody asked
+                                // about is cached all the same (the
+                                // grid only answers a request, so an
+                                // unasked reply cannot arrive). An
+                                // owner id with no name yet asks for
+                                // one now — the lookup dedups — so
+                                // the view names the owner once the
+                                // grid answers instead of reading
+                                // "Resident"; a group id with no name
+                                // yet asks for one the same way, so
+                                // the view names the group once the
+                                // dataserver answers instead of
+                                // reading "...". The callback fires
+                                // on the region scope, so the
+                                // rewrite posts to the UI thread.
+                                onObjectPropertiesFamily = { props ->
+                                    objectInspect = objectInspect.withEntry(objectInspectEntryOf(props))
+                                    val owner = props.ownerId
+                                    if (owner != UUID(0, 0) &&
+                                        regionConnect?.displayNames?.names?.get(owner) == null
+                                    ) {
+                                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(owner)) }
+                                    }
+                                    val group = props.groupId
+                                    if (group != UUID(0, 0)) {
+                                        requestGroupProfileFor(group)
                                     }
                                     runOnUiThread { renderStatus() }
                                 },

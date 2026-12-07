@@ -683,6 +683,22 @@ class RegionConnect(
      */
     private val onProfile: ((Incoming.AvatarProperties) -> Unit)? = null,
     /**
+     * Called with an object's properties (M6 object
+     * inspector, step 81 — docs/M6-OBJECT-INSPECT.md): the
+     * decoded `Incoming.ObjectPropertiesFamily`
+     * (ObjectPropertiesFamily, Medium 10), as the circuit
+     * delivers it. The simulator sends it in answer to the
+     * [requestObjectProperties] this connect makes — the
+     * listener's model caches it by object id, and a reply
+     * for an object nobody asked about is cached all the
+     * same (the grid only answers a request, so an unasked
+     * reply cannot arrive). Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onObjectPropertiesFamily: ((Incoming.ObjectPropertiesFamily) -> Unit)? = null,
+    /**
      * Called with a group's profile (M6 group-profile
      * lookup, step 52 — docs/M6-GROUP-PROFILE.md): the
      * decoded `Incoming.GroupProfileReply`
@@ -1854,6 +1870,16 @@ class RegionConnect(
                 // without affecting the connection.
                 onProfile?.invoke(m)
             }
+            is Incoming.ObjectPropertiesFamily -> {
+                // An object's properties (M6 object inspector,
+                // step 81 — docs/M6-OBJECT-INSPECT.md): the
+                // reply goes to the listener (the activity's
+                // inspect cache); the connect itself never
+                // answers properties on its own, and a missing
+                // listener drops the reply without affecting
+                // the connection.
+                onObjectPropertiesFamily?.invoke(m)
+            }
             is Incoming.GroupProfileReply -> {
                 // A group's profile (M6 group-profile lookup,
                 // step 52 — docs/M6-GROUP-PROFILE.md): the reply
@@ -2931,6 +2957,35 @@ class RegionConnect(
         c.send(
             Messages.avatarPropertiesRequest(
                 agentId(), sessionId(), avatarId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the simulator for one object's properties (M6
+     * object inspector, step 81 —
+     * docs/M6-OBJECT-INSPECT.md): a reliable
+     * RequestObjectPropertiesFamily (Medium 5) carrying our
+     * agent + session ids, request flags 0 (a plain request
+     * — the flat viewer's `ViewerSession
+     * .requestObjectProperties` sends 0), and the object id.
+     * The reply arrives as `Incoming.ObjectPropertiesFamily`
+     * on the [onObjectPropertiesFamily] listener — the caller
+     * owns the cache (the activity marks the id loading
+     * before this returns, and failed when it returns false,
+     * so a failed send never reads as properties still
+     * coming). Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a request before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go.
+     */
+    fun requestObjectProperties(objectId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.requestObjectPropertiesFamily(
+                agentId(), sessionId(), objectId,
             ),
         )
         return true

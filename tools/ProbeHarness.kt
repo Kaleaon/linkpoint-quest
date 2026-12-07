@@ -489,6 +489,21 @@ import app.linkpoint.quest.xr.LurePanelMode
 import app.linkpoint.quest.xr.LurePanelState
 import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.GROUP_INVITE_MAX_ENTRIES
+import app.linkpoint.quest.xr.GROUP_INVITE_PANEL_VISIBLE_INVITES
+import app.linkpoint.quest.xr.CHAT_FALLBACK_SENDER
+import app.linkpoint.quest.xr.GroupInviteAnswerState
+import app.linkpoint.quest.xr.GroupInviteDetailHit
+import app.linkpoint.quest.xr.GroupInviteDetailLayout
+import app.linkpoint.quest.xr.GroupInviteEntry
+import app.linkpoint.quest.xr.GroupInvitePanelHit
+import app.linkpoint.quest.xr.GroupInvitePanelLayout
+import app.linkpoint.quest.xr.GroupInvitePanelMode
+import app.linkpoint.quest.xr.GroupInvitePanelState
+import app.linkpoint.quest.xr.GroupInviteSend
+import app.linkpoint.quest.xr.VrGroupInviteLog
+import app.linkpoint.quest.xr.listedInvites
+import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
 import app.linkpoint.quest.xr.VrBalance
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
@@ -21087,6 +21102,483 @@ fun main(args: Array<String>) {
             !plain.contentEquals(armed)
     }
 
+    // --- 105. M6, step 51 — group invitations: receive + log +
+    // accept / decline (docs/M6-GROUP-INVITES.md): dialog 3
+    // feeds a per-session invite log, the online answer rides
+    // an ImprovedInstantMessage (dialog 35 accept / 36 decline,
+    // the flat viewer's literal "name" / "message" quirk) on the
+    // invitation's session id, and an offline invitation's
+    // answer rides the AcceptGroupInvite / DeclineGroupInvite
+    // capability instead. The invite view lives on the group
+    // view's INVITES button.
+    val inviteGroup = UUID.fromString("66666666-6666-6666-6666-666666666666")
+    val inviteGroup2 = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    val inviteSession = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val inviteSession2 = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    val inviteRole = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    fun inviteBucket(fee: Int, role: UUID? = null) = Messages.encodeGroupInvitationBucket(fee, role)
+    fun inviteIncoming(
+        fromName: String,
+        fromAgentId: UUID,
+        toAgentId: UUID,
+        dialog: Int,
+        message: String,
+        sessionId: UUID,
+        bucket: ByteArray,
+        offline: Int = 0,
+    ) = Incoming.InstantMessage(
+        false, fromAgentId, toAgentId, imRegion,
+        floatArrayOf(128f, 128f, 30f), offline, dialog,
+        sessionId, 0L,
+        fromName, message, bucket,
+    )
+    /** A minimal ImprovedInstantMessage body carrying a dialog-3 invitation with its bucket. */
+    fun inviteBody(
+        fromName: String,
+        fromAgentId: UUID,
+        dialog: Int,
+        message: String,
+        sessionId: UUID,
+        bucket: ByteArray,
+        offline: Int = 0,
+    ): ByteArray {
+        val toAgentId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        return WireWriter().uuid(fromAgentId).uuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+            .bool(false).uuid(toAgentId).u32(0).uuid(UUID(0, 0))
+            .vec3(0f, 0f, 0f).u8(offline).u8(dialog)
+            .uuid(sessionId).u32(0)
+            .str1(fromName).str2(message).bin2(bucket).u32(0).toByteArray()
+    }
+    check("group invite bucket decodes fee + role through the trunk") {
+        val parsed = Messages.parseGroupInvitationBucket(inviteBucket(300, inviteRole))
+        parsed.membershipFee == 300 && parsed.roleId == inviteRole && !parsed.useOfflineCap
+    }
+    check("group invite fee-only and cap-flag buckets decode the fee with no role, and the flag never marks offline") {
+        val feeOnly = Messages.parseGroupInvitationBucket(inviteBucket(0))
+        val flagged = Messages.parseGroupInvitationBucket(Messages.encodeGroupInvitationBucket(50, null, true))
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, Messages.encodeGroupInvitationBucket(50, null, true)),
+            chatOwn,
+        )
+        val entry = log.entry(inviteSession)
+        feeOnly.membershipFee == 0 && feeOnly.roleId == null &&
+            flagged.membershipFee == 50 && flagged.roleId == null && flagged.useOfflineCap &&
+            entry?.fee == 50 && entry?.roleId == null && entry?.offline == false
+    }
+    check("group invite dialog 3 appends with the inviter, text, fee and role") {
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join the Builders", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        )
+        val entry = log.entry(inviteSession)
+        log.entries.size == 1 && log.latestSessionId == inviteSession &&
+            entry?.groupId == inviteGroup && entry?.fromName == "Pyn" &&
+            entry?.text == "join the Builders" && entry?.fee == 300 && entry?.roleId == inviteRole &&
+            entry?.transactionId == inviteSession && entry?.offline == false &&
+            entry?.answer == GroupInviteAnswerState.PENDING && log.totalUnanswered == 1 &&
+            log.latestEntry == entry &&
+            entry?.describe() == "Pyn: join the Builders" && entry?.feeLine() == "L$ 300"
+    }
+    check("group invite other dialogs are not invitations") {
+        val dialogs = listOf(
+            ImDialog.MESSAGE_FROM_AGENT, ImDialog.SESSION_SEND, ImDialog.FRIENDSHIP_OFFERED,
+            ImDialog.LURE_USER, ImDialog.INVENTORY_OFFERED, ImDialog.TASK_INVENTORY_OFFERED,
+            ImDialog.GROUP_INVITATION_ACCEPT, ImDialog.GROUP_INVITATION_DECLINE,
+        )
+        dialogs.all { dialog ->
+            VrGroupInviteLog.EMPTY.appendIncoming(
+                inviteIncoming("Pyn", inviteGroup, chatOwn, dialog, "x", inviteSession, inviteBucket(0)),
+                chatOwn,
+            ) == VrGroupInviteLog.EMPTY
+        }
+    }
+    check("group invite from ourselves is ignored") {
+        VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Me", chatOwn, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        ) == VrGroupInviteLog.EMPTY
+    }
+    check("group invite blank sender reads Resident and upgrades on a re-invite") {
+        val blank = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        val named = blank.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        val backToBlank = named.appendIncoming(
+            inviteIncoming("", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        blank.entry(inviteSession)?.fromName == CHAT_FALLBACK_SENDER &&
+            named.entry(inviteSession)?.fromName == "Pyn" &&
+            backToBlank.entry(inviteSession)?.fromName == "Pyn" &&
+            backToBlank.entries.size == 1
+    }
+    check("group invite short bucket drops, and a fee-only bucket still appends") {
+        val short = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, byteArrayOf(0, 0, 0)),
+            chatOwn,
+        )
+        val feeOnly = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(250)),
+            chatOwn,
+        )
+        short == VrGroupInviteLog.EMPTY &&
+            feeOnly.entry(inviteSession)?.fee == 250 && feeOnly.entry(inviteSession)?.roleId == null &&
+            feeOnly.entry(inviteSession)?.feeLine() == "L$ 250"
+    }
+    check("group invite re-offer of an answered session is ignored, of an unanswered one refreshes") {
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "first", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        val refreshed = log.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "second", inviteSession, inviteBucket(100, inviteRole)),
+            chatOwn,
+        )
+        val answered = refreshed.markAnswered(inviteSession, true)
+        val reOffered = answered.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "third", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        refreshed.entry(inviteSession)?.text == "second" && refreshed.entry(inviteSession)?.fee == 100 &&
+            refreshed.entry(inviteSession)?.roleId == inviteRole &&
+            reOffered == answered && reOffered.entry(inviteSession)?.text == "second" &&
+            answered.markAnswered(inviteSession, false) == answered
+    }
+    check("group invite offline entry keys by group id, with no transaction id") {
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        )
+        val entry = log.entry(inviteGroup2)
+        log.entries.size == 1 && log.latestSessionId == inviteGroup2 &&
+            entry?.sessionId == inviteGroup2 && entry?.groupId == inviteGroup2 &&
+            entry?.transactionId == null && entry?.offline == true && entry?.feeLine() == "FREE"
+    }
+    check("group invite online entry keys by transaction id even with the offline flag clear") {
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        val entry = log.entry(inviteSession)
+        entry?.sessionId == inviteSession && entry?.transactionId == inviteSession && entry?.offline == false
+    }
+    check("group invite log caps at 20, oldest drops") {
+        var log = VrGroupInviteLog.EMPTY
+        for (i in 0 until 21) {
+            val session = UUID(0L, 1000L + i)
+            log = log.appendIncoming(
+                inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "invite $i", session, inviteBucket(0)),
+                chatOwn,
+            )
+        }
+        log.entries.size == GROUP_INVITE_MAX_ENTRIES && log.entry(UUID(0L, 1000L)) == null &&
+            log.entry(UUID(0L, 1020L)) != null && log.latestSessionId == UUID(0L, 1020L)
+    }
+    check("group invite send builds dialog 35 accept with name/message and the transaction id") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        ).entry(inviteSession)!!
+        val out = GroupInviteSend(entry, true).toOutgoing(chatOwn, loginSession)!!
+        val r = WireReader(out.body)
+        val agent = r.uuid()
+        val sess = r.uuid()
+        val fromGroup = r.bool()
+        val to = r.uuid()
+        r.u32(); r.uuid(); r.vec3(); r.u8()
+        val dialog = r.u8()
+        val imSession = r.uuid()
+        r.u32()
+        val name = r.str1()
+        val text = r.str2()
+        val bucket = r.bin2()
+        val estate = r.u32()
+        out.id == Msg.ImprovedInstantMessage && out.reliable &&
+            agent == chatOwn && sess == loginSession && !fromGroup && to == inviteGroup &&
+            dialog == ImDialog.GROUP_INVITATION_ACCEPT && imSession == inviteSession &&
+            name == "name" && text == "message" && bucket.isEmpty() && estate == 0L && r.remaining == 0
+    }
+    check("group invite send decline builds dialog 36, and an offline entry builds nothing") {
+        val loginSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val online = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        ).entry(inviteSession)!!
+        val offline = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).entry(inviteGroup2)!!
+        fun dialogOf(out: Outgoing): Int {
+            val r = WireReader(out.body)
+            r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8()
+            return r.u8()
+        }
+        dialogOf(GroupInviteSend(online, false).toOutgoing(chatOwn, loginSession)!!) == ImDialog.GROUP_INVITATION_DECLINE &&
+            GroupInviteSend(offline, true).toOutgoing(chatOwn, loginSession) == null &&
+            GroupInviteSend(offline, false).toOutgoing(chatOwn, loginSession) == null
+    }
+    check("im log ignores dialog 3") {
+        VrImLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        ) == VrImLog.EMPTY
+    }
+    check("connect delivers dialog 3 to onGroupInvite and onInstantMessage still hears it; dialogs 35/36 go nowhere") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardInvite = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onGroupInvite = { heardInvite += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            inviteBody("Pyn", inviteGroup, ImDialog.GROUP_INVITATION, "join the Builders", inviteSession, inviteBucket(300, inviteRole)),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            inviteBody("Pyn", inviteGroup, ImDialog.GROUP_INVITATION_ACCEPT, "", inviteSession, ByteArray(0)),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            inviteBody("Pyn", inviteGroup, ImDialog.GROUP_INVITATION_DECLINE, "", inviteSession, ByteArray(0)),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardInvite.size == 1 &&
+            heardInvite[0].dialog == ImDialog.GROUP_INVITATION &&
+            heardInvite[0].sessionId == inviteSession &&
+            heardInvite[0].fromAgentId == inviteGroup &&
+            heardInvite[0].message == "join the Builders" &&
+            Messages.parseGroupInvitationBucket(heardInvite[0].binaryBucket).membershipFee == 300 &&
+            heardIm.size == 3 &&
+            VrGroupInviteLog.EMPTY.appendIncoming(heardInvite[0], chatOwn).entry(inviteSession)?.fee == 300
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onGroupInvite drops invitations silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            inviteBody("Pyn", inviteGroup, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect answerGroupInvite sends a reliable dialog 35, and refuses an offline entry and a dead circuit") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        ).entry(inviteSession)!!
+        val offlineEntry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).entry(inviteGroup2)!!
+        val sent = rc.answerGroupInvite(entry, true)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val r = msg?.let { WireReader(it.body) }
+        r?.uuid(); r?.uuid(); r?.bool(); val to = r?.uuid(); r?.u32(); r?.uuid(); r?.vec3(); r?.u8()
+        val dialog = r?.u8()
+        val imSession = r?.uuid()
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            to == inviteGroup && dialog == ImDialog.GROUP_INVITATION_ACCEPT &&
+            imSession == inviteSession &&
+            !rc.answerGroupInvite(offlineEntry, true) &&
+            created[0].sent.count { it.id == Msg.ImprovedInstantMessage } == 1
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.answerGroupInvite(entry, true)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("connect answerOfflineGroupInvite posts {group} to the Accept cap and returns true") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val http = FakeGroupInviteCapHttp(
+            HttpResponse(200, Llsd.toXml(mapOf(
+                "AcceptGroupInvite" to "http://127.0.0.1:9000/accept-group",
+                "DeclineGroupInvite" to "http://127.0.0.1:9000/decline-group",
+            )).toByteArray(Charsets.UTF_8)),
+            HttpResponse(200, Llsd.toXml(mapOf("success" to true)).toByteArray(Charsets.UTF_8)),
+        )
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        runBlocking {
+            for (i in 0 until 120) {
+                if (rc.capabilities.isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val entry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).entry(inviteGroup2)!!
+        val accepted = runBlocking { rc.answerOfflineGroupInvite(entry, true) }
+        val acceptUrl = http.lastInviteUrl
+        val acceptBody = http.lastInviteBody?.let { Llsd.parseXml(it).asLlsdMap() }
+        val declined = runBlocking { rc.answerOfflineGroupInvite(entry, false) }
+        val declineUrl = http.lastInviteUrl
+        val declineBody = http.lastInviteBody?.let { Llsd.parseXml(it).asLlsdMap() }
+        val ok = result is RegionConnectResult.Connected && accepted && declined &&
+            http.seedCalls == 1 && http.inviteCalls == 2 &&
+            acceptUrl == "http://127.0.0.1:9000/accept-group" &&
+            acceptBody?.get("group") == inviteGroup2 &&
+            declineUrl == "http://127.0.0.1:9000/decline-group" &&
+            declineBody?.get("group") == inviteGroup2
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect answerOfflineGroupInvite is false with no cap offered") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val http = FakeGroupInviteCapHttp(
+            HttpResponse(200, Llsd.toXml(emptyMap<String, String>()).toByteArray(Charsets.UTF_8)),
+            HttpResponse(200, Llsd.toXml(mapOf("success" to true)).toByteArray(Charsets.UTF_8)),
+        )
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val result = runBlocking { rc.connect(connectFacts()) }
+        // The empty seed map lands as an empty capabilities map,
+        // so wait for the caps job to finish instead of the map:
+        // the seed was posted exactly once, which proves the fetch
+        // ran and found no cap.
+        runBlocking {
+            for (i in 0 until 120) {
+                if (http.seedCalls == 1) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val entry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).entry(inviteGroup2)!!
+        val ok = result is RegionConnectResult.Connected &&
+            !runBlocking { rc.answerOfflineGroupInvite(entry, true) } &&
+            http.inviteCalls == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect answerOfflineGroupInvite is false on a non-2xx answer and on success false") {
+        fun capHttp(answer: HttpResponse) = FakeGroupInviteCapHttp(
+            HttpResponse(200, Llsd.toXml(mapOf(
+                "AcceptGroupInvite" to "http://127.0.0.1:9000/accept-group",
+                "DeclineGroupInvite" to "http://127.0.0.1:9000/decline-group",
+            )).toByteArray(Charsets.UTF_8)),
+            answer,
+        )
+        val entry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).entry(inviteGroup2)!!
+        fun answerWith(answer: HttpResponse): Boolean {
+            val created2 = mutableListOf<FakeRegionCircuit>()
+            val scope2 = connectScope()
+            val http2 = capHttp(answer)
+            val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2), http = http2)
+            val result2 = runBlocking { rc2.connect(connectFacts()) }
+            runBlocking {
+                for (i in 0 until 120) {
+                    if (rc2.capabilities.isNotEmpty()) break
+                    kotlinx.coroutines.delay(50)
+                }
+            }
+            val ok2 = result2 is RegionConnectResult.Connected &&
+                !runBlocking { rc2.answerOfflineGroupInvite(entry, true) }
+            rc2.disconnect(); scope2.cancel()
+            return ok2
+        }
+        answerWith(HttpResponse(500, "boom".toByteArray(Charsets.UTF_8))) &&
+            answerWith(HttpResponse(200, Llsd.toXml(mapOf("success" to false)).toByteArray(Charsets.UTF_8)))
+    }
+    check("group invite list hitAt maps rows and BACK, and the detail hitAt maps ACCEPT, DECLINE and BACK") {
+        GroupInvitePanelLayout.hitAt(0.5f, 0.12f) == GroupInvitePanelHit.InviteRow(0) &&
+            GroupInvitePanelLayout.hitAt(0.5f, 0.8086f) == GroupInvitePanelHit.Back &&
+            GroupInvitePanelLayout.hitAt(0.5f, 0.65f) == null &&
+            GroupInvitePanelLayout.hitAt(0.5f, 0.95f) == null &&
+            GroupInvitePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            GroupInviteDetailLayout.hitAt(0.2618f, 0.6758f) == GroupInviteDetailHit.Accept &&
+            GroupInviteDetailLayout.hitAt(0.7383f, 0.6758f) == GroupInviteDetailHit.Decline &&
+            GroupInviteDetailLayout.hitAt(0.5f, 0.8086f) == GroupInviteDetailHit.Back &&
+            GroupInviteDetailLayout.hitAt(0.5f, 0.12f) == null &&
+            GroupInviteDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("group invite render draws ACCEPT teal while pending, dimmed when answered, dimmed while answering") {
+        val entry = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        ).entry(inviteSession)!!
+        val pending = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.INVITE, invite = entry), 1024, 512,
+        )
+        val answered = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.INVITE,
+                invite = entry.copy(answer = GroupInviteAnswerState.ACCEPTED),
+            ),
+            1024, 512,
+        )
+        val answering = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.INVITE, invite = entry, answering = true),
+            1024, 512,
+        )
+        formIs(formPx(pending, 1024, 56, 324), 45, 212, 191) &&
+            formIs(formPx(answered, 1024, 56, 324), 24, 90, 84) &&
+            formIs(formPx(answering, 1024, 56, 324), 24, 90, 84) &&
+            !pending.contentEquals(answered) && !pending.contentEquals(answering)
+    }
+    check("group list render draws INVITES teal and badges the unanswered count") {
+        val plain = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.LIST, inviteCount = 0), 1024, 512,
+        )
+        val badged = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.LIST, inviteCount = 2), 1024, 512,
+        )
+        formIs(formPx(plain, 1024, 56, 396), 45, 212, 191) &&
+            formIs(formPx(badged, 1024, 56, 396), 45, 212, 191) &&
+            !plain.contentEquals(badged)
+    }
+    check("group invite list render shows NO GROUP INVITES YET for an empty log and rows for a full one") {
+        val empty = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.LIST), 1024, 512,
+        )
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        val full = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.LIST, invites = log.listedInvites()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !empty.contentEquals(full)
+    }
+    check("group invite list orders latest first, then newest-created first") {
+        val log = VrGroupInviteLog.EMPTY
+            .appendIncoming(inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "one", inviteSession, inviteBucket(0)), chatOwn)
+            .appendIncoming(inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "two", inviteSession2, inviteBucket(0)), chatOwn)
+        val listed = log.listedInvites()
+        listed.size == 2 && listed[0].sessionId == inviteSession2 && listed[1].sessionId == inviteSession
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
@@ -21169,6 +21661,46 @@ private class FakeCapsHttp(
         lastSeedUrl = url
         lastSeedBody = body.toString(Charsets.UTF_8)
         return seedResponse
+    }
+}
+
+/**
+ * [Http] fake for the group-invite capability checks (M6 step 51): one canned
+ * seed response (the caps map) for any URL ending in "/seed", and one canned
+ * answer for every other POST — the AcceptGroupInvite / DeclineGroupInvite
+ * call — recording the last invite URL + body. Any other POST would be the
+ * event queue's long-poll, but the seed caps here carry no EventQueueGet, so
+ * no queue runs; a stray POST still answers 499 after a short pause instead
+ * of spinning. The environment GET never runs here (no ExtEnvironment in the
+ * seed caps), so it answers 404.
+ */
+private class FakeGroupInviteCapHttp(
+    var seedResponse: HttpResponse,
+    var answerResponse: HttpResponse,
+) : Http {
+    var seedCalls = 0
+    var inviteCalls = 0
+    var lastInviteUrl: String? = null
+    var lastInviteBody: String? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse =
+        HttpResponse(404, ByteArray(0))
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse {
+        if (url.endsWith("/seed")) {
+            seedCalls++
+            return seedResponse
+        }
+        inviteCalls++
+        lastInviteUrl = url
+        lastInviteBody = body.toString(Charsets.UTF_8)
+        return answerResponse
     }
 }
 

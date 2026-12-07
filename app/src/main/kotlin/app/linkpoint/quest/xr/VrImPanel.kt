@@ -140,6 +140,17 @@ object ImPanelLayout {
      * this rect first, before [hitAt], on the IM list only.
      */
     val friendsButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * INVITES — bottom-left of BACK, the form's button rect
+     * (M6 step 51): the group-invite list lives here, not on
+     * the chat view — the chat view is full, and the group view
+     * is where a group becomes a conversation. The hit test
+     * does NOT cover it ([hitAt] is shared by the group,
+     * offer, friend, inventory and mute-list panels, whose
+     * `when` would need a new arm) — the activity checks this
+     * rect first, before [hitAt], on the group list only.
+     */
+    val invitesButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The visible row index at a click's UV, or null when the

@@ -83,6 +83,13 @@ data class GroupPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * How many group invitations still wait for an answer
+     * (M6 step 51): the INVITES button on the session list
+     * wears the count as its badge while any wait, so the
+     * wearer sees it before opening the list.
+     */
+    val inviteCount: Int = 0,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -255,6 +262,29 @@ fun renderGroupPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // INVITES (M6 step 51): the group-invite list lives under
+    // the rows, bottom-left of BACK — badged with the
+    // unanswered count while any invitation waits, so the
+    // wearer sees at a glance whether anyone has invited them.
+    // List-only: the session view never draws it.
+    run {
+        val (fx, fy, fw, fh) = intArrayOf(
+            (ImPanelLayout.invitesButton.x * width).toInt(),
+            (ImPanelLayout.invitesButton.y * height).toInt(),
+            (ImPanelLayout.invitesButton.w * width).toInt(),
+            (ImPanelLayout.invitesButton.h * height).toInt(),
+        )
+        val invitesHovered = state.hover?.let { ImPanelLayout.invitesButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, fx, fy, fw, fh, if (invitesHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (invitesHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val invitesCount = if (state.inviteCount > 99) "99+" else state.inviteCount.toString()
+        val invitesLabel = if (state.inviteCount > 0) "INVITES ($invitesCount)" else "INVITES"
+        val invitesY = fy + (fh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, invitesLabel, valueScale, fx + fw / 2, invitesY, BUTTON_TEXT)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

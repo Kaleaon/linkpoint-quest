@@ -1409,6 +1409,33 @@ section, docs/M2-RIG-PLACEMENT.md.
   when the id is not on the list) + the fresh-login disarm.
   Host-verified by ProbeHarness section 104 (9 checks,
   harness 1670 total). Still owed: first run on a Quest.
+- [x] Group invitations, step 51 (landed Dec 6, 2026 —
+  docs/M6-GROUP-INVITES.md): the pure-Kotlin `VrGroupInviteLog`
+  (one entry per invitation — the log key, the group id, the
+  inviting member's name, the message text, the membership fee,
+  the role id, the transaction id or null offline, the offline
+  flag — fed by the region connect's `onGroupInvite` listener,
+  dialog 3 only, a bucket shorter than 4 bytes dropped, an
+  offline invitation keyed by the group id) + the invite view on
+  the same quad panel (the list + one invitation's FROM /
+  MESSAGE / FEE / STATUS with ACCEPT and DECLINE, reached from
+  the group view's INVITES button, bottom-left of BACK, badged
+  with the unanswered count) + the region connect's
+  `answerGroupInvite` (a reliable ImprovedInstantMessage, dialog
+  35 accept / 36 decline, the flat viewer's literal "name" /
+  "message" quirk, on the invitation's session id — the trunk's
+  `instantMessage` builder, byte-identical to linkpoint-base's,
+  so no SEAM entry is owed) + `answerOfflineGroupInvite` (the
+  `{group}` LLSD POST to the AcceptGroupInvite /
+  DeclineGroupInvite capability, the base's offline half — true
+  on 2xx with `success` not false, false with no cap / non-2xx /
+  `success: false`, never throwing) + the activity's
+  `answerGroupInvite` (the online sync send, the offline POST on
+  the region scope with the buttons dimmed while it is in flight
+  and "NOT SENT" when it never lands) + `groupInviteLine()` on
+  the flat status line. Host-verified by ProbeHarness section
+  105 (TBD checks, harness TBD total). Still owed: first run on
+  a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

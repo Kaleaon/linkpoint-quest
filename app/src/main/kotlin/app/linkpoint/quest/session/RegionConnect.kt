@@ -14,6 +14,8 @@ import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.net.SimEvent
 import app.linkpoint.core.image.TextureFetcher
+import app.linkpoint.core.llsd.Llsd
+import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
@@ -25,6 +27,8 @@ import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
+import app.linkpoint.quest.xr.GroupInviteEntry
+import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
@@ -472,6 +476,22 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onTeleportLure: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each group invitation (M6, step 51 —
+     * docs/M6-GROUP-INVITES.md): the decoded `Incoming
+     * .InstantMessage` with dialog [ImDialog.GROUP_INVITATION]
+     * (3), as the circuit delivers it. The connect delivers
+     * every ImprovedInstantMessage to [onInstantMessage] as
+     * well — an invitation reaches both listeners, and each
+     * log decides what counts (the 1:1 log ignores dialog 3,
+     * the invite log ignores everything else). Null means
+     * nobody listens: the invitation is dropped, the connect
+     * itself is unaffected, and the connect never answers an
+     * invitation on its own. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onGroupInvite: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
      * Called with each script dialog (M6 step 29 —
      * docs/M6-SCRIPT-DIALOG.md): the decoded `Incoming
@@ -1438,6 +1458,17 @@ class RegionConnect(
                 if (m.dialog == ImDialog.LURE_USER) {
                     onTeleportLure?.invoke(m)
                 }
+                // Group invitations (M6, step 51): dialog 3 goes
+                // to the invite listener too — the 1:1 log ignores
+                // it, the invite log ignores everything else, so
+                // each listener is the filter for its own model.
+                // Dialogs 35/36 (GROUP_INVITATION_ACCEPT /
+                // DECLINE — what the grid sends the inviter) go
+                // nowhere: the flat viewer ignores them, and this
+                // shell follows it.
+                if (m.dialog == ImDialog.GROUP_INVITATION) {
+                    onGroupInvite?.invoke(m)
+                }
             }
             is Incoming.ScriptDialog -> {
                 // Script dialogs (M6 step 29 —
@@ -2024,6 +2055,77 @@ class RegionConnect(
         val outgoing = LureSend(lure, accept).toOutgoing(agentId(), sessionId()) ?: return true
         c.send(outgoing)
         return true
+    }
+
+    /**
+     * Answer one group invitation that arrived online (M6,
+     * step 51 — docs/M6-GROUP-INVITES.md): a reliable
+     * ImprovedInstantMessage to the group — dialog 35 accept /
+     * 36 decline — on the invitation's session id as the
+     * transaction id, carrying the literal from-name "name"
+     * and text "message": the flat viewer's
+     * `respondToGroupInvite` sends exactly that (a quirk
+     * LibreMetaverse's handler copies), so this shell keeps
+     * it. An offline invitation has no transaction id and no
+     * IM answer — this returns false without sending, and the
+     * caller answers it over the capability instead
+     * ([answerOfflineGroupInvite]). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: an
+     * answer before the movement completes, or after a
+     * disconnect, has nowhere to go. The caller owns the
+     * answer state (the activity marks the entry only after
+     * this returns true, so a failed send never reads as
+     * answered).
+     */
+    fun answerGroupInvite(invite: GroupInviteEntry, accept: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val outgoing = GroupInviteSend(invite, accept).toOutgoing(agentId(), sessionId()) ?: return false
+        c.send(outgoing)
+        return true
+    }
+
+    /**
+     * Answer one group invitation that arrived offline (M6,
+     * step 51 — docs/M6-GROUP-INVITES.md): the invitation
+     * carries no transaction id, so its answer rides the
+     * AcceptGroupInvite / DeclineGroupInvite capability — a
+     * `{group: <group id>}` LLSD POST, the flat viewer's
+     * `respondToGroupInvite` offline half (U-24). Returns true
+     * when the capability answers 2xx with `success` not
+     * false (a reply with no `success` key counts as a
+     * success, the base's rule — only an explicit false
+     * refuses). Returns false — and posts nothing — for an
+     * online invitation (the IM is its answer, never this),
+     * when not CONNECTED, with no HTTP client, or when the
+     * region offers neither capability: the base surfaces
+     * that failure as a notice, and this shell surfaces it as
+     * the caller's "NOT SENT". A failed POST (non-2xx, a
+     * `success: false` reply, a malformed reply, a transport
+     * error) also returns false — never throws, except on
+     * cancellation — so the entry stays PENDING and the wearer
+     * can answer again. The caller owns the answer state (the
+     * activity marks the entry only after this returns true).
+     */
+    suspend fun answerOfflineGroupInvite(invite: GroupInviteEntry, accept: Boolean): Boolean {
+        if (invite.transactionId != null) return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val h = http ?: return false
+        val url = capabilities[if (accept) "AcceptGroupInvite" else "DeclineGroupInvite"] ?: return false
+        return try {
+            val body = Llsd.toXml(mapOf("group" to invite.groupId))
+            val r = h.post(
+                url, body.toByteArray(Charsets.UTF_8), "application/llsd+xml",
+                mapOf("Accept" to "application/llsd+xml"), 30_000,
+            )
+            if (!r.ok) return false
+            val result = Llsd.parseXml(r.body).asLlsdMap() ?: return false
+            result["success"] != false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**

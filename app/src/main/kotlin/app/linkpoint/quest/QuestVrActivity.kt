@@ -167,6 +167,16 @@ import app.linkpoint.quest.xr.LurePanelState
 import app.linkpoint.quest.xr.VrLureLog
 import app.linkpoint.quest.xr.listedLures
 import app.linkpoint.quest.xr.renderTeleportLurePanelPixels
+import app.linkpoint.quest.xr.GROUP_INVITE_PANEL_VISIBLE_INVITES
+import app.linkpoint.quest.xr.GroupInviteDetailHit
+import app.linkpoint.quest.xr.GroupInviteDetailLayout
+import app.linkpoint.quest.xr.GroupInvitePanelHit
+import app.linkpoint.quest.xr.GroupInvitePanelLayout
+import app.linkpoint.quest.xr.GroupInvitePanelMode
+import app.linkpoint.quest.xr.GroupInvitePanelState
+import app.linkpoint.quest.xr.VrGroupInviteLog
+import app.linkpoint.quest.xr.listedInvites
+import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -915,6 +925,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var lureLog: VrLureLog = VrLureLog.EMPTY
+
+    /**
+     * The group-invitation log (M6, step 51 —
+     * docs/M6-GROUP-INVITES.md): one entry per group
+     * invitation, fed by the region connect's onGroupInvite
+     * listener. Volatile, like friendLog: the region scope
+     * writes it while the UI thread reads it (the status
+     * line), and the log is an immutable value, so one
+     * volatile write swaps the whole log — no torn reads. A
+     * fresh login starts a fresh log (a new region is a new
+     * conversation); a disconnect clears it with the
+     * session. The invite view (step 51) is the reader that
+     * clears the unanswered count invitation by invitation,
+     * as the wearer answers them.
+     */
+    @Volatile
+    private var groupInviteLog: VrGroupInviteLog = VrGroupInviteLog.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -1923,6 +1950,61 @@ class QuestVrActivity : Activity() {
     private var lastLureState: LurePanelState? = null
 
     /**
+     * Whether the group-invite view is open (M6, step 51 —
+     * docs/M6-GROUP-INVITES.md): the invite list, or one
+     * invitation when one is open — a sub-view of the group
+     * view (the group list stays open underneath, like the
+     * lure view over the teleport view). Volatile, like
+     * [lureOpen]: the view is opened from the group list's
+     * INVITES button (the loop thread, a panel click) and
+     * closed by the fresh-login clear (the UI thread) — the
+     * group view's own state (the open session) is stepped on
+     * the loop thread (panel clicks) and read on the loop
+     * thread (the pixels provider) — the same thread, so no
+     * cross-thread write races it. The log itself
+     * ([groupInviteLog]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var groupInviteOpen: Boolean = false
+        private set
+
+    /**
+     * The invitation the invite view shows, or null for the
+     * invite list (M6, step 51) — loop-thread only, like
+     * [groupInviteOpen].
+     */
+    @Volatile
+    var groupInviteSessionId: UUID? = null
+        private set
+
+    /** The invite view's status line (M6, step 51) — loop-thread only, like the view flags above. */
+    private var groupInviteStatus: String = ""
+    private var groupInviteStatusError: Boolean = false
+
+    /**
+     * The invitations whose capability answer is in flight
+     * (M6, step 51): an offline invitation's AcceptGroupInvite
+     * / DeclineGroupInvite POST runs on the region scope, and
+     * a second tap in that window would send the answer twice
+     * — the set is the guard (the view's buttons draw dimmed
+     * and are inert for an id in it). Volatile, like the log:
+     * the loop thread adds the id on the tap, the region scope
+     * removes it when the POST lands, and the model is an
+     * immutable set, so one volatile write swaps the whole set
+     * — no torn reads. A fresh login clears it with the log.
+     */
+    @Volatile
+    private var groupInviteAnswering: Set<UUID> = emptySet()
+
+    /**
+     * The last invite pixels rendered for the panel + the state
+     * they were rendered from (M6, step 51) — loop-thread
+     * only, the invite half of the group's cache above.
+     */
+    private var lastGroupInvitePixels: ByteArray? = null
+    private var lastGroupInviteState: GroupInvitePanelState? = null
+
+    /**
      * Writes a teleport result (M6 step 21) to the view that
      * is open: the landmark picker's status while it is open,
      * the teleport view's otherwise. The teleport listeners
@@ -2544,6 +2626,43 @@ class QuestVrActivity : Activity() {
             lastFriendState = state
             return pixels
         }
+        if (groupInviteOpen) {
+            // The group-invite view (M6, step 51): the invite
+            // list, or one invitation when one is open — the
+            // invitation is read from the live log each frame,
+            // so an answer landing while the view is open shows
+            // at once (its buttons dim the frame it is
+            // answered). An invitation whose log cleared under
+            // it falls back to the list, never a dead view.
+            val sessionId = groupInviteSessionId
+            val entry = sessionId?.let { groupInviteLog.entry(it) }
+            val state = if (entry != null) {
+                GroupInvitePanelState(
+                    mode = GroupInvitePanelMode.INVITE,
+                    invite = entry,
+                    answering = sessionId in groupInviteAnswering,
+                    hover = hover,
+                    status = groupInviteStatus,
+                    statusError = groupInviteStatusError,
+                )
+            } else {
+                GroupInvitePanelState(
+                    mode = GroupInvitePanelMode.LIST,
+                    invites = groupInviteLog.listedInvites().take(GROUP_INVITE_PANEL_VISIBLE_INVITES),
+                    hover = hover,
+                    status = groupInviteStatus,
+                    statusError = groupInviteStatusError,
+                )
+            }
+            val cached = lastGroupInvitePixels
+            if (cached != null && lastGroupInviteState == state) return cached
+            val pixels = renderGroupInvitePanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastGroupInvitePixels = pixels
+            lastGroupInviteState = state
+            return pixels
+        }
         if (groupOpen) {
             // The group view (M6 step 6): the session list, or
             // one session when a session is open — the session
@@ -2571,6 +2690,7 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = groupStatus,
                     statusError = groupStatusError,
+                    inviteCount = groupInviteLog.totalUnanswered,
                 )
             }
             val cached = lastGroupPixels
@@ -3988,6 +4108,57 @@ class QuestVrActivity : Activity() {
         // is not up from it (the keyboard's keys are panel
         // clicks too, and they belong to the keyboard block
         // below, which types the draft).
+        // The group-invite view (M6, step 51): the invite list,
+        // or one invitation's ACCEPT / DECLINE — the click goes
+        // to its hits instead, and never to the keyboard (the
+        // invite view has no composer, so no keyboard ever opens
+        // from it). A row opens that invitation; BACK returns to
+        // the group view from the list or to the list from an
+        // invitation; an answer tap sends the answer and marks
+        // the entry only after the send succeeds, so a failed
+        // send never reads as answered — and a tap on an
+        // already-answered invitation sends nothing at all. An
+        // offline invitation's answer rides the capability on the
+        // region scope, so its buttons stay dimmed until the POST
+        // lands and a second tap in that window sends nothing.
+        if (groupInviteOpen && keyboardField == null) {
+            val sessionId = groupInviteSessionId
+            if (sessionId != null) {
+                // One invitation: ACCEPT, DECLINE, BACK.
+                when (GroupInviteDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupInviteDetailHit.Back -> {
+                        // BACK to the invite list — the status
+                        // clears with the view.
+                        groupInviteSessionId = null
+                        groupInviteStatus = ""
+                    }
+                    GroupInviteDetailHit.Accept -> answerGroupInvite(sessionId, true)
+                    GroupInviteDetailHit.Decline -> answerGroupInvite(sessionId, false)
+                }
+                return
+            }
+            when (val hit = GroupInvitePanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                GroupInvitePanelHit.Back -> {
+                    // BACK to the group view — the status clears
+                    // with the view.
+                    groupInviteOpen = false
+                    groupInviteSessionId = null
+                    groupInviteStatus = ""
+                }
+                is GroupInvitePanelHit.InviteRow -> {
+                    val invites = groupInviteLog.listedInvites().take(GROUP_INVITE_PANEL_VISIBLE_INVITES)
+                    val invite = invites.getOrNull(hit.index) ?: return
+                    // Opening an invitation marks nothing — only
+                    // an answer clears the unanswered count,
+                    // invitation by invitation.
+                    groupInviteSessionId = invite.sessionId
+                    groupInviteStatus = ""
+                }
+            }
+            return
+        }
         if (groupOpen && keyboardField == null) {
             val sessionId = groupSessionId
             if (sessionId != null) {
@@ -4030,6 +4201,20 @@ class QuestVrActivity : Activity() {
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
                     ChatPanelItem.TELEPORT -> return
                 }
+                return
+            }
+            // INVITES (M6 step 51): the invite list lives under
+            // the rows, bottom-left of BACK — the group view is
+            // the groups hub, and the chat view is full. The
+            // rect is checked before hitAt (the shared layout
+            // knows no INVITES hit) and only on the list: the
+            // session view never draws it. Opening the list
+            // answers nothing: only ACCEPT / DECLINE on an
+            // invitation answers it.
+            if (ImPanelLayout.invitesButton.contains(click.u, click.v)) {
+                groupInviteOpen = true
+                groupInviteSessionId = null
+                groupInviteStatus = ""
                 return
             }
             when (val hit = GroupPanelLayout.hitAt(click.u, click.v)) {
@@ -5909,6 +6094,71 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Answers one group invitation (M6, step 51 —
+     * docs/M6-GROUP-INVITES.md) — loop thread. An online
+     * invitation's answer rides the region connect's
+     * `answerGroupInvite` (a reliable ImprovedInstantMessage,
+     * dialog 35 accept / 36 decline, on the invitation's
+     * session id as the transaction id); an offline
+     * invitation's answer rides the AcceptGroupInvite /
+     * DeclineGroupInvite capability on the region scope
+     * (`answerOfflineGroupInvite`), so its buttons stay dimmed
+     * while the POST is in flight and a second tap in that
+     * window sends nothing. An unknown session, an
+     * already-answered invitation, or a send with nowhere to
+     * go (not connected) sends nothing — the first two say
+     * nothing (the tap was on a dimmed button), the last says
+     * so on the view's status line; an offline answer that
+     * never lands says "NOT SENT" the same way, and the entry
+     * stays PENDING so the wearer can answer again. A sent
+     * answer is marked at once in the log, so the unanswered
+     * count drops invitation by invitation and the buttons dim
+     * — the wearer sees the answer in the invitation, which is
+     * the confirmation. The online send rides the circuit's
+     * thread-safe `send` (atomic sequence + channel), so the
+     * loop thread may call it; the log write is one volatile
+     * swap, like the region scope's own appends.
+     */
+    private fun answerGroupInvite(sessionId: UUID, accept: Boolean) {
+        val entry = groupInviteLog.entry(sessionId) ?: return
+        if (entry.isAnswered) return
+        if (sessionId in groupInviteAnswering) return
+        if (entry.offline) {
+            val rc = regionConnect
+            if (rc == null) {
+                groupInviteStatus = "NOT CONNECTED"
+                groupInviteStatusError = true
+                return
+            }
+            groupInviteAnswering = groupInviteAnswering + sessionId
+            regionScope.launch {
+                val ok = rc.answerOfflineGroupInvite(entry, accept)
+                groupInviteAnswering = groupInviteAnswering - sessionId
+                if (!ok) {
+                    groupInviteStatus = "NOT SENT"
+                    groupInviteStatusError = true
+                    runOnUiThread { renderStatus() }
+                    return@launch
+                }
+                groupInviteLog = groupInviteLog.markAnswered(sessionId, accept)
+                groupInviteStatus = if (accept) "ACCEPTED" else "DECLINED"
+                groupInviteStatusError = false
+                runOnUiThread { renderStatus() }
+            }
+            return
+        }
+        val sent = regionConnect?.answerGroupInvite(entry, accept) ?: false
+        if (!sent) {
+            groupInviteStatus = "NOT CONNECTED"
+            groupInviteStatusError = true
+            return
+        }
+        groupInviteLog = groupInviteLog.markAnswered(sessionId, accept)
+        groupInviteStatus = if (accept) "ACCEPTED" else "DECLINED"
+        groupInviteStatusError = false
+    }
+
+    /**
      * Wears — or detaches — one inventory item from the
      * inventory view (M6 step 15 — docs/M6-INVENTORY.md),
      * loop thread. An attachable object (`invType == 6`)
@@ -6562,6 +6812,14 @@ class QuestVrActivity : Activity() {
         lureOpen = false
         lureSessionId = null
         lureStatus = ""
+        // The group-invite view goes with it too (M6, step 51)
+        // — it is a sub-view of the group view, so it closes
+        // with the chat panel; the log stands, and the wearer
+        // answers a pending invitation from the group view's
+        // INVITES button next time.
+        groupInviteOpen = false
+        groupInviteSessionId = null
+        groupInviteStatus = ""
         landmarkOpen = false
         sitOpen = false
         sitStatus = ""
@@ -6878,6 +7136,7 @@ class QuestVrActivity : Activity() {
             friendLine() +
             friendRemovedLine() +
             lureLine() +
+            groupInviteLine() +
             dialogLine() +
             questionLine() +
             muteLine() +
@@ -7158,6 +7417,22 @@ class QuestVrActivity : Activity() {
         val latest = lureLog.latestEntry ?: return ""
         return " — Teleport lure: ${latest.describe()}" +
             if (lureLog.totalUnanswered > 0) " (${lureLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Group invite: Pyn" while any group invitation is
+     * logged, or "" before the first invitation arrives —
+     * plus " (2 unanswered)" while invitations wait for an
+     * answer (the invite view — step 51's panel — clears the
+     * count invitation by invitation as the wearer answers
+     * them; the status line is not a reader and never clears
+     * it: an invitation is not public chat, not a 1:1 IM, and
+     * not a group line).
+     */
+    private fun groupInviteLine(): String {
+        val latest = groupInviteLog.latestEntry ?: return ""
+        return " — Group invite: ${latest.describe()}" +
+            if (groupInviteLog.totalUnanswered > 0) " (${groupInviteLog.totalUnanswered} unanswered)" else ""
     }
 
     /**
@@ -7849,6 +8124,18 @@ class QuestVrActivity : Activity() {
                         lureSessionId = null
                         lureStatus = ""
                         lureStatusError = false
+                        // The group-invite log goes with it (M6,
+                        // step 51): same fresh-conversation rule
+                        // — an invitation from the old region is
+                        // not waiting in the new one. The view
+                        // closes with it, and an in-flight
+                        // capability answer dies with the log.
+                        groupInviteLog = VrGroupInviteLog.EMPTY
+                        groupInviteOpen = false
+                        groupInviteSessionId = null
+                        groupInviteStatus = ""
+                        groupInviteStatusError = false
+                        groupInviteAnswering = emptySet()
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -8367,6 +8654,20 @@ class QuestVrActivity : Activity() {
                                 // the UI thread.
                                 onTeleportLure = { im ->
                                     lureLog = lureLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Group invitations (M6, step 51 —
+                                // docs/M6-GROUP-INVITES.md):
+                                // dialog-3 invitations go to the
+                                // invite log (the 1:1 log ignores
+                                // them). The status line names the
+                                // latest invitation meanwhile; the
+                                // invite view (step 51) will answer
+                                // them. The callback fires on the
+                                // region scope, so the rewrite posts
+                                // to the UI thread.
+                                onGroupInvite = { im ->
+                                    groupInviteLog = groupInviteLog.appendIncoming(im, viewerSession?.agentUuid)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Friends presence (M6 friends list,

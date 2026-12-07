@@ -106,12 +106,13 @@ sale state answer it.
 
 ## What is NOT here
 
-- The everyone and next-owner permission lines: the
-  inspector shows the owner mask only. The masks are kept
-  on the record for the later chunk that renders them — a
-  wearer who wants to know what *they* can do with an
-  object they do not own reads the owner mask here and the
-  everyone mask there.
+- The everyone and next-owner permission lines: LANDED as
+  step 82 (docs/M6-OBJECT-INSPECT-PERMS.md) — the inspector
+  now draws EVERYONE and NEXT OWNER beside PERMS, from the
+  masks the step-81 record already carried. A wearer who
+  wants to know what *they* can do with an object they do
+  not own reads the owner mask here and the everyone mask
+  there.
 - The sale-type word: the SALE line names the price and
   nothing else while the object is listed. The type
   (original / copy / contents) is a later chunk's

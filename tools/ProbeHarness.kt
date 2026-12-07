@@ -515,6 +515,8 @@ import app.linkpoint.quest.xr.ObjectInspectPanelLayout
 import app.linkpoint.quest.xr.ObjectInspectPanelState
 import app.linkpoint.quest.xr.ObjectPermBits
 import app.linkpoint.quest.xr.VrObjectInspect
+import app.linkpoint.quest.xr.inspectEveryoneLine
+import app.linkpoint.quest.xr.inspectNextOwnerLine
 import app.linkpoint.quest.xr.inspectPermsLine
 import app.linkpoint.quest.xr.inspectSaleLine
 import app.linkpoint.quest.xr.objectInspectDescriptionLines
@@ -27236,6 +27238,65 @@ fun main(args: Array<String>) {
             ObjectInspectPanelHit.Back &&
             ObjectInspectPanelLayout.hitAt(0.5f, 0.1f) == null &&
             ObjectInspectPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+
+    // --- 136. M6, step 82 — the everyone + next-owner permission
+    // lines on the object inspector (docs/M6-OBJECT-INSPECT-PERMS.md):
+    // the masks the step-81 record already carried, rendered at
+    // last in the free band between SALE and BACK — EVERYONE reads
+    // what a wearer who does not own the object may do with it,
+    // NEXT OWNER what the next owner may do once it changes
+    // hands. Both read the wiki's PERM_ALL order through the
+    // same permWords the PERMS line rides.
+    check("inspectEveryoneLine reads the everyone mask and NONE when it grants nothing") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectEveryoneLine(entry) == "EVERYONE: MOVE" &&
+            inspectEveryoneLine(entry.copy(everyoneMask = 0L)) == "EVERYONE: NONE" &&
+            inspectEveryoneLine(entry.copy(everyoneMask = 0x7FFFFFFFL)) ==
+            "EVERYONE: MOVE MODIFY COPY TRANSFER"
+    }
+    check("inspectNextOwnerLine reads the next-owner mask and NONE when it grants nothing") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectNextOwnerLine(entry) == "NEXT OWNER: TRANSFER" &&
+            inspectNextOwnerLine(entry.copy(nextOwnerMask = 0L)) == "NEXT OWNER: NONE" &&
+            inspectNextOwnerLine(entry.copy(nextOwnerMask = 0x7FFFFFFFL)) ==
+            "NEXT OWNER: MOVE MODIFY COPY TRANSFER"
+    }
+    check("inspector everyone + next-owner rows sit in the free band at the log pitch, clear of BACK") {
+        val sale = ObjectInspectPanelLayout.saleRow
+        val everyone = ObjectInspectPanelLayout.everyoneRow
+        val nextOwner = ObjectInspectPanelLayout.nextOwnerRow
+        val back = ImPanelLayout.backButton
+        kotlin.math.abs((everyone.y - sale.y) - 0.0625f) < 1e-4f &&
+            kotlin.math.abs((nextOwner.y - everyone.y) - 0.0625f) < 1e-4f &&
+            everyone.h == sale.h && nextOwner.h == sale.h &&
+            everyone.x == sale.x && nextOwner.x == sale.x &&
+            everyone.w == sale.w && nextOwner.w == sale.w &&
+            nextOwner.y + nextOwner.h <= back.y
+    }
+    check("inspector render draws the everyone + next-owner lines from the masks") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+        val bothOff = fixture.copy(everyoneMask = 0L, nextOwnerMask = 0L)
+        val everyoneOff = fixture.copy(everyoneMask = 0L)
+        val nextOwnerOff = fixture.copy(nextOwnerMask = 0L)
+        val full = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val none = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = bothOff, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val noEveryone = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = everyoneOff, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val noNextOwner = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = nextOwnerOff, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        !full.contentEquals(none) && !full.contentEquals(noEveryone) &&
+            !full.contentEquals(noNextOwner) && !noEveryone.contentEquals(noNextOwner)
     }
 
     println()

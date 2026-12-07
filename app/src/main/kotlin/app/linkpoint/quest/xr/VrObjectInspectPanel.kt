@@ -7,6 +7,11 @@ import kotlin.math.max
  * M6 parity, step 81 — the object inspector view
  * (docs/M6-OBJECT-INSPECT.md).
  *
+ * Step 82 (docs/M6-OBJECT-INSPECT-PERMS.md) adds the
+ * EVERYONE and NEXT OWNER rows in the free band between
+ * SALE and BACK — the masks the step-81 record already
+ * carried, rendered at last.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -21,10 +26,10 @@ import kotlin.math.max
  * the rest — no native change rides this step.
  *
  * The view: NAME / DESCRIPTION (wrapped, up to two lines) /
- * OWNER / GROUP / PERMS / SALE — one line each in the log's
- * area, the offer detail's shape (docs/M6-CHAT.md, step 9),
- * so the detail views can never drift — plus BACK on the
- * form's button rect. A blank field reads "-" — never a
+ * OWNER / GROUP / PERMS / EVERYONE / NEXT OWNER / SALE — one
+ * line each in the log's area, the offer detail's shape
+ * (docs/M6-CHAT.md, step 9), so the detail views can never
+ * drift — plus BACK on the form's button rect. A blank field reads "-" — never a
  * blank row, and never an invented value: a blank name is no
  * name, a zero group id is no group (the GROUP row reads "-"
  * for it — the row never claims a group the grid did not
@@ -73,13 +78,13 @@ sealed interface ObjectInspectPanelHit {
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (title at y 20, the
- * fields at y 52..284 — NAME 52, DESCRIPTION label 84, the
+ * fields at y 52..376 — NAME 52, DESCRIPTION label 84, the
  * wrapped DESCRIPTION lines 116..172, OWNER 188, GROUP 220,
- * PERMS 252, SALE 284 — BACK at y 392..436, the form's button
- * rect, the status line at y 478), so the layout survives any
- * panel size. The rows sit in the log's area, at the log's 28
- * px pitch, so the inspector reads as a detail view, not a
- * new shape.
+ * PERMS 252, SALE 284, EVERYONE 316, NEXT OWNER 348 — BACK at
+ * y 392..436, the form's button rect, the status line at y
+ * 478), so the layout survives any panel size. The rows sit
+ * in the log's area, at the log's 28 px pitch, so the
+ * inspector reads as a detail view, not a new shape.
  */
 object ObjectInspectPanelLayout {
     /** NAME — the object's name, or "-" when the grid sent none. */
@@ -96,6 +101,10 @@ object ObjectInspectPanelLayout {
     val permsRow = PanelRect(0.0469f, 0.4922f, 0.9062f, 0.0547f)
     /** SALE — "L$ <price>" while the grid lists it, "NOT FOR SALE" otherwise. */
     val saleRow = PanelRect(0.0469f, 0.5547f, 0.9062f, 0.0547f)
+    /** EVERYONE — the everyone mask's words, or "NONE" when it grants nothing. */
+    val everyoneRow = PanelRect(0.0469f, 0.6172f, 0.9062f, 0.0547f)
+    /** NEXT OWNER — the next-owner mask's words, or "NONE" when it grants nothing. */
+    val nextOwnerRow = PanelRect(0.0469f, 0.6797f, 0.9062f, 0.0547f)
 
     /**
      * The inspector hit at a click's UV, or null when the click
@@ -122,10 +131,11 @@ object ObjectInspectPanelLayout {
  * request — or no entry with no request in flight — reads
  * "COULD NOT LOAD", so an empty inspector never reads as a
  * broken panel. A loaded entry draws NAME / DESCRIPTION /
- * OWNER / GROUP / PERMS / SALE — one line each, a field longer
- * than the rows' area clipping to its prefix, the DESCRIPTION
- * wrapped to two lines with "..." on the cut. A status longer
- * than the panel clips to its centred prefix.
+ * OWNER / GROUP / PERMS / SALE / EVERYONE / NEXT OWNER — one
+ * line each, a field longer than the rows' area clipping to
+ * its prefix, the DESCRIPTION wrapped to two lines with "..."
+ * on the cut. A status longer than the panel clips to its
+ * centred prefix.
  */
 fun renderObjectInspectPanelPixels(
     state: ObjectInspectPanelState,
@@ -190,6 +200,8 @@ fun renderObjectInspectPanelPixels(
                 ObjectInspectPanelLayout.groupRow to groupLine,
                 ObjectInspectPanelLayout.permsRow to inspectPermsLine(entry),
                 ObjectInspectPanelLayout.saleRow to inspectSaleLine(entry),
+                ObjectInspectPanelLayout.everyoneRow to inspectEveryoneLine(entry),
+                ObjectInspectPanelLayout.nextOwnerRow to inspectNextOwnerLine(entry),
             )
             fieldLines.forEach { (row, line) ->
                 val y = (row.y * height).toInt() +

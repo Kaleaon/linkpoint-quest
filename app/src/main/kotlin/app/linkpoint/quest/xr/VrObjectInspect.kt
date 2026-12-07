@@ -36,10 +36,10 @@ import java.util.UUID
  * The PERMS line reads the owner mask — the object's current
  * owner permissions, the same reading the flat viewer's
  * properties floater leads with. The everyone and next-owner
- * masks are kept on the record for the later chunk that
- * renders them; a wearer who wants to know what *they* can do
- * with an object they do not own reads the owner mask here
- * and the everyone mask there.
+ * masks ride their own lines now (M6 step 82,
+ * docs/M6-OBJECT-INSPECT-PERMS.md): a wearer who wants to
+ * know what *they* can do with an object they do not own
+ * reads the owner mask here and the everyone mask there.
  *
  * The cache is this login's: an object inspected once is kept
  * for the login (the grid's properties do not change under
@@ -150,6 +150,30 @@ fun permWords(mask: Long): List<String> {
 fun inspectPermsLine(entry: ObjectInspectEntry): String {
     val words = permWords(entry.ownerMask)
     return if (words.isEmpty()) "PERMS: NONE" else "PERMS: ${words.joinToString(" ")}"
+}
+
+/**
+ * The EVERYONE line for [entry] — the everyone mask's words,
+ * or "EVERYONE: NONE" when it grants nothing. The everyone
+ * mask is what a wearer who does not own the object can do
+ * with it — the line the flat viewer's properties floater
+ * shows beside the owner mask.
+ */
+fun inspectEveryoneLine(entry: ObjectInspectEntry): String {
+    val words = permWords(entry.everyoneMask)
+    return if (words.isEmpty()) "EVERYONE: NONE" else "EVERYONE: ${words.joinToString(" ")}"
+}
+
+/**
+ * The NEXT OWNER line for [entry] — the next-owner mask's
+ * words, or "NEXT OWNER: NONE" when it grants nothing. The
+ * next-owner mask is what the next owner of the object may do
+ * with it once it changes hands — the line the flat viewer's
+ * properties floater shows beside the everyone mask.
+ */
+fun inspectNextOwnerLine(entry: ObjectInspectEntry): String {
+    val words = permWords(entry.nextOwnerMask)
+    return if (words.isEmpty()) "NEXT OWNER: NONE" else "NEXT OWNER: ${words.joinToString(" ")}"
 }
 
 /**

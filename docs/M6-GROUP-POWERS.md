@@ -1,6 +1,6 @@
 # M6, step 71 — a role's named powers, read from VR
 
-Landed Dec 7, 2026 — remote `PENDING` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `2db95ae3178197b6db8822c5a67ff936d9fe8e1b` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

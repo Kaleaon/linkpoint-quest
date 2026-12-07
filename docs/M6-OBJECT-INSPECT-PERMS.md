@@ -55,8 +55,10 @@ properties floater shows beside the owner mask.
   step 83 (docs/M6-OBJECT-INSPECT-SALE-TYPE.md) — verified
   three ways against the wiki, linkpoint-base and the trunk,
   and rendered on the SALE line now.
-- A refresh for a re-inspected object: still a later chunk
-  — unchanged from step 81.
+- A refresh for a re-inspected object: LANDED as step 84
+  (docs/M6-OBJECT-INSPECT-REFRESH.md) — a cached entry
+  re-asks on reopen, the old record staying visible while
+  the refresh is in flight.
 
 ## Verification
 

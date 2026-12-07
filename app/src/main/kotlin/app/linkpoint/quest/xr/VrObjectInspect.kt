@@ -59,12 +59,17 @@ import java.util.UUID
  * with no word.
  *
  * The cache is this login's: an object inspected once is kept
- * for the login (the grid's properties do not change under
- * the wearer — a re-inspect after a sale or a perm change
- * re-asks, because a cached entry opens without a request),
- * a fresh login starts empty, and a failed request stays
- * failed until the wearer reopens the view — the retry is a
- * fresh request, never a stale error. A request that went out
+ * for the login, a fresh login starts empty, and a failed
+ * request stays failed until the wearer reopens the view —
+ * the retry is a fresh request, never a stale error. A
+ * re-inspect re-asks (M6 step 84,
+ * docs/M6-OBJECT-INSPECT-REFRESH.md): the grid's properties
+ * CAN change under the wearer — a sale or a perm change after
+ * the first inspect — so reopening sends a fresh request and
+ * the reply replaces the cached record; the old record stays
+ * visible while the refresh is in flight (stale-while-revalidate),
+ * and a refresh that goes nowhere keeps the old record too,
+ * with the status line naming the miss. A request that went out
  * but was never answered stays loading: the simulator answers
  * every plain request, and a reply that never arrives is a
  * grid problem the shell cannot distinguish from a slow one,

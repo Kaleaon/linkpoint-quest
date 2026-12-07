@@ -127,10 +127,12 @@ sale state answer it.
   ADD FRIEND. Avatars are never inspectable this way: the
   touch model excludes them already (avatars are selected,
   not grabbed), so a tap always names a real in-world prim.
-- Re-inspecting a changed object: a cached entry opens
-  without a request, so a sale or a perm change after the
-  first inspect shows the old record until the cache clears
-  on a fresh login. A refresh is a later chunk.
+- Re-inspecting a changed object: LANDED as step 84
+  (docs/M6-OBJECT-INSPECT-REFRESH.md) — a cached entry
+  re-asks on reopen, and the old record stays on the panel
+  while the refresh is in flight, so a sale or a perm change
+  after the first inspect lands on the panel instead of
+  waiting for a fresh login.
 
 ## Verification
 

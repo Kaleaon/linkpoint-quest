@@ -71,8 +71,10 @@ the shell does not ride, so no SEAM entry is owed.
   layout decision, not a squeeze.
 - The base mask: not a permission anyone holds, so it
   reads nowhere — unchanged from step 82.
-- A refresh for a re-inspected object: still a later chunk
-  — unchanged from step 81.
+- A refresh for a re-inspected object: LANDED as step 84
+  (docs/M6-OBJECT-INSPECT-REFRESH.md) — a cached entry
+  re-asks on reopen, the old record staying visible while
+  the refresh is in flight.
 
 ## Verification
 

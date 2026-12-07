@@ -9115,14 +9115,20 @@ class QuestVrActivity : Activity() {
      * Opens the object inspector for [objectId] (M6 object
      * inspector, step 81 — docs/M6-OBJECT-INSPECT.md) — loop
      * thread. The view opens at once (the panel shows
-     * "LOADING..." while the request is in flight); a cached
-     * entry opens without a request — the grid's properties do
-     * not change under the wearer — and a failed entry retries
-     * on reopen (the loading mark clears the old failure). A
-     * request with nowhere to go (not connected) marks the
-     * entry failed and says so on the view's status line, so a
-     * dead request never reads as properties still coming. The
-     * tap happened with no panel up, so the view summons the
+     * "LOADING..." while the first request is in flight); a
+     * cached entry opens WITH a fresh request (M6 step 84,
+     * docs/M6-OBJECT-INSPECT-REFRESH.md) — a sale or a perm
+     * change after the first inspect shows the old record
+     * until the refresh lands, and the old record stays
+     * visible while the refresh is in flight, so the wearer
+     * never loses what they were reading to a spinner — and
+     * a failed entry retries on reopen (the loading mark
+     * clears the old failure). A request with nowhere to go
+     * (not connected) marks the entry failed and says so on
+     * the view's status line, so a dead request never reads
+     * as properties still coming; a failed refresh keeps the
+     * cached record on the panel, with the status line
+     * naming the miss. The tap happened with no panel up, so the view summons the
      * panel when it is down (the dialog's discipline — the
      * flag remembers it summoned it, so closing the inspector
      * hides the panel again). The send itself rides the
@@ -9139,9 +9145,14 @@ class QuestVrActivity : Activity() {
             inspectOpenedPanel = true
             panelController?.show()
         }
-        if (objectInspect.entryFor(objectId) != null) return
+        // Step 84 — the refresh: a cached entry re-asks on
+        // reopen (markLoading keeps the entry, so the panel
+        // shows the old record while the refresh is in
+        // flight); the status line says REFRESHING... instead
+        // of LOADING... while a record is already on show.
+        val hadEntry = objectInspect.entryFor(objectId) != null
         objectInspect = objectInspect.markLoading(objectId)
-        inspectStatus = "LOADING..."
+        inspectStatus = if (hadEntry) "REFRESHING..." else "LOADING..."
         if (regionConnect?.requestObjectProperties(objectId) != true) {
             objectInspect = objectInspect.markFailed(objectId)
             inspectStatus = "NOT CONNECTED"
@@ -9155,8 +9166,8 @@ class QuestVrActivity : Activity() {
      * when the inspector opened over a panel that was already
      * up (the chat view underneath), the panel stays, showing
      * the view underneath. The cache stands: the wearer opens
-     * the same object again from its next tap without a
-     * request.
+     * the same object again from its next tap with a fresh
+     * request (M6 step 84 — the refresh re-asks on reopen).
      */
     private fun closeInspectPanel() {
         inspectOpen = false

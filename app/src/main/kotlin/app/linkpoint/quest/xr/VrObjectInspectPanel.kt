@@ -20,6 +20,13 @@ import kotlin.math.max
  * sits inside the SALE row, clipped to its prefix like every
  * other row.
  *
+ * Step 84 (docs/M6-OBJECT-INSPECT-REFRESH.md) refreshes the
+ * inspector on reopen — a cached entry re-asks, and the old
+ * record stays on the panel while the refresh is in flight or
+ * after it fails, so the wearer never loses what they were
+ * reading to a spinner; LOADING... and COULD NOT LOAD are
+ * first-inspect states now, when no record exists yet.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -143,7 +150,11 @@ object ObjectInspectPanelLayout {
  * line each, a field longer than the rows' area clipping to
  * its prefix, the DESCRIPTION wrapped to two lines with "..."
  * on the cut. A status longer than the panel clips to its
- * centred prefix.
+ * centred prefix. A cached entry wins over loading and
+ * failed (M6 step 84): while a refresh is in flight, or
+ * after a refresh that went nowhere, the panel keeps showing
+ * the record it has — LOADING... / COULD NOT LOAD are
+ * first-inspect states, when no record exists yet.
  */
 fun renderObjectInspectPanelPixels(
     state: ObjectInspectPanelState,
@@ -178,19 +189,12 @@ fun renderObjectInspectPanelPixels(
     val linePitch = pxScale(14, height) * 2
     val entry = state.entry
     when {
-        state.loading -> {
-            drawTextCentred(
-                pixels, width, height, "LOADING...", lineScale,
-                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
-            )
-        }
-        entry == null || state.failed -> {
-            drawTextCentred(
-                pixels, width, height, "COULD NOT LOAD", lineScale,
-                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
-            )
-        }
-        else -> {
+        // Step 84 — a cached entry wins over loading and
+        // failed: a refresh in flight, or a refresh that went
+        // nowhere, keeps the record on show; LOADING... and
+        // COULD NOT LOAD are first-inspect states, when no
+        // record exists yet.
+        entry != null -> {
             val maxChars = max(1, lw / (6 * lineScale))
             // NAME / OWNER / GROUP / PERMS / SALE — one line
             // each, in the layout's rows. A blank name reads "-";
@@ -244,6 +248,18 @@ fun renderObjectInspectPanelPixels(
                     )
                 }
             }
+        }
+        state.loading -> {
+            drawTextCentred(
+                pixels, width, height, "LOADING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        }
+        else -> {
+            drawTextCentred(
+                pixels, width, height, "COULD NOT LOAD", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
         }
     }
 

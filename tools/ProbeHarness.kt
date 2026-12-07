@@ -27341,6 +27341,63 @@ fun main(args: Array<String>) {
         !copy.contentEquals(orig) && !copy.contentEquals(none) && !orig.contentEquals(none)
     }
 
+    // --- 138. M6, step 84 — the inspector refresh on reopen
+    // (docs/M6-OBJECT-INSPECT-REFRESH.md): a cached entry
+    // re-asks when the wearer taps the object again — a sale
+    // or a perm change after the first inspect shows the old
+    // record only until the refresh lands — and the old record
+    // stays on the panel while the refresh is in flight or
+    // after one that went nowhere, so the wearer never loses
+    // what they were reading to a spinner. LOADING... and
+    // COULD NOT LOAD are first-inspect states, when no record
+    // exists yet. No new wire: the refresh is the same plain
+    // RequestObjectPropertiesFamily the first inspect sends.
+    check("VrObjectInspect refresh keeps the cached entry while loading and replaces it on the reply") {
+        val first = objectInspectEntryOf(familyIncoming())
+        val cached = VrObjectInspect.EMPTY.withEntry(first)
+        val refreshing = cached.markLoading(inspectObjectId)
+        val changed = first.copy(saleType = 1, salePrice = 500, name = "Oak Table (sold)")
+        val refreshed = refreshing.withEntry(changed)
+        refreshing.entryFor(inspectObjectId) == first && refreshing.isLoading(inspectObjectId) &&
+            refreshed.entryFor(inspectObjectId) == changed &&
+            refreshed.entryFor(inspectObjectId)?.salePrice == 500 &&
+            !refreshed.isLoading(inspectObjectId) && !refreshed.hasFailed(inspectObjectId)
+    }
+    check("VrObjectInspect failed refresh keeps the cached entry") {
+        val first = objectInspectEntryOf(familyIncoming())
+        val cached = VrObjectInspect.EMPTY.withEntry(first)
+        val failed = cached.markLoading(inspectObjectId).markFailed(inspectObjectId)
+        failed.entryFor(inspectObjectId) == first && failed.hasFailed(inspectObjectId) &&
+            !failed.isLoading(inspectObjectId)
+    }
+    check("inspector render shows the cached entry while a refresh is in flight, and after a failed one") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+        val loaded = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val refreshing = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders", loading = true,
+            ),
+            1024, 512,
+        )
+        val failedRefresh = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders", failed = true,
+            ),
+            1024, 512,
+        )
+        val loading = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(loading = true), 1024, 512,
+        )
+        val failed = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(failed = true), 1024, 512,
+        )
+        refreshing.contentEquals(loaded) && failedRefresh.contentEquals(loaded) &&
+            !refreshing.contentEquals(loading) && !failedRefresh.contentEquals(failed)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

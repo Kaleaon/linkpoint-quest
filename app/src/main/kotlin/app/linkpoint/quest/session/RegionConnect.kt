@@ -30,6 +30,7 @@ import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
@@ -579,6 +580,22 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onAgentGroupData: ((Incoming.AgentGroupData) -> Unit)? = null,
+    /**
+     * Called with the wearer's per-group profile-listing
+     * flags (M6 step 65 — docs/M6-GROUP-LISTING.md): the
+     * caps AgentGroupDataUpdate event's parallel
+     * NewGroupData block, read the base's way
+     * ([groupListingFromEvent]) — group id to the flag,
+     * only for the groups the event names with a usable
+     * flag. An event that carries no listing information
+     * (the OpenSim form) never reaches here, so the
+     * listener never has to tell "no info" from
+     * "unlisted". Null means nobody listens: the event
+     * is dropped, the connect itself is unaffected.
+     * Invoked on the event queue's scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onGroupListing: ((Map<UUID, Boolean>) -> Unit)? = null,
     /**
      * Called with the wearer's worn clothing / body parts (M6
      * inventory, step 16 — docs/M6-INVENTORY.md): the decoded
@@ -1382,26 +1399,41 @@ class RegionConnect(
      * is followed — a teleport to another region, re-entered
      * through the crossing machinery with the same session /
      * agent / circuit code (the base's `ViewerSession.onEvent`
-     * rule). Any other event is not this step's concern and is
+     * rule) — and, since M6 step 65
+     * (docs/M6-GROUP-LISTING.md), AgentGroupDataUpdate, whose
+     * parallel NewGroupData block carries the per-group
+     * profile-listing flags the notices toggle sends back.
+     * Any other event is not this step's concern and is
      * ignored. A TeleportFinish with no usable Info block is
      * dropped — the session stays exactly where it is, never
-     * re-entered on a guessed destination. The re-enter runs on
-     * its own job, never inline here: the re-enter closes this
-     * region's circuit, and the queue's poll belongs to it.
+     * re-entered on a guessed destination. An
+     * AgentGroupDataUpdate that carries no listing
+     * information (the OpenSim form) reports nothing — the
+     * listener never has to tell "no info" from "unlisted".
+     * The re-enter runs on its own job, never inline here:
+     * the re-enter closes this region's circuit, and the
+     * queue's poll belongs to it.
      * A teleport arrival never counts as a crossing
      * ([crossingCount] / [pendingCrossing] are the circuit's
      * CrossedRegion only) and never reports through
      * [onRegionChanged] — it reports through [onTeleportArrived].
      */
     private suspend fun onSimEvent(event: SimEvent) {
-        if (event.message != "TeleportFinish") return
-        val code = facts?.circuitCode ?: return
-        val finish = parseTeleportFinish(event.body, code) ?: return
-        queuedReenter = QueuedReenter(
-            finish.toCrossedRegionFacts(), teleport = true, circuitCode = finish.circuitCode,
-        )
-        if (reenterJob?.isActive != true) {
-            reenterJob = scope.launch { reenterLoop() }
+        when (event.message) {
+            "TeleportFinish" -> {
+                val code = facts?.circuitCode ?: return
+                val finish = parseTeleportFinish(event.body, code) ?: return
+                queuedReenter = QueuedReenter(
+                    finish.toCrossedRegionFacts(), teleport = true, circuitCode = finish.circuitCode,
+                )
+                if (reenterJob?.isActive != true) {
+                    reenterJob = scope.launch { reenterLoop() }
+                }
+            }
+            "AgentGroupDataUpdate" -> {
+                val listing = groupListingFromEvent(event.body)
+                if (listing.isNotEmpty()) onGroupListing?.invoke(listing)
+            }
         }
     }
 
@@ -2181,23 +2213,21 @@ class RegionConnect(
      * returns true, and the grid's next
      * AgentGroupDataUpdate confirms it.
      *
-     * The listing flag rides as true, the grid default: the
-     * shell holds no per-group listInProfile — the
-     * AgentGroupDataUpdate block that carries acceptNotices
-     * carries no listing flag, and the base keeps its copy
-     * from the AvatarGroupsReply the shell never asks for —
-     * so a toggle from VR only means to move the notices
-     * half. A wearer who opted a group out of their
-     * profile listing on the flat viewer would have it
-     * re-listed by toggling notices here; carrying the
-     * real flag waits on the AvatarGroupsReply fetch, a
-     * named later chunk. Returns false — and sends
+     * The listing flag is the caller's to carry: the
+     * membership's per-group `listInProfile` (M6 step 65 —
+     * docs/M6-GROUP-LISTING.md), defaulting to true, the
+     * grid default, when the caps event never carried it.
+     * Step 64 sent a hardcoded true because the shell held
+     * no copy of the flag; the flag now rides from the
+     * membership, so a group the wearer opted out of their
+     * profile listing on the flat viewer is not re-listed
+     * by toggling notices here. Returns false — and sends
      * nothing — when not CONNECTED or with no circuit.
      */
-    fun setGroupAcceptNotices(groupId: UUID, acceptNotices: Boolean): Boolean {
+    fun setGroupAcceptNotices(groupId: UUID, acceptNotices: Boolean, listInProfile: Boolean = true): Boolean {
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
-        c.send(Messages.setGroupAcceptNotices(agentId(), sessionId(), groupId, acceptNotices, true))
+        c.send(Messages.setGroupAcceptNotices(agentId(), sessionId(), groupId, acceptNotices, listInProfile))
         return true
     }
 

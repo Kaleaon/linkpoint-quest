@@ -67,6 +67,20 @@ data class MembershipEntry(
      * whose update never arrived.
      */
     val acceptNotices: Boolean = true,
+    /**
+     * Whether the group shows in our profile (M6 step 65 —
+     * docs/M6-GROUP-LISTING.md): the caps
+     * AgentGroupDataUpdate event's parallel NewGroupData
+     * block carries it per group, and the notices toggle
+     * sends this flag back with the acceptance — so a
+     * group the wearer opted out of their profile listing
+     * on the flat viewer is not re-listed by toggling
+     * notices here. Null while the event never carried
+     * it: the toggle then sends true, the grid default,
+     * exactly as step 64 did — "no listing info" is not
+     * "unlisted".
+     */
+    val listInProfile: Boolean? = null,
 ) {
     /** The label the wearer sees: the group's real name, or the "Group chat" fallback while unnamed. */
     fun displayName(): String = name.ifBlank { GROUP_FALLBACK_NAME }
@@ -133,6 +147,35 @@ data class VrMembership(
         return copy(entries = entries + (groupId to entry.copy(acceptNotices = acceptNotices)))
     }
 
+    /**
+     * The profile-listing flags merged in (M6 step 65 —
+     * docs/M6-GROUP-LISTING.md): the caps
+     * AgentGroupDataUpdate event's per-group flags, as
+     * [groupListingFromEvent] reads them — only the
+     * groups this membership already holds gain or
+     * refresh a flag, so a flag for a group the wearer
+     * is not in can never invent a membership, and a
+     * group the event does not name keeps the flag it
+     * had. An empty map returns the same list, so an
+     * OpenSim event (no listing information at all)
+     * changes nothing.
+     * Returns this list unchanged when nothing gains or
+     * changes a flag.
+     */
+    fun withListInProfile(listing: Map<UUID, Boolean>): VrMembership {
+        if (listing.isEmpty()) return this
+        var changed = false
+        var updated = entries
+        for ((id, flag) in listing) {
+            val entry = updated[id] ?: continue
+            if (entry.listInProfile == flag) continue
+            updated = updated + (id to entry.copy(listInProfile = flag))
+            changed = true
+        }
+        if (!changed) return this
+        return copy(entries = updated)
+    }
+
     /** The list emptied (a fresh login clears it — a new region is a new membership list). */
     fun clear(): VrMembership = EMPTY
 
@@ -147,11 +190,26 @@ data class VrMembership(
          * entry (the membership is real; only the label is
          * missing) — [MembershipEntry.displayName] falls
          * back, never a name invented here.
+         *
+         * The UDP form carries no profile-listing flag, so
+         * a wholesale rebuild must not drop the one the
+         * caps event already gave us: each group's flag
+         * carries forward from [previous] (M6 step 65 —
+         * docs/M6-GROUP-LISTING.md), the base's rule for
+         * its own UDP feed ("keep the value the caps feed
+         * gave us"). A group [previous] never held starts
+         * unknown, and a group the new list drops loses
+         * its flag with its membership.
          */
-        fun fromGroupData(groups: List<GroupInfo>): VrMembership {
+        fun fromGroupData(groups: List<GroupInfo>, previous: VrMembership = EMPTY): VrMembership {
             var entries = emptyMap<UUID, MembershipEntry>()
             for (group in groups) {
-                entries = entries + (group.id to MembershipEntry(group.id, group.name, group.acceptNotices))
+                entries = entries + (
+                    group.id to MembershipEntry(
+                        group.id, group.name, group.acceptNotices,
+                        previous.member(group.id)?.listInProfile,
+                    )
+                )
             }
             return VrMembership(entries)
         }

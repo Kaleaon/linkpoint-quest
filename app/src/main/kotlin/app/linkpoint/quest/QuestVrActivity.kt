@@ -8214,7 +8214,13 @@ class QuestVrActivity : Activity() {
     private fun toggleGroupNotices(entry: MembershipEntry) {
         val name = entry.displayName()
         val next = !entry.acceptNotices
-        val sent = regionConnect?.setGroupAcceptNotices(entry.id, next) ?: false
+        // The listing flag rides from the membership (M6
+        // step 65 — docs/M6-GROUP-LISTING.md): the caps
+        // event's per-group flag, or true, the grid
+        // default, while it never carried one — so a
+        // group opted out of the profile listing is not
+        // re-listed by toggling notices here.
+        val sent = regionConnect?.setGroupAcceptNotices(entry.id, next, entry.listInProfile ?: true) ?: false
         if (!sent) {
             membershipStatus = "NOT CONNECTED"
             membershipStatusError = true
@@ -10685,10 +10691,34 @@ class QuestVrActivity : Activity() {
                                         // wholesale, so a group
                                         // the grid no longer lists
                                         // leaves the view when the
-                                        // next update lands.
-                                        groupMembership = VrMembership.fromGroupData(data.groups)
+                                        // next update lands. The
+                                        // UDP form carries no
+                                        // profile-listing flag, so
+                                        // the rebuild carries each
+                                        // group's flag forward from
+                                        // the list it replaces (M6,
+                                        // step 65) — the caps
+                                        // event's flag is not lost
+                                        // to a UDP update.
+                                        groupMembership = VrMembership.fromGroupData(data.groups, groupMembership)
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // The per-group profile-listing
+                                // flags (M6, step 65 —
+                                // docs/M6-GROUP-LISTING.md):
+                                // the caps AgentGroupDataUpdate
+                                // event's parallel NewGroupData
+                                // block, merged into the
+                                // membership without touching
+                                // its names or its notice
+                                // acceptance. The callback fires
+                                // on the event queue's scope, so
+                                // the rewrite posts to the UI
+                                // thread.
+                                onGroupListing = { listing ->
+                                    groupMembership = groupMembership.withListInProfile(listing)
+                                    runOnUiThread { renderStatus() }
                                 },
                                 // The coarse nearby list (M6 radar,
                                 // step 28 — docs/M6-COARSE-NEARBY.md):

@@ -1687,6 +1687,28 @@ section, docs/M2-RIG-PLACEMENT.md.
   leave arm untouched). Host-verified by ProbeHarness
   section 118 (9 checks, harness 1852 total). Still owed:
   first run on a Quest.
+- [x] The real profile-listing flag on the notices toggle from VR, step 65 (landed Dec 7,
+  2026 — docs/M6-GROUP-LISTING.md): the pure-Kotlin
+  `groupListingFromEvent` (the caps AgentGroupDataUpdate
+  event's parallel NewGroupData block, read the base's
+  way — group id to flag, by index; an OpenSim event
+  with no NewGroupData yields an empty map, never a
+  false) + `MembershipEntry.listInProfile` (null while
+  the event never carried it) + `VrMembership
+  .withListInProfile` (the merge, only into members) +
+  `fromGroupData` carrying each group's flag forward
+  across the UDP rebuild (the base's "keep the value
+  the caps feed gave us" rule) + the region connect's
+  `onGroupListing` listener on the event queue's
+  AgentGroupDataUpdate arm + `setGroupAcceptNotices`
+  carrying the stored flag instead of a hardcoded true.
+  The step-64 doc's "AvatarGroupsReply fetch" naming
+  was imprecise — the base's reply decode yields one
+  reply-wide bool, not a flag per group, so no reply
+  fetch could have carried it; the caps event the shell
+  already polls does. Host-verified by ProbeHarness
+  section 119 (10 checks, harness 1862 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -611,6 +611,7 @@ import app.linkpoint.quest.xr.MembershipPanelMode
 import app.linkpoint.quest.xr.MembershipPanelState
 import app.linkpoint.quest.xr.MembershipRow
 import app.linkpoint.quest.xr.VrMembership
+import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
@@ -23867,6 +23868,149 @@ fun main(args: Array<String>) {
         val row = MembershipRow(leaveGroupA, "Furries of the Grid")
         val shut = row.copy(acceptNotices = false)
         row.acceptNotices && !shut.acceptNotices && shut.id == leaveGroupA
+    }
+
+    // --- 119. M6, step 65 — the real profile-listing flag
+    // on the notices toggle (docs/M6-GROUP-LISTING.md):
+    // the caps AgentGroupDataUpdate event's parallel
+    // NewGroupData block, read the base's way, carries
+    // the per-group listInProfile the step-64 toggle had
+    // to send as a hardcoded true — so a group opted out
+    // of the profile listing is no longer re-listed by
+    // toggling notices. The UDP form carries no flag at
+    // all, so a wholesale rebuild carries each group's
+    // flag forward from the list it replaces, and an
+    // OpenSim event (no NewGroupData) changes nothing.
+    // The step-64 doc named the AvatarGroupsReply fetch
+    // as the chunk that would carry the flag — that
+    // naming was imprecise: the base's reply decode
+    // yields one reply-wide bool, not a flag per group,
+    // so no reply fetch could have carried it.
+    check("groupListingFromEvent reads the parallel NewGroupData block by index, the base's way") {
+        val body = mapOf<String, Any?>(
+            "GroupData" to listOf(
+                mapOf<String, Any?>("GroupID" to leaveGroupA, "GroupName" to "Furries of the Grid"),
+                mapOf<String, Any?>("GroupID" to leaveGroupB, "GroupName" to "Quiet Builders"),
+            ),
+            "NewGroupData" to listOf(
+                mapOf<String, Any?>("ListInProfile" to false),
+                mapOf<String, Any?>("ListInProfile" to true),
+            ),
+        )
+        val listing = groupListingFromEvent(body)
+        listing.size == 2 && listing[leaveGroupA] == false && listing[leaveGroupB] == true
+    }
+    check("an OpenSim event with no NewGroupData yields an empty map, never a false") {
+        val body = mapOf<String, Any?>(
+            "GroupData" to listOf(
+                mapOf<String, Any?>("GroupID" to leaveGroupA, "GroupName" to "Furries of the Grid"),
+            ),
+        )
+        groupListingFromEvent(body).isEmpty()
+    }
+    check("a NewGroupData entry past the GroupData list contributes nothing") {
+        val body = mapOf<String, Any?>(
+            "GroupData" to listOf(
+                mapOf<String, Any?>("GroupID" to leaveGroupA, "GroupName" to "Furries of the Grid"),
+            ),
+            "NewGroupData" to listOf(
+                mapOf<String, Any?>("ListInProfile" to false),
+                mapOf<String, Any?>("ListInProfile" to true),
+            ),
+        )
+        val listing = groupListingFromEvent(body)
+        listing.size == 1 && listing[leaveGroupA] == false
+    }
+    check("a non-boolean ListInProfile contributes nothing") {
+        val body = mapOf<String, Any?>(
+            "GroupData" to listOf(
+                mapOf<String, Any?>("GroupID" to leaveGroupA, "GroupName" to "Furries of the Grid"),
+            ),
+            "NewGroupData" to listOf(
+                mapOf<String, Any?>("ListInProfile" to "yes"),
+            ),
+        )
+        groupListingFromEvent(body).isEmpty()
+    }
+    check("a GroupData entry without an id still consumes its NewGroupData slot") {
+        val body = mapOf<String, Any?>(
+            "GroupData" to listOf(
+                mapOf<String, Any?>("GroupName" to "Nameless"),
+                mapOf<String, Any?>("GroupID" to leaveGroupB, "GroupName" to "Quiet Builders"),
+            ),
+            "NewGroupData" to listOf(
+                mapOf<String, Any?>("ListInProfile" to true),
+                mapOf<String, Any?>("ListInProfile" to false),
+            ),
+        )
+        val listing = groupListingFromEvent(body)
+        listing.size == 1 && listing[leaveGroupB] == false
+    }
+    check("a later entry for the same group id wins") {
+        val body = mapOf<String, Any?>(
+            "GroupData" to listOf(
+                mapOf<String, Any?>("GroupID" to leaveGroupA, "GroupName" to "Furries of the Grid"),
+                mapOf<String, Any?>("GroupID" to leaveGroupA, "GroupName" to "Furries of the Grid"),
+            ),
+            "NewGroupData" to listOf(
+                mapOf<String, Any?>("ListInProfile" to true),
+                mapOf<String, Any?>("ListInProfile" to false),
+            ),
+        )
+        val listing = groupListingFromEvent(body)
+        listing.size == 1 && listing[leaveGroupA] == false
+    }
+    check("withListInProfile merges only into members, keeps the unnamed, drops the unknown, and an empty map returns the same list") {
+        val listed = VrMembership.fromGroupData(
+            listOf(
+                GroupInfo(leaveGroupA, "Furries of the Grid", true),
+                GroupInfo(leaveGroupB, "Quiet Builders", true),
+            ),
+        )
+        val stranger = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val merged = listed.withListInProfile(mapOf(leaveGroupA to false, stranger to true))
+        merged.member(leaveGroupA)?.listInProfile == false &&
+            merged.member(leaveGroupB)?.listInProfile == null &&
+            merged.member(stranger) == null && merged.count == 2 &&
+            listed.withListInProfile(emptyMap()) === listed &&
+            merged.withListInProfile(mapOf(leaveGroupA to false)) === merged
+    }
+    check("fromGroupData carries the listing flag across the UDP rebuild, and without a previous list it stays unknown") {
+        val seeded = VrMembership.fromGroupData(
+            listOf(GroupInfo(leaveGroupA, "Furries of the Grid", true)),
+        ).withListInProfile(mapOf(leaveGroupA to false))
+        val rebuilt = VrMembership.fromGroupData(
+            listOf(GroupInfo(leaveGroupA, "Furries of the Grid", false)),
+            seeded,
+        )
+        val fresh = VrMembership.fromGroupData(
+            listOf(GroupInfo(leaveGroupA, "Furries of the Grid", true)),
+        )
+        rebuilt.member(leaveGroupA)?.listInProfile == false &&
+            rebuilt.member(leaveGroupA)?.acceptNotices == false &&
+            fresh.member(leaveGroupA)?.listInProfile == null
+    }
+    check("setGroupAcceptNotices sends the stored listing flag, false when the group opted out") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.setGroupAcceptNotices(leaveGroupA, false, false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.SetGroupAcceptNotices }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the group id,
+        // the new acceptance, the listing flag.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.bool() == false && r?.bool() == false
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("a membership entry defaults to an unknown listing flag") {
+        MembershipEntry(leaveGroupA).listInProfile == null &&
+            MembershipEntry(leaveGroupA, listInProfile = true).listInProfile == true
     }
 
     println()

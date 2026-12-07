@@ -1,6 +1,6 @@
 # M6, step 48 — the wearer's L$ balance (Dec 6, 2026)
 
-Landed Dec 6, 2026 (remote —). Still
+Landed Dec 6, 2026 (remote 4ade93b2e35c61e8c6e7bcf28aca837221a4e027). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The flat viewer shows the wearer's L$ balance in its status

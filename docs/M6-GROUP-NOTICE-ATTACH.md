@@ -1,6 +1,6 @@
 # M6, step 62 — attach an inventory item to a group notice from VR (Dec 7, 2026)
 
-Remote: <sha> (tree <tree>, parent <parent>).
+Remote: 4b15688f1f894e8e2bda2cf06e875bec59262960 (tree 6c807e9636d872a105154589bc8767e9bc83435a, parent 431c234fa64a161c5b61fef41f06006ddafa18f5).
 
 A group notice, with an attachment at last: the composer
 gains an ATTACH band under the answer row, and ATTACH

@@ -1,6 +1,6 @@
 # M6, step 66 — a group's member list, read from VR (Dec 7, 2026)
 
-Remote: <filled after landing>.
+Remote: 35e9b04278066dcd162441589378c52122c78f6e (tree bd6bc95b785b9232396dc7b5656f9029834c2638, parent 1f18eac725fd3b640c126de2a25881794f7fb756).
 
 The membership detail names a group and its notices,
 but not the people in it. This step adds the member

@@ -1,6 +1,6 @@
 # M6, step 51 — group invitations: receive + answer (Dec 6, 2026)
 
-Landed Dec 6, 2026 (remote TBD). Still UNVERIFIED-ON-DEVICE:
+Landed Dec 6, 2026 (remote 9fe06e0ae57d0b536112516aac87bf2b9b6dada8). Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
 The flat viewer has group invitations: another resident invites you
@@ -138,8 +138,8 @@ online IM and the offline capability.
 
 ## Verification
 
-Host-verified by ProbeHarness section 105 (TBD checks, harness
-TBD total): the bucket shapes (20-byte fee+role, 4-byte fee-only,
+Host-verified by ProbeHarness section 105 (25 checks, harness
+1695 total): the bucket shapes (20-byte fee+role, 4-byte fee-only,
 5-byte cap-flag — the flag never marking offline), the dialog-3
 filter, the self-ignore, the "Resident" fallback + upgrade, the
 short-bucket drop, the answered re-offer ignore / unanswered

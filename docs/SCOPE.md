@@ -1434,7 +1434,7 @@ section, docs/M2-RIG-PLACEMENT.md.
   the region scope with the buttons dimmed while it is in flight
   and "NOT SENT" when it never lands) + `groupInviteLine()` on
   the flat status line. Host-verified by ProbeHarness section
-  105 (TBD checks, harness TBD total). Still owed: first run on
+  105 (25 checks, harness 1695 total). Still owed: first run on
   a Quest.
 - [ ] First run on a Quest.
 

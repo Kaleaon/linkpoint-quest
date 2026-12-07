@@ -109,6 +109,18 @@ sealed class Incoming {
     ) : Incoming()
     data class AgentMovementComplete(val position: FloatArray, val lookAt: FloatArray, val regionHandle: Long) : Incoming()
     data class OnlineStatus(val ids: List<UUID>, val online: Boolean) : Incoming()
+    /**
+     * TerminateFriendship (Low 300) from the other side: [otherId]
+     * ended the friendship with us. AgentData names the
+     * recipient, the single ExBlock names the ex-friend —
+     * OpenSim's SendTerminateFriend shape, ported field-for-field
+     * from linkpoint-base (the M6 step-50 unfriend flow,
+     * docs/M6-FRIENDS-LIST.md); the android trunk parses no
+     * inbound TerminateFriendship, so this file diverges from the
+     * trunk pin by that port until a trunk re-vendor brings it in
+     * (docs/SEAM.md).
+     */
+    data class FriendshipTerminated(val otherId: UUID) : Incoming()
     data class UuidNames(val names: List<Triple<UUID, String, String>>) : Incoming()
     data class UuidGroupNames(val names: List<Pair<UUID, String>>) : Incoming()
     data class AgentGroupData(val agentId: UUID, val groups: List<GroupInfo>) : Incoming()
@@ -963,6 +975,18 @@ object Messages {
 
     fun declineFriendship(agentId: UUID, sessionId: UUID, transactionId: UUID) =
         Outgoing(Msg.DeclineFriendship, agentData(agentId, sessionId).uuid(transactionId).toByteArray(), true)
+
+    /**
+     * End the friendship with [otherId] (TerminateFriendship, Low 300):
+     * AgentData, then the single ExBlock carrying the ex-friend's id.
+     * Unencoded per the template. Ported field-for-field from
+     * linkpoint-base (`Messages.kt`) — the M6 step-50 unfriend flow
+     * (docs/M6-FRIENDS-LIST.md); the android trunk carries no
+     * builder for it, so this file diverges from the trunk pin by
+     * that port until a trunk re-vendor brings it in (docs/SEAM.md).
+     */
+    fun terminateFriendship(agentId: UUID, sessionId: UUID, otherId: UUID) =
+        Outgoing(Msg.TerminateFriendship, agentData(agentId, sessionId).uuid(otherId).toByteArray(), true)
 
     fun uuidNameRequest(ids: List<UUID>): Outgoing {
         require(ids.size in 1..255) { "1..255 ids per request" }
@@ -1898,6 +1922,10 @@ object Messages {
             Msg.OnlineNotification, Msg.OfflineNotification -> {
                 val n = r.u8()
                 Incoming.OnlineStatus(List(n) { r.uuid() }, id == Msg.OnlineNotification)
+            }
+            Msg.TerminateFriendship -> {
+                r.uuid(); r.uuid() // AgentData: our agent id, then our session id
+                Incoming.FriendshipTerminated(r.uuid())
             }
             Msg.UUIDNameReply -> {
                 val n = r.u8()

@@ -149,4 +149,18 @@ data class VrFriends(
 
     /** The list emptied (a disconnect clears it — a new region is a new friends list). */
     fun clear(): VrFriends = EMPTY
+
+    /**
+     * One friend dropped (M6 step 50 — docs/M6-FRIENDS-LIST.md):
+     * the entry for [id] leaves the list; an id that is not on
+     * it returns this list unchanged. The caller drops only
+     * after the `TerminateFriendship` send succeeds (the
+     * step-38 delete rule), and the grid's own termination
+     * notice drops the other way — both go through here, so
+     * the list never holds a friend the grid has ended.
+     */
+    fun withoutFriend(id: UUID): VrFriends {
+        if (id !in entries) return this
+        return copy(entries = entries - id)
+    }
 }

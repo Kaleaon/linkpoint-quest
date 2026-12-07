@@ -391,7 +391,7 @@ Dec 4, 2026 — the remote main head read this run).
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `a0eabb918c71d306ce85a13875754a5e82c4d639`
+  — blob `88fbfe976265b768ef3faa24dd7ff08d76cd30eb`
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored
@@ -425,7 +425,14 @@ Dec 4, 2026 — the remote main head read this run).
   44): the file now also carries `copyInventoryItem` (Low
   269), ported field-for-field from linkpoint-base — the
   android trunk carries no builder for it — same divergence
-  class as the step-16 port.
+  class as the step-16 port. The blob moved again Dec 6,
+  2026 (M6 step 50): the file now also carries
+  `terminateFriendship` (Low 300) +
+  `Incoming.FriendshipTerminated` + its decode arm, ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it and parses no inbound
+  TerminateFriendship — same divergence class as the
+  step-16 port.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

@@ -1,4 +1,5 @@
 # M6, step 39 — the friends list view (Dec 6, 2026)
+# M6, step 50 — remove a friend from VR (Dec 6, 2026)
 
 Landed Dec 6, 2026 (remote
 e2f868fc425f2db64eb7e1612129bf454318b844). Still
@@ -108,12 +109,118 @@ the list lives where the threads do.
 
 ## Not in this step
 
-- Adding / removing friends: no wire in the vendored trunk
-  yet — the flat viewer's friend add/remove rides its own
-  dialogs, and the reply's rights are kept on the entry for a
-  later step, not shown.
+- Adding friends: the flat viewer's friend add rides its own
+  dialog, and no add wire is in the vendored trunk yet.
 - The friends' rights: `rightsGiven` / `rightsHas` are kept,
   not displayed — the list shows presence, not permissions.
+
+## Step 50 — remove a friend from VR (Dec 6, 2026)
+
+The flat viewer ends friendships from its friends list; VR
+had no way to remove anyone — the wearer could only watch a
+friend go offline. This step closes that gap, both ways: the
+wearer can remove a friend, and a friend removing the wearer
+drops them from the list with a notice.
+
+### What landed
+
+- The trunk port (`app/linkpoint/core/net/Messages.kt`):
+  `Messages.terminateFriendship` (TerminateFriendship, Low
+  300 — AgentData + the single ExBlock carrying the
+  ex-friend's id, reliable, unencoded) + the
+  `Incoming.FriendshipTerminated` data class + its decode arm
+  (AgentData's two ids, then the ExBlock's id), all ported
+  field-for-field from linkpoint-base (`Messages.kt` +
+  `ViewerSession.removeFriend`, U-16). The android trunk
+  carries the message id (`Msg.TerminateFriendship`, Low 300
+  — already in the vendored `Wire.kt`) but no builder and no
+  inbound parse, so `Messages.kt` diverges from the trunk pin
+  by this port until a trunk re-vendor brings it in
+  (docs/SEAM.md — the same divergence class as the step-16
+  port; the new blob is `88fbfe97…`).
+- The pure-Kotlin `FriendRemove` arm
+  (`app/linkpoint/quest/xr/VrFriendRemove.kt`): the
+  step-38 delete arm's shape, for friends — REMOVE latches
+  the arm (a second REMOVE drops it, pending with it); a tap
+  on a friend row marks them pending ("TAP AGAIN TO REMOVE
+  <name>", " (REMOVE?)" on the row); a second tap on the same
+  friend confirms; a tap on a different friend re-targets;
+  BACK clears only the pending mark; closing the view or a
+  fresh login disarms outright. The confirm is by friend id,
+  never by name.
+- `VrFriends.withoutFriend` (`VrFriends.kt`): drops one
+  entry, returns the list unchanged for an id that is not on
+  it.
+- The region connect's `removeFriend`
+  (`RegionConnect`): a reliable TerminateFriendship on the
+  friend's id — false, sending nothing, when not CONNECTED
+  or with no circuit. The not-a-friend guard lives in the
+  activity, which holds the list (the base's
+  `ViewerSession.removeFriend` guards the same way — there is
+  no friendship to end).
+- The region connect's `onFriendshipTerminated` listener:
+  the decoded `Incoming.FriendshipTerminated` goes to the
+  listener; a missing listener drops the notice without
+  affecting the connection.
+- The friends list view (`VrFriendListPanel.kt`): the REMOVE
+  button on the IM list's FRIENDS rect
+  (`ImPanelLayout.friendsButton`, bottom-left of BACK — free
+  on this view), teal and lit while the arm is latched; the
+  hit test checks it before the rows (the rects do not
+  overlap, so the order is only a guard); the pending row
+  reads " (REMOVE?)" after its online state.
+- The activity wiring (`QuestVrActivity.kt`): the volatile
+  `friendRemove` (the region scope clears a pending mark
+  when the grid ends that friendship, while the loop thread
+  writes it on a click and reads it for the pixels — one
+  write swaps the whole arm); the volatile
+  `friendRemovedNotice` (the last friend who removed us,
+  "Resident" while unresolved); `removeFriend` (send-first —
+  the local record drops only when the send returns true,
+  the step-38 delete rule — "NOT CONNECTED" red on a failed
+  send, "NOT A FRIEND" when the id is not on the list, both
+  leaving the arm latched for a retry); the
+  `onFriendshipTerminated` listener (drops the ex-friend,
+  clears a pending removal of the same friend, names them on
+  the flat status line — " — Pyn removed you" — the base's
+  system message in VR words); `closeChatPanel` disarming the
+  arm with the view; a fresh login disarming it and clearing
+  the notice with the old account's list.
+
+### Honesty rules (step 50)
+
+- A tap while REMOVE is off is not a remove tap at all — the
+  activity opens the IM thread, so the button is the only way
+  into the arm.
+- The local record drops only when the send succeeds: the
+  base drops the friend with the send (its `removeFriend`
+  has no confirmation back — the protocol sends none to the
+  terminator), so the drop is the immediate echo of the send,
+  and a failed send keeps the friend because the grid still
+  holds them.
+- The other side's termination is never invented into a
+  removal: `withoutFriend` drops only the named id, and an
+  id that is not a friend changes nothing.
+- The notice names the ex-friend from the display-name cache
+  — "Resident" while unresolved, never a UUID.
+
+### Verification (step 50)
+
+Host-verified by ProbeHarness section 104 (9 checks, harness
+1670 total): the `terminateFriendship` builder (reliable Low
+300, 48-byte body, the three ids in order), the
+`FriendshipTerminated` decode, `withoutFriend` (drops one,
+keeps the rest, absent id is a no-op returning the same
+instance), the `FriendRemove` arm (toggle, first tap,
+confirm, re-target, disarm, clearPending, disarmed tap is
+not a remove tap), `removeFriend` on the connect (sends the
+reliable message, true; false before connect), the connect
+delivering TerminateFriendship to `onFriendshipTerminated`
+(and dropping silently with no listener), the list hit test
+(REMOVE on the friendsButton rect, BACK first, rows after,
+the gap and the status line as misses), and the list render
+(REMOVE teal, lit while armed, the pending row's mark making
+the armed pixels differ).
 
 ## Verification
 
@@ -134,6 +241,5 @@ carrying the buddy list to the friends model end to end.
 ## Still owed
 
 - First run on a Quest.
-- Adding / removing friends from VR (needs the wire + the
-  flat viewer's dialog shape).
+- Adding friends from VR (needs the wire + the flat viewer's dialog shape).
 - Showing the friends' rights anywhere (a later step's call).

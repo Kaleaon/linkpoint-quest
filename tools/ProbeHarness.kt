@@ -464,6 +464,8 @@ import app.linkpoint.quest.xr.FriendEntry
 import app.linkpoint.quest.xr.FriendListPanelHit
 import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
+import app.linkpoint.quest.xr.FriendRemove
+import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.VrFriends
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.PROFILE_ABOUT_MAX_LINES
@@ -3123,7 +3125,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "a0eabb918c71d306ce85a13875754a5e82c4d639"
+        gitBlobSha(bytes) == "88fbfe976265b768ef3faa24dd7ff08d76cd30eb"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -20946,6 +20948,143 @@ fun main(args: Array<String>) {
             LoginFormField.PAY_AMOUNT !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.PAY_AMOUNT) == "L\$ AMOUNT" &&
             PAY_AMOUNT_MAX_LENGTH == 9
+    }
+
+    // --- 104. M6, step 50 — remove a friend from VR
+    // (docs/M6-FRIENDS-LIST.md): the friends list view gains
+    // a REMOVE arm — two taps to end a friendship, the grid's
+    // `TerminateFriendship` (Low 300) going out on the second
+    // one — and the other side's termination drops the friend
+    // from the list the same way. The wire is the base's
+    // `ViewerSession.removeFriend` (U-16), ported
+    // field-for-field into the vendored trunk (the builder +
+    // the `FriendshipTerminated` decode — the android trunk
+    // carries neither, so docs/SEAM.md records the
+    // divergence, same class as the step-16 port). The local
+    // record drops only when the send succeeds (the step-38
+    // delete rule); a failed send keeps the friend, because
+    // the grid would still hold them.
+    check("terminateFriendship builds a reliable Low 300 with AgentData + the ex-friend's id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val other = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.terminateFriendship(agent, session, other)
+        val r = WireReader(out.body)
+        out.id == Msg.TerminateFriendship && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == other && r.remaining == 0
+    }
+    check("Messages.parse decodes TerminateFriendship into FriendshipTerminated") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val other = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(agent).uuid(session).uuid(other).toByteArray()
+        val m = Messages.parse(Msg.TerminateFriendship, body)
+        m is Incoming.FriendshipTerminated && m.otherId == other
+    }
+    check("VrFriends.withoutFriend drops one friend and keeps the rest; an absent id is a no-op") {
+        val list = VrFriends.fromLogin(
+            listOf(Buddy(chatOther.toString(), 1, 0), Buddy(chatOwn.toString(), 0, 3)),
+        )
+        val dropped = list.withoutFriend(chatOther)
+        val kept = list.withoutFriend(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        dropped.entries.size == 1 && dropped.entries[chatOwn] != null &&
+            dropped.entries[chatOther] == null &&
+            kept === list && kept.entries.size == 2
+    }
+    check("FriendRemove arm toggles, first-taps, confirms on the same friend, re-targets, disarms") {
+        val armed = FriendRemove.EMPTY.toggleArmed()
+        val (first, firstTap) = armed.tap(chatOther)
+        val (confirm, confirmTap) = first.tap(chatOther)
+        val (retarget, retargetTap) = first.tap(chatOwn)
+        val off = armed.toggleArmed()
+        armed.armed && armed.pendingId == null &&
+            firstTap is FriendRemoveTap.FirstTap && firstTap.friendId == chatOther &&
+            first.pendingId == chatOther &&
+            confirmTap is FriendRemoveTap.Confirm && confirmTap.friendId == chatOther &&
+            retargetTap is FriendRemoveTap.FirstTap && retargetTap.friendId == chatOwn &&
+            retarget.pendingId == chatOwn &&
+            !off.armed && off.pendingId == null &&
+            FriendRemove.EMPTY.tap(chatOther).second is FriendRemoveTap.NotArmed &&
+            first.clearPending().pendingId == null && first.clearPending().armed &&
+            first.disarm() == FriendRemove.EMPTY
+    }
+    check("removeFriend sends a reliable TerminateFriendship and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.removeFriend(chatOther)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.TerminateFriendship }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == chatOther && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.removeFriend(chatOther)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("connect delivers TerminateFriendship to onFriendshipTerminated") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.FriendshipTerminated>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onFriendshipTerminated = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.TerminateFriendship,
+            WireWriter().uuid(chatOwn).uuid(UUID.fromString("22222222-2222-2222-2222-222222222222")).uuid(chatOther).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].otherId == chatOther
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onFriendshipTerminated drops the notice silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.TerminateFriendship,
+            WireWriter().uuid(chatOwn).uuid(UUID.fromString("22222222-2222-2222-2222-222222222222")).uuid(chatOther).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("friends list hitAt maps REMOVE on the friendsButton rect, BACK first, rows after") {
+        FriendListPanelLayout.hitAt(0.1641f, 0.8086f) == FriendListPanelHit.Remove &&
+            FriendListPanelLayout.hitAt(0.5f, 0.8086f) == FriendListPanelHit.Back &&
+            FriendListPanelLayout.hitAt(0.5f, 0.12f) == FriendListPanelHit.Row(0) &&
+            // Between the rows and BACK is no hit (the gap is
+            // not a row), and neither is the status line.
+            FriendListPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            FriendListPanelLayout.hitAt(0.5f, 0.95f) == null &&
+            FriendListPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("friends list render draws REMOVE teal, lit while armed, and marks the pending row") {
+        val names = mapOf(chatOther to "Pyn")
+        val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 1, 0)))
+            .listedFriends(names)
+        val plain = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows), 1024, 512,
+        )
+        val armed = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows, removeArmed = true, removePendingId = chatOther),
+            1024, 512,
+        )
+        formIs(formPx(plain, 1024, 56, 396), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 56, 396), 94, 234, 212) &&
+            !plain.contentEquals(armed)
     }
 
     println()

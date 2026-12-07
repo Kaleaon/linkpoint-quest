@@ -511,6 +511,20 @@ class RegionConnect(
      */
     private val onOnlineStatus: ((Incoming.OnlineStatus) -> Unit)? = null,
     /**
+     * Called when another resident ends the friendship with
+     * us (M6 step 50 — docs/M6-FRIENDS-LIST.md): the decoded
+     * `Incoming.FriendshipTerminated` (TerminateFriendship,
+     * Low 300), as the circuit delivers it. The grid sends
+     * it to the other viewer when a friendship ends — the
+     * listener's model drops the ex-friend from the buddy
+     * list, and ids that are not buddies are ignored there,
+     * never invented into removals. Null means nobody
+     * listens: the notice is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onFriendshipTerminated: ((Incoming.FriendshipTerminated) -> Unit)? = null,
+    /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
      * (AgentGroupDataUpdate), as the circuit delivers it. The
@@ -1453,6 +1467,15 @@ class RegionConnect(
                 // without affecting the connection.
                 onOnlineStatus?.invoke(m)
             }
+            is Incoming.FriendshipTerminated -> {
+                // The other side ended the friendship (M6
+                // step 50 — docs/M6-FRIENDS-LIST.md): the
+                // notice goes to the listener (the activity's
+                // friends list); the connect itself never
+                // answers it, and a missing listener drops it
+                // without affecting the connection.
+                onFriendshipTerminated?.invoke(m)
+            }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file
                 // (M6 step 36 — docs/M6-MUTE-SEED.md): start
@@ -1926,6 +1949,29 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(FriendSend(offer, accept, callingCardFolder).toOutgoing(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * End the friendship with [friendId] (M6 step 50 —
+     * docs/M6-FRIENDS-LIST.md): a reliable TerminateFriendship
+     * (Low 300) carrying the ex-friend's id — the base's
+     * `ViewerSession.removeFriend` (U-16) sends exactly this,
+     * and the grid deletes both sides and delivers the same
+     * message to the other viewer. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: a
+     * removal before the movement completes, or after a
+     * disconnect, has nowhere to go. The caller owns the list
+     * state (the activity drops the friend only after this
+     * returns true, so a failed send never reads as removed)
+     * and the not-a-friend guard (the base refuses an id that
+     * is not a friend — there is no friendship to end — and
+     * the activity holds the list, so it guards there).
+     */
+    fun removeFriend(friendId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.terminateFriendship(agentId(), sessionId(), friendId))
         return true
     }
 

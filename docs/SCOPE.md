@@ -1387,6 +1387,28 @@ section, docs/M2-RIG-PLACEMENT.md.
   fresh-login clear. Host-verified by ProbeHarness section
   103 (17 checks, harness 1661 total). Still owed: first run
   on a Quest.
+- [x] Remove a friend from VR, step 50 (landed Dec 6, 2026
+  — docs/M6-FRIENDS-LIST.md): the pure-Kotlin `FriendRemove`
+  arm (REMOVE latches it, a tap on a friend row marks them
+  pending, a second tap on the same friend confirms, a tap
+  on a different friend re-targets — the step-38 delete arm's
+  shape, for friends) + `VrFriends.withoutFriend` + the
+  region connect's `removeFriend` (reliable
+  `TerminateFriendship`, Low 300 — the builder + the
+  `FriendshipTerminated` decode ported field-for-field from
+  linkpoint-base, docs/SEAM.md) + the region connect's
+  `onFriendshipTerminated` listener (the other side's
+  termination drops the friend from the list, clears a
+  pending removal of the same friend, and names them on the
+  flat status line — " — Pyn removed you") + the friends
+  list view's REMOVE button (the IM list's FRIENDS rect,
+  bottom-left of BACK, teal and lit while armed, the pending
+  row reading " (REMOVE?)") + the activity's send-first
+  remove (the local record drops only when the send returns
+  true; "NOT CONNECTED" on a failed send, "NOT A FRIEND"
+  when the id is not on the list) + the fresh-login disarm.
+  Host-verified by ProbeHarness section 104 (9 checks,
+  harness 1670 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

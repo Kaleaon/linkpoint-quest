@@ -194,6 +194,8 @@ import app.linkpoint.quest.xr.giveRecipients
 import app.linkpoint.quest.xr.renderGiveRecipientPanelPixels
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
+import app.linkpoint.quest.xr.FriendRemove
+import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
@@ -740,6 +742,21 @@ class QuestVrActivity : Activity() {
     private var friends: VrFriends = VrFriends.EMPTY
 
     /**
+     * The latest "removed you" notice (M6 step 50 —
+     * docs/M6-FRIENDS-LIST.md): the display name of the last
+     * friend who ended the friendship with us, from the
+     * region connect's onFriendshipTerminated listener
+     * (TerminateFriendship, Low 300) — "Resident" while the
+     * name is unresolved, never a UUID — or "" before the
+     * first one arrives. Volatile, like [friends]: the region
+     * scope writes it while the UI thread reads it (the flat
+     * status line), and a fresh login clears it with the
+     * session.
+     */
+    @Volatile
+    private var friendRemovedNotice: String = ""
+
+    /**
      * The profiles this login (M6 profile view, step 46 —
      * docs/M6-PROFILE.md): one entry per resident whose
      * profile the grid sent, fed by the region connect's
@@ -1138,6 +1155,20 @@ class QuestVrActivity : Activity() {
     /** The friends list view's status line (M6 step 39) — loop-thread only, like the view flag above. */
     private var friendListStatus: String = ""
     private var friendListStatusError: Boolean = false
+
+    /**
+     * The remove arm (M6 step 50 — docs/M6-FRIENDS-LIST.md):
+     * whether REMOVE is latched, and which friend id — if any
+     * — waits for its confirming second tap. Volatile: the
+     * region scope clears a pending mark when the grid ends
+     * that friendship (the onFriendshipTerminated listener)
+     * while the loop thread writes it (a panel click) and
+     * reads it (the pixels provider), and one write swaps the
+     * whole arm — no torn reads. A fresh login disarms it with
+     * the list it names.
+     */
+    @Volatile
+    private var friendRemove: FriendRemove = FriendRemove.EMPTY
 
     /**
      * The last friends-list pixels rendered for the panel +
@@ -2565,6 +2596,8 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = friendListStatus,
                 statusError = friendListStatusError,
+                removeArmed = friendRemove.armed,
+                removePendingId = friendRemove.pendingId,
             )
             val cached = lastFriendListPixels
             if (cached != null && lastFriendListState == state) return cached
@@ -4028,24 +4061,45 @@ class QuestVrActivity : Activity() {
         // the rows the panel drew. A tap on an empty row (past
         // the last friend on the page) does nothing — the row
         // index resolves against the visible entries, never
-        // past them.
+        // past them. REMOVE (M6 step 50) latches the remove
+        // arm instead: while it is latched a row tap arms or
+        // confirms a removal, never a thread — a slip of the
+        // hand can never remove the wrong friend.
         if (friendsOpen && keyboardField == null) {
             when (val hit = FriendListPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
+                FriendListPanelHit.Remove -> {
+                    friendRemove = friendRemove.toggleArmed()
+                    friendListStatus = if (friendRemove.armed) "TAP A FRIEND TO REMOVE" else ""
+                    friendListStatusError = false
+                }
                 FriendListPanelHit.Back -> {
                     friendsOpen = false
+                    friendRemove = friendRemove.clearPending()
                     friendListStatus = ""
                 }
                 is FriendListPanelHit.Row -> {
                     val names = regionConnect?.displayNames?.names ?: emptyMap()
                     val rows = friends.listedFriends(names).take(FRIEND_LIST_PANEL_VISIBLE_ROWS)
                     val row = rows.getOrNull(hit.index) ?: return
-                    imLog = imLog.ensureThread(row.id, row.name)
-                    imOpen = true
-                    imPeer = row.id
-                    imLog = imLog.markRead(row.id)
-                    friendsOpen = false
-                    imStatus = ""
+                    val (arm, tap) = friendRemove.tap(row.id)
+                    friendRemove = arm
+                    when (tap) {
+                        FriendRemoveTap.NotArmed -> {
+                            imLog = imLog.ensureThread(row.id, row.name)
+                            imOpen = true
+                            imPeer = row.id
+                            imLog = imLog.markRead(row.id)
+                            friendsOpen = false
+                            friendRemove = FriendRemove.EMPTY
+                            imStatus = ""
+                        }
+                        is FriendRemoveTap.FirstTap -> {
+                            friendListStatus = "TAP AGAIN TO REMOVE ${row.name}"
+                            friendListStatusError = false
+                        }
+                        is FriendRemoveTap.Confirm -> removeFriend(row.id, row.name)
+                    }
                 }
             }
             return
@@ -5990,6 +6044,41 @@ class QuestVrActivity : Activity() {
      * attachment as a side effect of deleting its item,
      * which is why the worn sets drop here too.
      */
+    /**
+     * Removes one friend from the friends list (M6 step 50 —
+     * docs/M6-FRIENDS-LIST.md), loop thread. The removal goes
+     * out through the region connect's `removeFriend`
+     * (reliable TerminateFriendship, Low 300, carrying the
+     * ex-friend's id — the base's `ViewerSession.removeFriend`,
+     * U-16). An id that is not a friend sends nothing (the
+     * base's guard — there is no friendship to end), and a
+     * send with nowhere to go says "NOT CONNECTED", red, and
+     * sends nothing, leaving the arm latched so the wearer
+     * retries from the same row. The local record drops only
+     * when the send returns true (the step-38 delete rule),
+     * the pending mark clears, and the status names the
+     * removal ("REMOVED <name>") — the grid deletes both
+     * sides, and its TerminateFriendship to the other viewer
+     * is the only confirmation the protocol sends.
+     */
+    private fun removeFriend(friendId: UUID, friendName: String) {
+        if (friendId !in friends.entries) {
+            friendListStatus = "NOT A FRIEND"
+            friendListStatusError = true
+            return
+        }
+        val sent = regionConnect?.removeFriend(friendId) ?: false
+        if (!sent) {
+            friendListStatus = "NOT CONNECTED"
+            friendListStatusError = true
+            return
+        }
+        friends = friends.withoutFriend(friendId)
+        friendRemove = friendRemove.clearPending()
+        friendListStatus = "REMOVED $friendName"
+        friendListStatusError = false
+    }
+
     private fun deleteInventoryItem(item: InventoryItem) {
         val name = wearDisplayName(item)
         val sent = regionConnect?.removeInventoryItem(item.id) ?: false
@@ -6438,7 +6527,10 @@ class QuestVrActivity : Activity() {
         // is a sub-view of the IM view, so it closes with the
         // chat panel; the list itself stands, and the wearer
         // opens it again from the IM list's FRIENDS button.
+        // The remove arm goes with it (M6 step 50) — a live
+        // confirm never stands while the panel is down.
         friendsOpen = false
+        friendRemove = FriendRemove.EMPTY
         friendListStatus = ""
         // The resident profile goes with it too (M6 step 46)
         // — it is a sub-view of the IM thread view, so it
@@ -6784,6 +6876,7 @@ class QuestVrActivity : Activity() {
             groupLine() +
             offerLine() +
             friendLine() +
+            friendRemovedLine() +
             lureLine() +
             dialogLine() +
             questionLine() +
@@ -7036,6 +7129,20 @@ class QuestVrActivity : Activity() {
         val latest = friendLog.latestEntry ?: return ""
         return " — Friend request: ${latest.describe()}" +
             if (friendLog.totalUnanswered > 0) " (${friendLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Pyn removed you" while any friend has ended the
+     * friendship with us (M6 step 50), or "" before the first
+     * one — the base's system message for the other side's
+     * TerminateFriendship, in VR words. The notice stands
+     * until a fresh login clears it: the friendship is gone
+     * either way, and the status line is not a reader.
+     */
+    private fun friendRemovedLine(): String {
+        val notice = friendRemovedNotice
+        if (notice.isEmpty()) return ""
+        return " — $notice"
     }
 
     /**
@@ -7847,6 +7954,15 @@ class QuestVrActivity : Activity() {
                         // login disarms it instead of offering
                         // the old item's confirm.
                         inventoryDelete = InventoryDelete.EMPTY
+                        // The remove arm goes with it (M6,
+                        // step 50): it names a friend from the
+                        // old account's list, so a fresh login
+                        // disarms it instead of offering the
+                        // old friend's confirm — and the
+                        // "removed you" notice goes with the
+                        // old account too.
+                        friendRemove = FriendRemove.EMPTY
+                        friendRemovedNotice = ""
                         // The move arm goes with it too (M6,
                         // step 40): it names an item from the
                         // old account's inventory, so a fresh
@@ -8275,6 +8391,29 @@ class QuestVrActivity : Activity() {
                                     if (unresolved.isNotEmpty()) {
                                         regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
                                     }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // The other side ended the friendship
+                                // (M6 step 50 —
+                                // docs/M6-FRIENDS-LIST.md): the
+                                // ex-friend leaves the buddy list,
+                                // and a pending removal of the same
+                                // friend clears with them — the arm
+                                // can never confirm a removal of
+                                // someone already gone. The notice
+                                // names them on the flat status line
+                                // (the base's system message, in VR
+                                // words). The callback fires on the
+                                // region scope, so the rewrite posts
+                                // to the UI thread.
+                                onFriendshipTerminated = { terminated ->
+                                    val name = regionConnect?.displayNames?.names?.get(terminated.otherId)
+                                        ?: "Resident"
+                                    friends = friends.withoutFriend(terminated.otherId)
+                                    if (friendRemove.pendingId == terminated.otherId) {
+                                        friendRemove = friendRemove.clearPending()
+                                    }
+                                    friendRemovedNotice = "$name REMOVED YOU"
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Script dialogs (M6 step 29 —

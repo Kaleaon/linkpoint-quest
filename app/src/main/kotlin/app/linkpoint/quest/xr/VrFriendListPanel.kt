@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import java.util.UUID
 import kotlin.math.max
 
 /**
@@ -59,19 +60,26 @@ const val FRIEND_LIST_PANEL_VISIBLE_ROWS: Int = 9
  * it. [rows] is the visible slice of the list, in view order
  * ([VrFriends.listedFriends]); [hover] is the loop thread's
  * live hover. [status] is the one-line confirmation /
- * refusal shown at the bottom.
+ * refusal shown at the bottom. [removeArmed] says REMOVE is
+ * latched (M6 step 50 — docs/M6-FRIENDS-LIST.md), and
+ * [removePendingId] is the friend waiting for its confirming
+ * second tap — their row reads " (REMOVE?)".
  */
 data class FriendListPanelState(
     val rows: List<FriendRow> = emptyList(),
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val removeArmed: Boolean = false,
+    val removePendingId: UUID? = null,
 )
 
-/** One hit of the friends list — a friend row (by visible index) or BACK. */
+/** One hit of the friends list — a friend row (by visible index), REMOVE, or BACK. */
 sealed interface FriendListPanelHit {
-    /** A tap on the [index]-th visible row — opens that friend's IM thread. */
+    /** A tap on the [index]-th visible row — opens that friend's IM thread, or arms/confirms a removal. */
     data class Row(val index: Int) : FriendListPanelHit
+    /** REMOVE — latches (or drops) the remove arm (M6 step 50). */
+    object Remove : FriendListPanelHit
     /** BACK — returns to the IM thread list. */
     object Back : FriendListPanelHit
 }
@@ -87,11 +95,18 @@ sealed interface FriendListPanelHit {
 object FriendListPanelLayout {
     /**
      * The list hit at a click's UV, or null when the click
-     * lands on no hit (title, gaps, status line). BACK wins
+     * lands on no hit (title, gaps, status line). REMOVE wins
      * over a row — the rects do not overlap, so the order is
-     * only a guard. A non-finite UV is no hit, never a crash.
+     * only a guard — and BACK wins over a row the same way. A
+     * non-finite UV is no hit, never a crash. REMOVE sits on
+     * the IM list's FRIENDS rect ([ImPanelLayout.friendsButton],
+     * bottom-left of BACK): the friends list has nothing there,
+     * and the rect is the button's own — the shared `hitAt`
+     * never sees it, so the other panels that share it need no
+     * new arm.
      */
     fun hitAt(u: Float, v: Float): FriendListPanelHit? {
+        if (ImPanelLayout.friendsButton.contains(u, v)) return FriendListPanelHit.Remove
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> FriendListPanelHit.Back
@@ -158,7 +173,12 @@ fun renderFriendListPanelPixels(
         val shown = state.rows.take(FRIEND_LIST_PANEL_VISIBLE_ROWS)
         shown.forEachIndexed { i, row ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
-            val text = row.name + if (row.online) " (online)" else " (offline)"
+            val text = row.name + if (row.online) " (online)" else " (offline)" +
+                // A pending removal's row reads " (REMOVE?)"
+                // after its state (M6 step 50) — the confirm
+                // is visible on the row itself, not only on
+                // the status line.
+                if (row.id == state.removePendingId) " (REMOVE?)" else ""
             // Online rows draw bright, offline rows dim — the
             // eye finds the reachable first, and the text names
             // the state either way, so brightness is never the
@@ -170,6 +190,25 @@ fun renderFriendListPanelPixels(
             )
         }
     }
+
+    // REMOVE: teal, bottom-left of BACK — the IM list's
+    // FRIENDS rect, free on this view (M6 step 50). Lit
+    // while the arm is latched, so the wearer sees the
+    // armed state without reading the status line.
+    val (rx, ry, rw, rh) = intArrayOf(
+        (ImPanelLayout.friendsButton.x * width).toInt(),
+        (ImPanelLayout.friendsButton.y * height).toInt(),
+        (ImPanelLayout.friendsButton.w * width).toInt(),
+        (ImPanelLayout.friendsButton.h * height).toInt(),
+    )
+    val removeHovered = state.hover?.let { ImPanelLayout.friendsButton.contains(it.u, it.v) } ?: false
+    val removeFill = if (state.removeArmed || removeHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, rx, ry, rw, rh, removeFill)
+    if (removeHovered) {
+        drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val removeY = ry + (rh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "REMOVE", valueScale, rx + rw / 2, removeY, BUTTON_TEXT)
 
     // BACK: teal, centred under the rows.
     val (bx, by, bw, bh) = intArrayOf(

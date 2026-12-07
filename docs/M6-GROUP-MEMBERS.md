@@ -106,6 +106,9 @@ stays, so the list stays.
   large-group LLSD POST. A group over 255 members
   reads as the reply's first 255, and the title
   names the total so the partial read is visible.
+  (Landed as M6, step 68 — docs/M6-GROUP-MEMBER-DATA.md:
+  when the region offers the capability the list comes
+  back whole, and the UDP reply is only the fallback.)
 - No member-to-profile jump — the detail names the
   member and stops; the jump to their profile is a
   later chunk.

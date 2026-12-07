@@ -1746,6 +1746,24 @@ section, docs/M2-RIG-PLACEMENT.md.
   no new model, no SEAM entry owed. Host-verified by
   ProbeHarness section 121 (3 checks, harness 1883
   total). Still owed: first run on a Quest.
+- [x] The GroupMemberData capability path from VR, step 68
+  (landed Dec 7, 2026 — docs/M6-GROUP-MEMBER-DATA.md):
+  the pure-Kotlin `GroupMemberData` — the base's
+  `GroupCapsProtocol` request body + reply parse, ported
+  field-for-field, the reply's `member_count` kept beside
+  the list and `last_login` read as a date, never as the
+  parser's type name — + the region connect's
+  `fetchGroupMembersViaCaps` (the base's 60 s LLSD POST,
+  null on any failure) over the region's GroupMemberData
+  capability, preferred over the UDP GroupMembersRequest,
+  which stays the fallback — + the activity asking over
+  the capability when the region offers it + the member
+  row's three-state status (Online / last seen <date> /
+  Offline) so a caps-path member is never shown offline
+  for having logged in this morning. No trunk file
+  changed, no SEAM entry owed. Host-verified by
+  ProbeHarness section 122 (14 checks, harness 1897
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

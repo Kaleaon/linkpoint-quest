@@ -269,7 +269,8 @@ fun renderGroupMembersPanelPixels(
             // "-" when it gave none; the contribution is the
             // donated square meters as a plain number; the
             // owner line names the group's owner; the status
-            // is the grid's online word, never ours.
+            // is the grid's online word — or, for a caps-path
+            // member, when it last logged in — never ours.
             val (lx, ly, lw) = intArrayOf(
                 (GroupMembersDetailLayout.detailArea.x * width).toInt(),
                 (GroupMembersDetailLayout.detailArea.y * height).toInt(),
@@ -282,7 +283,7 @@ fun renderGroupMembersPanelPixels(
                 "TITLE: ${member.title.ifBlank { "-" }}",
                 "CONTRIBUTION: ${member.contribution}",
                 "OWNER: ${if (member.isOwner) "YES" else "NO"}",
-                "STATUS: ${if (member.online) "ONLINE" else "OFFLINE"}",
+                "STATUS: ${member.statusLine()}",
             )
             lines.forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2

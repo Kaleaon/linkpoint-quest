@@ -7415,20 +7415,48 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Asks for one group's member list (M6, step 66) — loop
-     * thread or region scope. A group with a list, or with a
-     * request already out, is never re-asked: the
-     * [membersListsRequested] set is the dedup. The send
-     * itself rides the circuit's thread-safe `send`, so the
-     * loop thread may call it. A send with nowhere to go
-     * (not connected) un-marks the group and says so on the
-     * view's status line, so opening the view again retries
-     * it.
+     * Asks for one group's member list (M6, step 66 — the
+     * UDP path; M6, step 68 — the capability path,
+     * docs/M6-GROUP-MEMBER-DATA.md) — loop thread or region
+     * scope. A group with a list, or with a request already
+     * out, is never re-asked: the [membersListsRequested]
+     * set is the dedup. When the region offers the
+     * GroupMemberData capability the list comes back over
+     * one LLSD POST ([RegionConnect.fetchGroupMembersViaCaps],
+     * launched on the region scope like the inventory
+     * fetches) — the whole list, no 255 cap — and the
+     * answer joins the store straight from the fetch; when
+     * it offers none, the UDP GroupMembersRequest goes out
+     * instead and the reply lands through the listener. The
+     * send itself rides the circuit's thread-safe `send`, so
+     * the loop thread may call it. Either way a failed ask
+     * un-marks the group and says so on the view's status
+     * line, so opening the view again retries it — a
+     * request that never went out never reads as a list
+     * still coming.
      */
     private fun requestGroupMembersFor(groupId: UUID) {
         if (groupMembers.hasList(groupId) || groupId in membersListsRequested) return
         membersListsRequested = membersListsRequested + groupId
-        if (regionConnect?.requestGroupMembers(groupId) != true) {
+        val rc = regionConnect
+        if (rc?.groupMemberDataCapability != null) {
+            // The fetch never throws except on cancellation
+            // (a failed POST is a null), so no catch rides
+            // here — catching Exception would swallow the
+            // scope's own cancellation.
+            regionScope.launch {
+                val result = rc.fetchGroupMembersViaCaps(groupId)
+                if (result != null) {
+                    groupMembers = groupMembers.withMembers(result.groupId, result.members, result.memberCount)
+                } else {
+                    membersListsRequested = membersListsRequested - groupId
+                    membersStatus = "COULD NOT LOAD"
+                    membersStatusError = true
+                }
+            }
+            return
+        }
+        if (rc?.requestGroupMembers(groupId) != true) {
             membersListsRequested = membersListsRequested - groupId
             membersStatus = "COULD NOT LOAD"
             membersStatusError = true

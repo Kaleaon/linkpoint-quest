@@ -30,9 +30,10 @@ import kotlin.math.max
  * many it shows, never inventing the rest. The
  * GroupMemberData capability path (the base's large-group
  * path, an LLSD POST over the region's GroupMemberData
- * capability) is a named later chunk — the UDP request
- * answers every group the dataserver lists, and the
- * partial-list honesty is what this step owns.
+ * capability) landed as M6, step 68
+ * (docs/M6-GROUP-MEMBER-DATA.md): when the region offers
+ * the capability the list comes back whole, no 255 cap,
+ * and the UDP reply is only the fallback.
  *
  * Honesty rules, all harness-checked:
  * - The list is the grid's latest list, wholesale: each
@@ -50,9 +51,12 @@ import kotlin.math.max
  *   name.
  * - Online is the grid's word, not ours: the reply's
  *   online-status string reads "Online" / "Offline" on the
- *   UDP path, and anything else reads as offline — a
- *   member the grid never named online is never shown
- *   online.
+ *   UDP path, and anything else reads as offline — except
+ *   a caps-path last-login date, which is not an online
+ *   word at all: it reads as a last-seen, so a member the
+ *   grid never named online is never shown online, and a
+ *   member the grid never called offline is never shown
+ *   offline either.
  * - A reply for a group nobody asked about replaces its
  *   list all the same (the grid only answers a request, so
  *   an unasked reply cannot arrive) — the notices
@@ -70,7 +74,12 @@ const val GROUP_MEMBERS_PANEL_VISIBLE_ROWS: Int = 9
  * (or [CHAT_FALLBACK_SENDER] while unresolved), whether
  * the grid says they are online, their group title, and
  * whether they own the group — plus the donated square
- * meters the detail names.
+ * meters the detail names. A member from the caps path
+ * (M6, step 68 — docs/M6-GROUP-MEMBER-DATA.md) carries no
+ * live online flag: the grid reports their last login
+ * instead, so [lastLogin] holds that date and [online]
+ * stays false — the row reads "last seen <date>", never
+ * "Offline" for a member the grid never called offline.
  */
 data class GroupMemberRow(
     val id: UUID,
@@ -79,7 +88,31 @@ data class GroupMemberRow(
     val title: String = "",
     val isOwner: Boolean = false,
     val contribution: Int = 0,
+    val lastLogin: String = "",
 ) {
+    /**
+     * The online mark: "Online" for a member the grid
+     * named online, "last seen <date>" for a caps-path
+     * member whose last login the grid reported, "Offline"
+     * otherwise — a member is never shown offline on a
+     * date.
+     */
+    fun statusMark(): String = when {
+        online -> "Online"
+        lastLogin.isNotBlank() -> "last seen $lastLogin"
+        else -> "Offline"
+    }
+
+    /**
+     * The detail's STATUS line, in the panel's capitals:
+     * ONLINE, LAST SEEN <date>, or OFFLINE.
+     */
+    fun statusLine(): String = when {
+        online -> "ONLINE"
+        lastLogin.isNotBlank() -> "LAST SEEN $lastLogin"
+        else -> "OFFLINE"
+    }
+
     /**
      * One list row: the name, the title when the grid gave
      * one, and the online mark — all ASCII, so the panel
@@ -88,7 +121,7 @@ data class GroupMemberRow(
      */
     fun rowLine(): String {
         val titled = if (title.isBlank()) displayName else "$displayName - $title"
-        return "$titled (${if (online) "Online" else "Offline"})"
+        return "$titled (${statusMark()})"
     }
 
     companion object {
@@ -98,17 +131,29 @@ data class GroupMemberRow(
          * [CHAT_FALLBACK_SENDER] while it has not answered
          * — never the UUID. Online is the grid's "Online"
          * string, case-insensitive; anything else reads as
-         * offline.
+         * offline — except a caps-path last-login date,
+         * which is not an online word at all: any status
+         * string that is neither "Online" nor "Offline"
+         * is the date the caps path reported, carried as
+         * [lastLogin] so the row can say when the member
+         * was last seen instead of calling them offline.
          */
         fun fromMember(member: GroupMember, names: Map<UUID, String>): GroupMemberRow {
             val name = names[member.id]?.ifBlank { CHAT_FALLBACK_SENDER } ?: CHAT_FALLBACK_SENDER
+            val online = member.onlineStatus.equals("Online", ignoreCase = true)
+            val lastLogin = if (online || member.onlineStatus.equals("Offline", ignoreCase = true)) {
+                ""
+            } else {
+                member.onlineStatus
+            }
             return GroupMemberRow(
                 id = member.id,
                 displayName = name,
-                online = member.onlineStatus.equals("Online", ignoreCase = true),
+                online = online,
                 title = member.title,
                 isOwner = member.isOwner,
                 contribution = member.contribution,
+                lastLogin = lastLogin,
             )
         }
     }
@@ -156,12 +201,25 @@ data class VrGroupMembers(
      * Record a member-list reply (the base's `applyMembers`
      * rule): the group's list is replaced outright, and the
      * grid's total count stands beside it. A group id the
-     * reply never named keeps its old list.
+     * reply never named keeps its old list. The UDP reply
+     * (M6, step 66) carries its own count; the caps answer
+     * (M6, step 68) rides the three-argument form below.
      */
     fun withMembers(data: Incoming.GroupMembersData): VrGroupMembers =
+        withMembers(data.groupId, data.members, data.memberCount)
+
+    /**
+     * Record a member list from either path: the group, its
+     * members wholesale, and the grid's total count beside
+     * them. A group id the answer never named keeps its old
+     * list — the caps answer and the UDP reply are the same
+     * store update, so a member who left the group leaves
+     * the view whichever path answered.
+     */
+    fun withMembers(groupId: UUID, members: List<GroupMember>, memberCount: Int): VrGroupMembers =
         copy(
-            members = members + (data.groupId to data.members),
-            counts = counts + (data.groupId to data.memberCount),
+            members = this.members + (groupId to members),
+            counts = counts + (groupId to memberCount),
         )
 
     /**

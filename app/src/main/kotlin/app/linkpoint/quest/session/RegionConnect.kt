@@ -968,6 +968,38 @@ class RegionConnect(
     val inventoryCapability: String? get() = capabilities["FetchInventoryDescendents2"]
 
     /**
+     * The group-member capability URL: `GroupMemberData` when
+     * the region offers it, else null. It IS in the trunk's
+     * [Caps.WANTED] list, so the seed fetch asks for it — the
+     * base prefers this path for a group's member list (M6,
+     * step 68 — docs/M6-GROUP-MEMBER-DATA.md), and the UDP
+     * GroupMembersRequest is only the fallback.
+     */
+    val groupMemberDataCapability: String? get() = capabilities["GroupMemberData"]
+
+    /**
+     * Fetch one group's member list over the region's
+     * GroupMemberData capability (M6, step 68): the base's
+     * large-group path — one LLSD POST carrying the group id
+     * alone, answered with the whole list (no 255 cap) plus
+     * the grid's total count. Returns null when not
+     * CONNECTED, with no HTTP client, when the region does
+     * not offer the capability, when the service answers
+     * non-2xx, or when the reply does not parse. Never
+     * throws except on cancellation — a failed fetch is a
+     * null, and the caller retries it on the next open
+     * (the display-names idiom, not the inventory fetch's
+     * throwing one: a member list that never arrives reads
+     * "COULD NOT LOAD", never a crash).
+     */
+    suspend fun fetchGroupMembersViaCaps(groupId: UUID): GroupMemberDataResult? {
+        if (state != RegionConnectState.CONNECTED) return null
+        val h = http ?: return null
+        val url = groupMemberDataCapability ?: return null
+        return GroupMemberData.fetch(h, url, groupId)
+    }
+
+    /**
      * Fetch one folder's contents (M6, step 13 —
      * docs/M6-INVENTORY.md): the subfolders + items over the
      * region's FetchInventoryDescendents2 capability, parsed by
@@ -2549,9 +2581,15 @@ class RegionConnect(
      * [onGroupMembers] listener — the caller owns the store
      * (the activity asks once per view-open for a group
      * with no list, and re-asks when a leave or a fresh
-     * login drops it). Returns false — and sends nothing —
-     * when not CONNECTED or with no circuit: a request
-     * before the movement completes, or after a
+     * login drops it). This is the fallback path: when the
+     * region offers the GroupMemberData capability the
+     * activity asks through [fetchGroupMembersViaCaps]
+     * instead (M6, step 68 —
+     * docs/M6-GROUP-MEMBER-DATA.md) — the base's
+     * preference, and the only path that lists a group
+     * over 255 members whole. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: a
+     * request before the movement completes, or after a
      * disconnect, has nowhere to go.
      */
     fun requestGroupMembers(groupId: UUID): Boolean {

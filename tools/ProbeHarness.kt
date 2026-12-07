@@ -7,6 +7,7 @@ import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
+import app.linkpoint.core.llsd.LlsdDate
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
@@ -105,6 +106,7 @@ import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.BakedTextureState
 import app.linkpoint.quest.session.EnvironmentFetch
 import app.linkpoint.quest.session.FolderContents
+import app.linkpoint.quest.session.GroupMemberData
 import app.linkpoint.quest.session.InventoryFetch
 import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionChange
@@ -24399,6 +24401,249 @@ fun main(args: Array<String>) {
         !hovered.contentEquals(plain) &&
             formIs(formPx(hovered, 1024, 100, 346), 94, 234, 212) &&
             formIs(formPx(plain, 1024, 420, 414), 45, 212, 191)
+    }
+
+    // --- 122. M6, step 68 — the GroupMemberData capability
+    // path, from VR (docs/M6-GROUP-MEMBER-DATA.md): when the
+    // region offers the GroupMemberData capability the member
+    // list comes back over one LLSD POST — the whole list, no
+    // 255 cap — and the UDP GroupMembersRequest is only the
+    // fallback. A caps-path member reports a last-login date
+    // where the UDP reply reports Online / Offline, so the
+    // row reads "last seen <date>", never Offline for a
+    // member the grid never called offline.
+    fun memberDataReplyMap(): Map<String, Any?> = mapOf(
+        "group_id" to leaveGroupA,
+        "member_count" to 300,
+        "titles" to listOf("Member", "Officer"),
+        "defaults" to mapOf("default_powers" to 4L),
+        "members" to mapOf(
+            memberA.toString() to mapOf(
+                "donated_square_meters" to 256, "owner" to "Y",
+                "last_login" to LlsdDate("2026-01-01"), "title" to 1,
+            ),
+            memberB.toString() to mapOf(
+                "donated_square_meters" to 0, "owner" to "N",
+                "last_login" to LlsdDate("2026-02-02"),
+                "powers" to 9L, "title" to 0,
+            ),
+        ),
+    )
+    check("GroupMemberData.requestBody carries the group id alone as an LLSD uuid") {
+        val parsed = Llsd.parseXml(GroupMemberData.requestBody(leaveGroupA)).asLlsdMap()
+        parsed != null && parsed.size == 1 && parsed["group_id"] == leaveGroupA
+    }
+    check("GroupMemberData.parseReply parses a full reply field-for-field") {
+        val result = GroupMemberData.parseReply(memberDataReplyMap())
+        val mine = result?.members?.firstOrNull { it.id == memberA }
+        val theirs = result?.members?.firstOrNull { it.id == memberB }
+        result != null && result.groupId == leaveGroupA && result.members.size == 2 &&
+            result.memberCount == 300 &&
+            mine?.contribution == 256 && mine?.isOwner == true &&
+            mine?.powers == 4L && mine?.title == "Officer" &&
+            mine?.onlineStatus == "2026-01-01" &&
+            theirs?.contribution == 0 && theirs?.isOwner == false &&
+            theirs?.powers == 9L && theirs?.title == "Member" &&
+            theirs?.onlineStatus == "2026-02-02"
+    }
+    check("GroupMemberData.parseReply reads member_count beside the list, and the listed size when it carries none") {
+        val withCount = GroupMemberData.parseReply(memberDataReplyMap())
+        val withoutCount = GroupMemberData.parseReply(memberDataReplyMap() - "member_count")
+        withCount?.memberCount == 300 && withoutCount?.memberCount == 2
+    }
+    check("GroupMemberData.parseReply returns an empty list with no members map, and null for other shapes") {
+        val noMembers = GroupMemberData.parseReply(
+            mapOf("group_id" to leaveGroupA, "member_count" to 300),
+        )
+        val noMembersNoCount = GroupMemberData.parseReply(mapOf("group_id" to leaveGroupA))
+        GroupMemberData.parseReply(null) == null &&
+            GroupMemberData.parseReply(mapOf("nope" to 1)) == null &&
+            GroupMemberData.parseReply(mapOf("group_id" to 42)) == null &&
+            GroupMemberData.parseReply(mapOf("group_id" to "not-a-uuid")) == null &&
+            noMembers?.groupId == leaveGroupA && noMembers?.members?.isEmpty() == true &&
+            noMembers?.memberCount == 300 &&
+            noMembersNoCount?.members?.isEmpty() == true && noMembersNoCount?.memberCount == 0
+    }
+    check("GroupMemberData.parseReply skips bad member entries and reads blanks for an out-of-range title") {
+        val result = GroupMemberData.parseReply(
+            mapOf(
+                "group_id" to leaveGroupA,
+                "titles" to listOf("Member"),
+                "members" to mapOf(
+                    "not-a-uuid" to mapOf("donated_square_meters" to 1),
+                    memberA.toString() to "not a map",
+                    memberB.toString() to mapOf("title" to 7),
+                    memberC.toString() to mapOf<String, Any?>(),
+                ),
+            ),
+        )
+        val outOfRange = result?.members?.firstOrNull { it.id == memberB }
+        val bare = result?.members?.firstOrNull { it.id == memberC }
+        result != null && result.members.size == 2 && result.memberCount == 2 &&
+            outOfRange?.title == "" && outOfRange?.powers == 0L &&
+            outOfRange?.onlineStatus == "" && !outOfRange!!.isOwner &&
+            bare?.contribution == 0 && bare?.title == "" && bare?.onlineStatus == ""
+    }
+    check("GroupMemberData.lastLoginOf reads an LLSD date, a string, and nothing") {
+        GroupMemberData.lastLoginOf(LlsdDate("2026-01-01")) == "2026-01-01" &&
+            GroupMemberData.lastLoginOf("2026-02-02") == "2026-02-02" &&
+            GroupMemberData.lastLoginOf(null) == "" &&
+            GroupMemberData.lastLoginOf(42) == ""
+    }
+    check("GroupMemberData.fetch POSTs the body to the capability URL and returns the parsed answer") {
+        val xml = Llsd.toXml(memberDataReplyMap())
+        val http = FakeHttp(HttpResponse(200, xml.toByteArray(Charsets.UTF_8)))
+        val result = runBlocking {
+            GroupMemberData.fetch(http, "https://cap.example/group-members", leaveGroupA)
+        }
+        val bodyGroup = http.lastBody?.let { Llsd.parseXml(it).asLlsdMap()?.get("group_id") }
+        http.calls == 1 && http.lastUrl == "https://cap.example/group-members" &&
+            bodyGroup == leaveGroupA && result != null &&
+            result.groupId == leaveGroupA && result.members.size == 2 &&
+            result.memberCount == 300 &&
+            result.members.first { it.id == memberA }.onlineStatus == "2026-01-01"
+    }
+    check("GroupMemberData.fetch returns null on a non-2xx answer, a blank URL, and an unparseable reply") {
+        val badStatus = FakeHttp(HttpResponse(500, "boom".toByteArray(Charsets.UTF_8)))
+        val badXml = FakeHttp(HttpResponse(200, "not xml at all".toByteArray(Charsets.UTF_8)))
+        val ok = FakeHttp(HttpResponse(200, Llsd.toXml(memberDataReplyMap()).toByteArray(Charsets.UTF_8)))
+        runBlocking { GroupMemberData.fetch(badStatus, "https://cap.example/group-members", leaveGroupA) } == null &&
+            runBlocking { GroupMemberData.fetch(badXml, "https://cap.example/group-members", leaveGroupA) } == null &&
+            runBlocking { GroupMemberData.fetch(ok, "", leaveGroupA) } == null &&
+            ok.calls == 0
+    }
+    check("region connect fetchGroupMembersViaCaps returns null before connect and with no capability") {
+        val xml = Llsd.toXml(memberDataReplyMap())
+        val http = FakeHttp(HttpResponse(200, xml.toByteArray(Charsets.UTF_8)))
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val before = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val beforeOk = runBlocking { before.fetchGroupMembersViaCaps(leaveGroupA) } == null
+        scope.cancel()
+        val scope2 = connectScope()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val rc = RegionConnect(feedSession(), scope2, connectFactory(created2), http = http)
+        val connected = runBlocking { rc.connect(connectFacts()) }
+        // The caps job settles on the canned reply (no string
+        // values, so the seed parse yields an empty map) —
+        // the capability stays unoffered.
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val noCap = runBlocking { rc.fetchGroupMembersViaCaps(leaveGroupA) } == null &&
+            rc.groupMemberDataCapability == null
+        rc.disconnect(); scope2.cancel()
+        beforeOk && connected is RegionConnectResult.Connected && noCap
+    }
+    check("region connect fetchGroupMembersViaCaps returns the whole list over the capability and sends no UDP request") {
+        val xml = Llsd.toXml(memberDataReplyMap())
+        val capsXml = Llsd.toXml(mapOf("GroupMemberData" to "https://cap.example/group-members"))
+        // The seed POST answers the caps map (the capability
+        // lands the real way, through the connect's own caps
+        // fetch); the member-data POST answers the list.
+        val http = object : Http {
+            override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse =
+                HttpResponse(404, ByteArray(0))
+
+            override suspend fun post(
+                url: String,
+                body: ByteArray,
+                contentType: String,
+                headers: Map<String, String>,
+                timeoutMs: Int,
+            ): HttpResponse = when (url) {
+                "http://127.0.0.1:9000/seed" -> HttpResponse(200, capsXml.toByteArray(Charsets.UTF_8))
+                "https://cap.example/group-members" -> HttpResponse(200, xml.toByteArray(Charsets.UTF_8))
+                else -> HttpResponse(404, ByteArray(0))
+            }
+        }
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created), http = http)
+        val connected = runBlocking { rc.connect(connectFacts()) }
+        // The caps job settles on the seed reply — the
+        // capability lands from the grid's own map, never
+        // from a test-only setter (the map is read-only
+        // outside the connect).
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val fetched = runBlocking { rc.fetchGroupMembersViaCaps(leaveGroupA) }
+        val ok = connected is RegionConnectResult.Connected &&
+            rc.groupMemberDataCapability == "https://cap.example/group-members" &&
+            fetched != null && fetched.groupId == leaveGroupA &&
+            fetched.members.size == 2 && fetched.memberCount == 300 &&
+            fetched.members.first { it.id == memberA }.title == "Officer" &&
+            created[0].sent.none { it.id == Msg.GroupMembersRequest }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("VrGroupMembers.withMembers records a caps answer like a UDP reply") {
+        val members = listOf(
+            GroupMember(memberA, 100, "2026-01-01", 4L, "Officer", true),
+            GroupMember(memberB, 0, "2026-02-02", 9L, "Member", false),
+        )
+        val fromCaps = VrGroupMembers.EMPTY.withMembers(leaveGroupA, members, 300)
+        val fromUdp = VrGroupMembers.EMPTY.withMembers(
+            Incoming.GroupMembersData(
+                leaveGroupA,
+                UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                300, members,
+            ),
+        )
+        fromCaps == fromUdp && fromCaps.hasList(leaveGroupA) &&
+            fromCaps.memberCount(leaveGroupA) == 300 &&
+            fromCaps.listedMembers(leaveGroupA, mapOf(memberA to "Pyn", memberB to "Sen"))
+                .map { it.id } == listOf(memberA, memberB)
+    }
+    check("GroupMemberRow.fromMember carries a caps last-login date as lastLogin, never as offline") {
+        val caps = GroupMemberRow.fromMember(
+            GroupMember(memberA, 100, "2026-01-01", 4L, "Officer", true),
+            mapOf(memberA to "Pyn"),
+        )
+        val online = GroupMemberRow.fromMember(
+            GroupMember(memberA, 100, "Online", 4L, "Officer", true),
+            mapOf(memberA to "Pyn"),
+        )
+        val offline = GroupMemberRow.fromMember(
+            GroupMember(memberA, 100, "Offline", 4L, "Officer", true),
+            mapOf(memberA to "Pyn"),
+        )
+        !caps.online && caps.lastLogin == "2026-01-01" &&
+            online.online && online.lastLogin == "" &&
+            !offline.online && offline.lastLogin == ""
+    }
+    check("GroupMemberRow.rowLine and statusLine read the last login for a caps member") {
+        val caps = GroupMemberRow(memberA, "Pyn", false, "Officer", true, 100, "2026-01-01")
+        val online = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100)
+        val offline = GroupMemberRow(memberB, "Sen", false, "", false, 0)
+        caps.rowLine() == "Pyn - Officer (last seen 2026-01-01)" &&
+            caps.statusLine() == "LAST SEEN 2026-01-01" &&
+            online.rowLine() == "Pyn - Officer (Online)" &&
+            online.statusLine() == "ONLINE" &&
+            offline.rowLine() == "Sen (Offline)" &&
+            offline.statusLine() == "OFFLINE"
+    }
+    check("member detail render draws LAST SEEN for a caps member, ONLINE and OFFLINE for UDP members") {
+        val caps = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", false, "Officer", true, 100, "2026-01-01"),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val online = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val offline = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberB, "Sen", false, "", false, 0),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        caps.size == 1024 * 512 * 4 && !caps.contentEquals(online) &&
+            !caps.contentEquals(offline) && !online.contentEquals(offline)
     }
 
     println()

@@ -56,6 +56,7 @@ import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
+import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TeleportFinishFacts
 import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.noticeSendText
@@ -2187,6 +2188,62 @@ class RegionConnect(
             Messages.instantMessage(
                 agentId(), sessionId(), fromName, groupId, text,
                 dialog = ImDialog.SESSION_SEND, sessionIdForIm = sessionId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Announce that we started (or stopped) typing in a
+     * 1:1 conversation (M6, step 78 —
+     * docs/M6-TYPING-SEND.md): a reliable
+     * ImprovedInstantMessage with dialog 41 (StartTyping)
+     * / 42 (StopTyping) and the literal text "typing" —
+     * the base's `ViewerSession.sendTyping` (F247.1), the
+     * official viewer's `LLIMModel::sendTypingState`
+     * shape, so the peer's viewer shows us typing the way
+     * ours shows the peer typing (M6 step 7). The
+     * deterministic session id for the two agents rides
+     * the message, the same default `sendInstantMessage`
+     * uses. Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a typing notice before
+     * the movement completes, or after a disconnect, has
+     * nowhere to go. Fire-and-forget: the grid drops
+     * typing for offline recipients rather than storing
+     * it, so there is nothing to confirm — the caller owns
+     * the episode state ([VrTypingSend]), adopting the new
+     * value only when this returns true for a start.
+     */
+    fun sendTyping(toId: UUID, fromName: String, typing: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val dialog = if (typing) ImDialog.TYPING_START else ImDialog.TYPING_STOP
+        c.send(Messages.instantMessage(agentId(), sessionId(), fromName, toId, TYPING_NOTICE_TEXT, dialog = dialog))
+        return true
+    }
+
+    /**
+     * Announce that we started (or stopped) typing in a
+     * group session (M6, step 78 —
+     * docs/M6-TYPING-SEND.md): the session form of
+     * [sendTyping] — the base's
+     * `ViewerSession.sendSessionTyping`, addressing the
+     * session the way its other traffic is addressed
+     * (see [sendGroupMessage]), with the same "typing"
+     * text and dialog 41 / 42. The session id and the
+     * group id are carried separately, never assumed
+     * equal. Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit, and the caller owns
+     * the episode state the same way.
+     */
+    fun sendSessionTyping(sessionId: UUID, groupId: UUID, fromName: String, typing: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val dialog = if (typing) ImDialog.TYPING_START else ImDialog.TYPING_STOP
+        c.send(
+            Messages.instantMessage(
+                agentId(), sessionId(), fromName, groupId, TYPING_NOTICE_TEXT,
+                dialog = dialog, sessionIdForIm = sessionId,
             ),
         )
         return true

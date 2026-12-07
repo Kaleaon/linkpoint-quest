@@ -405,6 +405,9 @@ import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardLayout
 import app.linkpoint.quest.xr.VrKeyboardState
 import app.linkpoint.quest.xr.VrTyping
+import app.linkpoint.quest.xr.TypingSendAction
+import app.linkpoint.quest.xr.TypingTarget
+import app.linkpoint.quest.xr.VrTypingSend
 import app.linkpoint.quest.xr.applyKeyboardEdit
 import app.linkpoint.quest.xr.captureUnavailableReason
 import app.linkpoint.quest.xr.cursorOf
@@ -839,6 +842,20 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var imLog: VrImLog = VrImLog.EMPTY
+
+    /**
+     * The outbound typing episode (M6, step 78 —
+     * docs/M6-TYPING-SEND.md): which conversation — if any
+     * — a typing start is currently out for, so the peer
+     * (or the group session's members) see us typing
+     * while the VR keyboard is open on an IM or group
+     * composer. Loop-thread state only: the keyboard opens
+     * and closes on the loop thread, and the value is
+     * immutable, so one write swaps the whole episode —
+     * no torn reads. A fresh login starts with nothing
+     * started (a new region is a new conversation).
+     */
+    private var typingSend: VrTypingSend = VrTypingSend.EMPTY
 
     /**
      * The friends list (M6 friends list, step 39 —
@@ -6700,9 +6717,11 @@ class QuestVrActivity : Activity() {
                     ChatPanelItem.COMPOSER -> {
                         // The composer opens the VR keyboard on
                         // the draft — DONE on the keyboard
-                        // returns here.
+                        // returns here. Opening it announces
+                        // our typing to the session (M6 step 78).
                         this.keyboardField = LoginFormField.GROUP
                         keyboard.reset()
+                        beginTyping()
                     }
                     ChatPanelItem.SEND -> sendGroupDraft()
                     ChatPanelItem.DONE -> {
@@ -6910,9 +6929,11 @@ class QuestVrActivity : Activity() {
                     ChatPanelItem.COMPOSER -> {
                         // The composer opens the VR keyboard on
                         // the draft — DONE on the keyboard
-                        // returns here.
+                        // returns here. Opening it announces
+                        // our typing to the peer (M6 step 78).
                         this.keyboardField = LoginFormField.IM
                         keyboard.reset()
+                        beginTyping()
                     }
                     ChatPanelItem.SEND -> sendImDraft()
                     ChatPanelItem.DONE -> {
@@ -7664,6 +7685,12 @@ class QuestVrActivity : Activity() {
                         }
                         membershipStatusError = entry == null || refusal != null
                     }
+                    // DONE closes the keyboard — and our typing
+                    // ends with it (M6 step 78): the stop goes
+                    // out before the field clears, so the peer
+                    // never keeps a presence for a closed
+                    // composer.
+                    stopTyping()
                     this.keyboardField = null
                     keyboard.reset()
                 }
@@ -8679,6 +8706,77 @@ class QuestVrActivity : Activity() {
      * log write is one volatile swap, like the region scope's
      * own appends.
      */
+    /**
+     * Announce that we started typing (M6, step 78 —
+     * docs/M6-TYPING-SEND.md) — loop thread. Called when
+     * the VR keyboard opens on an IM or group composer:
+     * the target comes from the field it opened on (the
+     * open thread's peer, or the open session's ids) and
+     * the start goes out through the region connect's
+     * `sendTyping` / `sendSessionTyping` (dialog 41, the
+     * literal text "typing" — the base's
+     * `ViewerSession.sendTyping` shape). The new episode
+     * is adopted only when the start went out — a start
+     * that never reached the grid is not an episode, so a
+     * later stop would be a stop for a start the peer
+     * never saw. A restart's stop is best-effort (the
+     * peer's 15-second expiry bounds a stop the grid never
+     * heard); the new episode is adopted only when the
+     * new start went out, else the episode ends.
+     */
+    private fun beginTyping() {
+        val target: TypingTarget? = when (keyboardField) {
+            LoginFormField.IM -> imPeer?.let { TypingTarget.OneToOne(it) }
+            LoginFormField.GROUP -> {
+                val sessionId = groupSessionId ?: return
+                val groupId = groupLog.session(sessionId)?.groupId ?: return
+                TypingTarget.Group(sessionId, groupId)
+            }
+            else -> return
+        }
+        val (next, action) = typingSend.begin(target)
+        when (action) {
+            TypingSendAction.None -> typingSend = next
+            is TypingSendAction.Start -> {
+                if (sendTypingAction(action.target, true)) typingSend = next
+            }
+            is TypingSendAction.Restart -> {
+                sendTypingAction(action.stopTarget, false)
+                typingSend = if (sendTypingAction(action.startTarget, true)) next else VrTypingSend.EMPTY
+            }
+            is TypingSendAction.Stop -> Unit // begin never stops alone
+        }
+    }
+
+    /** One typing notice out, start or stop, to its target — true when the send went out. */
+    private fun sendTypingAction(target: TypingTarget, typing: Boolean): Boolean {
+        val fromName = viewerSession?.avatarName ?: ""
+        return when (target) {
+            is TypingTarget.OneToOne ->
+                regionConnect?.sendTyping(target.peerId, fromName, typing) ?: false
+            is TypingTarget.Group ->
+                regionConnect?.sendSessionTyping(target.sessionId, target.groupId, fromName, typing) ?: false
+        }
+    }
+
+    /**
+     * Announce that we stopped typing (M6, step 78 —
+     * docs/M6-TYPING-SEND.md) — loop thread. Called
+     * everywhere the VR keyboard closes: DONE on the
+     * keyboard, the chat panel closing, Exit VR, a fresh
+     * panel, entering the world. The stop goes out through
+     * the region connect (dialog 42) and the episode ends
+     * regardless of whether the send went out — the
+     * episode is over locally the moment the keyboard
+     * closes, and the peer's 15-second expiry bounds a
+     * stale presence. A no-op when nothing is started.
+     */
+    private fun stopTyping() {
+        val (next, action) = typingSend.end()
+        if (action is TypingSendAction.Stop) sendTypingAction(action.target, false)
+        typingSend = next
+    }
+
     private fun sendImDraft() {
         val peer = imPeer ?: return
         val thread = imLog.thread(peer) ?: return
@@ -10899,6 +10997,9 @@ class QuestVrActivity : Activity() {
         chatOpen = false
         radarOpen = false
         radarStatus = ""
+        // The keyboard goes with the panel — and our typing
+        // ends with it (M6 step 78).
+        stopTyping()
         keyboardField = null
         keyboard.reset()
         imOpen = false
@@ -11848,6 +11949,9 @@ class QuestVrActivity : Activity() {
                     // with the projection swapchains; the panel
                     // controller dies with it.
                     panelController = null
+                    // The keyboard goes with the session — and
+                    // our typing ends with it (M6 step 78).
+                    stopTyping()
                     keyboardField = null
                     keyboard.reset()
                     // The capture view goes with the panel (M5 step
@@ -11968,6 +12072,7 @@ class QuestVrActivity : Activity() {
                             // A fresh panel is a fresh keyboard (M4
                             // step 5) — a re-enter never inherits a
                             // stale keyboard view.
+                            stopTyping()
                             keyboardField = null
                             keyboard.reset()
                             // A fresh panel is a fresh capture view
@@ -12281,6 +12386,7 @@ class QuestVrActivity : Activity() {
                         // The keyboard goes with the panel (M4
                         // step 5) — the world is the UI now, and a
                         // later re-enter starts on the form.
+                        stopTyping()
                         keyboardField = null
                         keyboard.reset()
                         // The capture view goes with the panel too
@@ -12307,6 +12413,14 @@ class QuestVrActivity : Activity() {
                         // rule — nobody is typing in a conversation
                         // that has not started yet.
                         typing = VrTyping.EMPTY
+                        // The outbound typing episode goes with it
+                        // too (M6, step 78): a start out for the
+                        // old account's conversation is not a
+                        // start for the new one — and the old
+                        // circuit is gone, so there is no stop to
+                        // send; the peer's 15-second expiry ends
+                        // the stale presence on their side.
+                        typingSend = VrTypingSend.EMPTY
                         // The group log goes with it (M6 chat,
                         // step 5): same fresh-conversation rule,
                         // one session per group conversation.

@@ -1979,6 +1979,10 @@ section, docs/M2-RIG-PLACEMENT.md.
   on a Quest. Next: unlisted — the landmark surface now
   gains create alongside list and teleport; the next genuinely
   workable M6 piece is the next run's call.
+- [x] Send typing notices from VR, step 78 (landed Dec 7, 2026 —
+  docs/M6-TYPING-SEND.md): the pure-Kotlin `VrTypingSend` episode
+  (`TypingTarget` OneToOne / Group + `TypingSendAction` None / Start / Stop / Restart, one start per episode, a restart across targets, nothing sent with no target) + the region connect's `sendTyping` / `sendSessionTyping` (a reliable ImprovedInstantMessage, dialog 41 StartTyping / 42 StopTyping, the literal text "typing" — the base's `ViewerSession.sendTyping` / `sendSessionTyping`, F247.1, the official viewer's `LLIMModel::sendTypingState` shape, via the already-vendored `Messages.instantMessage` builder, so no SEAM entry is owed) + the activity announcing our typing when the VR keyboard opens on an IM or group composer and stopping it on every keyboard close (DONE, chat-panel close, Exit VR, fresh panel, entering the world), the new episode adopted only when the start went out, the end adopted regardless, and a fresh login starting with nothing started. The step-7 correction: typing in group sessions DOES exist on the send side — the base carries `sendSessionTyping` beside `sendTyping` — and `VrTyping.kt`'s "NOT in this step" paragraph now points here. Host-verified by ProbeHarness section 132 (11 checks, harness 2018 total). Still owed: first run on a Quest.
+  Next: unlisted — the typing surface is now two-way (receive step 7, send step 78); the next genuinely workable M6 piece is the next run's call.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

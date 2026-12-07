@@ -558,6 +558,10 @@ import app.linkpoint.quest.xr.LandmarkPanelState
 import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
+import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
+import app.linkpoint.quest.xr.TypingSendAction
+import app.linkpoint.quest.xr.TypingTarget
+import app.linkpoint.quest.xr.VrTypingSend
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
 import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.RigPlacement
@@ -26525,6 +26529,209 @@ fun main(args: Array<String>) {
         formIs(formPx(armed, 1024, 68, 362), 94, 234, 212) &&
             formIs(formPx(disarmed, 1024, 68, 362), 45, 212, 191) &&
             !armed.contentEquals(disarmed)
+    }
+
+    // --- 132. M6, step 78 — send typing notices from VR
+    // (docs/M6-TYPING-SEND.md): the VR keyboard opening on
+    // an IM or group composer announces our typing (dialog
+    // 41, the literal text "typing" — the base's
+    // ViewerSession.sendTyping / sendSessionTyping shape),
+    // and every keyboard close sends the stop (dialog 42).
+    // One start per episode, a restart across targets, and
+    // nothing sent when there is nobody to announce to.
+    check("TYPING_NOTICE_TEXT is the literal typing token") {
+        TYPING_NOTICE_TEXT == "typing"
+    }
+    check("VrTypingSend begin from EMPTY starts and records the target") {
+        val (next, action) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
+        action == TypingSendAction.Start(TypingTarget.OneToOne(chatOther)) &&
+            next.started && next.target == TypingTarget.OneToOne(chatOther)
+    }
+    check("VrTypingSend begin on the same target sends nothing and keeps the episode") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
+        val (next, action) = started.begin(TypingTarget.OneToOne(chatOther))
+        action == TypingSendAction.None && next == started
+    }
+    check("VrTypingSend begin on a different target restarts: stop the old, start the new") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
+        val group = TypingTarget.Group(groupA, groupA)
+        val (next, action) = started.begin(group)
+        action == TypingSendAction.Restart(TypingTarget.OneToOne(chatOther), group) &&
+            next.started && next.target == group
+    }
+    check("VrTypingSend begin with no target sends nothing and keeps the episode") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
+        val (next, action) = started.begin(null)
+        action == TypingSendAction.None && next == started &&
+            VrTypingSend.EMPTY.begin(null).let { it.first == VrTypingSend.EMPTY && it.second == TypingSendAction.None }
+    }
+    check("VrTypingSend end stops a started episode and is a no-op otherwise") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.Group(groupA, groupA))
+        val (ended, action) = started.end()
+        action == TypingSendAction.Stop(TypingTarget.Group(groupA, groupA)) &&
+            ended == VrTypingSend.EMPTY &&
+            VrTypingSend.EMPTY.end().let { it.first == VrTypingSend.EMPTY && it.second == TypingSendAction.None }
+    }
+    check("sendTyping sends a reliable ImprovedInstantMessage dialog 41 with the typing text") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendTyping(chatOther, "Test Resident", true)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msg == null) {
+            false
+        } else {
+            val r = WireReader(msg.body)
+            val agent = r.uuid()
+            val sess = r.uuid()
+            val fromGroup = r.bool()
+            val to = r.uuid()
+            val regionU32 = r.u32()
+            val region = r.uuid()
+            val pos = r.vec3()
+            val offline = r.u8()
+            val dialog = r.u8()
+            val imSession = r.uuid()
+            val timestamp = r.u32()
+            val name = r.str1()
+            val text = r.str2()
+            result is RegionConnectResult.Connected && sent && msg.reliable &&
+                agent == chatOwn &&
+                sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                !fromGroup && to == chatOther && regionU32 == 0L &&
+                region == UUID(0, 0) && pos.all { it == 0f } &&
+                offline == 0 && dialog == ImDialog.TYPING_START &&
+                imSession == Messages.imSessionId(chatOwn, chatOther) &&
+                timestamp == 0L && name == "Test Resident" && text == "typing"
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendTyping stop sends dialog 42 with the same typing text") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendTyping(chatOther, "Test Resident", false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msg == null) {
+            false
+        } else {
+            // Walk to the dialog byte + text the same way the
+            // start check does, so the two shapes stay pinned
+            // together.
+            val r = WireReader(msg.body)
+            val agent = r.uuid()
+            val sess = r.uuid()
+            val fromGroup = r.bool()
+            val to = r.uuid()
+            val regionU32 = r.u32()
+            val region = r.uuid()
+            val pos = r.vec3()
+            val offline = r.u8()
+            val dialog = r.u8()
+            val imSession = r.uuid()
+            val timestamp = r.u32()
+            val name = r.str1()
+            val text = r.str2()
+            result is RegionConnectResult.Connected && sent && msg.reliable &&
+                agent == chatOwn &&
+                sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                !fromGroup && to == chatOther && regionU32 == 0L &&
+                region == UUID(0, 0) && pos.all { it == 0f } &&
+                offline == 0 && dialog == ImDialog.TYPING_STOP &&
+                imSession == Messages.imSessionId(chatOwn, chatOther) &&
+                timestamp == 0L && name == "Test Resident" && text == "typing"
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendSessionTyping sends dialog 41 to the group on the session id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendSessionTyping(groupA, groupA, "Test Resident", true)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msg == null) {
+            false
+        } else {
+            val r = WireReader(msg.body)
+            val agent = r.uuid()
+            val sess = r.uuid()
+            val fromGroup = r.bool()
+            val to = r.uuid()
+            val regionU32 = r.u32()
+            val region = r.uuid()
+            val pos = r.vec3()
+            val offline = r.u8()
+            val dialog = r.u8()
+            val imSession = r.uuid()
+            val timestamp = r.u32()
+            val name = r.str1()
+            val text = r.str2()
+            result is RegionConnectResult.Connected && sent && msg.reliable &&
+                agent == chatOwn &&
+                sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                !fromGroup && to == groupA && regionU32 == 0L &&
+                region == UUID(0, 0) && pos.all { it == 0f } &&
+                offline == 0 && dialog == ImDialog.TYPING_START &&
+                imSession == groupA &&
+                timestamp == 0L && name == "Test Resident" && text == "typing"
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendSessionTyping stop sends dialog 42 on the session id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendSessionTyping(groupA, groupA, "Test Resident", false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msg == null) {
+            false
+        } else {
+            val r = WireReader(msg.body)
+            val agent = r.uuid()
+            val sess = r.uuid()
+            val fromGroup = r.bool()
+            val to = r.uuid()
+            val regionU32 = r.u32()
+            val region = r.uuid()
+            val pos = r.vec3()
+            val offline = r.u8()
+            val dialog = r.u8()
+            val imSession = r.uuid()
+            val timestamp = r.u32()
+            val name = r.str1()
+            val text = r.str2()
+            result is RegionConnectResult.Connected && sent && msg.reliable &&
+                agent == chatOwn &&
+                sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                !fromGroup && to == groupA && regionU32 == 0L &&
+                region == UUID(0, 0) && pos.all { it == 0f } &&
+                offline == 0 && dialog == ImDialog.TYPING_STOP &&
+                imSession == groupA &&
+                timestamp == 0L && name == "Test Resident" && text == "typing"
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("sendTyping and sendSessionTyping before connect and after disconnect send nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = !rc.sendTyping(chatOther, "Test Resident", true) &&
+            !rc.sendSessionTyping(groupA, groupA, "Test Resident", true) && created.isEmpty()
+        val result = runBlocking { rc.connect(connectFacts()) }
+        rc.disconnect()
+        val after = !rc.sendTyping(chatOther, "Test Resident", false) &&
+            !rc.sendSessionTyping(groupA, groupA, "Test Resident", false) &&
+            created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
+        scope.cancel()
+        before && result is RegionConnectResult.Connected && after
     }
 
     println()

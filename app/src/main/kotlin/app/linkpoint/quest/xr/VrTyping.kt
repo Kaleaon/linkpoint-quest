@@ -56,11 +56,16 @@ import java.util.UUID
  *   a time is membership on that pruned value; [isTyping] with
  *   a time judges the expiry itself.
  *
- * NOT in this step: announcing our own typing (no send path
- * exists for it — the grid sends typing notices to us, we do
- * not send them back), typing in group sessions (the grid's
- * typing notices are 1:1), inventory offers, friendship offers.
- * First run on a Quest is still owed.
+ * NOT in this step: inventory offers, friendship offers. The
+ * send half — announcing our own typing — landed as M6 step
+ * 78 (docs/M6-TYPING-SEND.md): the region connect's
+ * `sendTyping` / `sendSessionTyping` (dialog 41 / 42, the
+ * literal text "typing"), announced while the VR keyboard is
+ * open on an IM or group composer. Step 7's "typing in group
+ * sessions (the grid's typing notices are 1:1)" was wrong for
+ * the send side — the base carries `sendSessionTyping` beside
+ * `sendTyping` — and the correction lives in that doc. First
+ * run on a Quest is still owed.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */

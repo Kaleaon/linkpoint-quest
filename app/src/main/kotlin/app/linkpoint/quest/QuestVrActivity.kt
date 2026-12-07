@@ -309,11 +309,18 @@ import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
 import app.linkpoint.quest.xr.TeleportField
 import app.linkpoint.quest.xr.TeleportForm
+import app.linkpoint.quest.xr.TeleportHistory
+import app.linkpoint.quest.xr.TeleportHistoryHit
+import app.linkpoint.quest.xr.TeleportHistoryPanelLayout
+import app.linkpoint.quest.xr.TeleportHistoryPanelState
 import app.linkpoint.quest.xr.TeleportPanelItem
 import app.linkpoint.quest.xr.TeleportPanelLayout
 import app.linkpoint.quest.xr.TeleportPanelState
 import app.linkpoint.quest.xr.isCrossRegion
+import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
+import app.linkpoint.quest.xr.teleportHistoryPageCount
+import app.linkpoint.quest.xr.teleportHistoryPageRows
 import app.linkpoint.quest.xr.SitPanelHit
 import app.linkpoint.quest.xr.SitPanelLayout
 import app.linkpoint.quest.xr.SitPanelState
@@ -2051,6 +2058,34 @@ class QuestVrActivity : Activity() {
     private var lastLandmarkState: LandmarkPanelState? = null
 
     /**
+     * The teleport history (M6 step 60 —
+     * docs/M6-TELEPORT-HISTORY.md): the destinations this
+     * login arrived at, newest first. [teleportHistory] is
+     * volatile because the arrival listeners write it from
+     * the region scope while the pixels provider reads it on
+     * the loop thread — one volatile swap per arrival, the
+     * same pattern as the lure log. The history picker
+     * ([historyOpen]) is a sub-view of the teleport view —
+     * it replaces the form while open, and BACK returns to
+     * it; the page + the pixel cache are loop-thread only,
+     * like the landmark picker. The picker has no status of
+     * its own: nothing about it is asynchronous, so its
+     * status line stays blank and the form view's status
+     * carries the "FILLED IN <region>" confirmation after a
+     * row tap.
+     */
+    @Volatile
+    private var teleportHistory: TeleportHistory = TeleportHistory.EMPTY
+    @Volatile
+    var historyOpen: Boolean = false
+        private set
+    private var historyPage: Int = 0
+
+    /** The last history-picker pixels rendered + the state they were rendered from (M6 step 60). */
+    private var lastHistoryPixels: ByteArray? = null
+    private var lastHistoryState: TeleportHistoryPanelState? = null
+
+    /**
      * The sit view (M6 step 31 — docs/M6-SIT.md): a sub-view
      * of the teleport view — it replaces the form while open,
      * and BACK returns to it. [sitOpen] is volatile because the
@@ -3566,6 +3601,31 @@ class QuestVrActivity : Activity() {
             lastLureState = state
             return pixels
         }
+        if (historyOpen) {
+            // The teleport-history picker (M6 step 60): the
+            // login's arrivals, newest first, read live each
+            // frame, so an arrival landing while the view is
+            // open fills its rows at once. The page clamps
+            // against the live list, so a fresh login that
+            // cleared it never reads past the end.
+            val all = teleportHistory.listedEntries()
+            val count = teleportHistoryPageCount(all)
+            val page = historyPage.coerceIn(0, count - 1)
+            val state = TeleportHistoryPanelState(
+                entries = teleportHistoryPageRows(all, page),
+                page = page,
+                pageCount = count,
+                hover = hover,
+            )
+            val cached = lastHistoryPixels
+            if (cached != null && lastHistoryState == state) return cached
+            val pixels = renderTeleportHistoryPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastHistoryPixels = pixels
+            lastHistoryState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -3591,6 +3651,11 @@ class QuestVrActivity : Activity() {
                 // arriving while the view is open badges the
                 // button at once.
                 lureCount = lureLog.totalUnanswered,
+                // The HISTORY badge (M6, step 60): the recorded
+                // arrival count, read live each frame so an
+                // arrival landing while the view is open badges
+                // the button at once.
+                historyCount = teleportHistory.entries.size,
             )
             val cached = lastTeleportPixels
             if (cached != null && lastTeleportState == state) return cached
@@ -5248,13 +5313,49 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The teleport-history picker (M6 step 60): the
+        // login's arrivals, newest first — a tap on a row
+        // refills the teleport form with that destination
+        // and returns to the form view, where TELEPORT sends
+        // it again; the row never teleports by itself. A tap
+        // on an empty row (past the last arrival on the page)
+        // does nothing — the row index resolves against the
+        // visible entries, never past them.
+        if (historyOpen && keyboardField == null) {
+            val hit = TeleportHistoryPanelLayout.hitAt(click.u, click.v) ?: return
+            when (hit) {
+                is TeleportHistoryHit.HistoryRow -> {
+                    val entries = teleportHistoryPageRows(
+                        teleportHistory.listedEntries(), historyPage,
+                    )
+                    entries.getOrNull(hit.index)?.let { entry ->
+                        teleportForm = entry.form()
+                        historyOpen = false
+                        setTeleportStatus(
+                            "FILLED IN ${entry.region.uppercase()}",
+                            false,
+                        )
+                    }
+                }
+                TeleportHistoryHit.Prev -> {
+                    if (historyPage > 0) historyPage--
+                }
+                TeleportHistoryHit.Next -> {
+                    val count = teleportHistoryPageCount(teleportHistory.listedEntries())
+                    if (historyPage < count - 1) historyPage++
+                }
+                TeleportHistoryHit.Back -> historyOpen = false
+            }
+            return
+        }
         // keyboard on that field — DONE on the keyboard returns
         // here; TELEPORT sends the parsed form (the region
         // lookup, then the request); HOME sends the
         // teleport-home request with no form; LANDMARKS opens
         // the landmark picker (M6 step 21); SIT opens the sit
         // view (M6 step 31); LURES opens the lure view (M6,
-        // step 47); BACK returns to
+        // step 47); HISTORY opens the history picker (M6, step
+        // 60); BACK returns to
         // the chat view (the form + the status stand, so the
         // wearer can read the last result without retyping).
         if (teleportOpen && keyboardField == null) {
@@ -5299,6 +5400,15 @@ class QuestVrActivity : Activity() {
                     lureSessionId = null
                     lureStatus = ""
                     lureStatusError = false
+                }
+                TeleportPanelItem.HISTORY -> {
+                    // The history picker (M6, step 60) — the
+                    // panel switches from the teleport view to
+                    // the login's arrivals; BACK returns here.
+                    // The page resets to the first, so a stale
+                    // page never reads as this visit's.
+                    historyOpen = true
+                    historyPage = 0
                 }
                 TeleportPanelItem.BACK -> teleportOpen = false
             }
@@ -8920,6 +9030,11 @@ class QuestVrActivity : Activity() {
                     landmarkStatus = ""
                     landmarkStatusError = false
                     landmarkLoading = false
+                    // The history picker goes with it too (M6
+                    // step 60) — a picker from the old login
+                    // never rides into the new one.
+                    historyOpen = false
+                    historyPage = 0
                     // The sit view goes with it too (M6 step 31)
                     // — the view closes, and the pose resets: a
                     // fresh login's avatar starts standing, and
@@ -9370,6 +9485,14 @@ class QuestVrActivity : Activity() {
                         lureSessionId = null
                         lureStatus = ""
                         lureStatusError = false
+                        // The teleport history goes with it (M6,
+                        // step 60): same fresh-conversation rule
+                        // — an arrival from the old region is not
+                        // a destination in the new one. The view
+                        // closes with it.
+                        teleportHistory = TeleportHistory.EMPTY
+                        historyOpen = false
+                        historyPage = 0
                         // The group-invite log goes with it (M6,
                         // step 51): same fresh-conversation rule
                         // — an invitation from the old region is
@@ -10482,6 +10605,19 @@ class QuestVrActivity : Activity() {
                                     runOnUiThread { renderStatus() }
                                 },
                                 onTeleportLocal = {
+                                    // The arrival joins the teleport
+                                    // history (M6 step 60): a
+                                    // same-region landing is a real
+                                    // destination the wearer arrived
+                                    // at — the current region's name
+                                    // + the landed spot. The record
+                                    // happens here, at the arrival,
+                                    // never at the send, so a failed
+                                    // teleport can never pollute it.
+                                    teleportHistory = teleportHistory.withArrival(
+                                        regionConnect?.region?.name ?: "",
+                                        it.position,
+                                    )
                                     setTeleportStatus("ARRIVED", false)
                                     runOnUiThread { renderStatus() }
                                 },
@@ -10496,6 +10632,20 @@ class QuestVrActivity : Activity() {
                                 // on the region scope, so the rewrite
                                 // posts to the UI thread.
                                 onTeleportArrived = { region ->
+                                    // The arrival joins the teleport
+                                    // history (M6 step 60): a
+                                    // cross-region landing is a real
+                                    // destination the wearer arrived
+                                    // at — the destination's name +
+                                    // the landed spot from the
+                                    // re-enter. The record happens
+                                    // here, at the arrival, never at
+                                    // the send, so a failed teleport
+                                    // can never pollute it.
+                                    teleportHistory = teleportHistory.withArrival(
+                                        region.name,
+                                        region.position,
+                                    )
                                     setTeleportStatus(
                                         "ARRIVED IN " +
                                             region.name.ifBlank { "THE NEXT REGION" }.uppercase(),

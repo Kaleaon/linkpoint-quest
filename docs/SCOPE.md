@@ -1605,6 +1605,24 @@ section, docs/M2-RIG-PLACEMENT.md.
   keyboard field, separate state from the resident one.
   Host-verified by ProbeHarness section 113 (12 checks,
   harness 1789 total). Still owed: first run on a Quest.
+- [x] Teleport history from VR, step 60 (landed Dec 7, 2026 —
+  docs/M6-TELEPORT-HISTORY.md): the pure-Kotlin
+  `TeleportHistory` — the login's arrived-at destinations,
+  newest first, cap 20, recorded only at the arrival
+  (TeleportLocal for a same-region move, the TeleportFinish
+  re-enter for a cross-region one), never at the send, so
+  a failed lookup or a failed teleport can never pollute
+  the list — + the HISTORY button on the teleport view
+  (full width, teal, in the free band between the
+  cross-region hint and BACK, badged with the recorded
+  count) + the history picker (the landmark picker's
+  layout, nine rows a page; a row tap refills the form
+  and returns to it, "FILLED IN <region>" on the form's
+  status line, never teleporting by itself) + the
+  fresh-login clear. No SEAM entry is owed — no trunk
+  file changed, no new wire. Host-verified by
+  ProbeHarness section 114 (12 checks, harness 1801
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

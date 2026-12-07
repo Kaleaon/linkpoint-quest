@@ -17,7 +17,8 @@ import kotlin.math.max
  * The view: a REGION field, X / Y / Z fields, TELEPORT + HOME
  * + LANDMARKS + SIT buttons, LURES (M6, step 47 — the lure
  * view, a sub-view like the landmark picker and the sit
- * view), BACK. Tapping a field opens the VR keyboard
+ * view), HISTORY (M6, step 60 — the history picker, a
+ * sub-view like the landmark picker), BACK. Tapping a field opens the VR keyboard
  * ([VrKeyboard]) with that field as its field
  * ([LoginFormField.TELEPORT_REGION] / TELEPORT_X / TELEPORT_Y /
  * TELEPORT_Z) — the keyboard's edits land on the form, DONE on
@@ -36,7 +37,7 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, SIT, or BACK. */
+/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, SIT, LURES, HISTORY, or BACK. */
 enum class TeleportPanelItem {
     /** The region-name field — tapping it opens the VR keyboard on the region. */
     REGION,
@@ -73,6 +74,15 @@ enum class TeleportPanelItem {
      * while any lure waits for an answer.
      */
     LURES,
+    /**
+     * Opens the teleport-history picker (M6, step 60) — the
+     * destinations this login already arrived at, newest
+     * first, one tap refilling the form. The history view
+     * is a sub-view of the teleport view the way the
+     * landmark picker is. The label carries the recorded
+     * count while any arrival stands.
+     */
+    HISTORY,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -88,7 +98,9 @@ enum class TeleportPanelItem {
  * X / Y / Z row was thirds before the sit button joined it
  * (M6 step 31) — LURES at y 268..312, full width in the free
  * band between the action row and the hint (M6, step 47),
- * the cross-region hint at y 320, BACK at y 392..436 — the chat DONE's spot, so the close button sits in
+ * the cross-region hint at y 320, HISTORY at y 340..384, full
+ * width in the free band between the hint and BACK (M6, step
+ * 60), BACK at y 392..436 — the chat DONE's spot, so the close button sits in
  * the same place across views — and the status line at y 478),
  * so the layout survives any panel size.
  */
@@ -117,6 +129,14 @@ object TeleportPanelLayout {
      * anything the view already draws.
      */
     val luresButton = PanelRect(0.0469f, 0.5235f, 0.9062f, 0.0859f)
+    /**
+     * HISTORY — full width, in the free band between the
+     * cross-region hint and BACK (M6, step 60): opens the
+     * history picker. The band is empty (the hint sits at y
+     * 320 and ends at y 334, BACK starts at y 392), so the
+     * button never covers anything the view already draws.
+     */
+    val historyButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -130,6 +150,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.LANDMARKS -> landmarksButton
         TeleportPanelItem.SIT -> sitButton
         TeleportPanelItem.LURES -> luresButton
+        TeleportPanelItem.HISTORY -> historyButton
         TeleportPanelItem.BACK -> backButton
     }
 
@@ -163,6 +184,8 @@ data class TeleportPanelState(
     val arrivalHandled: Boolean = false,
     /** Lures waiting for an answer (M6, step 47) — the LURES button's badge. */
     val lureCount: Int = 0,
+    /** Arrived-at destinations recorded this login (M6, step 60) — the HISTORY button's badge. */
+    val historyCount: Int = 0,
 )
 
 /**
@@ -240,6 +263,20 @@ fun renderTeleportPanelPixels(
     drawTeleportButton(
         pixels, width, height, state,
         TeleportPanelLayout.luresButton, lureLabel, valueScale,
+    )
+
+    // HISTORY: teal, full width in the free band between the
+    // cross-region hint and BACK (M6, step 60) — badged with
+    // the recorded count while any arrival stands, like
+    // LURES above it.
+    val historyLabel = if (state.historyCount > 0) {
+        "HISTORY (${minOf(state.historyCount, 99)}${if (state.historyCount > 99) "+" else ""})"
+    } else {
+        "HISTORY"
+    }
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.historyButton, historyLabel, valueScale,
     )
 
     // The cross-region hint, centred between the action row and

@@ -425,16 +425,26 @@ import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.renderOfferPanelPixels
 import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_XY
 import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_Z
+import app.linkpoint.quest.xr.TELEPORT_HISTORY_CAP
+import app.linkpoint.quest.xr.TELEPORT_HISTORY_VISIBLE_ROWS
 import app.linkpoint.quest.xr.TeleportDestination
 import app.linkpoint.quest.xr.TeleportField
 import app.linkpoint.quest.xr.TeleportForm
+import app.linkpoint.quest.xr.TeleportHistory
+import app.linkpoint.quest.xr.TeleportHistoryEntry
+import app.linkpoint.quest.xr.TeleportHistoryHit
+import app.linkpoint.quest.xr.TeleportHistoryPanelLayout
+import app.linkpoint.quest.xr.TeleportHistoryPanelState
 import app.linkpoint.quest.xr.TeleportPanelItem
 import app.linkpoint.quest.xr.TeleportPanelLayout
 import app.linkpoint.quest.xr.TeleportPanelState
 import app.linkpoint.quest.xr.isCrossRegion
 import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
+import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
+import app.linkpoint.quest.xr.teleportHistoryPageCount
+import app.linkpoint.quest.xr.teleportHistoryPageRows
 import app.linkpoint.quest.xr.LANDMARKS_FOLDER_TYPE
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
 import app.linkpoint.quest.xr.LANDMARK_PICKER_VISIBLE_ROWS
@@ -15127,7 +15137,11 @@ fun main(args: Array<String>) {
         TeleportPanelLayout.itemAt(0.5f, 0.05f) == null &&
             TeleportPanelLayout.itemAt(0.5f, 0.625f) == null &&
             TeleportPanelLayout.itemAt(0.5f, 0.95f) == null &&
-            TeleportPanelLayout.itemAt(0.5f, 0.74f) == null &&
+            // The old 0.74 probe is the HISTORY button now
+            // (M6, step 60 — it spans v 0.6641..0.75), so the
+            // gap probe moves to the sliver between the hint
+            // text (ending ~0.652) and HISTORY.
+            TeleportPanelLayout.itemAt(0.5f, 0.658f) == null &&
             TeleportPanelLayout.itemAt(0.01f, 0.01f) == null &&
             TeleportPanelLayout.itemAt(Float.NaN, 0.5f) == null
     }
@@ -23021,6 +23035,134 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.GROUP_PAY_AMOUNT) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.GROUP_PAY_AMOUNT !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.GROUP_PAY_AMOUNT) == "L\$ AMOUNT"
+    }
+
+    // --- 114. M6, step 60 — teleport history from VR
+    // (docs/M6-TELEPORT-HISTORY.md): the destinations this
+    // login arrived at, newest first — recorded at the
+    // arrival (TeleportLocal / the TeleportFinish re-enter),
+    // never at the send, so a failed lookup or a failed
+    // teleport can never pollute the list; the history
+    // picker refills the teleport form with a tapped row,
+    // and the row never teleports by itself.
+    check("withArrival records a region and its landed spot, newest first") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
+        history.entries.size == 2 &&
+            history.entries[0] == TeleportHistoryEntry("Babbage", 64, 200, 25) &&
+            history.entries[1] == TeleportHistoryEntry("Ahern", 128, 128, 30) &&
+            history.listedEntries() == history.entries
+    }
+    check("withArrival refuses a blank region and a bad position") {
+        val base = TeleportHistory.EMPTY.withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+        base.withArrival("", floatArrayOf(1f, 2f, 3f)) == base &&
+            base.withArrival("   ", floatArrayOf(1f, 2f, 3f)) == base &&
+            base.withArrival("Babbage", floatArrayOf(1f, 2f)) == base &&
+            base.withArrival("Babbage", floatArrayOf(1f, Float.NaN, 3f)) == base &&
+            base.withArrival("Babbage", floatArrayOf(1f, 2f, Float.POSITIVE_INFINITY)) == base
+    }
+    check("withArrival rounds the landed spot to whole metres") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128.4f, 127.6f, 30.5f))
+        history.entries == listOf(TeleportHistoryEntry("Ahern", 128, 128, 31))
+    }
+    check("a re-arrival at the same destination refreshes it to the top, never duplicating it") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
+            .withArrival("AHERN", floatArrayOf(128f, 128f, 30f))
+        history.entries.size == 2 &&
+            history.entries[0] == TeleportHistoryEntry("AHERN", 128, 128, 30) &&
+            history.entries[1].region == "Babbage"
+    }
+    check("the same region at a different spot is a different row") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Ahern", floatArrayOf(200f, 64f, 30f))
+        history.entries.size == 2 &&
+            history.entries[0] == TeleportHistoryEntry("Ahern", 200, 64, 30)
+    }
+    check("the history caps at 20, dropping the oldest") {
+        var history = TeleportHistory.EMPTY
+        for (i in 0 until 25) {
+            history = history.withArrival("Region$i", floatArrayOf(i.toFloat(), 128f, 30f))
+        }
+        history.entries.size == TELEPORT_HISTORY_CAP &&
+            history.entries.first().region == "Region24" &&
+            history.entries.last().region == "Region5"
+    }
+    check("history paging counts nine rows a page and clamps the page") {
+        val entries = (0 until 10).map {
+            TeleportHistoryEntry("Region$it", 128, 128, 30)
+        }
+        teleportHistoryPageCount(entries) == 2 &&
+            teleportHistoryPageRows(entries, 0).size == TELEPORT_HISTORY_VISIBLE_ROWS &&
+            teleportHistoryPageRows(entries, 1).size == 1 &&
+            teleportHistoryPageRows(entries, -1) == teleportHistoryPageRows(entries, 0) &&
+            teleportHistoryPageRows(entries, 9) == teleportHistoryPageRows(entries, 1) &&
+            teleportHistoryPageCount(emptyList()) == 1 &&
+            teleportHistoryPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a history row refills the form with the destination and parses back to it") {
+        val entry = TeleportHistoryEntry("Ahern", 128, 200, 30)
+        val form = entry.form()
+        form.region == "Ahern" && form.regionCursor == 5 &&
+            form.x == "128" && form.xCursor == 3 &&
+            form.y == "200" && form.yCursor == 3 &&
+            form.z == "30" && form.zCursor == 2 &&
+            form.parse() == TeleportDestination("Ahern", 128f, 200f, 30f) &&
+            entry.label == "Ahern - 128, 200, 30"
+    }
+    check("teleport view hitAt maps HISTORY on its rect and nothing in the gaps around it") {
+        TeleportPanelLayout.itemAt(0.5f, 0.7071f) == TeleportPanelItem.HISTORY &&
+            TeleportPanelLayout.itemAt(0.5f, 0.5664f) == TeleportPanelItem.LURES &&
+            TeleportPanelLayout.itemAt(0.5f, 0.63f) == null &&
+            TeleportPanelLayout.itemAt(0.5f, 0.7578f) == null &&
+            TeleportPanelLayout.itemAt(0.5f, 0.8086f) == TeleportPanelItem.BACK &&
+            TeleportPanelLayout.rect(TeleportPanelItem.HISTORY) ==
+            PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            TeleportPanelState().historyCount == 0
+    }
+    check("history picker hitAt maps rows, PREV, NEXT and BACK, and nothing else") {
+        val row0 = TeleportHistoryPanelLayout.hitAt(0.5f, 0.1211f)
+        val prev = TeleportHistoryPanelLayout.hitAt(0.1641f, 0.8086f)
+        val next = TeleportHistoryPanelLayout.hitAt(0.836f, 0.8086f)
+        val back = TeleportHistoryPanelLayout.hitAt(0.5f, 0.8086f)
+        row0 == TeleportHistoryHit.HistoryRow(0) &&
+            prev == TeleportHistoryHit.Prev &&
+            next == TeleportHistoryHit.Next &&
+            back == TeleportHistoryHit.Back &&
+            TeleportHistoryPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            TeleportHistoryPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("teleport view render draws HISTORY teal, badged with the recorded count") {
+        fun rendered(count: Int) = renderTeleportPanelPixels(
+            TeleportPanelState(historyCount = count),
+            1024, 512,
+        )
+        val plain = rendered(0)
+        val badged = rendered(3)
+        val (x, y, w, h) = formRectPx(TeleportPanelLayout.historyButton, 1024, 512)
+        formIs(formPx(plain, 1024, x + 3, y + 2), 45, 212, 191) &&
+            !plain.contentEquals(badged)
+    }
+    check("history picker render draws rows bright and the empty state dim") {
+        val entries = listOf(
+            TeleportHistoryEntry("Ahern", 128, 128, 30),
+            TeleportHistoryEntry("Babbage", 64, 200, 25),
+        )
+        val filled = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(entries = entries),
+            1024, 512,
+        )
+        val empty = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(),
+            1024, 512,
+        )
+        formCount(filled, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
+            formCount(empty, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, 48, 48, 928, 28, 235, 240, 245) == 0
     }
 
     println()

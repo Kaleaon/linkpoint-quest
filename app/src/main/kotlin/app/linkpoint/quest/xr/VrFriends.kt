@@ -163,4 +163,41 @@ data class VrFriends(
         if (id !in entries) return this
         return copy(entries = entries - id)
     }
+
+    /**
+     * One friendship offer accepted (M6 step 80 —
+     * docs/M6-FRIEND-OFFER.md): the accepter joins the list
+     * (or their entry updates) — online, with see-online
+     * granted both ways, exactly as the flat viewer's
+     * `ViewerSession.onInstantMessage` records a dialog-39
+     * answer (LibreMetaverse's accept arm; OpenSim stores
+     * CanSeeOnline both ways at creation). A stranger's
+     * accept is still a friend: the grid only sends dialog
+     * 39 for an offer we sent, so the accepter is never a
+     * stranger to this list — unlike an OnlineStatus, which
+     * never invents a friend. The name lives in the
+     * display-name cache, not here: the entry carries no
+     * name, and the friends view resolves it on open.
+     */
+    fun withAcceptedFriend(id: UUID): VrFriends {
+        val existing = entries[id]
+        val entry = if (existing != null) {
+            existing.copy(
+                rightsGiven = FRIEND_RIGHT_SEE_ONLINE,
+                rightsHas = FRIEND_RIGHT_SEE_ONLINE,
+                online = true,
+            )
+        } else {
+            FriendEntry(id, FRIEND_RIGHT_SEE_ONLINE, FRIEND_RIGHT_SEE_ONLINE, online = true)
+        }
+        return copy(entries = entries + (id to entry))
+    }
 }
+
+/**
+ * The see-online friend right (M6 step 80): the flat
+ * viewer's `FriendRights.SEE_ONLINE` (linkpoint-base
+ * `core/model/Models.kt`) is bit 0, value 1 — the only right
+ * a fresh friendship starts with, granted both ways.
+ */
+const val FRIEND_RIGHT_SEE_ONLINE: Int = 1

@@ -22,21 +22,21 @@ import kotlin.math.max
  * The view: NAME / BORN / PARTNER / ABOUT (wrapped, up to
  * four lines) / URL — one line each in the log's area, the
  * offer detail's shape (docs/M6-CHAT.md, step 9), so the
- * detail views can never drift — plus OFFER TELEPORT, MUTE
- * and PAY on the composer row (M6, steps 47, 53 and 49),
- * the invitation to the peer, the mute for them, and the
- * gift to them. A blank field reads "-" —
- * never a blank row, and never an invented value: a blank
- * born-on is no date, a zero partner id is no partner (the
- * PARTNER row reads "-" either way — the row never claims a
- * partner the grid did not name), a blank URL is no link.
- * The display name and the partner's name come from the
- * region connect's display-name cache at render time (the
- * friends list's discipline) — an unresolved name reads
- * "Resident", never a UUID. While the request is in flight
- * the view reads "LOADING..."; a failed request reads
- * "COULD NOT LOAD" — the wearer reopens the view to retry,
- * never a stale error.
+ * detail views can never drift — plus OFFER TELEPORT, MUTE,
+ * PAY and ADD FRIEND on the composer row (M6, steps 47, 53,
+ * 49 and 80), the invitation to the peer, the mute for them,
+ * the gift to them, and the friendship offer. A blank field
+ * reads "-" — never a blank row, and never an invented
+ * value: a blank born-on is no date, a zero partner id is
+ * no partner (the PARTNER row reads "-" either way — the
+ * row never claims a partner the grid did not name), a
+ * blank URL is no link. The display name and the partner's
+ * name come from the region connect's display-name cache at
+ * render time (the friends list's discipline) — an
+ * unresolved name reads "Resident", never a UUID. While the
+ * request is in flight the view reads "LOADING..."; a failed
+ * request reads "COULD NOT LOAD" — the wearer reopens the
+ * view to retry, never a stale error.
  *
  * MUTE (M6 step 53 — docs/M6-MUTE-RESIDENT.md) mutes the
  * peer on the grid (muteType 1) and suppresses their
@@ -44,6 +44,14 @@ import kotlin.math.max
  * reads "MUTED", dimmed and inert, so a second tap can
  * never double-mute them — unmuting rides the mute-list
  * view, the one place unmutes live.
+ *
+ * ADD FRIEND (M6 step 80 — docs/M6-FRIEND-OFFER.md) offers
+ * the peer friendship on the grid (dialog 38); a peer
+ * already on the friends list reads "FRIEND", dimmed and
+ * inert, so a second tap can never double-offer them — the
+ * grid's answer (dialog 39/40) is what joins them to the
+ * list, and removing them rides the friends list view, the
+ * one place removals live.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -62,7 +70,11 @@ import kotlin.math.max
  * amount); [payDraft] the amount draft, shown on the PAY
  * button while armed. [muted] while the peer is muted this
  * login (M6 step 53): the MUTE button reads "MUTED",
- * dimmed and inert.
+ * dimmed and inert. [friendArmed] while the ADD FRIEND arm
+ * is latched (M6 step 80 — the wearer is entering the
+ * friendship message); [isFriend] while the peer is already
+ * on the friends list (M6 step 80): the ADD FRIEND button
+ * reads "FRIEND", dimmed and inert.
  */
 data class ProfilePanelState(
     val displayName: String = "",
@@ -77,9 +89,11 @@ data class ProfilePanelState(
     val payDraft: String = "",
     val muted: Boolean = false,
     val lureArmed: Boolean = false,
+    val friendArmed: Boolean = false,
+    val isFriend: Boolean = false,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, or PAY. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, or ADD FRIEND. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -109,6 +123,16 @@ sealed interface ProfilePanelHit {
      * sends the gift.
      */
     object Pay : ProfilePanelHit
+    /**
+     * ADD FRIEND — offers the peer friendship (M6, step 80):
+     * the first tap latches the friend-request arm and opens
+     * the VR keyboard for the message; the second tap, with
+     * the draft standing, sends the dialog-38 offer. Inert
+     * while the peer is already a friend — the button reads
+     * "FRIEND" then, and removing them rides the friends
+     * list view.
+     */
+    object AddFriend : ProfilePanelHit
 }
 
 /**
@@ -139,20 +163,20 @@ object ProfilePanelLayout {
     /** URL — the profile URL, or "-" when blank. */
     val urlRow = PanelRect(0.0469f, 0.5703f, 0.9062f, 0.0547f)
     /**
-     * OFFER TELEPORT — the left third of the composer row
+     * OFFER TELEPORT — the left quarter of the composer row
      * (M6, step 47): the peer's id is known even while the
      * profile is loading, so the button is live whenever the
-     * view is up. The middle third is MUTE (M6, step 53)
-     * and the right third PAY (M6, step 49) — the row went
-     * to thirds when MUTE landed, so no button covers
-     * anything the view already draws. The label is long
-     * ("OFFER TELEPORT" is 14 chars) and the third rect is
-     * 293 px at the default panel size, so it fits at
-     * value type.
+     * view is up. The second quarter is MUTE (M6, step 53),
+     * the third PAY (M6, step 49) and the fourth ADD FRIEND
+     * (M6, step 80) — the row went to quarters when ADD
+     * FRIEND landed, so no button covers anything the view
+     * already draws. The labels step down one size
+     * (lineScale, not valueScale) so the longest — "OFFER
+     * TELEPORT", 14 chars — still fits its quarter.
      */
-    val offerButton = PanelRect(0.0469f, 0.625f, 0.2865f, 0.1016f)
+    val offerButton = PanelRect(0.0469f, 0.625f, 0.2090f, 0.1016f)
     /**
-     * MUTE — the middle third of the composer row (M6,
+     * MUTE — the second quarter of the composer row (M6,
      * step 53): mutes the peer on the grid and suppresses
      * their arrivals in VR from the same tap. The button
      * reads "MUTED", dimmed, while the peer is muted —
@@ -160,21 +184,32 @@ object ProfilePanelLayout {
      * hit still lands, so the activity can answer "ALREADY
      * MUTED" instead of silence).
      */
-    val muteButton = PanelRect(0.3568f, 0.625f, 0.2865f, 0.1016f)
+    val muteButton = PanelRect(0.2793f, 0.625f, 0.2090f, 0.1016f)
     /**
-     * PAY — the right third of the composer row (M6, step
+     * PAY — the third quarter of the composer row (M6, step
      * 49): the same live-whenever-the-view-is-up rule as
      * OFFER TELEPORT (the peer's id is known while the
      * profile loads). Lit while the pay arm is latched, and
      * its label reads "PAY L$ <draft>" while armed, so the
      * wearer sees the amount before the second tap sends it.
      */
-    val payButton = PanelRect(0.6667f, 0.625f, 0.2864f, 0.1016f)
+    val payButton = PanelRect(0.5117f, 0.625f, 0.2090f, 0.1016f)
+    /**
+     * ADD FRIEND — the fourth quarter of the composer row
+     * (M6, step 80): the same live-whenever-the-view-is-up
+     * rule as OFFER TELEPORT. Lit while the friend-request
+     * arm is latched, and its label reads "FRIEND", dimmed,
+     * while the peer is already a friend — the state, not
+     * the hit test, makes it inert (the hit still lands, so
+     * the activity can answer "ALREADY FRIENDS" instead of
+     * silence).
+     */
+    val friendButton = PanelRect(0.7441f, 0.625f, 0.2090f, 0.1016f)
 
     /**
      * The profile hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
-     * BACK wins over OFFER TELEPORT, MUTE and PAY — the rects do not
+     * BACK wins over OFFER TELEPORT, MUTE, PAY and ADD FRIEND — the rects do not
      * overlap, so the order is only a guard. A non-finite UV
      * is no hit, never a crash.
      */
@@ -184,6 +219,7 @@ object ProfilePanelLayout {
         if (offerButton.contains(u, v)) return ProfilePanelHit.OfferTeleport
         if (muteButton.contains(u, v)) return ProfilePanelHit.Mute
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
+        if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
         return null
     }
 }
@@ -216,6 +252,13 @@ fun renderProfilePanelPixels(
     val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
+    // The composer row holds four actions now (M6 step 80),
+    // so its labels step down one size from the other
+    // buttons' value type: "OFFER TELEPORT" is 14 chars and
+    // a quarter rect is 214 px at the default panel size,
+    // so it fits at line type (168 px) and not at value type
+    // (252 px). BACK keeps value type.
+    val composerScale = pxScale(2, height)
     val statusScale = pxScale(2, height)
 
     // The shared background: gradient + accent border.
@@ -313,15 +356,16 @@ fun renderProfilePanelPixels(
         }
     }
 
-    // OFFER TELEPORT: teal, the left third of the composer
+    // OFFER TELEPORT: teal, the left quarter of the composer
     // row — the peer's id is known even while the profile
     // is loading, so the button is live whenever the view
     // is up. Lit while the lure arm is latched (M6 step 79
     // — the inventory buttons' discipline), so the wearer
-    // sees the second tap is the send. The label is long
-    // ("OFFER TELEPORT" is 14 chars) and the third rect is
-    // 293 px at the default panel size, so it fits at value
-    // type.
+    // sees the second tap is the send. The label draws at
+    // composer type (M6 step 80): "OFFER TELEPORT" is 14
+    // chars and the quarter rect is 214 px at the default
+    // panel size, so it fits at composer type and not at
+    // value type.
     val (ox, oy, ow, oh) = intArrayOf(
         (ProfilePanelLayout.offerButton.x * width).toInt(),
         (ProfilePanelLayout.offerButton.y * height).toInt(),
@@ -334,10 +378,10 @@ fun renderProfilePanelPixels(
     if (offerHovered) {
         drawRectOutline(pixels, width, height, ox, oy, ow, oh, pxScale(2, height), HOVER_OUTLINE)
     }
-    val offerY = oy + (oh - 7 * valueScale) / 2
-    drawTextCentred(pixels, width, height, "OFFER TELEPORT", valueScale, ox + ow / 2, offerY, BUTTON_TEXT)
+    val offerY = oy + (oh - 7 * composerScale) / 2
+    drawTextCentred(pixels, width, height, "OFFER TELEPORT", composerScale, ox + ow / 2, offerY, BUTTON_TEXT)
 
-    // MUTE: teal, the middle third of the composer row —
+    // MUTE: teal, the second quarter of the composer row —
     // the same live-whenever-the-view-is-up rule as OFFER
     // TELEPORT. Dimmed and reading "MUTED" while the peer
     // is muted (the answered-offer dim, BUTTON_FILL_BUSY),
@@ -363,13 +407,13 @@ fun renderProfilePanelPixels(
     if (muteHovered) {
         drawRectOutline(pixels, width, height, mx, my, mw, mh, pxScale(2, height), HOVER_OUTLINE)
     }
-    val muteY = my + (mh - 7 * valueScale) / 2
+    val muteY = my + (mh - 7 * composerScale) / 2
     drawTextCentred(
         pixels, width, height, if (state.muted) "MUTED" else "MUTE",
-        valueScale, mx + mw / 2, muteY, BUTTON_TEXT,
+        composerScale, mx + mw / 2, muteY, BUTTON_TEXT,
     )
 
-    // PAY: teal, the right third of the composer row — the
+    // PAY: teal, the third quarter of the composer row — the
     // same live-whenever-the-view-is-up rule as OFFER
     // TELEPORT. Lit while the pay arm is latched (the
     // inventory buttons' discipline), and its label reads
@@ -393,8 +437,44 @@ fun renderProfilePanelPixels(
     } else {
         "PAY"
     }
-    val payY = py + (ph - 7 * valueScale) / 2
-    drawTextCentred(pixels, width, height, payLabel, valueScale, px + pw / 2, payY, BUTTON_TEXT)
+    val payY = py + (ph - 7 * composerScale) / 2
+    drawTextCentred(pixels, width, height, payLabel, composerScale, px + pw / 2, payY, BUTTON_TEXT)
+
+    // ADD FRIEND: teal, the fourth quarter of the composer
+    // row (M6 step 80) — the same live-whenever-the-view-is-
+    // up rule as OFFER TELEPORT. Lit while the friend-request
+    // arm is latched (the inventory buttons' discipline),
+    // so the wearer sees the second tap is the send.
+    // Dimmed and reading "FRIEND" while the peer is already
+    // a friend (the answered-offer dim, BUTTON_FILL_BUSY),
+    // so a friend never reads as addable from here; the hit
+    // still lands, so the activity can answer "ALREADY
+    // FRIENDS" instead of silence.
+    val (fx, fy, fw, fh) = intArrayOf(
+        (ProfilePanelLayout.friendButton.x * width).toInt(),
+        (ProfilePanelLayout.friendButton.y * height).toInt(),
+        (ProfilePanelLayout.friendButton.w * width).toInt(),
+        (ProfilePanelLayout.friendButton.h * height).toInt(),
+    )
+    val friendHovered = !state.isFriend &&
+        (state.hover?.let { ProfilePanelLayout.friendButton.contains(it.u, it.v) } ?: false)
+    fillRect(
+        pixels, width, height, fx, fy, fw, fh,
+        when {
+            state.isFriend -> BUTTON_FILL_BUSY
+            state.friendArmed -> BUTTON_FILL_HOVER
+            friendHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        },
+    )
+    if (friendHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val friendY = fy + (fh - 7 * composerScale) / 2
+    drawTextCentred(
+        pixels, width, height, if (state.isFriend) "FRIEND" else "ADD FRIEND",
+        composerScale, fx + fw / 2, friendY, BUTTON_TEXT,
+    )
 
     // BACK: teal, centred under the rows.
     val (bx, by, bw, bh) = intArrayOf(

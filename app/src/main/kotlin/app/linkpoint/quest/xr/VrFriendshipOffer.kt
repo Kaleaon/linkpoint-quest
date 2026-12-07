@@ -98,7 +98,14 @@ import java.util.UUID
  * 11 (docs/M6-CHAT.md) — the wearer answers in VR there,
  * and the unanswered count clears request by request as the
  * answers land. The flat status line names the latest offer
- * meanwhile (QuestVrActivity.friendLine). First run on a
+ * meanwhile (QuestVrActivity.friendLine). The outbound half
+ * — offering friendship from VR — landed as step 80
+ * (docs/M6-FRIEND-OFFER.md): the profile view's ADD FRIEND
+ * sends the dialog-38 offer, and the grid's dialog-39/40
+ * answers land here as [FriendshipAnswer] (39 adds the
+ * accepter to the friends list, 40 is only a notice — the
+ * flat viewer's `ViewerSession.onInstantMessage` reads them
+ * that way, and this shell follows it). First run on a
  * Quest is still owed.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
@@ -263,4 +270,108 @@ data class FriendSend(
             Messages.declineFriendship(agentId, sessionId, offer.sessionId)
         }
     }
+}
+
+/**
+ * The message a friendship offer carries when the wearer
+ * sends one with no typed message — the flat viewer's
+ * `ViewerSession.sendFriendRequest` default, verbatim.
+ */
+const val FRIEND_REQUEST_DEFAULT_MESSAGE: String = "Would you like to be my friend?"
+
+/**
+ * The longest friendship-request message the shell types —
+ * the lure's cap (M6 step 79), one rule for both typed offer
+ * messages. The wire itself would carry more (the IM text
+ * rides `str2`, 65535 bytes), so this is a UI decision, not
+ * a wire limit: the keyboard trims to this cap as it is
+ * typed, so the message the wearer sees is the message the
+ * grid gets.
+ */
+const val FRIEND_REQUEST_MAX_LENGTH: Int = 254
+
+/**
+ * The message an offered friendship carries (M6, step 80):
+ * the wearer's draft, or the flat viewer's "Would you like
+ * to be my friend?" when the draft is blank — a blank
+ * message is the default, never a refusal, so a wearer who
+ * arms the offer and taps straight through sends exactly
+ * what the flat viewer sends. Over-long drafts truncate to
+ * the typed-message cap, so the message the wearer sees is
+ * the message the grid gets.
+ */
+fun friendRequestMessageToSend(draft: String): String =
+    if (draft.isBlank()) FRIEND_REQUEST_DEFAULT_MESSAGE else draft.take(FRIEND_REQUEST_MAX_LENGTH)
+
+/**
+ * One friendship offer we send: who it goes to, what it
+ * says, and the name it carries as ours. The offer is a
+ * reliable ImprovedInstantMessage, dialog
+ * [ImDialog.FRIENDSHIP_OFFERED] (38) — the flat viewer's
+ * `ViewerSession.sendFriendRequest` sends exactly this —
+ * with the message trimmed (the base trims; a blank message
+ * never reaches here, the activity resolves it to the
+ * default first). The IM session id is a fresh random UUID
+ * per offer — the transaction id the grid matches the
+ * answer to — never the deterministic 1:1 session id, so
+ * the offer can never land in a chat thread: the 1:1 log
+ * keys its threads by that id, and a friendship offer on
+ * it would read as a message in the thread.
+ */
+data class FriendRequestSend(
+    val toId: UUID,
+    val message: String,
+    val fromName: String,
+) {
+    /** The ImprovedInstantMessage for this offer (reliable, dialog 38). */
+    fun toOutgoing(agentId: UUID, sessionId: UUID): Outgoing {
+        return Messages.instantMessage(
+            agentId, sessionId, fromName, toId, message.trim(),
+            dialog = ImDialog.FRIENDSHIP_OFFERED,
+            sessionIdForIm = UUID.randomUUID(),
+        )
+    }
+}
+
+/**
+ * The grid's answer to a friendship offer we sent: who
+ * answered, and whether they accepted. Dialogs
+ * [ImDialog.FRIENDSHIP_ACCEPTED] (39) / [ImDialog
+ * .FRIENDSHIP_DECLINED] (40) are what the grid sends the
+ * *offerer* — the flat viewer's `ViewerSession
+ * .onInstantMessage` reads them that way (39 adds the
+ * accepter to our friends list, 40 is only a notice) — so
+ * this shell reads them the same way, and nothing else is
+ * an answer: a 1:1 message, a group line, a typing notice,
+ * an inventory offer, a fresh friendship offer — none of
+ * them answers an offer we sent.
+ */
+data class FriendshipAnswer(
+    /** Who answered: the resident's agent id. */
+    val fromId: UUID,
+    /** The name the grid carried for them, blank when it sent none. */
+    val fromName: String,
+    /** True when they accepted (dialog 39), false when they declined (dialog 40). */
+    val accepted: Boolean,
+)
+
+/**
+ * The friendship answer in a decoded [Incoming
+ * .InstantMessage], or null when the dialog is not an answer
+ * to an offer we sent. A blank sender reads as
+ * [CHAT_FALLBACK_SENDER] — the same fallback the chat log,
+ * the nameplates and the offer log use — never a UUID
+ * fragment, never a name the grid did not give us.
+ */
+fun friendshipAnswerOf(m: Incoming.InstantMessage): FriendshipAnswer? {
+    val accepted = when (m.dialog) {
+        ImDialog.FRIENDSHIP_ACCEPTED -> true
+        ImDialog.FRIENDSHIP_DECLINED -> false
+        else -> return null
+    }
+    return FriendshipAnswer(
+        fromId = m.fromAgentId,
+        fromName = m.fromName.ifBlank { CHAT_FALLBACK_SENDER },
+        accepted = accepted,
+    )
 }

@@ -492,6 +492,12 @@ import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
 import app.linkpoint.quest.xr.GroupLeave
 import app.linkpoint.quest.xr.GroupLeaveTap
 import app.linkpoint.quest.xr.VrFriends
+import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
+import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
+import app.linkpoint.quest.xr.FRIEND_RIGHT_SEE_ONLINE
+import app.linkpoint.quest.xr.FriendRequestSend
+import app.linkpoint.quest.xr.friendRequestMessageToSend
+import app.linkpoint.quest.xr.friendshipAnswerOf
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.PROFILE_ABOUT_MAX_LINES
 import app.linkpoint.quest.xr.ProfileEntry
@@ -20742,7 +20748,7 @@ fun main(args: Array<String>) {
             formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
     }
     check("profile hitAt maps OFFER TELEPORT and BACK, and no hit outside them") {
-        val offer = ProfilePanelLayout.hitAt(0.25f, 0.6758f)
+        val offer = ProfilePanelLayout.hitAt(0.1514f, 0.6758f)
         val back = ProfilePanelLayout.hitAt(0.5f, 0.8086f)
         offer == ProfilePanelHit.OfferTeleport &&
             back == ProfilePanelHit.Back &&
@@ -21081,18 +21087,21 @@ fun main(args: Array<String>) {
             "L\$ 50 FROM Sen" &&
             payNoticeLine(PayNotice.Other, nameOf) == null
     }
-    check("profile hitAt maps OFFER TELEPORT, MUTE and PAY on their thirds, BACK first") {
-        val offer = ProfilePanelLayout.hitAt(0.25f, 0.6758f)
-        val mute = ProfilePanelLayout.hitAt(0.5f, 0.6758f)
-        val pay = ProfilePanelLayout.hitAt(0.75f, 0.6758f)
+    check("profile hitAt maps OFFER TELEPORT, MUTE, PAY and ADD FRIEND on their quarters, BACK first") {
+        val offer = ProfilePanelLayout.hitAt(0.1514f, 0.6758f)
+        val mute = ProfilePanelLayout.hitAt(0.3838f, 0.6758f)
+        val pay = ProfilePanelLayout.hitAt(0.6162f, 0.6758f)
+        val friend = ProfilePanelLayout.hitAt(0.8486f, 0.6758f)
         val back = ProfilePanelLayout.hitAt(0.5f, 0.8086f)
         offer == ProfilePanelHit.OfferTeleport &&
             mute == ProfilePanelHit.Mute &&
             pay == ProfilePanelHit.Pay &&
+            friend == ProfilePanelHit.AddFriend &&
             back == ProfilePanelHit.Back &&
-            // The gaps between the thirds are not buttons.
-            ProfilePanelLayout.hitAt(0.345f, 0.6758f) == null &&
-            ProfilePanelLayout.hitAt(0.655f, 0.6758f) == null &&
+            // The gaps between the quarters are not buttons.
+            ProfilePanelLayout.hitAt(0.2676f, 0.6758f) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.6758f) == null &&
+            ProfilePanelLayout.hitAt(0.7324f, 0.6758f) == null &&
             ProfilePanelLayout.hitAt(0.5f, 0.3f) == null &&
             ProfilePanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
@@ -26813,6 +26822,218 @@ fun main(args: Array<String>) {
             formIs(formPx(armed, 1024, ox + 3, oy + 2), 94, 234, 212) &&
             formIs(formPx(armed, 1024, x + 3, y + 2), 45, 212, 191) &&
             !plain.contentEquals(armed)
+    }
+
+    // --- 134. M6, step 80 — offer friendship from VR
+    // (docs/M6-FRIEND-OFFER.md): the outbound half of the
+    // friendship offers steps 10/11 received — the profile
+    // view's ADD FRIEND sends the dialog-38 offer (the flat
+    // viewer's `ViewerSession.sendFriendRequest`, a reliable
+    // ImprovedInstantMessage with a fresh random IM session
+    // id, never the 1:1 thread's), and the grid's dialog-39
+    // / 40 answers join the accepter to the friends list (or
+    // are only a notice on a decline). The composer row is
+    // quarters now — OFFER TELEPORT / MUTE / PAY / ADD
+    // FRIEND — with the labels stepped down one size so
+    // "OFFER TELEPORT" still fits its quarter.
+    check("FRIEND_REQUEST_MAX_LENGTH is the typed-message cap") {
+        FRIEND_REQUEST_MAX_LENGTH == 254
+    }
+    check("friendRequestMessageToSend sends the default for a blank draft") {
+        friendRequestMessageToSend("") == FRIEND_REQUEST_DEFAULT_MESSAGE &&
+            friendRequestMessageToSend("   ") == FRIEND_REQUEST_DEFAULT_MESSAGE &&
+            FRIEND_REQUEST_DEFAULT_MESSAGE == "Would you like to be my friend?"
+    }
+    check("friendRequestMessageToSend passes a typed message through") {
+        friendRequestMessageToSend("Hi Pyn!") == "Hi Pyn!"
+    }
+    check("friendRequestMessageToSend truncates an over-long draft to the cap") {
+        val long = "x".repeat(300)
+        val sent = friendRequestMessageToSend(long)
+        sent.length == FRIEND_REQUEST_MAX_LENGTH && sent == long.take(254)
+    }
+    check("FriendRequestSend builds a reliable ImprovedInstantMessage dialog 38 with a fresh random session id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val first = FriendRequestSend(chatOther, "Hi Pyn", "Joe").toOutgoing(agent, session)
+        val second = FriendRequestSend(chatOther, "Hi Pyn", "Joe").toOutgoing(agent, session)
+        fun read(out: Outgoing): Triple<UUID, String, String>? {
+            val r = WireReader(out.body)
+            if (r.uuid() != agent || r.uuid() != session) return null
+            if (r.bool()) return null
+            if (r.uuid() != chatOther) return null
+            if (r.u32() != 0L || r.uuid() != UUID(0, 0)) return null
+            if (!r.vec3().all { it == 0f }) return null
+            if (r.u8() != 0 || r.u8() != ImDialog.FRIENDSHIP_OFFERED) return null
+            val imSession = r.uuid()
+            if (r.u32() != 0L) return null
+            val name = r.str1()
+            val text = r.str2()
+            if (!r.bin2().isEmpty() || r.u32() != 0L || r.remaining != 0) return null
+            return Triple(imSession, name, text)
+        }
+        val one = read(first)
+        val two = read(second)
+        first.id == Msg.ImprovedInstantMessage && first.reliable &&
+            second.id == Msg.ImprovedInstantMessage && second.reliable &&
+            first.body.size == 123 && second.body.size == 123 &&
+            one != null && two != null &&
+            one.second == "Joe" && one.third == "Hi Pyn" &&
+            two.second == "Joe" && two.third == "Hi Pyn" &&
+            one.first != two.first &&
+            one.first != Messages.imSessionId(agent, chatOther) &&
+            two.first != Messages.imSessionId(agent, chatOther) &&
+            one.first != UUID(0, 0) && two.first != UUID(0, 0)
+    }
+    check("offerFriendship sends the dialog-38 offer with the default message") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.offerFriendship(chatOther, FRIEND_REQUEST_DEFAULT_MESSAGE, "Joe")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val r = msg?.let { WireReader(it.body) }
+        val agent = r?.uuid()
+        val sess = r?.uuid()
+        val fromGroup = r?.bool()
+        val to = r?.uuid()
+        val regionU32 = r?.u32()
+        val region = r?.uuid()
+        val pos = r?.vec3()
+        val offline = r?.u8()
+        val dialog = r?.u8()
+        val imSession = r?.uuid()
+        val timestamp = r?.u32()
+        val name = r?.str1()
+        val text = r?.str2()
+        val bucket = r?.bin2()
+        val estate = r?.u32()
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 148 &&
+            agent == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            sess == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            fromGroup == false && to == chatOther && regionU32 == 0L &&
+            region == UUID(0, 0) && pos?.all { it == 0f } == true &&
+            offline == 0 && dialog == ImDialog.FRIENDSHIP_OFFERED &&
+            imSession != null && imSession != Messages.imSessionId(chatOwn, chatOther) &&
+            imSession != UUID(0, 0) &&
+            timestamp == 0L && name == "Joe" &&
+            text == FRIEND_REQUEST_DEFAULT_MESSAGE && bucket?.isEmpty() == true &&
+            estate == 0L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("offerFriendship returns false before connect and refuses ourselves") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val selfSent = rc.offerFriendship(chatOwn, FRIEND_REQUEST_DEFAULT_MESSAGE, "Joe")
+        val noIm = created[0].sent.none { it.id == Msg.ImprovedInstantMessage }
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.offerFriendship(chatOther, FRIEND_REQUEST_DEFAULT_MESSAGE, "Joe") &&
+            !cold.offerFriendship(chatOwn, FRIEND_REQUEST_DEFAULT_MESSAGE, "Joe")
+        cold.disconnect()
+        result is RegionConnectResult.Connected && !selfSent && noIm && coldOk
+    }
+    check("friendshipAnswerOf reads 39 as accepted and 40 as declined, other dialogs as nothing, blank name as Resident") {
+        val accept = friendshipAnswerOf(imIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_ACCEPTED, ""))
+        val decline = friendshipAnswerOf(imIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_DECLINED, ""))
+        val blank = friendshipAnswerOf(imIncoming("", chatOther, chatOwn, ImDialog.FRIENDSHIP_ACCEPTED, ""))
+        accept != null && accept.accepted && accept.fromId == chatOther && accept.fromName == "Pyn" &&
+            decline != null && !decline.accepted && decline.fromId == chatOther && decline.fromName == "Pyn" &&
+            blank != null && blank.accepted && blank.fromName == "Resident" &&
+            friendshipAnswerOf(imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hi")) == null &&
+            friendshipAnswerOf(imIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hi")) == null &&
+            friendshipAnswerOf(imIncoming("Pyn", chatOther, chatOwn, ImDialog.TYPING_START, "typing")) == null
+    }
+    check("FRIEND_RIGHT_SEE_ONLINE is the base's bit-0 see-online right") {
+        FRIEND_RIGHT_SEE_ONLINE == 1
+    }
+    check("VrFriends.withAcceptedFriend joins a new friend online with see-online both ways and upgrades an existing one") {
+        val joined = VrFriends.EMPTY.withAcceptedFriend(chatOther)
+        val entry = joined.entries[chatOther]
+        val upgraded = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 0, 0)))
+            .withAcceptedFriend(chatOther)
+        val up = upgraded.entries[chatOther]
+        entry != null && entry.online &&
+            entry.rightsGiven == FRIEND_RIGHT_SEE_ONLINE &&
+            entry.rightsHas == FRIEND_RIGHT_SEE_ONLINE &&
+            joined.onlineCount == 1 &&
+            up != null && up.online &&
+            up.rightsGiven == FRIEND_RIGHT_SEE_ONLINE &&
+            up.rightsHas == FRIEND_RIGHT_SEE_ONLINE &&
+            VrFriends.EMPTY.withAcceptedFriend(chatOther).entries.size == 1
+    }
+    check("FRIEND_MESSAGE has no form rect and its label reads MESSAGE") {
+        LoginFormLayout.rect(LoginFormField.FRIEND_MESSAGE) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.FRIEND_MESSAGE !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.FRIEND_MESSAGE) == "MESSAGE"
+    }
+    check("profile render draws ADD FRIEND teal on the composer row, lit while armed, FRIEND dim while a friend") {
+        val plain = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn"), 1024, 512,
+        )
+        val armed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", friendArmed = true), 1024, 512,
+        )
+        val friended = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", isFriend = true), 1024, 512,
+        )
+        val (fx, fy, fw, fh) = formRectPx(ProfilePanelLayout.friendButton, 1024, 512)
+        val (ox, oy, ow, oh) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        formIs(formPx(plain, 1024, fx + 3, fy + 2), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, fx + 3, fy + 2), 94, 234, 212) &&
+            formIs(formPx(friended, 1024, fx + 3, fy + 2), 24, 90, 84) &&
+            formIs(formPx(armed, 1024, ox + 3, oy + 2), 45, 212, 191) &&
+            !plain.contentEquals(armed) && !plain.contentEquals(friended)
+    }
+    check("connect delivers dialog-39/40 answers to onFriendshipAnswer and dialog 38 does not reach it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onFriendshipAnswer = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.FRIENDSHIP_ACCEPTED, ""),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.FRIENDSHIP_DECLINED, ""),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.FRIENDSHIP_OFFERED, "be my friend?"),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 2 &&
+            heard[0].dialog == ImDialog.FRIENDSHIP_ACCEPTED &&
+            heard[1].dialog == ImDialog.FRIENDSHIP_DECLINED &&
+            friendshipAnswerOf(heard[0])?.accepted == true &&
+            friendshipAnswerOf(heard[1])?.accepted == false
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onFriendshipAnswer drops answers silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            imBody("Pyn", chatOther, ImDialog.FRIENDSHIP_ACCEPTED, ""),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

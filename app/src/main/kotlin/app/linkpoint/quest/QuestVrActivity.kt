@@ -164,6 +164,10 @@ import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
 import app.linkpoint.quest.xr.lureMessageToSend
+import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
+import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
+import app.linkpoint.quest.xr.friendRequestMessageToSend
+import app.linkpoint.quest.xr.friendshipAnswerOf
 import app.linkpoint.quest.xr.LureDetailHit
 import app.linkpoint.quest.xr.LureDetailLayout
 import app.linkpoint.quest.xr.LurePanelHit
@@ -892,6 +896,18 @@ class QuestVrActivity : Activity() {
     private var friendRemovedNotice: String = ""
 
     /**
+     * " — Pyn accepted your friend request" (or "— Pyn
+     * declined your friend request") while any resident has
+     * answered a friendship offer we sent (M6 step 80) — the
+     * grid's dialog-39/40 answer, in VR words. Volatile, like
+     * [friendRemovedNotice]: the region scope writes it while
+     * the UI thread reads it (the flat status line), and a
+     * fresh login clears it with the session.
+     */
+    @Volatile
+    private var friendAnswerNotice: String = ""
+
+    /**
      * The profiles this login (M6 profile view, step 46 —
      * docs/M6-PROFILE.md): one entry per resident whose
      * profile the grid sent, fed by the region connect's
@@ -986,6 +1002,24 @@ class QuestVrActivity : Activity() {
     private var lureArmed: Boolean = false
     private var lureDraft: String = ""
     private var lureCursor: Int = 0
+
+    /**
+     * The friend-request arm on the profile view (M6 friend
+     * offer, step 80): whether ADD FRIEND is latched and the
+     * message draft the VR keyboard types. Loop-thread only,
+     * like the lure arm: the first ADD FRIEND tap latches the
+     * arm and opens the keyboard on FRIEND_MESSAGE, prefilled
+     * with the flat viewer's "Would you like to be my
+     * friend?"; DONE returns with the draft standing; the
+     * second tap sends the offer with the draft (a blank
+     * draft sends the default). Closing the profile (BACK, or
+     * the chat panel) disarms it and clears the draft, so a
+     * standing draft can never fire later by surprise; a
+     * fresh login clears it too.
+     */
+    private var friendRequestArmed: Boolean = false
+    private var friendRequestDraft: String = ""
+    private var friendRequestCursor: Int = 0
 
     /**
      * The group-pay arm on the membership detail (M6 pay,
@@ -3268,6 +3302,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
+                    LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
                     LoginFormField.NOTICE_BODY -> noticeBodyDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
@@ -3291,6 +3326,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
+                    LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
                     LoginFormField.NOTICE_BODY -> noticeBodyCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
@@ -3677,6 +3713,13 @@ class QuestVrActivity : Activity() {
                 payArmed = payArmed,
                 payDraft = payDraft,
                 lureArmed = lureArmed,
+                // ADD FRIEND reads the live friends list each
+                // frame (M6 step 80), so an accept landing
+                // while the view is open dims its button the
+                // same frame — the same live-read discipline
+                // as the mute button above it.
+                friendArmed = friendRequestArmed,
+                isFriend = peer?.let { friends.entries.containsKey(it) } ?: false,
                 // MUTE reads the live set each frame (M6 step
                 // 53), so a mute landing while the view is open
                 // dims its button the same frame — the same
@@ -5917,10 +5960,17 @@ class QuestVrActivity : Activity() {
                     lureArmed = false
                     lureDraft = ""
                     lureCursor = 0
+                    // The friend-request arm goes with it too
+                    // (M6 step 80): a standing message can
+                    // never fire later by surprise either.
+                    friendRequestArmed = false
+                    friendRequestDraft = ""
+                    friendRequestCursor = 0
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
                 ProfilePanelHit.Mute -> muteResidentFromProfile()
                 ProfilePanelHit.Pay -> payFromProfile()
+                ProfilePanelHit.AddFriend -> offerFriendshipFromProfile()
             }
             return
         }
@@ -7697,6 +7747,22 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = peer == null
                     }
+                    if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
+                        // DONE on the friend-message keyboard returns
+                        // to the profile view with the draft
+                        // standing: the status names the message to
+                        // send, so the wearer sees it before
+                        // tapping ADD FRIEND — a blank draft sends
+                        // "Would you like to be my friend?", the
+                        // flat viewer's default, so the status names
+                        // that.
+                        val peer = profilePeer
+                        profileStatus = when {
+                            peer == null -> "NO PROFILE OPEN"
+                            else -> "REQUEST: ${friendRequestMessageToSend(friendRequestDraft)}"
+                        }
+                        profileStatusError = peer == null
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // DONE on the group-pay keyboard returns
                         // to the membership detail with the draft
@@ -7919,6 +7985,21 @@ class QuestVrActivity : Activity() {
                         lureCursor = result.cursor.coerceAtMost(lureDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
+                        // The friend-message draft is the same, on the
+                        // FRIEND_MESSAGE field (M6 step 80): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the profile view, not the form. The
+                        // draft is trimmed to the typed-message
+                        // 254-char cap as it is typed, so the
+                        // message the wearer sees is the message
+                        // the grid gets.
+                        val result = applyKeyboardEdit(friendRequestDraft, friendRequestCursor, edit) ?: return
+                        friendRequestDraft = result.text.take(FRIEND_REQUEST_MAX_LENGTH)
+                        friendRequestCursor = result.cursor.coerceAtMost(friendRequestDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // The group-pay draft is the same, on the
                         // GROUP_PAY_AMOUNT field (M6 step 59): the
@@ -8072,6 +8153,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.LURE_MESSAGE -> {}
+                // FRIEND MESSAGE is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 80):
+                // the keyboard opens on it from the profile
+                // view, never from a form tap.
+                LoginFormField.FRIEND_MESSAGE -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -9173,6 +9259,68 @@ class QuestVrActivity : Activity() {
         lureDraft = ""
         lureCursor = 0
         profileStatus = "OFFER SENT"
+        profileStatusError = false
+    }
+
+    /**
+     * Offers the profile's peer friendship (M6, step 80 —
+     * docs/M6-FRIEND-OFFER.md) — loop thread. The lure arm's
+     * shape, on a friendship offer: the first ADD FRIEND tap
+     * latches the friend-request arm and opens the VR keyboard
+     * on FRIEND_MESSAGE for the message (the draft starts
+     * prefilled with the flat viewer's "Would you like to be
+     * my friend?", unlike a payment, which starts empty);
+     * DONE returns with the draft standing and the status
+     * naming the message to send. The second ADD FRIEND tap
+     * sends the offer through the region connect's
+     * `offerFriendship` (a reliable ImprovedInstantMessage,
+     * dialog 38, with a fresh random IM session id). A peer
+     * already on the friends list refuses with "ALREADY
+     * FRIENDS" — the button reads "FRIEND" then, so the tap
+     * is the answer, not a second offer; a send with nowhere
+     * to go (not connected) stays armed, and offering
+     * ourselves refuses with "CANNOT ADD YOURSELF". A sent
+     * offer disarms, clears the draft, and says "REQUEST
+     * SENT" — the answer itself arrives asynchronously on
+     * the dialog-39/40 listener and rewrites the friends
+     * list (and the flat line) from there. The send itself
+     * rides the circuit's thread-safe `send`, so the loop
+     * thread may call it.
+     */
+    private fun offerFriendshipFromProfile() {
+        val peer = profilePeer ?: return
+        if (friends.entries.containsKey(peer)) {
+            profileStatus = "ALREADY FRIENDS"
+            profileStatusError = true
+            return
+        }
+        if (!friendRequestArmed) {
+            friendRequestArmed = true
+            friendRequestDraft = FRIEND_REQUEST_DEFAULT_MESSAGE
+            friendRequestCursor = friendRequestDraft.length
+            this.keyboardField = LoginFormField.FRIEND_MESSAGE
+            keyboard.reset()
+            profileStatus = "ENTER MESSAGE"
+            profileStatusError = false
+            return
+        }
+        val message = friendRequestMessageToSend(friendRequestDraft)
+        val sent = regionConnect?.offerFriendship(
+            peer, message, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            profileStatus = if (peer == viewerSession?.agentUuid) {
+                "CANNOT ADD YOURSELF"
+            } else {
+                "NOT CONNECTED"
+            }
+            profileStatusError = true
+            return
+        }
+        friendRequestArmed = false
+        friendRequestDraft = ""
+        friendRequestCursor = 0
+        profileStatus = "REQUEST SENT"
         profileStatusError = false
     }
 
@@ -11124,6 +11272,10 @@ class QuestVrActivity : Activity() {
         lureArmed = false
         lureDraft = ""
         lureCursor = 0
+        // The friend-request arm goes with it too (M6 step 80).
+        friendRequestArmed = false
+        friendRequestDraft = ""
+        friendRequestCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -11466,6 +11618,7 @@ class QuestVrActivity : Activity() {
             offerLine() +
             friendLine() +
             friendRemovedLine() +
+            friendAnswerLine() +
             lureLine() +
             groupInviteLine() +
             groupNoticeLine() +
@@ -11746,6 +11899,21 @@ class QuestVrActivity : Activity() {
      */
     private fun friendRemovedLine(): String {
         val notice = friendRemovedNotice
+        if (notice.isEmpty()) return ""
+        return " — $notice"
+    }
+
+    /**
+     * " — Pyn accepted your friend request" (or "— Pyn
+     * declined your friend request") while any resident has
+     * answered a friendship offer we sent (M6 step 80), or
+     * "" before the first one — the grid's dialog-39/40
+     * answer, in VR words. The notice stands until a fresh
+     * login clears it: the friendship is joined (or not)
+     * either way, and the status line is not a reader.
+     */
+    private fun friendAnswerLine(): String {
+        val notice = friendAnswerNotice
         if (notice.isEmpty()) return ""
         return " — $notice"
     }
@@ -12794,6 +12962,11 @@ class QuestVrActivity : Activity() {
                         // old account too.
                         friendRemove = FriendRemove.EMPTY
                         friendRemovedNotice = ""
+                        // The friend-answer notice goes with the
+                        // old account too (M6 step 80): it names
+                        // a resident who answered the old
+                        // account's offer.
+                        friendAnswerNotice = ""
                         // The leave arm goes with it (M6, step
                         // 54): it names a group from the old
                         // account's sessions, so a fresh login
@@ -12942,6 +13115,12 @@ class QuestVrActivity : Activity() {
                         lureArmed = false
                         lureDraft = ""
                         lureCursor = 0
+                        // The friend-request arm disarms with its
+                        // draft too (M6 step 80) — the profile
+                        // itself closes with the panel above.
+                        friendRequestArmed = false
+                        friendRequestDraft = ""
+                        friendRequestCursor = 0
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0
@@ -13316,6 +13495,34 @@ class QuestVrActivity : Activity() {
                                         !mutedObjects.isResidentMuted(im.fromAgentId)
                                     ) {
                                         friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // Friendship-offer answers (M6, step
+                                // 80 — docs/M6-FRIEND-OFFER.md):
+                                // dialog-39/40 answers go to the
+                                // friends list (an accept joins them
+                                // to it, a decline is only a notice)
+                                // and the flat status line. An answer
+                                // is the completion of an offer WE
+                                // sent, so the mute filter never
+                                // applies to it: muting the resident
+                                // after offering does not swallow
+                                // their answer, and the answer is
+                                // never a new arrival to suppress.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onFriendshipAnswer = { im ->
+                                    val answer = friendshipAnswerOf(im)
+                                    if (answer != null) {
+                                        val name = answer.fromName
+                                        if (answer.accepted) {
+                                            friends = friends.withAcceptedFriend(answer.fromId)
+                                            friendAnswerNotice = "$name ACCEPTED YOUR FRIEND REQUEST"
+                                        } else {
+                                            friendAnswerNotice = "$name DECLINED YOUR FRIEND REQUEST"
+                                        }
                                         runOnUiThread { renderStatus() }
                                     }
                                 },

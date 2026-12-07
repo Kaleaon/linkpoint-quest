@@ -27,6 +27,7 @@ import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
+import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.GroupInviteEntry
@@ -474,6 +475,24 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onFriendshipOffer: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each friendship-offer answer (M6, step 80 —
+     * docs/M6-FRIEND-OFFER.md): the decoded `Incoming
+     * .InstantMessage` with dialog [ImDialog
+     * .FRIENDSHIP_ACCEPTED] (39) or [ImDialog
+     * .FRIENDSHIP_DECLINED] (40), as the circuit delivers it
+     * — what the grid sends the offerer when an offer they
+     * sent is answered. The connect delivers every
+     * ImprovedInstantMessage to [onInstantMessage] as well —
+     * an answer reaches both listeners, and each log decides
+     * what counts (the 1:1 log ignores dialogs 39/40, the
+     * answer model ignores everything else). Null means
+     * nobody listens: the answer is dropped, the connect
+     * itself is unaffected, and the connect never answers an
+     * offer on its own. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onFriendshipAnswer: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
@@ -1643,6 +1662,19 @@ class RegionConnect(
                 if (m.dialog == ImDialog.FRIENDSHIP_OFFERED) {
                     onFriendshipOffer?.invoke(m)
                 }
+                // Friendship-offer answers (M6, step 80): dialogs
+                // 39/40 go to the answer listener too — the 1:1
+                // log ignores them, the answer model ignores
+                // everything else, so each listener is the filter
+                // for its own model. An answer is the grid's
+                // reply to an offer we sent, never a new
+                // arrival: it is not a chat line, not an offer,
+                // and never lands in any log.
+                if (m.dialog == ImDialog.FRIENDSHIP_ACCEPTED ||
+                    m.dialog == ImDialog.FRIENDSHIP_DECLINED
+                ) {
+                    onFriendshipAnswer?.invoke(m)
+                }
                 // Teleport lures (M6, step 47): dialog 22 goes
                 // to the lure listener too — the 1:1 log ignores
                 // it, the lure log ignores everything else, so
@@ -2300,6 +2332,31 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(FriendSend(offer, accept, callingCardFolder).toOutgoing(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * Offer friendship to [toId] (M6, step 80 —
+     * docs/M6-FRIEND-OFFER.md): a reliable ImprovedInstantMessage,
+     * dialog 38, carrying [message] and our [fromName] — the
+     * flat viewer's `ViewerSession.sendFriendRequest` sends
+     * exactly this, with a fresh random UUID as the IM session
+     * id (the transaction id the grid matches the answer to).
+     * The answer arrives later as dialog 39 (accepted) / 40
+     * (declined) on the [onFriendshipAnswer] listener. Returns
+     * false — and sends nothing — when not CONNECTED, with no
+     * circuit, or when [toId] is ourselves: an offer before the
+     * movement completes, or after a disconnect, has nowhere to
+     * go, and the base refuses befriending ourselves. The caller
+     * owns the offer state (the activity says "REQUEST SENT"
+     * only after this returns true, so a failed send never reads
+     * as offered).
+     */
+    fun offerFriendship(toId: UUID, message: String, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (toId == agentId()) return false
+        c.send(FriendRequestSend(toId, message, fromName).toOutgoing(agentId(), sessionId()))
         return true
     }
 

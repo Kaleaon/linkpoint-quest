@@ -1623,6 +1623,23 @@ section, docs/M2-RIG-PLACEMENT.md.
   file changed, no new wire. Host-verified by
   ProbeHarness section 114 (12 checks, harness 1801
   total). Still owed: first run on a Quest.
+- [x] Send a group notice from VR, step 61 (landed Dec 7, 2026 —
+  docs/M6-GROUP-NOTICE-SEND.md): the pure-Kotlin notice
+  composer — SUBJECT + MESSAGE on the VR keyboard
+  (NOTICE_SUBJECT / NOTICE_BODY), the packed notice
+  previewing as the grid will receive it — + the COMPOSE
+  button on the notices list (full width, in the free band
+  between the rows and the footer) + the region connect's
+  `sendGroupNotice` (a reliable ImprovedInstantMessage to
+  the group, dialog 32, the text packed as subject|body,
+  the session id the zero UUID, an empty bucket — the
+  base's `sendGroupNotice` shape, via the already-vendored
+  `instantMessage` builder, so no SEAM entry is owed) +
+  the list re-fetched after a send, so the new notice
+  joins it from the grid's reply. No attachment rides this
+  step — text only, the picker is a named later chunk.
+  Host-verified by ProbeHarness section 115 (12 checks,
+  harness 1813 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -51,6 +51,7 @@ import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TeleportFinishFacts
 import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.noticeSendText
 import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.parseTeleportFinish
@@ -2441,6 +2442,42 @@ class RegionConnect(
         c.send(
             Messages.groupNoticeRequest(
                 agentId(), sessionId(), noticeId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Post a notice to a group (M6, step 61 —
+     * docs/M6-GROUP-NOTICE-SEND.md): the base's
+     * `ViewerSession.sendGroupNotice` shape, field-for-field
+     * — a reliable ImprovedInstantMessage to the group with
+     * dialog 32, the text packed as `subject + "|" + body`
+     * (both halves trimmed), the session id the zero UUID,
+     * and an empty bucket: this step sends text only, so no
+     * attachment rides the bucket. The trunk's
+     * `instantMessage` builder already carries the shape
+     * byte-identically (step 58 rides it for dialogs 33/34),
+     * so no SEAM entry is owed. The caller owns the draft
+     * and the confirmation (the grid's dialog-32 push — or
+     * the list re-fetch after the send — is what proves the
+     * notice landed; a send with nowhere to go proves
+     * nothing). Returns false — and sends nothing — when
+     * not CONNECTED, with no circuit, or when the subject
+     * or the body is blank: a blank half would pack a
+     * notice that reads as empty, and the base trims both
+     * halves before packing, so whitespace-only is blank.
+     */
+    fun sendGroupNotice(groupId: UUID, subject: String, body: String, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (subject.isBlank() || body.isBlank()) return false
+        c.send(
+            Messages.instantMessage(
+                agentId(), sessionId(), fromName, groupId,
+                noticeSendText(subject, body),
+                dialog = ImDialog.GROUP_NOTICE,
+                sessionIdForIm = UUID(0, 0),
             ),
         )
         return true

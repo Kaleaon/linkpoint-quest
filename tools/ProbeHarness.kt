@@ -614,6 +614,7 @@ import app.linkpoint.quest.xr.renderMembershipPanelPixels
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GROUP_NOTICE_BODY_MAX_LINES
+import app.linkpoint.quest.xr.GROUP_NOTICE_SEND_PREVIEW_MAX_LINES
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
 import app.linkpoint.quest.xr.GroupNoticesDetailLayout
 import app.linkpoint.quest.xr.GroupNoticesPanelHit
@@ -621,15 +622,21 @@ import app.linkpoint.quest.xr.GroupNoticesPanelLayout
 import app.linkpoint.quest.xr.GroupNoticesPanelMode
 import app.linkpoint.quest.xr.GroupNoticesPanelState
 import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.GroupNoticeSendHit
+import app.linkpoint.quest.xr.GroupNoticeSendLayout
+import app.linkpoint.quest.xr.GroupNoticeSendPanelState
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.VrGroupNotices
 import app.linkpoint.quest.xr.noticeAttachmentDestination
 import app.linkpoint.quest.xr.noticeAttachmentDisplayName
 import app.linkpoint.quest.xr.noticeDate
 import app.linkpoint.quest.xr.noticeBodyLines
+import app.linkpoint.quest.xr.noticeSendRefusal
+import app.linkpoint.quest.xr.noticeSendText
 import app.linkpoint.quest.xr.noticesPageCount
 import app.linkpoint.quest.xr.noticesPageRows
 import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
+import app.linkpoint.quest.xr.renderGroupNoticeSendPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -23163,6 +23170,176 @@ fun main(args: Array<String>) {
         formCount(filled, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
             formCount(empty, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
             formCount(empty, 1024, 48, 48, 928, 28, 235, 240, 245) == 0
+    }
+
+    // --- 115. M6, step 61 — send a group notice from VR
+    // (docs/M6-GROUP-NOTICE-SEND.md): the notice composer —
+    // SUBJECT + MESSAGE on the VR keyboard, SEND posting the
+    // base's `sendGroupNotice` shape (one reliable
+    // ImprovedInstantMessage to the group, dialog 32, the
+    // text packed as `subject|body`, the session id the zero
+    // UUID, an empty bucket — text only, no attachment) —
+    // reached from the notices list's COMPOSE button, with
+    // the packed notice previewing as the grid will receive
+    // it and the list re-fetched after a send, so the new
+    // notice joins it from the grid's reply.
+    check("noticeSendText packs the trimmed subject, |, the trimmed body") {
+        noticeSendText("Dance night", "Friday at 8pm") == "Dance night|Friday at 8pm" &&
+            noticeSendText("  Dance night  ", "  Friday  ") == "Dance night|Friday" &&
+            noticeSendText("", "") == "|"
+    }
+    check("noticeSendRefusal names the missing half, and null when the draft can send") {
+        noticeSendRefusal("", "Friday at 8pm") == "NEEDS A SUBJECT" &&
+            noticeSendRefusal("   ", "Friday at 8pm") == "NEEDS A SUBJECT" &&
+            noticeSendRefusal("Dance night", "") == "NEEDS A MESSAGE" &&
+            noticeSendRefusal("Dance night", "   ") == "NEEDS A MESSAGE" &&
+            noticeSendRefusal("", "") == "NEEDS A SUBJECT" &&
+            noticeSendRefusal("Dance night", "Friday at 8pm") == null
+    }
+    check("a group-notice send is a reliable ImprovedInstantMessage dialog 32 to the group, zero session id, empty bucket") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.instantMessage(
+            agent, session, "Test Resident", noticeGroup,
+            noticeSendText("Dance night", "Friday at 8pm"),
+            dialog = ImDialog.GROUP_NOTICE,
+            sessionIdForIm = UUID(0, 0),
+        )
+        val r = WireReader(out.body)
+        val agentOut = r.uuid()
+        val sessOut = r.uuid()
+        val fromGroup = r.bool()
+        val to = r.uuid()
+        val regionU32 = r.u32()
+        val region = r.uuid()
+        val pos = r.vec3()
+        val offline = r.u8()
+        val dialog = r.u8()
+        val imSession = r.uuid()
+        val timestamp = r.u32()
+        val name = r.str1()
+        val text = r.str2()
+        val bucket = r.bin2()
+        val estate = r.u32()
+        out.id == Msg.ImprovedInstantMessage && out.reliable &&
+            agentOut == agent && sessOut == session &&
+            !fromGroup && to == noticeGroup && regionU32 == 0L &&
+            region == UUID(0, 0) && pos.all { it == 0f } &&
+            offline == 0 && dialog == ImDialog.GROUP_NOTICE &&
+            dialog == 32 && imSession == UUID(0, 0) &&
+            timestamp == 0L && name == "Test Resident" &&
+            text == "Dance night|Friday at 8pm" &&
+            bucket.isEmpty() && estate == 0L && r.remaining == 0
+    }
+    check("sendGroupNotice sends the dialog-32 IM and returns true; before connect, or with a blank half, false and nothing sent") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendGroupNotice(noticeGroup, "Dance night", "Friday at 8pm", "Test Resident")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.ImprovedInstantMessage }
+        val r = msg?.let { WireReader(it.body) }
+        r?.uuid(); r?.uuid(); r?.bool()
+        val to = r?.uuid()
+        r?.u32(); r?.uuid(); r?.vec3(); r?.u8()
+        val dialog = r?.u8()
+        val imSession = r?.uuid()
+        r?.u32(); r?.str1()
+        val text = r?.str2()
+        val bucket = r?.bin2()
+        val before = created[0].sent.count { it.id == Msg.ImprovedInstantMessage }
+        val blankSubject = rc.sendGroupNotice(noticeGroup, "", "Friday at 8pm", "Test Resident")
+        val blankBody = rc.sendGroupNotice(noticeGroup, "Dance night", "   ", "Test Resident")
+        val after = created[0].sent.count { it.id == Msg.ImprovedInstantMessage }
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.sendGroupNotice(noticeGroup, "Dance night", "Friday at 8pm", "Test Resident")
+        cold.disconnect()
+        result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            to == noticeGroup && dialog == 32 && imSession == UUID(0, 0) &&
+            text == "Dance night|Friday at 8pm" && bucket?.isEmpty() == true &&
+            !blankSubject && !blankBody && before == after && coldOk
+    }
+    check("notices list hitAt maps COMPOSE on its rect and nothing in the gaps around it") {
+        GroupNoticesPanelLayout.hitAt(0.5f, 0.6758f) == GroupNoticesPanelHit.Compose &&
+            GroupNoticesPanelLayout.composeButton ==
+            PanelRect(0.0469f, 0.625f, 0.9062f, 0.1016f) &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.60f) == null &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.75f) == null &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.12f) == GroupNoticesPanelHit.Row(0)
+    }
+    check("notices list render draws COMPOSE teal in the free band between the rows and the footer") {
+        val listed = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.LIST),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(GroupNoticesPanelLayout.composeButton, 1024, 512)
+        formCount(listed, 1024, x, y, w, h, 45, 212, 191) > 0
+    }
+    check("notice composer hitAt maps SUBJECT, MESSAGE, SEND and BACK, and nothing else") {
+        GroupNoticeSendLayout.hitAt(0.5f, 0.1758f) == GroupNoticeSendHit.Subject &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.3477f) == GroupNoticeSendHit.Message &&
+            GroupNoticeSendLayout.hitAt(0.2618f, 0.6758f) == GroupNoticeSendHit.Send &&
+            GroupNoticeSendLayout.hitAt(0.7383f, 0.6758f) == GroupNoticeSendHit.Back &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.03f) == null &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.8086f) == null &&
+            GroupNoticeSendLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("notice composer render draws SEND dimmed on a blank draft, teal when sendable, and the drafts in their boxes") {
+        fun rendered(subject: String, body: String) = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(subject = subject, body = body, groupName = "Furries of the Grid"),
+            1024, 512,
+        )
+        val blank = rendered("", "")
+        val half = rendered("Dance night", "")
+        val sendable = rendered("Dance night", "Friday at 8pm")
+        val (sx, sy, sw, sh) = formRectPx(GroupNoticeSendLayout.sendButton, 1024, 512)
+        formCount(blank, 1024, sx, sy, sw, sh, 24, 90, 84) > 0 &&
+            formCount(blank, 1024, sx, sy, sw, sh, 45, 212, 191) == 0 &&
+            formCount(half, 1024, sx, sy, sw, sh, 45, 212, 191) == 0 &&
+            formCount(sendable, 1024, sx, sy, sw, sh, 45, 212, 191) > 0 &&
+            formCount(sendable, 1024, sx, sy, sw, sh, 24, 90, 84) == 0 &&
+            !blank.contentEquals(half) && !half.contentEquals(sendable)
+    }
+    check("notice composer render previews the packed notice, and nothing for a blank draft") {
+        fun rendered(subject: String, body: String) = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(subject = subject, body = body, groupName = "Furries of the Grid"),
+            1024, 512,
+        )
+        val blank = rendered("", "")
+        val filled = rendered("Dance night", "Friday at 8pm in the hall")
+        val (px, py, pw, ph) = formRectPx(GroupNoticeSendLayout.previewArea, 1024, 512)
+        formCount(blank, 1024, px, py, pw, ph, 203, 213, 225) == 0 &&
+            formCount(filled, 1024, px, py, pw, ph, 203, 213, 225) > 0 &&
+            !blank.contentEquals(filled)
+    }
+    check("notice composer render titles the group, and the title differs without one") {
+        val named = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(groupName = "Furries of the Grid"),
+            1024, 512,
+        )
+        val unnamed = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(),
+            1024, 512,
+        )
+        !named.contentEquals(unnamed)
+    }
+    check("noticeBodyLines cuts to three lines for the composer preview, and still five by default") {
+        val long = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo"
+        noticeBodyLines(long, 20, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES).size == 3 &&
+            noticeBodyLines(long, 20, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES).last().endsWith("...") &&
+            noticeBodyLines(long, 20).size == GROUP_NOTICE_BODY_MAX_LINES &&
+            noticeBodyLines("short", 20, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES) == listOf("short")
+    }
+    check("NOTICE_SUBJECT and NOTICE_BODY have no form rect and their labels read SUBJECT / MESSAGE") {
+        LoginFormLayout.rect(LoginFormField.NOTICE_SUBJECT) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NOTICE_SUBJECT !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NOTICE_SUBJECT) == "SUBJECT" &&
+            LoginFormLayout.rect(LoginFormField.NOTICE_BODY) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NOTICE_BODY !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NOTICE_BODY) == "MESSAGE"
     }
 
     println()

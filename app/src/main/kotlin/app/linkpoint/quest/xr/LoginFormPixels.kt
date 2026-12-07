@@ -126,6 +126,24 @@ enum class LoginFormField {
      * with the resident's amount.
      */
     GROUP_PAY_AMOUNT,
+    /**
+     * The notice subject draft (M6 step 61) — the VR
+     * keyboard's field when it types a group notice's
+     * subject. Same discipline as CHAT: no form rect,
+     * opened from the notice composer, never from a form
+     * tap.
+     */
+    NOTICE_SUBJECT,
+    /**
+     * The notice body draft (M6 step 61) — the VR
+     * keyboard's field when it types a group notice's
+     * body. Same discipline as CHAT: no form rect, opened
+     * from the notice composer, never from a form tap. A
+     * separate field from NOTICE_SUBJECT so the two drafts
+     * never share state — a body typed after a subject
+     * starts empty.
+     */
+    NOTICE_BODY,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -217,13 +235,15 @@ object LoginFormLayout {
         LoginFormField.NEW_FOLDER -> "NEW FOLDER"
         LoginFormField.PAY_AMOUNT -> "L$ AMOUNT"
         LoginFormField.GROUP_PAY_AMOUNT -> "L$ AMOUNT"
+        LoginFormField.NOTICE_SUBJECT -> "SUBJECT"
+        LoginFormField.NOTICE_BODY -> "MESSAGE"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, NEW_FOLDER, PAY_AMOUNT, GROUP_PAY_AMOUNT, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, NEW_FOLDER, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / inventory / profile / membership / teleport views, never from a
+     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
@@ -233,6 +253,7 @@ object LoginFormLayout {
                 it != LoginFormField.DIALOG && it != LoginFormField.RENAME &&
                 it != LoginFormField.NEW_FOLDER && it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
+                it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
                 it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
         }
@@ -285,6 +306,14 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the membership detail, M6 step 59).
         LoginFormField.GROUP_PAY_AMOUNT -> PanelRect(0f, 0f, 0f, 0f)
+        // NOTICE SUBJECT has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the notice composer, M6 step 61).
+        LoginFormField.NOTICE_SUBJECT -> PanelRect(0f, 0f, 0f, 0f)
+        // NOTICE BODY has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the notice composer, M6 step 61).
+        LoginFormField.NOTICE_BODY -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

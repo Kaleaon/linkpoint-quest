@@ -289,12 +289,17 @@ import app.linkpoint.quest.xr.GroupNoticesPanelLayout
 import app.linkpoint.quest.xr.GroupNoticesPanelMode
 import app.linkpoint.quest.xr.GroupNoticesPanelState
 import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.GroupNoticeSendHit
+import app.linkpoint.quest.xr.GroupNoticeSendLayout
+import app.linkpoint.quest.xr.GroupNoticeSendPanelState
 import app.linkpoint.quest.xr.VrGroupNotices
 import app.linkpoint.quest.xr.noticeAttachmentDestination
 import app.linkpoint.quest.xr.noticeAttachmentDisplayName
+import app.linkpoint.quest.xr.noticeSendRefusal
 import app.linkpoint.quest.xr.noticesPageCount
 import app.linkpoint.quest.xr.noticesPageRows
 import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
+import app.linkpoint.quest.xr.renderGroupNoticeSendPanelPixels
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
@@ -2289,6 +2294,38 @@ class QuestVrActivity : Activity() {
     private var noticesStatusError: Boolean = false
 
     /**
+     * The notice composer, open over the notices list (M6,
+     * step 61) — a sub-view of the notices view, like the
+     * membership view over the group view: the list stays
+     * open underneath, and BACK from the composer returns
+     * to it. Loop-thread only, like the view flags above.
+     */
+    private var noticeComposeOpen: Boolean = false
+
+    /**
+     * The composer's drafts (M6, step 61) — the subject and
+     * the body with their carets, pure loop-thread state
+     * like the chat draft: the keyboard types them on the
+     * NOTICE_SUBJECT / NOTICE_BODY fields, and the
+     * composer's pixels show them. The drafts stand across
+     * close (the chat draft's rule) and across Exit VR,
+     * like the notices view itself; they clear on a fresh
+     * login, when the group leaves, and on a successful send.
+     */
+    private var noticeSubjectDraft: String = ""
+    private var noticeSubjectCursor: Int = 0
+    private var noticeBodyDraft: String = ""
+    private var noticeBodyCursor: Int = 0
+
+    /** The composer's status line (M6, step 61) — loop-thread only, like the view flags above. */
+    private var noticeComposeStatus: String = ""
+    private var noticeComposeStatusError: Boolean = false
+
+    /** The composer's last pixels + the state they were rendered from (M6, step 61) — loop-thread only. */
+    private var lastNoticeComposePixels: ByteArray? = null
+    private var lastNoticeComposeState: GroupNoticeSendPanelState? = null
+
+    /**
      * The groups with a notice-list request out (M6, step
      * 57) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -2773,6 +2810,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
+                    LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
+                    LoginFormField.NOTICE_BODY -> noticeBodyDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
                     LoginFormField.TELEPORT_X -> teleportForm.x
                     LoginFormField.TELEPORT_Y -> teleportForm.y
@@ -2788,6 +2827,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
+                    LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
+                    LoginFormField.NOTICE_BODY -> noticeBodyCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
                     LoginFormField.TELEPORT_X -> teleportForm.xCursor
                     LoginFormField.TELEPORT_Y -> teleportForm.yCursor
@@ -3000,6 +3041,42 @@ class QuestVrActivity : Activity() {
                 noticesGroupId = null
                 noticesNoticeId = null
                 noticesStatus = ""
+                // The composer goes with the view — and its
+                // drafts with it (M6, step 61): the draft was
+                // for this group, and the group is gone, so
+                // it has nowhere to go.
+                noticeComposeOpen = false
+                noticeSubjectDraft = ""
+                noticeSubjectCursor = 0
+                noticeBodyDraft = ""
+                noticeBodyCursor = 0
+                noticeComposeStatus = ""
+                noticeComposeStatusError = false
+            } else if (noticeComposeOpen) {
+                // The notice composer (M6, step 61): the
+                // drafts read from the live state each frame,
+                // so a key press shows the next frame — and
+                // the title names the group the notice goes
+                // to. The list stays open underneath, and BACK
+                // from the composer returns to it.
+                val state = GroupNoticeSendPanelState(
+                    subject = noticeSubjectDraft,
+                    subjectCursor = noticeSubjectCursor,
+                    body = noticeBodyDraft,
+                    bodyCursor = noticeBodyCursor,
+                    groupName = entry.displayName(),
+                    hover = hover,
+                    status = noticeComposeStatus,
+                    statusError = noticeComposeStatusError,
+                )
+                val cached = lastNoticeComposePixels
+                if (cached != null && lastNoticeComposeState == state) return cached
+                val pixels = renderGroupNoticeSendPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastNoticeComposePixels = pixels
+                lastNoticeComposeState = state
+                return pixels
             } else {
                 val listed = groupNotices.listedNotices(groupId)
                 val count = noticesPageCount(listed)
@@ -4697,6 +4774,45 @@ class QuestVrActivity : Activity() {
                 noticesGroupId = null
                 noticesNoticeId = null
                 noticesStatus = ""
+                // The composer goes with the view, and its
+                // drafts with it (M6, step 61): the draft was
+                // for this group, and the group is gone.
+                noticeComposeOpen = false
+                noticeSubjectDraft = ""
+                noticeSubjectCursor = 0
+                noticeBodyDraft = ""
+                noticeBodyCursor = 0
+                noticeComposeStatus = ""
+                noticeComposeStatusError = false
+            } else if (noticeComposeOpen) {
+                // The notice composer (M6, step 61): SUBJECT /
+                // MESSAGE open the VR keyboard on their fields
+                // (DONE returns here, the draft standing);
+                // SEND posts the notice; BACK returns to the
+                // notice list with the draft standing.
+                when (GroupNoticeSendLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupNoticeSendHit.Subject -> {
+                        this.keyboardField = LoginFormField.NOTICE_SUBJECT
+                        keyboard.reset()
+                    }
+                    GroupNoticeSendHit.Message -> {
+                        this.keyboardField = LoginFormField.NOTICE_BODY
+                        keyboard.reset()
+                    }
+                    GroupNoticeSendHit.Send -> {
+                        sendGroupNoticeFromComposer()
+                    }
+                    GroupNoticeSendHit.Back -> {
+                        // BACK to the notice list — the draft
+                        // stands (the chat draft's rule), and
+                        // the composer's status clears with the
+                        // view.
+                        noticeComposeOpen = false
+                        noticeComposeStatus = ""
+                        noticeComposeStatusError = false
+                    }
+                }
             } else if (noticesNoticeId != null) {
                 // One notice: BACK, ACCEPT, DECLINE.
                 val openNotice = noticesNoticeId?.let { id ->
@@ -4740,6 +4856,15 @@ class QuestVrActivity : Activity() {
                     GroupNoticesPanelHit.Next -> {
                         val count = noticesPageCount(groupNotices.listedNotices(groupId))
                         if (noticesPage < count - 1) noticesPage++
+                    }
+                    GroupNoticesPanelHit.Compose -> {
+                        // COMPOSE (M6, step 61): the composer
+                        // opens over the list — the drafts stand
+                        // from before, and the composer's status
+                        // starts empty.
+                        noticeComposeOpen = true
+                        noticeComposeStatus = ""
+                        noticeComposeStatusError = false
                     }
                     is GroupNoticesPanelHit.Row -> {
                         val listed = groupNotices.listedNotices(groupId)
@@ -5855,6 +5980,34 @@ class QuestVrActivity : Activity() {
                         groupPayCursor = result.cursor.coerceAtMost(groupPayDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.NOTICE_SUBJECT) {
+                        // The notice subject draft is the same,
+                        // on the NOTICE_SUBJECT field (M6 step
+                        // 61): the edit applies here, on the loop
+                        // thread, and the next frame's pixels show
+                        // it. DONE returns to the composer, not
+                        // the form. No length cap is invented
+                        // here (the step-61 doc's rule): the draft
+                        // grows as typed, windowed in the
+                        // composer's box.
+                        val result = applyKeyboardEdit(noticeSubjectDraft, noticeSubjectCursor, edit) ?: return
+                        noticeSubjectDraft = result.text
+                        noticeSubjectCursor = result.cursor
+                        return
+                    }
+                    if (keyboardField == LoginFormField.NOTICE_BODY) {
+                        // The notice body draft is the same, on
+                        // the NOTICE_BODY field (M6 step 61): the
+                        // edit applies here, on the loop thread,
+                        // and the next frame's pixels show it.
+                        // DONE returns to the composer, not the
+                        // form. No length cap is invented here
+                        // either — the same rule as the subject.
+                        val result = applyKeyboardEdit(noticeBodyDraft, noticeBodyCursor, edit) ?: return
+                        noticeBodyDraft = result.text
+                        noticeBodyCursor = result.cursor
+                        return
+                    }
                     if (
                         keyboardField == LoginFormField.TELEPORT_REGION ||
                         keyboardField == LoginFormField.TELEPORT_X ||
@@ -5955,6 +6108,16 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the membership
                 // detail, never from a form tap.
                 LoginFormField.GROUP_PAY_AMOUNT -> {}
+                // NOTICE SUBJECT is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step 61):
+                // the keyboard opens on it from the notice
+                // composer, never from a form tap.
+                LoginFormField.NOTICE_SUBJECT -> {}
+                // NOTICE BODY is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 61):
+                // the keyboard opens on it from the notice
+                // composer, never from a form tap.
+                LoginFormField.NOTICE_BODY -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -6693,10 +6856,14 @@ class QuestVrActivity : Activity() {
      * loop thread may call it. A send with nowhere to go
      * (not connected) un-marks the group and says so on the
      * view's status line, so opening the view again retries
-     * it.
+     * it. [force] (M6, step 61) re-asks even for a group
+     * with a list: after the wearer sends a notice, the
+     * list is re-fetched so the new notice joins it from
+     * the grid's reply (the inventory give's rule — only
+     * the grid knows the new id).
      */
-    private fun requestGroupNoticesFor(groupId: UUID) {
-        if (groupNotices.hasList(groupId) || groupId in noticesListsRequested) return
+    private fun requestGroupNoticesFor(groupId: UUID, force: Boolean = false) {
+        if (!force && (groupNotices.hasList(groupId) || groupId in noticesListsRequested)) return
         noticesListsRequested = noticesListsRequested + groupId
         if (regionConnect?.requestGroupNotices(groupId) != true) {
             noticesListsRequested = noticesListsRequested - groupId
@@ -7175,6 +7342,60 @@ class QuestVrActivity : Activity() {
         offerLog = offerLog.markAnswered(sessionId, accept)
         offerStatus = if (accept) "ACCEPTED" else "DECLINED"
         offerStatusError = false
+    }
+
+    /**
+     * Sends the composer's notice (M6, step 61) — loop
+     * thread. The draft validates first ([noticeSendRefusal]):
+     * a blank subject or a blank body sends nothing and
+     * says which half is missing on the composer's status
+     * line (not red — the draft is unfinished, not wrong).
+     * A send with nowhere to go (not connected) says so,
+     * red, and the composer stays open with the draft
+     * standing. A sent notice closes the composer, clears
+     * the drafts, and says "SENT — <subject>" on the list's
+     * status line — and the list is re-fetched, so the new
+     * notice joins it from the grid's reply (the inventory
+     * give's rule: only the grid knows the new id). The
+     * grid's dialog-32 push of our own notice joins the list
+     * the same way, when it comes. The send itself rides
+     * the circuit's thread-safe `send`, so the loop thread
+     * may call it; the store write is one volatile swap,
+     * like the region scope's own appends.
+     */
+    private fun sendGroupNoticeFromComposer() {
+        val groupId = noticesGroupId
+        if (groupId == null) {
+            noticeComposeStatus = "NO GROUP OPEN"
+            noticeComposeStatusError = true
+            return
+        }
+        val refusal = noticeSendRefusal(noticeSubjectDraft, noticeBodyDraft)
+        if (refusal != null) {
+            noticeComposeStatus = refusal
+            noticeComposeStatusError = false
+            return
+        }
+        val sent = regionConnect?.sendGroupNotice(
+            groupId, noticeSubjectDraft, noticeBodyDraft, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            noticeComposeStatus = "NOT CONNECTED"
+            noticeComposeStatusError = true
+            return
+        }
+        val subject = noticeSubjectDraft.trim()
+        noticeComposeOpen = false
+        noticeSubjectDraft = ""
+        noticeSubjectCursor = 0
+        noticeBodyDraft = ""
+        noticeBodyCursor = 0
+        noticeComposeStatus = ""
+        noticeComposeStatusError = false
+        noticesStatus = "SENT — $subject"
+        noticesStatusError = false
+        noticesListsRequested = noticesListsRequested - groupId
+        requestGroupNoticesFor(groupId, force = true)
     }
 
     /**
@@ -9527,6 +9748,16 @@ class QuestVrActivity : Activity() {
                         noticesStatusError = false
                         noticesListsRequested = emptySet()
                         noticesBodiesRequested = emptySet()
+                        // The composer goes with it too (M6,
+                        // step 61): a draft for the old login's
+                        // group has nowhere to go on the new one.
+                        noticeComposeOpen = false
+                        noticeSubjectDraft = ""
+                        noticeSubjectCursor = 0
+                        noticeBodyDraft = ""
+                        noticeBodyCursor = 0
+                        noticeComposeStatus = ""
+                        noticeComposeStatusError = false
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -10272,6 +10503,18 @@ class QuestVrActivity : Activity() {
                                                 noticesGroupId = null
                                                 noticesNoticeId = null
                                                 noticesStatus = ""
+                                                // The composer goes
+                                                // with it too (M6,
+                                                // step 61): its
+                                                // draft was for
+                                                // this group.
+                                                noticeComposeOpen = false
+                                                noticeSubjectDraft = ""
+                                                noticeSubjectCursor = 0
+                                                noticeBodyDraft = ""
+                                                noticeBodyCursor = 0
+                                                noticeComposeStatus = ""
+                                                noticeComposeStatusError = false
                                             }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"

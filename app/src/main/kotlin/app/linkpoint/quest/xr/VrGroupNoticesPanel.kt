@@ -98,6 +98,12 @@ sealed interface GroupNoticesPanelHit {
     object Next : GroupNoticesPanelHit
     /** BACK — returns to the membership detail. */
     object Back : GroupNoticesPanelHit
+    /**
+     * COMPOSE — opens the notice composer (M6, step 61):
+     * the wearer types a notice for this group, and SEND
+     * posts it through the region connect.
+     */
+    object Compose : GroupNoticesPanelHit
 }
 
 /**
@@ -117,6 +123,14 @@ object GroupNoticesPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * COMPOSE — full width in the free band between the rows
+     * and the footer (M6, step 61), the teleport view's LURES
+     * / HISTORY shape: the rows end at y 300 and the footer
+     * starts at y 392, so the band at y 320..372 holds the
+     * button that opens the composer for this group.
+     */
+    val composeButton = PanelRect(0.0469f, 0.625f, 0.9062f, 0.1016f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -129,6 +143,7 @@ object GroupNoticesPanelLayout {
         if (backButton.contains(u, v)) return GroupNoticesPanelHit.Back
         if (prevButton.contains(u, v)) return GroupNoticesPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupNoticesPanelHit.Next
+        if (composeButton.contains(u, v)) return GroupNoticesPanelHit.Compose
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupNoticesPanelHit.Row(row)
     }
@@ -182,16 +197,18 @@ object GroupNoticesDetailLayout {
 
 /**
  * The notice body's lines for the detail view: the body
- * wrapped to [maxChars] and cut to [GROUP_NOTICE_BODY_MAX_LINES]
- * lines with "..." on the cut, the profile ABOUT shape — a
- * long body reads as cut, never as a panel overflow. A blank
- * body reads as one "-" line, never an empty detail.
+ * wrapped to [maxChars] and cut to [maxLines] lines with
+ * "..." on the cut, the profile ABOUT shape — a long body
+ * reads as cut, never as a panel overflow. A blank body
+ * reads as one "-" line, never an empty detail. The
+ * composer (M6, step 61) previews its packed notice
+ * through the same cut, at three lines.
  */
-fun noticeBodyLines(body: String, maxChars: Int): List<String> {
+fun noticeBodyLines(body: String, maxChars: Int, maxLines: Int = GROUP_NOTICE_BODY_MAX_LINES): List<String> {
     if (body.isBlank()) return listOf("-")
     val wrapped = wrapDialogMessage(body, maxChars)
-    if (wrapped.size <= GROUP_NOTICE_BODY_MAX_LINES) return wrapped
-    val shown = wrapped.take(GROUP_NOTICE_BODY_MAX_LINES).toMutableList()
+    if (wrapped.size <= maxLines) return wrapped
+    val shown = wrapped.take(maxLines).toMutableList()
     val last = shown.last()
     shown[shown.lastIndex] = when {
         last.length + 3 <= maxChars -> "$last..."
@@ -370,12 +387,29 @@ fun renderGroupNoticesPanelPixels(
             }
         }
 
+        // COMPOSE — full width in the free band between the
+        // rows and the footer (M6, step 61): teal, opening
+        // the composer for this group. A hovered button wears
+        // the hover fill + outline.
+        val (cx, cy, cw, ch) = intArrayOf(
+            (GroupNoticesPanelLayout.composeButton.x * width).toInt(),
+            (GroupNoticesPanelLayout.composeButton.y * height).toInt(),
+            (GroupNoticesPanelLayout.composeButton.w * width).toInt(),
+            (GroupNoticesPanelLayout.composeButton.h * height).toInt(),
+        )
+        val composeHovered = state.hover?.let { GroupNoticesPanelLayout.composeButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, cx, cy, cw, ch, if (composeHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (composeHovered) {
+            drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val composeY = cy + (ch - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "COMPOSE", valueScale, cx + cw / 2, composeY, BUTTON_TEXT)
+
         // The footer: PREV / BACK / NEXT. A button past its
         // end draws dimmed ([BUTTON_FILL_BUSY], the offer
         // view's dimmed-button idiom); a hovered live button
         // wears the hover fill + outline.
-        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
-            val (bx, by, bw, bh) = intArrayOf(
+        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {            val (bx, by, bw, bh) = intArrayOf(
                 (rect.x * width).toInt(),
                 (rect.y * height).toInt(),
                 (rect.w * width).toInt(),

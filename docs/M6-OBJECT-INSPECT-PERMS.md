@@ -78,4 +78,4 @@ Quest is still owed.
 
 ## Remote sha
 
-<!-- Filled in by the docs follow-up after landing. -->
+Landed Dec 7, 2026 (remote `0471076ac46ab509c93e380abc0d1aabd52514d9`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.

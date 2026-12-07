@@ -234,6 +234,21 @@ object Msg {
     val GroupRoleDataRequest = low(371)
     val GroupRoleDataReply = low(372)
     /**
+     * GroupRoleChanges (Low 342): add members to / remove
+     * members from roles — ported from linkpoint-base Dec 7,
+     * 2026 (M6 step 72, docs/M6-GROUP-ROLE-ASSIGN.md); the
+     * android trunk carries no 342 id, so this file
+     * diverges from the trunk pin by this one line until a
+     * trunk re-vendor brings it in. The number sits in the
+     * template's own group block (340–352, the step-54
+     * LeaveGroup proof: CreateGroupReply 340 …
+     * GroupProfileReply 352), and Lumiya's decompiled
+     * GroupRoleChanges carries the same two blocks the
+     * base's builder writes (AgentData + RoleChange /
+     * RoleID + MemberID + Change).
+     */
+    val GroupRoleChanges = low(342)
+    /**
      * EjectGroupMemberRequest (Low 345) +
      * EjectGroupMemberReply (Low 346): ejecting a member
      * from a group — ported from linkpoint-base Dec 7,

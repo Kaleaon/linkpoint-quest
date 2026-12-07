@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import java.util.UUID
 import kotlin.math.max
 
 /**
@@ -45,7 +46,14 @@ import kotlin.math.max
  * step 69 — docs/M6-GROUP-MEMBER-EJECT.md): two taps, the
  * step-54 leave arm's shape per member, the member
  * dropping only when the grid's EjectGroupMemberReply
- * answers success.
+ * answers success. ROLES assigns the member to roles (M6,
+ * step 72 — docs/M6-GROUP-ROLE-ASSIGN.md): the composer
+ * band is thirds now — PROFILE / ROLES / EJECT — and ROLES
+ * opens the role picker for that member, nine roles a
+ * page, a tap toggling the member in or out of the role
+ * (GroupRoleChanges, Low 342); the picker reads
+ * "(IN ROLE)" only for roles this login assigned, because
+ * no wire reports the roles a member already holds.
  *
  * List state: a group whose reply has not landed reads
  * "LOADING..." while its request is out — the activity
@@ -60,10 +68,11 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** Which group-members view the panel shows — the member list, or one member. */
+/** Which group-members view the panel shows — the member list, one member, or one member's role picker. */
 enum class GroupMembersPanelMode {
     LIST,
     MEMBER,
+    ROLES,
 }
 
 /**
@@ -88,7 +97,14 @@ enum class GroupMembersPanelMode {
  * docs/M6-GROUP-MEMBER-EJECT.md) — "EJECT", "EJECT?" while the
  * arm is live for this member, "EJECTING" while the grid's answer
  * is in flight — and [ejectLit] says the arm is live, so the
- * button draws lit.
+ * button draws lit. [roles] is the picker's visible slice of
+ * the group's roles (M6, step 72) with [assignedRoleIds] the
+ * roles this login assigned the open member — the "(IN
+ * ROLE)" marks; [rolesForName] is the open member's display
+ * name, so the picker names whose roles it lists;
+ * [rolesPage] / [rolesPageCount] drive the picker's PREV /
+ * NEXT dimming, and [rolesHasList] says a role reply
+ * landed: false reads "LOADING...", never an empty list.
  */
 data class GroupMembersPanelState(
     val mode: GroupMembersPanelMode,
@@ -105,6 +121,12 @@ data class GroupMembersPanelState(
     val statusError: Boolean = false,
     val ejectLabel: String = "EJECT",
     val ejectLit: Boolean = false,
+    val roles: List<GroupRoleRow> = emptyList(),
+    val assignedRoleIds: Set<UUID> = emptySet(),
+    val rolesForName: String = "",
+    val rolesPage: Int = 0,
+    val rolesPageCount: Int = 1,
+    val rolesHasList: Boolean = false,
 )
 
 /** One hit of the members list — a member row (by visible index) or a footer button. */
@@ -153,7 +175,7 @@ object GroupMembersPanelLayout {
     }
 }
 
-/** One hit of the member detail — PROFILE, EJECT, or BACK. */
+/** One hit of the member detail — PROFILE, ROLES, EJECT, or BACK. */
 sealed interface GroupMembersDetailHit {
     /**
      * PROFILE — opens the member's profile (M6, step 67):
@@ -162,6 +184,12 @@ sealed interface GroupMembersDetailHit {
      * them from the detail.
      */
     object Profile : GroupMembersDetailHit
+    /**
+     * ROLES — opens the role picker for this member (M6,
+     * step 72): the group's roles, nine a page, a tap
+     * toggling the member in or out of the role.
+     */
+    object Roles : GroupMembersDetailHit
     /**
      * EJECT — ejects this member from the group (M6, step
      * 69): the first tap arms the eject for this member,
@@ -179,41 +207,49 @@ sealed interface GroupMembersDetailHit {
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, five lines at 28 px pitch:
- * NAME, TITLE, CONTRIBUTION, OWNER, STATUS — PROFILE / EJECT
- * at y 320..372, the composer row's band, halved (M6, step 69)
- * — BACK at y 392..436, the form's button rect, the status line
- * at y 478), so the layout survives any panel size.
+ * NAME, TITLE, CONTRIBUTION, OWNER, STATUS — PROFILE / ROLES /
+ * EJECT at y 320..372, the composer row's band, in thirds (M6,
+ * step 72; PROFILE / EJECT were halved before it) — BACK at y
+ * 392..436, the form's button rect, the status line at y 478),
+ * so the layout survives any panel size.
  */
 object GroupMembersDetailLayout {
     /** The member details' area — five lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
     /**
-     * PROFILE — the left half of the composer band between
-     * the details and BACK (M6, step 67, halved by step 69):
-     * the MEMBERS button's shape on the membership detail,
-     * opening the member's profile.
+     * PROFILE — the left third of the composer band between
+     * the details and BACK (M6, step 67, thirded by step
+     * 72): the MEMBERS button's shape on the membership
+     * detail, opening the member's profile.
      */
-    val profileButton = PanelRect(0.0469f, 0.625f, 0.4375f, 0.1016f)
+    val profileButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
     /**
-     * EJECT — the right half of the composer band (M6, step
-     * 69): the step-49 halved-composer-row idiom, ejecting
-     * this member from the group on its confirming second
-     * tap.
+     * ROLES — the middle third of the composer band (M6,
+     * step 72): the step-49 halved-composer-row idiom at
+     * thirds, opening the role picker for this member.
      */
-    val ejectButton = PanelRect(0.5156f, 0.625f, 0.4375f, 0.1016f)
+    val rolesButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    /**
+     * EJECT — the right third of the composer band (M6, step
+     * 69, thirded by step 72): the step-49 halved-composer-row
+     * idiom, ejecting this member from the group on its
+     * confirming second tap.
+     */
+    val ejectButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
     /** BACK — centred under the details, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The detail hit at a click's UV, or null when the click
      * lands on no hit (title, details, gaps, status line).
-     * PROFILE wins over EJECT over BACK — the rects do not
-     * overlap, so the order is only a guard. A non-finite UV
-     * is no hit, never a crash.
+     * PROFILE wins over ROLES over EJECT over BACK — the
+     * rects do not overlap, so the order is only a guard.
+     * A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): GroupMembersDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (profileButton.contains(u, v)) return GroupMembersDetailHit.Profile
+        if (rolesButton.contains(u, v)) return GroupMembersDetailHit.Roles
         if (ejectButton.contains(u, v)) return GroupMembersDetailHit.Eject
         if (backButton.contains(u, v)) return GroupMembersDetailHit.Back
         return null
@@ -239,6 +275,26 @@ fun membersTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int):
 }
 
 /**
+ * The role picker's title: "ROLES FOR <name>", carrying
+ * the grid's total when one stands — "ROLES FOR PYN (3)"
+ * when the reply is whole, "ROLES FOR PYN (3 OF 300)"
+ * when it is partial — and the page when there is more
+ * than one, so a partial list never reads as the whole
+ * group and a long list never reads as one page. The name
+ * is the open member's display name, so the picker names
+ * whose roles it lists without a lookup.
+ */
+fun rolesForTitle(memberName: String, listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): String {
+    val count = when {
+        totalCount == null -> ""
+        listedCount < totalCount -> " ($listedCount OF $totalCount)"
+        else -> " ($totalCount)"
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "ROLES FOR ${memberName.uppercase()}$count$paging"
+}
+
+/**
  * Renders the group-members view into RGBA8 pixels, top row
  * first — the same convention as the form, the keyboard,
  * the capture view, the chat view, the IM view, the group
@@ -257,13 +313,16 @@ fun membersTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int):
  * still on its way, "NO MEMBERS YET" when the reply landed
  * empty, so a slow answer never reads as an empty group.
  * MEMBER: the member's details — NAME, TITLE,
- * CONTRIBUTION, OWNER, STATUS — plus the PROFILE and EJECT
- * buttons, teal and halved in the composer band, when a
- * member stands (never without one — a button for nobody
- * opens nothing) — or nothing when the store cleared under
- * it. A row longer than the list area clips to its prefix;
- * a status longer than the panel clips to its centred
- * prefix.
+ * CONTRIBUTION, OWNER, STATUS — plus the PROFILE, ROLES and
+ * EJECT buttons, teal and in thirds in the composer band,
+ * when a member stands (never without one — a button for
+ * nobody opens nothing) — or nothing when the store cleared
+ * under it. ROLES: the role picker for that member — one
+ * row per role with " (IN ROLE)" on the roles this login
+ * assigned, "LOADING..." while the reply is still on its
+ * way, "NO ROLES YET" when the reply landed empty. A row
+ * longer than the list area clips to its prefix; a status
+ * longer than the panel clips to its centred prefix.
  */
 fun renderGroupMembersPanelPixels(
     state: GroupMembersPanelState,
@@ -281,7 +340,82 @@ fun renderGroupMembersPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    if (state.mode == GroupMembersPanelMode.MEMBER) {
+    if (state.mode == GroupMembersPanelMode.ROLES) {
+        // Title, centred — with the member's name, the
+        // count and the page, so the picker names whose
+        // roles it lists and a partial list never reads as
+        // the whole group.
+        val title = rolesForTitle(state.rolesForName, state.listedCount, state.totalCount, state.rolesPage, state.rolesPageCount)
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The roles: one row each, by name, with " (IN
+        // ROLE)" on the roles this login assigned the
+        // member — or "LOADING..." while the reply is still
+        // on its way, "NO ROLES YET" when the reply landed
+        // empty. Every row draws bright: every row toggles
+        // the member in or out of the role.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        if (!state.rolesHasList) {
+            drawTextCentred(
+                pixels, width, height, "LOADING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else if (state.roles.isEmpty()) {
+            drawTextCentred(
+                pixels, width, height, "NO ROLES YET", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else {
+            val maxChars = max(1, lw / (6 * lineScale))
+            val shown = state.roles.take(GROUP_MEMBERS_PANEL_VISIBLE_ROWS)
+            shown.forEachIndexed { i, role ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                drawText(
+                    pixels, width, height,
+                    roleAssignLine(role, role.id in state.assignedRoleIds).take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+        }
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        fun drawRolesFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
+        drawRolesFooterButton(GroupMembersPanelLayout.prevButton, "PREV", state.rolesPage <= 0)
+        drawRolesFooterButton(GroupMembersPanelLayout.backButton, "BACK", false)
+        drawRolesFooterButton(GroupMembersPanelLayout.nextButton, "NEXT", state.rolesPage >= state.rolesPageCount - 1)
+    } else if (state.mode == GroupMembersPanelMode.MEMBER) {
         val member = state.member
         // Title, centred — the view, so one member never
         // reads as the list.
@@ -321,14 +455,15 @@ fun renderGroupMembersPanelPixels(
                 )
             }
         }
-        // PROFILE + EJECT: teal, halved in the composer band
-        // between the details and BACK (M6, step 67's PROFILE,
-        // halved by step 69's EJECT — the step-49 halved
-        // composer-row idiom) — only while a member stands: a
-        // button for nobody opens nothing, and the provider
-        // falls back to the list when the member leaves the
-        // store under the view anyway. EJECT draws lit while
-        // its arm is live for this member, dimmed while the
+        // PROFILE + ROLES + EJECT: teal, in thirds in the
+        // composer band between the details and BACK (M6,
+        // step 67's PROFILE, step 69's EJECT, step 72's
+        // ROLES — the step-49 halved composer-row idiom at
+        // thirds) — only while a member stands: a button
+        // for nobody opens nothing, and the provider falls
+        // back to the list when the member leaves the store
+        // under the view anyway. EJECT draws lit while its
+        // arm is live for this member, dimmed while the
         // grid's answer is in flight.
         if (member != null) {
             fun drawComposerButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
@@ -352,6 +487,7 @@ fun renderGroupMembersPanelPixels(
                 drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
             }
             drawComposerButton(GroupMembersDetailLayout.profileButton, "PROFILE", false, false)
+            drawComposerButton(GroupMembersDetailLayout.rolesButton, "ROLES", false, false)
             drawComposerButton(
                 GroupMembersDetailLayout.ejectButton, state.ejectLabel,
                 state.ejectLit, state.ejectLabel == "EJECTING",

@@ -1830,6 +1830,27 @@ section, docs/M2-RIG-PLACEMENT.md.
   `GroupRoleDataReply` role step 70 already carried.
   Host-verified by ProbeHarness section 125 (16 checks,
   harness 1942 total). Still owed: first run on a Quest.
+- [x] Assign roles to a group member from VR, step 72
+  (landed Dec 7, 2026 — docs/M6-GROUP-ROLE-ASSIGN.md): the
+  pure-Kotlin `VrRoleAssignments` record (this login's adds
+  and removes, the toggle, the "(IN ROLE)" row mark — the
+  grid sends no reply and no wire reports the roles a
+  member already holds, so the mark is this login's own
+  record) + the region connect's `assignGroupRole` (a
+  reliable GroupRoleChanges, Low 342, one change at a time)
+  + the member detail's ROLES button (the composer band is
+  thirds now — PROFILE / ROLES / EJECT) opening the role
+  picker for that member (nine roles a page, a tap toggling
+  the member in or out of the role, "LOADING..." / "NO
+  ROLES YET" / the marked rows) + the leave arm and the
+  fresh-login clear closing the view and the record. The
+  vendored trunk carried no 342 id and no builder — the
+  number sits in the template's 340–352 group block and
+  Lumiya's decompiled GroupRoleChanges carries the same
+  two blocks — ported this step, docs/SEAM.md (new blob
+  SHAs `c37e7bf2…` / `b4bd3fd3…`). Host-verified by
+  ProbeHarness section 126 (15 checks, harness 1957
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

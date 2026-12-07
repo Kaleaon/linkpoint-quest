@@ -4,6 +4,7 @@ import app.linkpoint.core.net.AgentControl
 import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.EventQueue
+import app.linkpoint.core.net.GroupRoleChange
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
@@ -2313,6 +2314,36 @@ class RegionConnect(
         if (state != RegionConnectState.CONNECTED) return false
         if (memberId == agentId()) return false
         c.send(Messages.ejectGroupMemberRequest(agentId(), sessionId(), groupId, listOf(memberId)))
+        return true
+    }
+
+    /**
+     * Add [memberId] to — or remove them from — the role
+     * [roleId] in the group [groupId] (M6 step 72 —
+     * docs/M6-GROUP-ROLE-ASSIGN.md): a reliable
+     * GroupRoleChanges (Low 342 — the vendored trunk
+     * carried no 342 id and no builder; ported this step,
+     * docs/SEAM.md) carrying the group id + the one
+     * change — the base's
+     * `ViewerSession.setGroupRoleMembership` sends exactly
+     * this, one change at a time. There is no reply: the
+     * grid never confirms a role change, so the caller
+     * records the assignment when this returns true (the
+     * step-38 delete rule), and a failed send changes
+     * nothing. Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit: an assignment
+     * before the movement completes, or after a
+     * disconnect, has nowhere to go. Assigning ourselves
+     * is allowed — a wearer may hold a role in their own
+     * group — so there is no self-refusal here, unlike the
+     * eject above; the grid refuses the send when the
+     * wearer lacks the power, silently, since no reply
+     * exists to carry the refusal.
+     */
+    fun assignGroupRole(groupId: UUID, roleId: UUID, memberId: UUID, add: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.groupRoleChanges(agentId(), sessionId(), groupId, listOf(GroupRoleChange(roleId, memberId, add))))
         return true
     }
 

@@ -427,7 +427,12 @@ Dec 4, 2026 — the remote main head read this run).
   `Msg.GroupRoleDataReply` (Low 372), ported from
   linkpoint-base — the android trunk carries neither id —
   same divergence class as the step-16 port. New blob
-  `4231f645ca580fbb6880490d92ee1ea0771923bc`.
+  `4231f645ca580fbb6880490d92ee1ea0771923bc`. The blob moved
+  again Dec 7, 2026 (M6 step 72): the file now also carries
+  `Msg.GroupRoleChanges` (Low 342), ported from
+  linkpoint-base — the android trunk carries no 342 id —
+  same divergence class as the step-16 port. New blob
+  `c37e7bf277089875a0e047589e786242fde433fa`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -512,7 +517,13 @@ Dec 4, 2026 — the remote main head read this run).
   carries no builder for it and parses no inbound
   GroupRoleDataReply — same divergence class as the
   step-16 port. New blob
-  `aa5dea761e35efacda4f7a31cf3ed533a2fd36c0`.
+  `aa5dea761e35efacda4f7a31cf3ed533a2fd36c0`. The blob moved
+  again Dec 7, 2026 (M6 step 72): the file now also carries
+  `GroupRoleChange` + `groupRoleChanges` (Low 342), ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it — same divergence class as the
+  step-16 port. New blob
+  `b4bd3fd31dcb51cac8d4e16119ba2d20f3f75bef`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

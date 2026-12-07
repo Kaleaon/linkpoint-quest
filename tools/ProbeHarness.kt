@@ -82,6 +82,7 @@ import app.linkpoint.core.xr.XrRuntimeProbe
 import app.linkpoint.core.xr.XrSessionController
 import app.linkpoint.core.xr.XrSessionState
 import app.linkpoint.core.net.AgentControl
+import app.linkpoint.core.net.GroupRoleChange
 import app.linkpoint.core.net.Http
 import app.linkpoint.core.net.HttpResponse
 import app.linkpoint.core.net.ImDialog
@@ -678,13 +679,17 @@ import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.GroupRoleRow
+import app.linkpoint.quest.xr.RoleAssignment
 import app.linkpoint.quest.xr.VrGroupRoles
+import app.linkpoint.quest.xr.VrRoleAssignments
 import app.linkpoint.quest.xr.groupPowerLines
 import app.linkpoint.quest.xr.groupPowersTitle
 import app.linkpoint.quest.xr.namedPowerCount
 import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
+import app.linkpoint.quest.xr.roleAssignLine
 import app.linkpoint.quest.xr.roleDescriptionLines
+import app.linkpoint.quest.xr.rolesForTitle
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
 import app.linkpoint.quest.xr.rolesTitle
@@ -3243,7 +3248,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "4231f645ca580fbb6880490d92ee1ea0771923bc"
+        gitBlobSha(bytes) == "c37e7bf277089875a0e047589e786242fde433fa"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3251,7 +3256,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "aa5dea761e35efacda4f7a31cf3ed533a2fd36c0"
+        gitBlobSha(bytes) == "b4bd3fd31dcb51cac8d4e16119ba2d20f3f75bef"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -24391,16 +24396,26 @@ fun main(args: Array<String>) {
     // that member's id — the profile branch sits over the
     // members view in the activity, so BACK on the profile
     // returns to the member underneath it.
-    check("GroupMembersDetailLayout hit-tests PROFILE and EJECT halved in the composer band, BACK below it, and nothing else") {
-        GroupMembersDetailLayout.hitAt(0.2656f, 0.6758f) == GroupMembersDetailHit.Profile &&
-            GroupMembersDetailLayout.hitAt(0.7344f, 0.6758f) == GroupMembersDetailHit.Eject &&
-            GroupMembersDetailLayout.hitAt(0.5f, 0.6758f) == null &&
+    check("GroupMembersDetailLayout hit-tests PROFILE, ROLES and EJECT in thirds in the composer band, BACK below it, and nothing else") {
+        GroupMembersDetailLayout.hitAt(0.1875f, 0.6758f) == GroupMembersDetailHit.Profile &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.6758f) == GroupMembersDetailHit.Roles &&
+            GroupMembersDetailLayout.hitAt(0.8125f, 0.6758f) == GroupMembersDetailHit.Eject &&
+            GroupMembersDetailLayout.hitAt(0.3438f, 0.6758f) == null &&
+            GroupMembersDetailLayout.hitAt(0.6563f, 0.6758f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.8085f) == GroupMembersDetailHit.Back &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.6055f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.7461f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.5f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.02f) == null &&
-            GroupMembersDetailLayout.hitAt(Float.NaN, 0.5f) == null
+            GroupMembersDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            // The thirds, exact: PROFILE / ROLES / EJECT at
+            // y 0.625..0.7266 (M6 step 72 thirded the band —
+            // the old halved probes at 0.2656 / 0.7344 moved
+            // to the new centres, and the old gap probe at
+            // 0.5 now reads ROLES).
+            GroupMembersDetailLayout.profileButton == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            GroupMembersDetailLayout.rolesButton == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            GroupMembersDetailLayout.ejectButton == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
     }
     check("member detail render draws PROFILE teal in the composer band while a member stands, and never without one") {
         val member = renderGroupMembersPanelPixels(
@@ -24841,7 +24856,7 @@ fun main(args: Array<String>) {
         rc.disconnect(); scope.cancel()
         ok
     }
-    check("member detail render draws EJECT teal on the right half, lit while armed, dimmed while ejecting") {
+    check("member detail render draws EJECT teal on the right third, lit while armed, dimmed while ejecting") {
         val plain = renderGroupMembersPanelPixels(
             GroupMembersPanelState(
                 mode = GroupMembersPanelMode.MEMBER,
@@ -24866,13 +24881,15 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         // The probe sits left of the centred EJECT label on
-        // the right half — the label's own glyphs are
-        // BUTTON_TEXT, the fill around them is the button
-        // teal, lit, or dimmed.
+        // the right third (M6 step 72 thirded the composer
+        // band — the old right-half probe at x 560 now
+        // reads the ROLES button, so it moved to x 720) —
+        // the label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal, lit, or dimmed.
         plain.size == 1024 * 512 * 4 && lit.size == 1024 * 512 * 4 && ejecting.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 560, 346), 45, 212, 191) &&
-            formIs(formPx(lit, 1024, 560, 346), 94, 234, 212) &&
-            formIs(formPx(ejecting, 1024, 560, 346), 24, 90, 84) &&
+            formIs(formPx(plain, 1024, 720, 346), 45, 212, 191) &&
+            formIs(formPx(lit, 1024, 720, 346), 94, 234, 212) &&
+            formIs(formPx(ejecting, 1024, 720, 346), 24, 90, 84) &&
             !plain.contentEquals(lit) && !plain.contentEquals(ejecting)
     }
 
@@ -25359,6 +25376,259 @@ fun main(args: Array<String>) {
         )
         first.size == 1024 * 512 * 4 && last.size == 1024 * 512 * 4 &&
             powerLinesPageCount(lines) == 7 && !first.contentEquals(last)
+    }
+
+    // --- 126. M6, step 72 — assign roles to a group member
+    // from VR (docs/M6-GROUP-ROLE-ASSIGN.md): the member
+    // detail's ROLES button (the composer band is thirds
+    // now — PROFILE / ROLES / EJECT) opens the role picker
+    // for that member, nine roles a page, a tap toggling the
+    // member in or out of the role over GroupRoleChanges
+    // (Low 342). The grid sends no reply and no wire
+    // reports the roles a member already holds, so the
+    // "(IN ROLE)" mark is this login's own record — a role
+    // reads marked only when this login assigned the
+    // member to it.
+    check("GroupRoleChanges is Low 342, inside the template's 340-352 group block") {
+        // Msg.low(n) stores the number with 0xFFFF in the
+        // high half — the wire id, not the bare number — so
+        // the check reads the low 16 bits back out.
+        (Msg.GroupRoleChanges and 0xFFFF) == 342 &&
+            (Msg.EjectGroupMemberRequest and 0xFFFF) == 345 &&
+            (Msg.LeaveGroupRequest and 0xFFFF) == 347 &&
+            (Msg.GroupRoleDataRequest and 0xFFFF) == 371 &&
+            setOf(
+                Msg.GroupRoleChanges, Msg.EjectGroupMemberRequest,
+                Msg.LeaveGroupRequest, Msg.GroupRoleDataRequest,
+            ).size == 4
+    }
+    check("GroupRoleChange codes are 0 for add, 1 for remove") {
+        GroupRoleChange(roleA, memberA, add = true).changeCode == 0L &&
+            GroupRoleChange(roleA, memberA, add = false).changeCode == 1L &&
+            GroupRoleChange(roleA, memberA, add = true) != GroupRoleChange(roleA, memberA, add = false)
+    }
+    check("groupRoleChanges builds a reliable Low 342 with AgentData + group + count + changes, read back field-for-field") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.groupRoleChanges(
+            agent, session, leaveGroupA,
+            listOf(
+                GroupRoleChange(roleA, memberA, add = true),
+                GroupRoleChange(roleB, memberB, add = false),
+            ),
+        )
+        val r = WireReader(out.body)
+        val single = Messages.groupRoleChanges(
+            agent, session, leaveGroupA,
+            listOf(GroupRoleChange(roleA, memberA, add = true)),
+        )
+        out.id == Msg.GroupRoleChanges && out.reliable && out.body.size == 121 &&
+            single.body.size == 85 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.u8() == 2 &&
+            r.uuid() == roleA && r.uuid() == memberA && r.u32() == 0L &&
+            r.uuid() == roleB && r.uuid() == memberB && r.u32() == 1L &&
+            r.remaining == 0
+    }
+    check("groupRoleChanges requires 1..255 changes") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val emptyThrows = try {
+            Messages.groupRoleChanges(agent, session, leaveGroupA, emptyList())
+            false
+        } catch (e: IllegalArgumentException) { true }
+        val manyThrows = try {
+            Messages.groupRoleChanges(
+                agent, session, leaveGroupA,
+                List(256) { GroupRoleChange(roleA, memberA, add = true) },
+            )
+            false
+        } catch (e: IllegalArgumentException) { true }
+        emptyThrows && manyThrows
+    }
+    check("VrRoleAssignments records an add, toggles to a remove, and adds back") {
+        val empty = VrRoleAssignments.EMPTY
+        val added = empty.withAssigned(leaveGroupA, roleA, memberA)
+        val removed = added.withRemoved(leaveGroupA, roleA, memberA)
+        val readded = removed.withAssigned(leaveGroupA, roleA, memberA)
+        !empty.isAssigned(leaveGroupA, roleA, memberA) &&
+            empty.assignOnTap(leaveGroupA, roleA, memberA) &&
+            added.isAssigned(leaveGroupA, roleA, memberA) &&
+            !added.isRemoved(leaveGroupA, roleA, memberA) &&
+            !added.assignOnTap(leaveGroupA, roleA, memberA) &&
+            !removed.isAssigned(leaveGroupA, roleA, memberA) &&
+            removed.isRemoved(leaveGroupA, roleA, memberA) &&
+            removed.assignOnTap(leaveGroupA, roleA, memberA) &&
+            readded.isAssigned(leaveGroupA, roleA, memberA) &&
+            !readded.isRemoved(leaveGroupA, roleA, memberA) &&
+            readded.assignOnTap(leaveGroupA, roleA, memberA) == false
+    }
+    check("VrRoleAssignments keeps groups and members apart, and assignedRoleIds reads one member's roles") {
+        val added = VrRoleAssignments.EMPTY
+            .withAssigned(leaveGroupA, roleA, memberA)
+            .withAssigned(leaveGroupB, roleB, memberA)
+            .withAssigned(leaveGroupA, roleB, memberB)
+        added.isAssigned(leaveGroupA, roleA, memberA) &&
+            added.isAssigned(leaveGroupB, roleB, memberA) &&
+            added.isAssigned(leaveGroupA, roleB, memberB) &&
+            !added.isAssigned(leaveGroupA, roleB, memberA) &&
+            !added.isAssigned(leaveGroupB, roleA, memberA) &&
+            !added.isAssigned(leaveGroupA, roleA, memberB) &&
+            added.assignedRoleIds(leaveGroupA, memberA) == setOf(roleA) &&
+            added.assignedRoleIds(leaveGroupB, memberA) == setOf(roleB) &&
+            added.assignedRoleIds(leaveGroupA, memberB) == setOf(roleB) &&
+            added.assignedRoleIds(leaveGroupB, memberB).isEmpty() &&
+            added.clear() == VrRoleAssignments.EMPTY
+    }
+    check("VrRoleAssignments withAssigned / withRemoved are no-ops for the state they already hold") {
+        val added = VrRoleAssignments.EMPTY.withAssigned(leaveGroupA, roleA, memberA)
+        val removed = added.withRemoved(leaveGroupA, roleA, memberA)
+        added.withAssigned(leaveGroupA, roleA, memberA) === added &&
+            removed.withRemoved(leaveGroupA, roleA, memberA) === removed &&
+            // A remove after an add undoes it: the same
+            // triple is never in both sets.
+            added.assigned.size == 1 && added.removed.isEmpty() &&
+            removed.assigned.isEmpty() && removed.removed.size == 1 &&
+            // A role this login removed reads as unassigned,
+            // so tapping it again adds it back.
+            removed.assignOnTap(leaveGroupA, roleA, memberA) &&
+            RoleAssignment(leaveGroupA, roleA, memberA) == RoleAssignment(leaveGroupA, roleA, memberA)
+    }
+    check("roleAssignLine marks only the roles this login assigned") {
+        val row = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5)
+        val plain = GroupRoleRow(roleB, "Members", "", "", 12)
+        roleAssignLine(row, assigned = true) == "Officers - Officer (5) (IN ROLE)" &&
+            roleAssignLine(row, assigned = false) == "Officers - Officer (5)" &&
+            roleAssignLine(plain, assigned = false) == "Members (12)" &&
+            roleAssignLine(plain, assigned = true) == "Members (12) (IN ROLE)"
+    }
+    check("rolesForTitle names the member and carries the count and the page") {
+        rolesForTitle("Pyn", 2, 2, 0, 1) == "ROLES FOR PYN (2)" &&
+            rolesForTitle("Pyn", 3, 300, 0, 1) == "ROLES FOR PYN (3 OF 300)" &&
+            rolesForTitle("Pyn", 2, 2, 1, 3) == "ROLES FOR PYN (2) (2/3)" &&
+            rolesForTitle("Sen", 2, null, 0, 1) == "ROLES FOR SEN"
+    }
+    check("assignGroupRole sends a reliable GroupRoleChanges with the ids, add carrying code 0") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.assignGroupRole(leaveGroupA, roleA, memberA, add = true)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleChanges }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 85 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleA && r?.uuid() == memberA && r?.u32() == 0L &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("assignGroupRole with add=false sends the remove code 1") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.assignGroupRole(leaveGroupA, roleB, memberB, add = false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleChanges }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 85 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleB && r?.uuid() == memberB && r?.u32() == 1L &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("assignGroupRole before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.assignGroupRole(leaveGroupA, roleA, memberA, add = true) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("role picker render shows LOADING before the reply, NO ROLES YET for an empty list, and marked rows for a full one") {
+        val loading = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.ROLES), 1024, 512,
+        )
+        val empty = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.ROLES, rolesHasList = true), 1024, 512,
+        )
+        val listed = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2).listedRoles(leaveGroupA)
+        val full = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, roles = listed,
+                rolesForName = "Pyn", listedCount = 2, totalCount = 2,
+                rolesHasList = true,
+            ), 1024, 512,
+        )
+        val marked = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, roles = listed,
+                assignedRoleIds = setOf(roleA),
+                rolesForName = "Pyn", listedCount = 2, totalCount = 2,
+                rolesHasList = true,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(loading, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            !loading.contentEquals(empty) && !empty.contentEquals(full) &&
+            !full.contentEquals(marked)
+    }
+    check("member detail render draws ROLES teal in the middle third, and never without a member") {
+        val member = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val noMember = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.MEMBER), 1024, 512,
+        )
+        val list = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = memberRowsForMembers(),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        // The probe sits left of the centred ROLES label —
+        // the label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal — and the gaps
+        // either side of the middle third read as no fill.
+        formIs(formPx(member, 1024, 400, 346), 45, 212, 191) &&
+            !formIs(formPx(member, 1024, 352, 346), 45, 212, 191) &&
+            !formIs(formPx(member, 1024, 672, 346), 45, 212, 191) &&
+            !formIs(formPx(noMember, 1024, 400, 346), 45, 212, 191) &&
+            !formIs(formPx(list, 1024, 400, 346), 45, 212, 191) &&
+            !member.contentEquals(noMember) && !member.contentEquals(list)
+    }
+    check("role picker render pages the footer like the list") {
+        val listed = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2).listedRoles(leaveGroupA)
+        val first = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, roles = listed,
+                rolesForName = "Pyn", listedCount = 2, totalCount = 2,
+                rolesHasList = true, rolesPage = 0, rolesPageCount = 3,
+            ), 1024, 512,
+        )
+        val last = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, roles = listed,
+                rolesForName = "Pyn", listedCount = 2, totalCount = 2,
+                rolesHasList = true, rolesPage = 2, rolesPageCount = 3,
+            ), 1024, 512,
+        )
+        first.size == 1024 * 512 * 4 && last.size == 1024 * 512 * 4 &&
+            !first.contentEquals(last)
     }
 
     println()

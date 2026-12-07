@@ -267,6 +267,12 @@ data class MapBlockInfo(val x: Int, val y: Int, val name: String, val access: In
 /** One WearableData entry of the wearable messages: the worn item, its asset, and its wearable type (a [app.linkpoint.core.model.WearableType] code). Ported field-for-field from linkpoint-base (`Messages.kt`, `WearableEntry`) — the M6 wearables flow (docs/M6-INVENTORY.md, step 16). */
 data class WearableEntry(val itemId: UUID, val assetId: UUID, val wearableType: Int)
 
+/** One RoleChange entry of GroupRoleChanges: add a member to a role, or remove them from it. Ported field-for-field from linkpoint-base (`Messages.kt`, `GroupRoleChange`) — the M6 role assignment (docs/M6-GROUP-ROLE-ASSIGN.md, step 72). */
+data class GroupRoleChange(val roleId: UUID, val memberId: UUID, val add: Boolean) {
+    /** The wire Change code (LibreMetaverse's GroupRoleChangeType): 0 = add to role, 1 = remove from role. */
+    val changeCode: Long get() = if (add) 0L else 1L
+}
+
 object Messages {
     private val NULL_UUID = UUID(0, 0)
     /** `ELLPath::LL_PATH_CACHE` (`lldir.h`), used by `RequestXfer` when fetching mute list files. */
@@ -1887,6 +1893,26 @@ object Messages {
         agentData(agentId, sessionId).uuid(groupId).uuid(requestId).toByteArray(),
         true,
     )
+
+    /**
+     * Add members to / remove members from roles
+     * (GroupRoleChanges, Low 342) — ported from
+     * linkpoint-base Dec 7, 2026 (M6 step 72,
+     * docs/M6-GROUP-ROLE-ASSIGN.md); the android trunk
+     * carries no builder for it. AgentData + GroupData /
+     * GroupID + a u8 count + one RoleChange block per
+     * change (RoleID + MemberID + Change as a u32 — 0 add,
+     * 1 remove, LibreMetaverse's GroupRoleChangeType), the
+     * base's builder field-for-field. One change is 85
+     * bytes (48 + 1 + 36); the count is a u8, so 1..255
+     * changes per message — the shell sends one at a time.
+     */
+    fun groupRoleChanges(agentId: UUID, sessionId: UUID, groupId: UUID, changes: List<GroupRoleChange>): Outgoing {
+        require(changes.size in 1..255) { "1..255 role changes per message" }
+        val w = agentData(agentId, sessionId).uuid(groupId).u8(changes.size)
+        changes.forEach { w.uuid(it.roleId).uuid(it.memberId).u32(it.changeCode) }
+        return Outgoing(Msg.GroupRoleChanges, w.toByteArray(), true)
+    }
 
     /**
      * Ask for a group's roles (GroupRoleDataRequest, Low

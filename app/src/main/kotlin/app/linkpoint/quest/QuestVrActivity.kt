@@ -290,12 +290,14 @@ import app.linkpoint.quest.xr.MembershipRow
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.GroupMembersDetailHit
 import app.linkpoint.quest.xr.GroupMembersDetailLayout
 import app.linkpoint.quest.xr.GroupMembersPanelHit
 import app.linkpoint.quest.xr.GroupMembersPanelLayout
 import app.linkpoint.quest.xr.GroupMembersPanelMode
 import app.linkpoint.quest.xr.GroupMembersPanelState
+import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.VrGroupMembers
 import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
@@ -307,6 +309,7 @@ import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.VrGroupRoles
+import app.linkpoint.quest.xr.VrRoleAssignments
 import app.linkpoint.quest.xr.groupPowerLines
 import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
@@ -1128,6 +1131,24 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupRoles: VrGroupRoles = VrGroupRoles.EMPTY
+
+    /**
+     * The role assignments this login made (M6, step 72 —
+     * docs/M6-GROUP-ROLE-ASSIGN.md): the triples this login
+     * added a member to a role, and the ones it removed
+     * again, as [VrRoleAssignments]. Volatile, like
+     * groupRoles: the loop thread writes it (a picker tap)
+     * and reads it too (the pixels provider), and the
+     * model is an immutable value, so one volatile write
+     * swaps the whole store — no torn reads. A fresh login
+     * starts empty (the assignments belong to the login,
+     * not the region); a disconnect clears it with the
+     * session. The record is this login's own — the grid
+     * sends no reply to GroupRoleChanges and no wire
+     * reports the roles a member already holds.
+     */
+    @Volatile
+    private var roleAssignments: VrRoleAssignments = VrRoleAssignments.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -2531,6 +2552,17 @@ class QuestVrActivity : Activity() {
     /** The member the members view shows, or null for the member list (M6, step 66) — loop-thread only. */
     private var membersMemberId: UUID? = null
 
+    /**
+     * The role picker for the open member (M6, step 72 —
+     * docs/M6-GROUP-ROLE-ASSIGN.md): open while the wearer
+     * assigns the open member to roles, with its own page.
+     * Loop-thread only, like the view flags above: BACK on
+     * the picker returns to the member detail, BACK on the
+     * detail closes the picker with it.
+     */
+    private var rolesAssignOpen: Boolean = false
+    private var rolesAssignPage: Int = 0
+
     /** The members list's page (M6, step 66) — loop-thread only, like the view flags above. */
     private var membersPage: Int = 0
 
@@ -3514,6 +3546,8 @@ class QuestVrActivity : Activity() {
                 groupMembersOpen = false
                 membersGroupId = null
                 membersMemberId = null
+                rolesAssignOpen = false
+                rolesAssignPage = 0
                 memberEject = MemberEject.EMPTY
                 membersStatus = ""
             } else {
@@ -3525,7 +3559,34 @@ class QuestVrActivity : Activity() {
                 // not the store alone: a name resolving while
                 // its detail is open renames it the same frame.
                 val openMember = membersMemberId?.let { id -> listed.firstOrNull { it.id == id } }
-                val state = if (openMember != null) {
+                val state = if (openMember != null && rolesAssignOpen) {
+                    // The role picker (M6, step 72): the
+                    // group's roles for the open member, nine
+                    // a page, with this login's assignments
+                    // marked — the list is read from the live
+                    // roles store each frame, so a reply
+                    // landing while the picker is open fills
+                    // it the same frame. A picker whose member
+                    // left the store under it falls back to
+                    // the list, never a dead view.
+                    val rolesListed = groupRoles.listedRoles(groupId)
+                    val rolesCount = rolesPageCount(rolesListed)
+                    val pickerPage = rolesAssignPage.coerceIn(0, rolesCount - 1)
+                    GroupMembersPanelState(
+                        mode = GroupMembersPanelMode.ROLES,
+                        roles = rolesPageRows(rolesListed, pickerPage),
+                        assignedRoleIds = roleAssignments.assignedRoleIds(groupId, openMember.id),
+                        rolesForName = openMember.displayName,
+                        listedCount = rolesListed.size,
+                        totalCount = groupRoles.roleCount(groupId),
+                        rolesPage = pickerPage,
+                        rolesPageCount = rolesCount,
+                        rolesHasList = groupRoles.hasList(groupId),
+                        hover = hover,
+                        status = membersStatus,
+                        statusError = membersStatusError,
+                    )
+                } else if (openMember != null) {
                     GroupMembersPanelState(
                         mode = GroupMembersPanelMode.MEMBER,
                         member = openMember,
@@ -3546,6 +3607,14 @@ class QuestVrActivity : Activity() {
                         ejectLit = memberEject.armed && memberEject.pendingGroupId == groupId && memberEject.pendingMemberId == openMember.id,
                     )
                 } else {
+                    // The member left the store under its
+                    // detail — or under its picker — so the
+                    // picker closes with it (M6, step 72): a
+                    // picker for nobody assigns nothing.
+                    if (rolesAssignOpen) {
+                        rolesAssignOpen = false
+                        rolesAssignPage = 0
+                    }
                     GroupMembersPanelState(
                         mode = GroupMembersPanelMode.LIST,
                         members = membersPageRows(listed, page),
@@ -5549,10 +5618,57 @@ class QuestVrActivity : Activity() {
                 groupMembersOpen = false
                 membersGroupId = null
                 membersMemberId = null
+                rolesAssignOpen = false
+                rolesAssignPage = 0
                 memberEject = MemberEject.EMPTY
                 membersStatus = ""
             } else if (membersMemberId != null) {
-                when (GroupMembersDetailLayout.hitAt(click.u, click.v)) {
+                if (rolesAssignOpen) {
+                    // The role picker (M6, step 72): rows
+                    // toggle the member in or out of the role,
+                    // PREV / NEXT page, BACK returns to the
+                    // member detail. The member comes from the
+                    // listed join, not the stored id alone, so
+                    // a member who left the store under the
+                    // view falls back to the list instead of
+                    // assigning a stale id.
+                    val names = regionConnect?.displayNames?.names ?: emptyMap()
+                    val listed = groupMembers.listedMembers(groupId, names)
+                    val openMember = listed.firstOrNull { it.id == membersMemberId }
+                    if (openMember == null) {
+                        membersMemberId = null
+                        rolesAssignOpen = false
+                        rolesAssignPage = 0
+                        membersStatus = ""
+                    } else {
+                        when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
+                            null -> return
+                            GroupMembersPanelHit.Back -> {
+                                // BACK to the member detail —
+                                // the page goes with it, so
+                                // reopening starts at the first
+                                // page.
+                                rolesAssignOpen = false
+                                rolesAssignPage = 0
+                                membersStatus = ""
+                            }
+                            GroupMembersPanelHit.Prev -> {
+                                if (rolesAssignPage > 0) rolesAssignPage--
+                            }
+                            GroupMembersPanelHit.Next -> {
+                                val rolesListed = groupRoles.listedRoles(groupId)
+                                val count = rolesPageCount(rolesListed)
+                                if (rolesAssignPage < count - 1) rolesAssignPage++
+                            }
+                            is GroupMembersPanelHit.Row -> {
+                                val rolesListed = groupRoles.listedRoles(groupId)
+                                val rows = rolesPageRows(rolesListed, rolesAssignPage)
+                                val row = rows.getOrNull(hit.index) ?: return
+                                toggleMemberRole(groupId, openMember, row)
+                            }
+                        }
+                    }
+                } else when (GroupMembersDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupMembersDetailHit.Back -> {
                         // BACK to the member list — the open
@@ -5582,6 +5698,23 @@ class QuestVrActivity : Activity() {
                             membersStatus = ""
                         } else {
                             openProfile(openMember.id)
+                        }
+                    }
+                    GroupMembersDetailHit.Roles -> {
+                        // ROLES (M6 step 72): the open member's
+                        // role picker — the member comes from the
+                        // listed join, not the stored id alone, so
+                        // a member who left the store under the
+                        // view falls back to the list instead of
+                        // opening a picker for a stale id.
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val listed = groupMembers.listedMembers(groupId, names)
+                        val openMember = listed.firstOrNull { it.id == membersMemberId }
+                        if (openMember == null) {
+                            membersMemberId = null
+                            membersStatus = ""
+                        } else {
+                            openRoleAssign(groupId, openMember)
                         }
                     }
                     GroupMembersDetailHit.Eject -> {
@@ -8988,6 +9121,62 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens the role picker for [openMember] (M6 step 72 —
+     * docs/M6-GROUP-ROLE-ASSIGN.md) — loop thread, from the
+     * member detail's ROLES button. The role list is asked
+     * for when the group has none (the roles view's dedup,
+     * [requestGroupRolesFor] — a group with a list opens
+     * straight onto it, so re-opening never re-asks); a
+     * send with nowhere to go (not connected) says so on
+     * the picker's status line, so opening the picker again
+     * retries it — a request that never went out never reads
+     * as a list still coming.
+     */
+    private fun openRoleAssign(groupId: UUID, openMember: GroupMemberRow) {
+        rolesAssignPage = 0
+        membersStatus = ""
+        membersStatusError = false
+        rolesAssignOpen = true
+        requestGroupRolesFor(groupId)
+        if (!groupRoles.hasList(groupId) && groupId !in rolesListsRequested) {
+            membersStatus = "COULD NOT LOAD"
+            membersStatusError = true
+        }
+    }
+
+    /**
+     * Toggles [openMember] in or out of [role] (M6 step 72
+     * — docs/M6-GROUP-ROLE-ASSIGN.md): a tap on a role this
+     * login assigned removes them; a tap on any other role
+     * adds them (the gesture toggle's rule). The grid sends
+     * no reply, so the record follows the send (the
+     * step-38 delete rule): a failed send changes nothing
+     * and the status says so, because the grid still holds
+     * the old membership. The status lives on the members
+     * view — the picker is only there.
+     */
+    private fun toggleMemberRole(groupId: UUID, openMember: GroupMemberRow, role: GroupRoleRow) {
+        val add = roleAssignments.assignOnTap(groupId, role.id, openMember.id)
+        val sent = regionConnect?.assignGroupRole(groupId, role.id, openMember.id, add) ?: false
+        if (!sent) {
+            membersStatus = "NOT CONNECTED"
+            membersStatusError = true
+            return
+        }
+        roleAssignments = if (add) {
+            roleAssignments.withAssigned(groupId, role.id, openMember.id)
+        } else {
+            roleAssignments.withRemoved(groupId, role.id, openMember.id)
+        }
+        membersStatus = if (add) {
+            "ADDED ${openMember.displayName} TO ${role.name}"
+        } else {
+            "REMOVED ${openMember.displayName} FROM ${role.name}"
+        }
+        membersStatusError = false
+    }
+
+    /**
      * Toggle the group tag for [entry] (M6 step 56 —
      * docs/M6-GROUP-ACTIVATE.md): a tap on the active group
      * clears the tag (the zero UUID goes out, Lumiya's
@@ -10989,10 +11178,17 @@ class QuestVrActivity : Activity() {
                         groupMembersOpen = false
                         membersGroupId = null
                         membersMemberId = null
+                        rolesAssignOpen = false
+                        rolesAssignPage = 0
                         membersPage = 0
                         membersStatus = ""
                         membersStatusError = false
                         membersListsRequested = emptySet()
+                        // The role assignments go with it (M6,
+                        // step 72): the record belongs to the
+                        // login, not the region — a new login
+                        // starts with no assignments of its own.
+                        roleAssignments = VrRoleAssignments.EMPTY
                         // The group roles go with it (M6, step
                         // 70): same fresh-conversation rule — a
                         // role list from the old region is not
@@ -11864,6 +12060,13 @@ class QuestVrActivity : Activity() {
                                                 groupMembersOpen = false
                                                 membersGroupId = null
                                                 membersMemberId = null
+                                                // The role picker
+                                                // goes with the view
+                                                // (M6, step 72): it
+                                                // named a member of
+                                                // the left group.
+                                                rolesAssignOpen = false
+                                                rolesAssignPage = 0
                                                 // The eject arm goes
                                                 // with the view (M6,
                                                 // step 69): it named

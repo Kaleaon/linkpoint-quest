@@ -81,6 +81,24 @@ import java.util.UUID
  *   step-72 doc's named candidate, split on the wire's
  *   own seam.
  *
+ * Step 75 (docs/M6-GROUP-ROLE-DESC-TITLE.md) edits a
+ * role's description and title from the same detail, over
+ * the same wire: each sends RC_UPDATE_ALL (3) carrying
+ * the role's whole record with the one changed field —
+ * the rename's rule, since the grid sends no reply and
+ * the viewer sends the whole record with its change
+ * type, never a field alone. The viewer's
+ * `llgroupmgr.cpp` would compute RC_UPDATE_DATA (1) for
+ * a data-only change; the shell follows Lumiya's
+ * `SetRoleProperties` (3 for an existing role) and the
+ * step-73 rename instead, so one code path covers the
+ * name, the description and the title — the grid accepts
+ * RC_UPDATE_ALL for any existing-role edit. A blank
+ * description or title is a real value here, not a
+ * refusal: it clears the field, where a blank name is
+ * refused — the name is the role's identity, the
+ * description and title are optional text.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -93,6 +111,24 @@ import java.util.UUID
  * like the inventory rename's 63-character trim (step 41).
  */
 const val ROLE_NAME_MAX_LENGTH: Int = 254
+
+/**
+ * How long a role description may be, in characters
+ * (M6 step 75): the wire's own Variable 1 field holds
+ * 255 bytes including its NUL terminator, so the text
+ * caps at 254 bytes — the same rule as the name, since
+ * the description rides the same RoleData block. The
+ * keyboard types ASCII only, so characters and bytes are
+ * the same here.
+ */
+const val ROLE_DESCRIPTION_MAX_LENGTH: Int = 254
+
+/**
+ * How long a role title may be, in characters (M6 step
+ * 75): the same Variable 1 rule as the name and the
+ * description — the title rides the same RoleData block.
+ */
+const val ROLE_TITLE_MAX_LENGTH: Int = 254
 
 /** The Everyone role's id: the zero UUID, the viewer source's own rule. */
 val EVERYONE_ROLE_ID: UUID = UUID(0, 0)
@@ -125,6 +161,41 @@ fun validateRoleRename(role: GroupRoleRow, newName: String): String? = when {
  */
 fun validateRoleDelete(roleId: UUID): String? = when {
     isEveryoneRole(roleId) -> "CANNOT DELETE EVERYONE"
+    else -> null
+}
+
+/**
+ * The refusal for a description draft that cannot be
+ * sent, or null when it can (M6 step 75): the Everyone
+ * role is refused outright, a description equal to the
+ * role's current one is a no-op write the grid would
+ * ignore, and a description longer than the wire's
+ * Variable 1 field can carry is refused too. A blank
+ * description is NOT refused — it clears the field,
+ * which is a real edit: a role may carry no description,
+ * where a role may not carry no name.
+ */
+fun validateRoleDescription(role: GroupRoleRow, newDescription: String): String? = when {
+    isEveryoneRole(role.id) -> "CANNOT EDIT EVERYONE"
+    newDescription == role.description -> "DESCRIPTION UNCHANGED"
+    newDescription.toByteArray(Charsets.UTF_8).size > ROLE_DESCRIPTION_MAX_LENGTH -> "DESCRIPTION TOO LONG"
+    else -> null
+}
+
+/**
+ * The refusal for a title draft that cannot be sent, or
+ * null when it can (M6 step 75): the Everyone role is
+ * refused outright, a title equal to the role's current
+ * one is a no-op write the grid would ignore, and a
+ * title longer than the wire's Variable 1 field can
+ * carry is refused too. A blank title is NOT refused —
+ * it clears the field, which is a real edit: a role may
+ * carry no title, where a role may not carry no name.
+ */
+fun validateRoleTitle(role: GroupRoleRow, newTitle: String): String? = when {
+    isEveryoneRole(role.id) -> "CANNOT EDIT EVERYONE"
+    newTitle == role.title -> "TITLE UNCHANGED"
+    newTitle.toByteArray(Charsets.UTF_8).size > ROLE_TITLE_MAX_LENGTH -> "TITLE TOO LONG"
     else -> null
 }
 

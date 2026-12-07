@@ -312,7 +312,9 @@ import app.linkpoint.quest.xr.GroupRolesPanelHit
 import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
+import app.linkpoint.quest.xr.ROLE_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
@@ -330,7 +332,9 @@ import app.linkpoint.quest.xr.rolesPageRows
 import app.linkpoint.quest.xr.validateRoleCreate
 import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
+import app.linkpoint.quest.xr.validateRoleDescription
 import app.linkpoint.quest.xr.validateRoleRename
+import app.linkpoint.quest.xr.validateRoleTitle
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
@@ -2674,6 +2678,27 @@ class QuestVrActivity : Activity() {
     private var roleRenameRoleId: UUID? = null
 
     /**
+     * The role-description / role-title drafts (M6, step
+     * 75) — the VR keyboard's ROLE_DESCRIPTION /
+     * ROLE_TITLE fields, prefilled with the open role's
+     * current text, with their cursors and the roles they
+     * belong to. Loop-thread only, like the view flags
+     * above: each draft stands across DONE so the wearer
+     * sees the new text before tapping DESCRIPTION /
+     * TITLE, and clears on a fresh login, a leave, or the
+     * detail closing — a separate draft per field, so a
+     * description typed after a title never starts
+     * prefilled with the title. A blank draft is a real
+     * edit here (it clears the field), unlike the rename.
+     */
+    private var roleDescriptionDraft: String = ""
+    private var roleDescriptionCursor: Int = 0
+    private var roleDescriptionRoleId: UUID? = null
+    private var roleTitleDraft: String = ""
+    private var roleTitleCursor: Int = 0
+    private var roleTitleRoleId: UUID? = null
+
+    /**
      * The role-creation composer (M6, step 74) — whether
      * the composer / its powers picker is open, the typed
      * name with its cursor, the picked powers, and the
@@ -3165,6 +3190,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RENAME -> renameDraft
                     LoginFormField.ROLE_NAME -> roleRenameDraft
                     LoginFormField.ROLE_CREATE_NAME -> roleCreateName
+                    LoginFormField.ROLE_DESCRIPTION -> roleDescriptionDraft
+                    LoginFormField.ROLE_TITLE -> roleTitleDraft
                     LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
@@ -3184,6 +3211,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RENAME -> renameCursor
                     LoginFormField.ROLE_NAME -> roleRenameCursor
                     LoginFormField.ROLE_CREATE_NAME -> roleCreateCursor
+                    LoginFormField.ROLE_DESCRIPTION -> roleDescriptionCursor
+                    LoginFormField.ROLE_TITLE -> roleTitleCursor
                     LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
@@ -3718,6 +3747,12 @@ class QuestVrActivity : Activity() {
                 roleRenameDraft = ""
                 roleRenameCursor = 0
                 roleRenameRoleId = null
+                roleDescriptionDraft = ""
+                roleDescriptionCursor = 0
+                roleDescriptionRoleId = null
+                roleTitleDraft = ""
+                roleTitleCursor = 0
+                roleTitleRoleId = null
                 roleCreateOpen = false
                 roleCreatePickOpen = false
                 roleCreateName = ""
@@ -3832,11 +3867,18 @@ class QuestVrActivity : Activity() {
                         // the honest affordance, so a tap on an
                         // unlit RENAME can only open the
                         // keyboard, never send a refused rename.
+                        // Step 75: DESCRIPTION and TITLE light
+                        // the same way, each exactly while a
+                        // sendable draft stands for it.
                         roleIsEveryone = isEveryoneRole(openRole.id),
                         deleteLabel = if (roleDelete.armed && roleDelete.pendingGroupId == groupId && roleDelete.pendingRoleId == openRole.id) "DELETE?" else "DELETE",
                         deleteLit = roleDelete.armed && roleDelete.pendingGroupId == groupId && roleDelete.pendingRoleId == openRole.id,
                         renameLit = roleRenameRoleId == openRole.id &&
                             validateRoleRename(openRole, roleRenameDraft) == null,
+                        descriptionLit = roleDescriptionRoleId == openRole.id &&
+                            validateRoleDescription(openRole, roleDescriptionDraft) == null,
+                        titleLit = roleTitleRoleId == openRole.id &&
+                            validateRoleTitle(openRole, roleTitleDraft) == null,
                     )
                 } else {
                     if (rolesRoleId != null) {
@@ -3851,6 +3893,12 @@ class QuestVrActivity : Activity() {
                         roleRenameDraft = ""
                         roleRenameCursor = 0
                         roleRenameRoleId = null
+                        roleDescriptionDraft = ""
+                        roleDescriptionCursor = 0
+                        roleDescriptionRoleId = null
+                        roleTitleDraft = ""
+                        roleTitleCursor = 0
+                        roleTitleRoleId = null
                     }
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.LIST,
@@ -5952,6 +6000,12 @@ class QuestVrActivity : Activity() {
                 roleRenameDraft = ""
                 roleRenameCursor = 0
                 roleRenameRoleId = null
+                roleDescriptionDraft = ""
+                roleDescriptionCursor = 0
+                roleDescriptionRoleId = null
+                roleTitleDraft = ""
+                roleTitleCursor = 0
+                roleTitleRoleId = null
                 roleCreateOpen = false
                 roleCreatePickOpen = false
                 roleCreateName = ""
@@ -6080,6 +6134,12 @@ class QuestVrActivity : Activity() {
                         roleRenameDraft = ""
                         roleRenameCursor = 0
                         roleRenameRoleId = null
+                        roleDescriptionDraft = ""
+                        roleDescriptionCursor = 0
+                        roleDescriptionRoleId = null
+                        roleTitleDraft = ""
+                        roleTitleCursor = 0
+                        roleTitleRoleId = null
                         rolesStatus = ""
                     }
                     GroupRolesDetailHit.Rename -> {
@@ -6112,6 +6172,69 @@ class QuestVrActivity : Activity() {
                             this.keyboardField = LoginFormField.ROLE_NAME
                             keyboard.reset()
                             rolesStatus = "TYPE THE NEW NAME"
+                            rolesStatusError = false
+                        }
+                    }
+                    GroupRolesDetailHit.Description -> {
+                        // DESCRIPTION (M6, step 75): with a
+                        // sendable draft standing for this role,
+                        // this tap is the confirm — the edit goes
+                        // out. Without one it opens the VR
+                        // keyboard prefilled with the role's
+                        // description, so the wearer types the new
+                        // text in place — a blank draft clears
+                        // the description, which is a real edit.
+                        // The role comes from the listed join, so
+                        // a role that left the store under its
+                        // detail falls back to the list instead of
+                        // editing a stale id — and the Everyone
+                        // role refuses before any keyboard opens.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesStatus = ""
+                        } else if (isEveryoneRole(openRole.id)) {
+                            rolesStatus = "CANNOT EDIT EVERYONE"
+                            rolesStatusError = true
+                        } else if (roleDescriptionRoleId == openRole.id &&
+                            validateRoleDescription(openRole, roleDescriptionDraft) == null
+                        ) {
+                            editGroupRoleDescription(groupId, openRole, roleDescriptionDraft)
+                        } else {
+                            roleDescriptionRoleId = openRole.id
+                            roleDescriptionDraft = openRole.description
+                            roleDescriptionCursor = openRole.description.length
+                            this.keyboardField = LoginFormField.ROLE_DESCRIPTION
+                            keyboard.reset()
+                            rolesStatus = "TYPE THE NEW DESCRIPTION"
+                            rolesStatusError = false
+                        }
+                    }
+                    GroupRolesDetailHit.Title -> {
+                        // TITLE (M6, step 75): the description's
+                        // twin — a sendable draft confirms, else
+                        // the keyboard opens prefilled with the
+                        // role's title, and a blank draft clears
+                        // it. The same listed-join and Everyone
+                        // rules as DESCRIPTION.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesStatus = ""
+                        } else if (isEveryoneRole(openRole.id)) {
+                            rolesStatus = "CANNOT EDIT EVERYONE"
+                            rolesStatusError = true
+                        } else if (roleTitleRoleId == openRole.id &&
+                            validateRoleTitle(openRole, roleTitleDraft) == null
+                        ) {
+                            editGroupRoleTitle(groupId, openRole, roleTitleDraft)
+                        } else {
+                            roleTitleRoleId = openRole.id
+                            roleTitleDraft = openRole.title
+                            roleTitleCursor = openRole.title.length
+                            this.keyboardField = LoginFormField.ROLE_TITLE
+                            keyboard.reset()
+                            rolesStatus = "TYPE THE NEW TITLE"
                             rolesStatusError = false
                         }
                     }
@@ -7152,6 +7275,50 @@ class QuestVrActivity : Activity() {
                         }
                         rolesStatusError = openRole == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.ROLE_DESCRIPTION) {
+                        // DONE on the role-description keyboard
+                        // returns to the role detail with the
+                        // draft standing: the status names the
+                        // description to apply — or "CLEAR
+                        // DESCRIPTION" when the draft is blank,
+                        // since a blank draft clears the field —
+                        // or the refusal, when the draft cannot
+                        // be sent. The role comes from the listed
+                        // join, so a role that left the store
+                        // under the keyboard reads as gone, never
+                        // as edited.
+                        val openRole = rolesGroupId?.let { gid ->
+                            groupRoles.listedRoles(gid).firstOrNull { it.id == rolesRoleId }
+                        }
+                        val refusal = openRole?.let { validateRoleDescription(it, roleDescriptionDraft) }
+                        rolesStatus = when {
+                            openRole == null -> "ROLE NO LONGER HERE"
+                            refusal != null -> refusal
+                            roleDescriptionDraft.isBlank() -> "CLEAR DESCRIPTION"
+                            else -> "APPLY DESCRIPTION TO $roleDescriptionDraft"
+                        }
+                        rolesStatusError = openRole == null || refusal != null
+                    }
+                    if (keyboardField == LoginFormField.ROLE_TITLE) {
+                        // DONE on the role-title keyboard returns
+                        // to the role detail with the draft
+                        // standing: the status names the title to
+                        // apply — or "CLEAR TITLE" when the draft
+                        // is blank — or the refusal, when the
+                        // draft cannot be sent. The same
+                        // listed-join rule as DESCRIPTION.
+                        val openRole = rolesGroupId?.let { gid ->
+                            groupRoles.listedRoles(gid).firstOrNull { it.id == rolesRoleId }
+                        }
+                        val refusal = openRole?.let { validateRoleTitle(it, roleTitleDraft) }
+                        rolesStatus = when {
+                            openRole == null -> "ROLE NO LONGER HERE"
+                            refusal != null -> refusal
+                            roleTitleDraft.isBlank() -> "CLEAR TITLE"
+                            else -> "APPLY TITLE TO $roleTitleDraft"
+                        }
+                        rolesStatusError = openRole == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.ROLE_CREATE_NAME) {
                         // DONE on the role-create keyboard returns
                         // to the composer with the draft standing:
@@ -7331,6 +7498,35 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(roleRenameDraft, roleRenameCursor, edit) ?: return
                         roleRenameDraft = result.text.take(ROLE_NAME_MAX_LENGTH)
                         roleRenameCursor = result.cursor.coerceAtMost(roleRenameDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.ROLE_DESCRIPTION) {
+                        // The role-description draft is the same,
+                        // on the ROLE_DESCRIPTION field (M6 step
+                        // 75): the edit applies here, on the loop
+                        // thread, and the next frame's pixels show
+                        // it. DONE returns to the role detail, not
+                        // the form. The draft is trimmed to the
+                        // wire's Variable 1 field as it is typed,
+                        // so the description the wearer sees is the
+                        // description the grid gets.
+                        val result = applyKeyboardEdit(roleDescriptionDraft, roleDescriptionCursor, edit) ?: return
+                        roleDescriptionDraft = result.text.take(ROLE_DESCRIPTION_MAX_LENGTH)
+                        roleDescriptionCursor = result.cursor.coerceAtMost(roleDescriptionDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.ROLE_TITLE) {
+                        // The role-title draft is the same, on the
+                        // ROLE_TITLE field (M6 step 75): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the role detail, not the form. The
+                        // draft is trimmed to the wire's Variable 1
+                        // field as it is typed, so the title the
+                        // wearer sees is the title the grid gets.
+                        val result = applyKeyboardEdit(roleTitleDraft, roleTitleCursor, edit) ?: return
+                        roleTitleDraft = result.text.take(ROLE_TITLE_MAX_LENGTH)
+                        roleTitleCursor = result.cursor.coerceAtMost(roleTitleDraft.length)
                         return
                     }
                     if (keyboardField == LoginFormField.ROLE_CREATE_NAME) {
@@ -7548,6 +7744,16 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the role-creation
                 // composer, never from a form tap.
                 LoginFormField.ROLE_CREATE_NAME -> {}
+                // ROLE DESCRIPTION is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step 75):
+                // the keyboard opens on it from the role detail
+                // view, never from a form tap.
+                LoginFormField.ROLE_DESCRIPTION -> {}
+                // ROLE TITLE is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 75):
+                // the keyboard opens on it from the role detail
+                // view, never from a form tap.
+                LoginFormField.ROLE_TITLE -> {}
                 // The teleport fields are unreachable here too —
                 // the same zero-rect discipline as CHAT (M6 step
                 // 19): the keyboard opens on them from the
@@ -8428,6 +8634,12 @@ class QuestVrActivity : Activity() {
         roleRenameDraft = ""
         roleRenameCursor = 0
         roleRenameRoleId = null
+        roleDescriptionDraft = ""
+        roleDescriptionCursor = 0
+        roleDescriptionRoleId = null
+        roleTitleDraft = ""
+        roleTitleCursor = 0
+        roleTitleRoleId = null
         roleCreateOpen = false
         roleCreatePickOpen = false
         roleCreateName = ""
@@ -9702,6 +9914,97 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Edit one group role's description from the role
+     * detail view (M6 step 75 —
+     * docs/M6-GROUP-ROLE-DESC-TITLE.md), loop thread. The
+     * edit goes out through the region connect's
+     * `editGroupRoleDescription` (reliable GroupRoleUpdate,
+     * Low 378, RC_UPDATE_ALL carrying the role's current
+     * name, title and powers beside the new description).
+     * The Everyone role, an unchanged draft or a too-long
+     * one is refused with the reason on the status line —
+     * no packet goes out — and a send with nowhere to go
+     * says "NOT CONNECTED", red, and sends nothing,
+     * leaving the draft standing so the wearer retries
+     * from the same role. A blank draft clears the
+     * description — a real edit, not a refusal. The local
+     * record takes the new description only when the send
+     * returns true (the step-38 delete rule), the draft
+     * drops with it, and the status names the edit
+     * ("DESCRIPTION SET") the moment the send succeeds.
+     * The detail stays open on the edited role — the
+     * listed join re-reads it the same frame. The text is
+     * trimmed to the wire's Variable 1 field here as well
+     * as while typing, so the grid never sees a longer one.
+     */
+    private fun editGroupRoleDescription(groupId: UUID, role: GroupRoleRow, newDescription: String) {
+        val applied = newDescription.take(ROLE_DESCRIPTION_MAX_LENGTH)
+        val refusal = validateRoleDescription(role, applied)
+        if (refusal != null) {
+            rolesStatus = refusal
+            rolesStatusError = true
+            return
+        }
+        val sent = regionConnect?.editGroupRoleDescription(groupId, role, applied) ?: false
+        if (!sent) {
+            rolesStatus = "NOT CONNECTED"
+            rolesStatusError = true
+            return
+        }
+        groupRoles = groupRoles.withEditedDescription(groupId, role.id, applied)
+        roleDescriptionDraft = ""
+        roleDescriptionCursor = 0
+        roleDescriptionRoleId = null
+        rolesStatus = "DESCRIPTION SET"
+        rolesStatusError = false
+    }
+
+    /**
+     * Edit one group role's title from the role detail
+     * view (M6 step 75 —
+     * docs/M6-GROUP-ROLE-DESC-TITLE.md), loop thread. The
+     * edit goes out through the region connect's
+     * `editGroupRoleTitle` (reliable GroupRoleUpdate, Low
+     * 378, RC_UPDATE_ALL carrying the role's current name,
+     * description and powers beside the new title). The
+     * Everyone role, an unchanged draft or a too-long one
+     * is refused with the reason on the status line — no
+     * packet goes out — and a send with nowhere to go says
+     * "NOT CONNECTED", red, and sends nothing, leaving the
+     * draft standing so the wearer retries from the same
+     * role. A blank draft clears the title — a real edit,
+     * not a refusal. The local record takes the new title
+     * only when the send returns true (the step-38 delete
+     * rule), the draft drops with it, and the status names
+     * the edit ("TITLE SET") the moment the send succeeds.
+     * The detail stays open on the edited role. The text
+     * is trimmed to the wire's Variable 1 field here as
+     * well as while typing, so the grid never sees a longer
+     * one.
+     */
+    private fun editGroupRoleTitle(groupId: UUID, role: GroupRoleRow, newTitle: String) {
+        val applied = newTitle.take(ROLE_TITLE_MAX_LENGTH)
+        val refusal = validateRoleTitle(role, applied)
+        if (refusal != null) {
+            rolesStatus = refusal
+            rolesStatusError = true
+            return
+        }
+        val sent = regionConnect?.editGroupRoleTitle(groupId, role, applied) ?: false
+        if (!sent) {
+            rolesStatus = "NOT CONNECTED"
+            rolesStatusError = true
+            return
+        }
+        groupRoles = groupRoles.withEditedTitle(groupId, role.id, applied)
+        roleTitleDraft = ""
+        roleTitleCursor = 0
+        roleTitleRoleId = null
+        rolesStatus = "TITLE SET"
+        rolesStatusError = false
+    }
+
+    /**
      * Delete one group role from the role detail view (M6
      * step 73 — docs/M6-GROUP-ROLE-EDIT.md), loop thread.
      * The delete goes out through the region connect's
@@ -9716,8 +10019,9 @@ class QuestVrActivity : Activity() {
      * rule), the arm disarms with it, the detail closes back
      * to the list (its role is gone), and the status names
      * the delete ("DELETED <name>") the moment the send
-     * succeeds. A rename draft for the deleted role clears
-     * with it, so it never applies to another role.
+     * succeeds. A rename, description or title draft for
+     * the deleted role clears with it, so none of them ever
+     * applies to another role.
      */
     private fun deleteGroupRole(groupId: UUID, role: GroupRoleRow) {
         val refusal = validateRoleDelete(role.id)
@@ -9737,6 +10041,12 @@ class QuestVrActivity : Activity() {
         roleRenameDraft = ""
         roleRenameCursor = 0
         roleRenameRoleId = null
+        roleDescriptionDraft = ""
+        roleDescriptionCursor = 0
+        roleDescriptionRoleId = null
+        roleTitleDraft = ""
+        roleTitleCursor = 0
+        roleTitleRoleId = null
         rolesRoleId = null
         rolesStatus = "DELETED ${role.name}"
         rolesStatusError = false
@@ -11763,6 +12073,12 @@ class QuestVrActivity : Activity() {
                         roleRenameDraft = ""
                         roleRenameCursor = 0
                         roleRenameRoleId = null
+                        roleDescriptionDraft = ""
+                        roleDescriptionCursor = 0
+                        roleDescriptionRoleId = null
+                        roleTitleDraft = ""
+                        roleTitleCursor = 0
+                        roleTitleRoleId = null
                         roleCreateOpen = false
                         roleCreatePickOpen = false
                         roleCreateName = ""
@@ -12668,6 +12984,12 @@ class QuestVrActivity : Activity() {
                                                 roleRenameDraft = ""
                                                 roleRenameCursor = 0
                                                 roleRenameRoleId = null
+                                                roleDescriptionDraft = ""
+                                                roleDescriptionCursor = 0
+                                                roleDescriptionRoleId = null
+                                                roleTitleDraft = ""
+                                                roleTitleCursor = 0
+                                                roleTitleRoleId = null
                                                 roleCreateOpen = false
                                                 roleCreatePickOpen = false
                                                 roleCreateName = ""

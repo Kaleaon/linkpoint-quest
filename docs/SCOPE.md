@@ -1901,6 +1901,32 @@ section, docs/M2-RIG-PLACEMENT.md.
   step-74 doc's named later chunk: the create carries
   empty strings for both, and the rename edits the name
   only.
+- [x] Edit a group role's description / title from VR,
+  step 75 (landed Dec 7, 2026 —
+  docs/M6-GROUP-ROLE-DESC-TITLE.md): the pure-Kotlin
+  `validateRoleDescription` / `validateRoleTitle`
+  (`ROLE_DESCRIPTION_MAX_LENGTH` / `ROLE_TITLE_MAX_LENGTH`
+  254, the wire's Variable 1 cap; Everyone refused, an
+  unchanged draft refused, a too-long draft refused — a
+  blank draft clears the field, a real edit, where a blank
+  name is refused) + `VrGroupRoles.withEditedDescription`
+  / `withEditedTitle` (the record following the send, no
+  re-sort) + the region connect's
+  `editGroupRoleDescription` / `editGroupRoleTitle` (a
+  reliable GroupRoleUpdate, Low 378, RC_UPDATE_ALL
+  carrying the role's whole record with the one changed
+  field — the rename's rule, the step-73 builder reused,
+  so no SEAM entry is owed) + the role detail's
+  DESCRIPTION / TITLE halved row (each opening the VR
+  keyboard prefilled with the role's current text on the
+  new ROLE_DESCRIPTION / ROLE_TITLE fields, lit exactly
+  while a sendable draft stands, both dimmed for the
+  Everyone role). Host-verified by ProbeHarness section
+  129 (9 checks, harness 1991 total). Still owed: first
+  run on a Quest. Next: edit a live role's powers (the
+  step-75 doc's named later chunk: powers are read on the
+  POWERS view and picked on the create picker, never yet
+  changed on a live role).
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

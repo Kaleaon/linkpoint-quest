@@ -206,6 +206,44 @@ data class VrGroupRoles(
     }
 
     /**
+     * Record a description edit (M6 step 75): the role in
+     * [groupId] with [roleId] takes [description] — the
+     * other fields stand, so the row does not re-sort (the
+     * name never moves here). The record follows the send
+     * (the step-38 delete rule): the caller applies this
+     * only when the GroupRoleUpdate went out. A group with
+     * no such role returns the same store.
+     */
+    fun withEditedDescription(groupId: UUID, roleId: UUID, description: String): VrGroupRoles {
+        val list = roles[groupId] ?: return this
+        if (list.none { it.id == roleId }) return this
+        return copy(
+            roles = roles + (groupId to list.map {
+                if (it.id == roleId) it.copy(description = description) else it
+            }),
+        )
+    }
+
+    /**
+     * Record a title edit (M6 step 75): the role in
+     * [groupId] with [roleId] takes [title] — the other
+     * fields stand, so the row does not re-sort (the name
+     * never moves here). The record follows the send (the
+     * step-38 delete rule): the caller applies this only
+     * when the GroupRoleUpdate went out. A group with no
+     * such role returns the same store.
+     */
+    fun withEditedTitle(groupId: UUID, roleId: UUID, title: String): VrGroupRoles {
+        val list = roles[groupId] ?: return this
+        if (list.none { it.id == roleId }) return this
+        return copy(
+            roles = roles + (groupId to list.map {
+                if (it.id == roleId) it.copy(title = title) else it
+            }),
+        )
+    }
+
+    /**
      * Record a delete (M6 step 73): the role in [groupId]
      * with [roleId] leaves the list, and the grid's total
      * count comes down by one — the reply carries no new

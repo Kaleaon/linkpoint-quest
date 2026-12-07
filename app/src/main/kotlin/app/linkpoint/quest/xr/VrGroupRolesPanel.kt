@@ -47,6 +47,15 @@ import kotlin.math.max
  * fresh random id. No native change rides this step
  * either.
  *
+ * Step 75 (docs/M6-GROUP-ROLE-DESC-TITLE.md) edits a
+ * role's description and title: the detail gains a
+ * DESCRIPTION / TITLE halved row below RENAME / DELETE,
+ * each opening the VR keyboard prefilled with the role's
+ * current text (a blank draft clears the field) and
+ * sending RC_UPDATE_ALL with the whole record on the
+ * second tap — the rename's rule, the same wire, no new
+ * trunk file, no SEAM entry owed.
+ *
  * The list view reuses the IM thread list's layout
  * ([ImPanelLayout]: the rows at y 48..300, BACK at y
  * 392..436) and its row shape — one list shape, drawn
@@ -60,9 +69,13 @@ import kotlin.math.max
  * MEMBERS — with RENAME / DELETE halved in the free band
  * below them (M6, step 73: rename over GroupRoleUpdate's
  * RC_UPDATE_ALL, delete over RC_DELETE — both dimmed for
- * the Everyone role, the zero UUID), POWERS full width
- * below that, and BACK on the form's button rect, the
- * mute-list detail's shape. Assigning members to roles
+ * the Everyone role, the zero UUID) and DESCRIPTION /
+ * TITLE halved below that (M6, step 75: each opens the VR
+ * keyboard prefilled with the role's current text and
+ * sends RC_UPDATE_ALL with the whole record on the second
+ * tap — both dimmed for the Everyone role too), POWERS
+ * full width below that, and BACK on the form's button
+ * rect, the mute-list detail's shape. Assigning members to roles
  * (GroupRoleChanges, Low 342) rides the member detail's
  * ROLES picker instead (M6, step 72) — the role detail
  * edits the role itself, never its members.
@@ -144,6 +157,17 @@ data class GroupRolesPanelState(
     val deleteLabel: String = "DELETE",
     val deleteLit: Boolean = false,
     val renameLit: Boolean = false,
+    /**
+     * The role detail's description / title edit state
+     * (M6, step 75): [descriptionLit] lights DESCRIPTION
+     * exactly while a sendable description draft stands
+     * for this role, and [titleLit] lights TITLE exactly
+     * while a sendable title draft stands — the rename's
+     * honest affordance, so a tap on an unlit button can
+     * only open the keyboard, never send a refused edit.
+     */
+    val descriptionLit: Boolean = false,
+    val titleLit: Boolean = false,
     /**
      * The role-creation composer's state (M6, step 74):
      * [createName] / [createCursor] are the typed name and
@@ -228,12 +252,16 @@ object GroupRolesPanelLayout {
     }
 }
 
-/** One hit of the role detail — RENAME, DELETE, POWERS or BACK: roles are a read this step no longer (M6, step 73). */
+/** One hit of the role detail — RENAME, DELETE, DESCRIPTION, TITLE, POWERS or BACK. */
 sealed interface GroupRolesDetailHit {
     /** RENAME — opens the VR keyboard for the role's new name, or applies the standing draft. */
     object Rename : GroupRolesDetailHit
     /** DELETE — arms the delete, or confirms it on the second tap. */
     object Delete : GroupRolesDetailHit
+    /** DESCRIPTION — opens the VR keyboard for the role's new description, or applies the standing draft. */
+    object Description : GroupRolesDetailHit
+    /** TITLE — opens the VR keyboard for the role's new title, or applies the standing draft. */
+    object Title : GroupRolesDetailHit
     /** POWERS — opens the role's powers list. */
     object Powers : GroupRolesDetailHit
     /** BACK — returns to the role list. */
@@ -247,10 +275,12 @@ sealed interface GroupRolesDetailHit {
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, five lines at 28 px pitch:
  * NAME, TITLE, DESCRIPTION (two wrapped lines), MEMBERS —
- * POWERS at y 340..384, full width in the free band between
- * the details and BACK, the teleport HISTORY button's shape
- * — BACK at y 392..436, the form's button rect, the status line
- * at y 478), so the layout survives any panel size.
+ * RENAME / DELETE halved at y 240..284, DESCRIPTION / TITLE
+ * halved at y 292..336, POWERS at y 340..384, full width in
+ * the free band between the details and BACK, the teleport
+ * HISTORY button's shape — BACK at y 392..436, the form's
+ * button rect, the status line at y 478), so the layout
+ * survives any panel size.
  */
 object GroupRolesDetailLayout {
     /** The role details' area — five lines at 28 px pitch, 14 px type. */
@@ -266,6 +296,17 @@ object GroupRolesDetailLayout {
     val renameButton = PanelRect(0.0469f, 0.4688f, 0.4297f, 0.0859f)
     /** DELETE — the right half of the same row. */
     val deleteButton = PanelRect(0.5234f, 0.4688f, 0.4297f, 0.0859f)
+    /**
+     * DESCRIPTION — the left half of the second halved row
+     * in the free band between the details and POWERS (M6,
+     * step 75), the RENAME / DELETE halves' shape — the
+     * row at y 292..336 px sits between RENAME / DELETE
+     * (ending y 284 px) and POWERS (y 340 px) with room
+     * either side.
+     */
+    val descriptionButton = PanelRect(0.0469f, 0.5703f, 0.4297f, 0.0859f)
+    /** TITLE — the right half of the same row. */
+    val titleButton = PanelRect(0.5234f, 0.5703f, 0.4297f, 0.0859f)
     /** POWERS — full width, in the free band between the details and BACK. */
     val powersButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
     /** BACK — centred under the details, the form's button rect. */
@@ -282,6 +323,8 @@ object GroupRolesDetailLayout {
         if (powersButton.contains(u, v)) return GroupRolesDetailHit.Powers
         if (renameButton.contains(u, v)) return GroupRolesDetailHit.Rename
         if (deleteButton.contains(u, v)) return GroupRolesDetailHit.Delete
+        if (descriptionButton.contains(u, v)) return GroupRolesDetailHit.Description
+        if (titleButton.contains(u, v)) return GroupRolesDetailHit.Title
         return null
     }
 }
@@ -382,11 +425,13 @@ fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): S
  * lines, "..." on the cut), MEMBERS — plus RENAME /
  * DELETE halved below them (M6, step 73: RENAME lit while
  * a draft stands, DELETE "DELETE?" lit while its arm is
- * live, both dimmed for the Everyone role), POWERS, teal,
- * full width in the free band between the details and
- * BACK, badged with the named-power count (the teleport
- * HISTORY button's shape), and BACK, teal, centred under
- * them. POWERS: the role's granted powers under their section headers — a header dim, a power
+ * live, both dimmed for the Everyone role), DESCRIPTION /
+ * TITLE halved below that (M6, step 75: each lit while a
+ * sendable draft stands for it, both dimmed for the
+ * Everyone role), POWERS, teal, full width in the free
+ * band between the details and BACK, badged with the
+ * named-power count (the teleport HISTORY button's
+ * shape), and BACK, teal, centred under them. POWERS: the role's granted powers under their section headers — a header dim, a power
  * bright, the unknown-bits line dim — or "NO POWERS
  * GRANTED" when the mask grants nothing, with PREV /
  * BACK / NEXT in the footer; the rows open nothing, the
@@ -499,6 +544,23 @@ fun renderGroupRolesPanelPixels(
             drawEditButton(
                 GroupRolesDetailLayout.deleteButton, state.deleteLabel,
                 state.deleteLit, state.roleIsEveryone,
+            )
+            // DESCRIPTION / TITLE (M6, step 75): the second
+            // halved row in the free band between the details
+            // and POWERS — the RENAME / DELETE halves' shape.
+            // Both draw dimmed for the Everyone role, so a
+            // role that cannot be edited reads as inert before
+            // it is tapped; each lights while a sendable draft
+            // stands for it — the rename's honest affordance,
+            // so a tap on an unlit button can only open the
+            // keyboard, never send a refused edit.
+            drawEditButton(
+                GroupRolesDetailLayout.descriptionButton, "DESCRIPTION",
+                state.descriptionLit, state.roleIsEveryone,
+            )
+            drawEditButton(
+                GroupRolesDetailLayout.titleButton, "TITLE",
+                state.titleLit, state.roleIsEveryone,
             )
             // POWERS: teal, full width in the free band
             // between the details and BACK — the teleport

@@ -683,7 +683,9 @@ import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.GroupRoleRow
+import app.linkpoint.quest.xr.ROLE_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleAssignment
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
@@ -707,7 +709,9 @@ import app.linkpoint.quest.xr.rolesTitle
 import app.linkpoint.quest.xr.validateRoleCreate
 import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
+import app.linkpoint.quest.xr.validateRoleDescription
 import app.linkpoint.quest.xr.validateRoleRename
+import app.linkpoint.quest.xr.validateRoleTitle
 import app.linkpoint.quest.xr.unknownPowerBits
 import app.linkpoint.quest.xr.unknownPowerBitsLabel
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
@@ -26089,6 +26093,171 @@ fun main(args: Array<String>) {
         formCount(picked, 1024, lx, ly, lw, lh, 235, 240, 245) >
             formCount(unpicked, 1024, lx, ly, lw, lh, 235, 240, 245) &&
             !picked.contentEquals(unpicked)
+    }
+
+    // --- 129. M6, step 75 — edit a group role's
+    // description / title from VR
+    // (docs/M6-GROUP-ROLE-DESC-TITLE.md): the role
+    // detail's DESCRIPTION / TITLE halved row, each
+    // opening the VR keyboard prefilled with the role's
+    // current text and sending RC_UPDATE_ALL (3) with the
+    // whole record on the second tap — the rename's rule,
+    // the same Low 378 wire. A blank draft clears the
+    // field, where a blank name is refused: the name is
+    // the role's identity, the description and title are
+    // optional text.
+    check("ROLE_DESCRIPTION_MAX_LENGTH and ROLE_TITLE_MAX_LENGTH are the wire's Variable 1 cap, and validateRoleDescription refuses Everyone, unchanged and too-long drafts — blank clears") {
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val officer = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        ROLE_DESCRIPTION_MAX_LENGTH == 254 && ROLE_TITLE_MAX_LENGTH == 254 &&
+            validateRoleDescription(everyone, "Runs the group.") == "CANNOT EDIT EVERYONE" &&
+            validateRoleDescription(officer, "Runs things.") == "DESCRIPTION UNCHANGED" &&
+            validateRoleDescription(officer, "x".repeat(255)) == "DESCRIPTION TOO LONG" &&
+            validateRoleDescription(officer, "x".repeat(254)) == null &&
+            validateRoleDescription(officer, "") == null &&
+            validateRoleDescription(officer, "Runs the whole group.") == null
+    }
+    check("validateRoleTitle refuses Everyone, unchanged and too-long drafts — blank clears") {
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val officer = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        validateRoleTitle(everyone, "Boss") == "CANNOT EDIT EVERYONE" &&
+            validateRoleTitle(officer, "Officer") == "TITLE UNCHANGED" &&
+            validateRoleTitle(officer, "x".repeat(255)) == "TITLE TOO LONG" &&
+            validateRoleTitle(officer, "x".repeat(254)) == null &&
+            validateRoleTitle(officer, "") == null &&
+            validateRoleTitle(officer, "Commander") == null
+    }
+    check("VrGroupRoles.withEditedDescription and withEditedTitle edit in place without re-sorting; absent ids are no-ops") {
+        val store = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2)
+        val described = store.withEditedDescription(leaveGroupA, roleA, "Runs the whole group.")
+        val titled = store.withEditedTitle(leaveGroupA, roleA, "Boss")
+        described.role(leaveGroupA, roleA)?.description == "Runs the whole group." &&
+            described.role(leaveGroupA, roleA)?.name == "alpha" &&
+            described.listedRoles(leaveGroupA).map { it.name } == listOf("alpha", "Zeta") &&
+            titled.role(leaveGroupA, roleA)?.title == "Boss" &&
+            titled.listedRoles(leaveGroupA).first().rowLine() == "alpha - Boss (5)" &&
+            titled.roleCount(leaveGroupA) == 2 &&
+            store.withEditedDescription(leaveGroupA, UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9"), "Nope") === store &&
+            store.withEditedTitle(leaveGroupA, UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9"), "Nope") === store
+    }
+    check("editGroupRoleDescription sends a reliable GroupRoleUpdate RC_UPDATE_ALL with the role's record (116 bytes), read back field-for-field") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val sent = rc.editGroupRoleDescription(leaveGroupA, role, "Runs the whole group.")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 116 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleA && r?.str1() == "Officers" && r?.str1() == "Runs the whole group." &&
+            r?.str1() == "Officer" && r?.u64() == 0xFFL && r?.u8() == 3 &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("editGroupRoleTitle sends a reliable GroupRoleUpdate RC_UPDATE_ALL with the role's record (109 bytes), read back field-for-field") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val sent = rc.editGroupRoleTitle(leaveGroupA, role, "Commander")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 109 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 &&
+            r?.uuid() == roleA && r?.str1() == "Officers" && r?.str1() == "Runs things." &&
+            r?.str1() == "Commander" && r?.u64() == 0xFFL && r?.u8() == 3 &&
+            r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("editGroupRoleDescription before connect sends nothing; the Everyone role refuses without sending") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val beforeConnect = !rc.editGroupRoleDescription(leaveGroupA, role, "Runs the whole group.") && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val refused = result2 is RegionConnectResult.Connected &&
+            !rc2.editGroupRoleDescription(leaveGroupA, everyone, "Runs the whole group.") &&
+            created2[0].sent.none { it.id == Msg.GroupRoleUpdate }
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && refused
+    }
+    check("editGroupRoleTitle before connect sends nothing; the Everyone role refuses without sending") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val beforeConnect = !rc.editGroupRoleTitle(leaveGroupA, role, "Commander") && created.isEmpty()
+        scope.cancel()
+        val created2 = mutableListOf<FakeRegionCircuit>()
+        val scope2 = connectScope()
+        val rc2 = RegionConnect(feedSession(), scope2, connectFactory(created2))
+        val result2 = runBlocking { rc2.connect(connectFacts()) }
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val refused = result2 is RegionConnectResult.Connected &&
+            !rc2.editGroupRoleTitle(leaveGroupA, everyone, "Commander") &&
+            created2[0].sent.none { it.id == Msg.GroupRoleUpdate }
+        rc2.disconnect(); scope2.cancel()
+        beforeConnect && refused
+    }
+    check("role detail layout: DESCRIPTION/TITLE halves, the gaps and non-finite UV read no hit") {
+        GroupRolesDetailLayout.hitAt(0.2618f, 0.6133f) == GroupRolesDetailHit.Description &&
+            GroupRolesDetailLayout.hitAt(0.7383f, 0.6133f) == GroupRolesDetailHit.Title &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.6133f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.5625f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.6602f) == null &&
+            GroupRolesDetailLayout.hitAt(0.2618f, 0.5118f) == GroupRolesDetailHit.Rename &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.7071f) == GroupRolesDetailHit.Powers &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.8086f) == GroupRolesDetailHit.Back &&
+            GroupRolesDetailLayout.hitAt(Float.NaN, 0.6133f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, Float.POSITIVE_INFINITY) == null
+    }
+    check("role detail render draws DESCRIPTION/TITLE teal, dimmed for Everyone, lit while a draft stands") {
+        val role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL)
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 100, 0L)
+        val plain = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role), 1024, 512,
+        )
+        val dimmed = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = everyone, roleIsEveryone = true), 1024, 512,
+        )
+        val descLit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role, descriptionLit = true), 1024, 512,
+        )
+        val titleLit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role, titleLit = true), 1024, 512,
+        )
+        // The probes sit left of each centred label — the
+        // label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal — so the probes
+        // read the fill, never a glyph: DESCRIPTION / TITLE
+        // at y 314, left half x 68, right half x 556.
+        formIs(formPx(plain, 1024, 68, 314), 45, 212, 191) &&
+            formIs(formPx(plain, 1024, 556, 314), 45, 212, 191) &&
+            formIs(formPx(dimmed, 1024, 68, 314), 24, 90, 84) &&
+            formIs(formPx(dimmed, 1024, 556, 314), 24, 90, 84) &&
+            formIs(formPx(descLit, 1024, 68, 314), 94, 234, 212) &&
+            formIs(formPx(descLit, 1024, 556, 314), 45, 212, 191) &&
+            formIs(formPx(titleLit, 1024, 556, 314), 94, 234, 212) &&
+            formIs(formPx(titleLit, 1024, 68, 314), 45, 212, 191) &&
+            !plain.contentEquals(dimmed) && !plain.contentEquals(descLit) &&
+            !plain.contentEquals(titleLit) && !descLit.contentEquals(titleLit)
     }
 
     println()

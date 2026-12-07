@@ -2387,6 +2387,76 @@ class RegionConnect(
     }
 
     /**
+     * Edit the role [role]'s description in the group
+     * [groupId] to [newDescription] (M6 step 75 —
+     * docs/M6-GROUP-ROLE-DESC-TITLE.md): a reliable
+     * GroupRoleUpdate (Low 378) carrying the one RoleData
+     * update with RC_UPDATE_ALL (3) — the rename's rule:
+     * the viewer's `sendRoleChanges` sends the whole
+     * record with its change type, never a field alone, so
+     * the role's current name, title and powers ride
+     * beside the new description (the viewer would compute
+     * RC_UPDATE_DATA (1) for a data-only change; the shell
+     * follows Lumiya's `SetRoleProperties` and the step-73
+     * rename instead, so one code path covers the name,
+     * the description and the title). There is no reply:
+     * the grid never confirms a role update, so the caller
+     * records the edit when this returns true (the
+     * step-38 delete rule). Returns false — and sends
+     * nothing — when not CONNECTED, with no circuit, or
+     * for the Everyone role (the zero UUID — the viewer
+     * source's own rule).
+     */
+    fun editGroupRoleDescription(groupId: UUID, role: GroupRoleRow, newDescription: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (role.id == UUID(0, 0)) return false
+        c.send(
+            Messages.groupRoleUpdate(
+                agentId(), sessionId(), groupId,
+                listOf(
+                    GroupRoleUpdate(
+                        role.id, role.name, newDescription, role.title,
+                        role.powers, GroupRoleUpdate.UPDATE_ALL,
+                    ),
+                ),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Edit the role [role]'s title in the group [groupId]
+     * to [newTitle] (M6 step 75 —
+     * docs/M6-GROUP-ROLE-DESC-TITLE.md): a reliable
+     * GroupRoleUpdate (Low 378) carrying the one RoleData
+     * update with RC_UPDATE_ALL (3) — the rename's rule,
+     * the role's current name, description and powers
+     * riding beside the new title. There is no reply, so
+     * the caller records the edit when this returns true
+     * (the step-38 delete rule). Returns false — and sends
+     * nothing — when not CONNECTED, with no circuit, or
+     * for the Everyone role (the zero UUID).
+     */
+    fun editGroupRoleTitle(groupId: UUID, role: GroupRoleRow, newTitle: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (role.id == UUID(0, 0)) return false
+        c.send(
+            Messages.groupRoleUpdate(
+                agentId(), sessionId(), groupId,
+                listOf(
+                    GroupRoleUpdate(
+                        role.id, role.name, role.description, newTitle,
+                        role.powers, GroupRoleUpdate.UPDATE_ALL,
+                    ),
+                ),
+            ),
+        )
+        return true
+    }
+
+    /**
      * Delete the role [roleId] from the group [groupId] (M6
      * step 73 — docs/M6-GROUP-ROLE-EDIT.md): a reliable
      * GroupRoleUpdate (Low 378) carrying the one RoleData

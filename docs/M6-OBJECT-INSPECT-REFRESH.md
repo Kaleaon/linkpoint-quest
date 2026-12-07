@@ -62,10 +62,10 @@ exactly where they were, so no SEAM entry is owed.
   hit, and the panel has no free band for a REFRESH row.
   Re-tapping the object re-asks; a refresh button is a
   later chunk's layout decision, not a squeeze.
-- The profile's cached open: `openProfile` still returns
-  early on a cached entry — the same stale shape the
-  inspector had. The profile's refresh is its own step,
-  not this one.
+- The profile's cached open: landed as step 85
+  (docs/M6-PROFILE-REFRESH.md) — the same refresh shape, a
+  re-open re-asks and the old record stays on show while the
+  refresh is in flight or after one that went nowhere.
 
 ## Verification
 

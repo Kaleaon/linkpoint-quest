@@ -27398,6 +27398,74 @@ fun main(args: Array<String>) {
             !refreshing.contentEquals(loading) && !failedRefresh.contentEquals(failed)
     }
 
+    // --- 139. M6, step 85 — the profile refresh on reopen
+    // (docs/M6-PROFILE-REFRESH.md): a cached profile
+    // re-asks when the wearer opens it again — an about text
+    // or a partner changed after the first open shows the old
+    // record only until the refresh lands — and the old
+    // record stays on the panel while the refresh is in flight
+    // or after one that went nowhere, so the wearer never
+    // loses what they were reading to a spinner. LOADING...
+    // and COULD NOT LOAD are first-open states, when no
+    // record exists yet. No new wire: the refresh is the same
+    // plain AvatarPropertiesRequest the first open sends.
+    check("VrProfile refresh keeps the cached entry while loading and replaces it on the reply") {
+        val first = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val cached = VrProfile.EMPTY.withEntry(first)
+        val refreshing = cached.markLoading(profilePeerId)
+        val changed = first.copy(aboutText = "Builder of bigger worlds.", partnerId = UUID(0, 0))
+        val refreshed = refreshing.withEntry(changed)
+        refreshing.entryFor(profilePeerId) == first && refreshing.isLoading(profilePeerId) &&
+            refreshed.entryFor(profilePeerId) == changed &&
+            refreshed.entryFor(profilePeerId)?.aboutText == "Builder of bigger worlds." &&
+            !refreshed.isLoading(profilePeerId) && !refreshed.hasFailed(profilePeerId)
+    }
+    check("VrProfile failed refresh keeps the cached entry") {
+        val first = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val cached = VrProfile.EMPTY.withEntry(first)
+        val failed = cached.markLoading(profilePeerId).markFailed(profilePeerId)
+        failed.entryFor(profilePeerId) == first && failed.hasFailed(profilePeerId) &&
+            !failed.isLoading(profilePeerId)
+    }
+    check("profile render shows the cached entry while a refresh is in flight, and after a failed one") {
+        val fixture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val loaded = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        val refreshing = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen", loading = true,
+            ),
+            1024, 512,
+        )
+        val failedRefresh = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen", failed = true,
+            ),
+            1024, 512,
+        )
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", loading = true), 1024, 512,
+        )
+        val failed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
+        )
+        refreshing.contentEquals(loaded) && failedRefresh.contentEquals(loaded) &&
+            !refreshing.contentEquals(loading) && !failedRefresh.contentEquals(failed)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

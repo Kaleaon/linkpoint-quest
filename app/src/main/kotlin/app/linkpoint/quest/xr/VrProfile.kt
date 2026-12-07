@@ -31,11 +31,15 @@ import java.util.UUID
  * zero UUID means no partner, never a "Resident" partner.
  *
  * The cache is this login's: a profile fetched once is kept
- * for the login (the grid's profiles do not change under the
- * wearer), a fresh login starts empty, and a failed request
- * stays failed until the wearer reopens the view — the retry
- * is a fresh request, never a stale error. The request itself
- * is the trunk's AvatarPropertiesRequest (Low 169), reliable;
+ * for the login, a fresh login starts empty, and a cached
+ * profile re-asks on reopen (M6 step 85,
+ * docs/M6-PROFILE-REFRESH.md) — an about text or a partner
+ * changed after the first open shows the old record until the
+ * refresh lands, and the old record stays on show while the
+ * refresh is in flight. A failed request stays failed until
+ * the wearer reopens the view — the retry is a fresh request,
+ * never a stale error. The request itself is the trunk's
+ * AvatarPropertiesRequest (Low 169), reliable;
  * the reply is the trunk's AvatarProperties decode, so the
  * shell carries no profile wire of its own — no SEAM entry is
  * owed.

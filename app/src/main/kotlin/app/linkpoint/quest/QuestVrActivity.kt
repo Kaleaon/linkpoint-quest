@@ -9085,25 +9085,36 @@ class QuestVrActivity : Activity() {
     /**
      * Opens one resident's profile (M6 step 46) — loop thread.
      * The view opens at once (the panel shows "LOADING..." while
-     * the request is in flight); a cached profile opens without
-     * a request — the grid's profiles do not change under the
-     * wearer — and a failed profile retries on reopen (the
-     * loading mark clears the old failure). A request with
-     * nowhere to go (not connected) marks the profile failed
-     * and says so on the view's status line, so a dead request
-     * never reads as a profile still coming. The send itself
-     * rides the circuit's thread-safe `send`, so the loop thread
-     * may call it; the cache write is one volatile swap, like
-     * the region scope's own merges.
+     * the first request is in flight); a cached profile opens
+     * WITH a fresh request (M6 step 85,
+     * docs/M6-PROFILE-REFRESH.md) — an about text or a partner
+     * changed after the first open shows the old record until
+     * the refresh lands, and the old record stays visible
+     * while the refresh is in flight, so the wearer never
+     * loses what they were reading to a spinner — and a failed
+     * profile retries on reopen (the loading mark clears the
+     * old failure). A request with nowhere to go (not
+     * connected) marks the profile failed and says so on the
+     * view's status line, so a dead request never reads as a
+     * profile still coming; a failed refresh keeps the cached
+     * record on the panel, with the status line naming the
+     * miss. The send itself rides the circuit's thread-safe
+     * `send`, so the loop thread may call it; the cache write
+     * is one volatile swap, like the region scope's own merges.
      */
     private fun openProfile(peerId: UUID) {
         profilePeer = peerId
         profileOpen = true
         profileStatus = ""
         profileStatusError = false
-        if (profiles.entryFor(peerId) != null) return
+        // Step 85 — the refresh: a cached profile re-asks on
+        // reopen (markLoading keeps the entry, so the panel
+        // shows the old record while the refresh is in
+        // flight); the status line says REFRESHING... instead
+        // of LOADING... while a record is already on show.
+        val hadEntry = profiles.entryFor(peerId) != null
         profiles = profiles.markLoading(peerId)
-        profileStatus = "LOADING..."
+        profileStatus = if (hadEntry) "REFRESHING..." else "LOADING..."
         if (regionConnect?.requestProfile(peerId) != true) {
             profiles = profiles.markFailed(peerId)
             profileStatus = "NOT CONNECTED"

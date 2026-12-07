@@ -34,9 +34,12 @@ import kotlin.math.max
  * name come from the region connect's display-name cache at
  * render time (the friends list's discipline) — an
  * unresolved name reads "Resident", never a UUID. While the
- * request is in flight the view reads "LOADING..."; a failed
- * request reads "COULD NOT LOAD" — the wearer reopens the
- * view to retry, never a stale error.
+ * first request is in flight the view reads "LOADING..."; a
+ * failed first request reads "COULD NOT LOAD" — and a cached
+ * profile stays on show while its refresh is in flight or
+ * after one that went nowhere (M6 step 85 —
+ * docs/M6-PROFILE-REFRESH.md), so a re-open never loses what
+ * the wearer was reading to a spinner.
  *
  * MUTE (M6 step 53 — docs/M6-MUTE-RESIDENT.md) mutes the
  * peer on the grid (muteType 1) and suppresses their
@@ -232,10 +235,13 @@ object ProfilePanelLayout {
  * be positive (a programming error throws); any size works —
  * the layout is fractional, the font scales with the height.
  *
- * Loading reads "LOADING..." in the rows' area; a failed
- * request — or no entry with no request in flight — reads
- * "COULD NOT LOAD", so an empty profile never reads as a
- * broken panel. A loaded profile draws NAME / BORN / PARTNER /
+ * A cached entry wins over loading and failed (M6 step 85 —
+ * the refresh): the record stays on show while a refresh is
+ * in flight or after one that went nowhere. Loading reads
+ * "LOADING..." in the rows' area when no record exists yet; a
+ * failed request — or no entry with no request in flight —
+ * reads "COULD NOT LOAD", so an empty profile never reads as
+ * a broken panel. A loaded profile draws NAME / BORN / PARTNER /
  * ABOUT / URL — one line each, a field longer than the rows'
  * area clipping to its prefix, the ABOUT wrapped to four
  * lines with "..." on the cut. A status longer than the panel
@@ -281,19 +287,12 @@ fun renderProfilePanelPixels(
     val linePitch = pxScale(14, height) * 2
     val entry = state.entry
     when {
-        state.loading -> {
-            drawTextCentred(
-                pixels, width, height, "LOADING...", lineScale,
-                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
-            )
-        }
-        entry == null || state.failed -> {
-            drawTextCentred(
-                pixels, width, height, "COULD NOT LOAD", lineScale,
-                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
-            )
-        }
-        else -> {
+        // Step 85 — a cached entry wins over loading and
+        // failed: a refresh in flight, or a refresh that went
+        // nowhere, keeps the record on show; LOADING... and
+        // COULD NOT LOAD are first-open states, when no
+        // record exists yet.
+        entry != null -> {
             val maxChars = max(1, lw / (6 * lineScale))
             // NAME / BORN / PARTNER — one line each, in the
             // layout's rows. A blank born-on reads "-"; a
@@ -352,6 +351,18 @@ fun renderProfilePanelPixels(
                 pixels, width, height,
                 "URL: ${entry.profileUrl.ifBlank { "-" }}".take(maxChars),
                 lineScale, lx, urlY, VALUE_TEXT,
+            )
+        }
+        state.loading -> {
+            drawTextCentred(
+                pixels, width, height, "LOADING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        }
+        else -> {
+            drawTextCentred(
+                pixels, width, height, "COULD NOT LOAD", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         }
     }

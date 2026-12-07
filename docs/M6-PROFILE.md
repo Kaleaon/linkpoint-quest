@@ -55,10 +55,12 @@ on a panel one tap past the conversation.
   born-on is no date, a zero partner id is no partner (the
   PARTNER row reads "-" either way), a blank URL is no link.
   The partner's name resolves through the display-name cache
-  the same way the peer's does. While the request is in flight
-  the view reads "LOADING..."; a failed request reads "COULD
-  NOT LOAD" — the wearer reopens the view to retry, never a
-  stale error. BACK is the only action.
+  the same way the peer's does. While the first request is in
+  flight the view reads "LOADING..."; a failed first request
+  reads "COULD NOT LOAD" — and a cached profile stays on show
+  while its refresh is in flight or after one that went
+  nowhere (step 85, docs/M6-PROFILE-REFRESH.md). BACK is the
+  only action.
 - The IM thread view's PROFILE button (`VrChatPanel.kt` +
   `VrImPanel.kt`): `renderChatPanelPixels` gains a
   `showProfileButton` parameter (default false) that draws
@@ -73,9 +75,11 @@ on a panel one tap past the conversation.
   thread view (the pixels branch runs before the IM branch,
   the click branch runs before the IM branch — `imOpen` stays
   true while it is up); `openProfile` opening the view at once
-  (a cached profile opens without a request; a failed profile
-  retries on reopen; a request with nowhere to go marks the
-  profile failed and says "NOT CONNECTED" on the view's status
+  (a cached profile re-asks on reopen — step 85,
+  docs/M6-PROFILE-REFRESH.md, the old record staying on show
+  while the refresh is in flight; a failed profile retries on
+  reopen; a request with nowhere to go marks the profile
+  failed and says "NOT CONNECTED" on the view's status
   line). The PROFILE rect is checked before
   `ChatPanelLayout.itemAt` in the thread branch — `itemAt`
   would read the rect as IMS, which the thread view ignores —

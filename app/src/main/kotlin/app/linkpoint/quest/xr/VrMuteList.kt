@@ -41,13 +41,20 @@ import java.util.UUID
  * which it is, so the TYPE line never has to guess
  * from the name.
  *
+ * The group half landed as M6 step 63
+ * (docs/M6-MUTE-GROUP.md): muted groups list beside
+ * them — one row per muted group, by group id, with
+ * the same name-or-fallback rule ("Group <first 8
+ * hex>") and the same unmute wire.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** What a mute-list row mutes — an object, or a resident (M6 step 53). */
+/** What a mute-list row mutes — an object, a resident (M6 step 53), or a group (M6 step 63). */
 enum class MuteKind {
     OBJECT,
     RESIDENT,
+    GROUP,
 }
 
 /**
@@ -56,7 +63,9 @@ enum class MuteKind {
  * learned one), and whether the grid holds the mute.
  * Since M6 step 53 the same row carries a muted
  * resident ([kind] == [MuteKind.RESIDENT]) — the id
- * is then the agent id, never an object id.
+ * is then the agent id, never an object id. Since M6
+ * step 63 it carries a muted group ([kind] ==
+ * [MuteKind.GROUP]) — the id is then the group id.
  */
 data class MutedObjectRow(
     val id: UUID,
@@ -67,13 +76,15 @@ data class MutedObjectRow(
     /**
      * The row's text: the grid's name, or "Object
      * <first 8 hex>" — "Resident <first 8 hex>" for
-     * a resident row — when the grid sent none —
-     * never a blank row. Display-only: the unmute
-     * wire carries [name], never this fallback.
+     * a resident row, "Group <first 8 hex>" for a
+     * group row — when the grid sent none — never a
+     * blank row. Display-only: the unmute wire
+     * carries [name], never this fallback.
      */
     val displayName: String
         get() = if (name.isNotBlank()) name
             else if (kind == MuteKind.RESIDENT) "Resident ${id.toString().take(8)}"
+            else if (kind == MuteKind.GROUP) "Group ${id.toString().take(8)}"
             else "Object ${id.toString().take(8)}"
 }
 
@@ -93,7 +104,10 @@ data class MutedObjectRow(
  * and a resident id never colliding (an id is one
  * kind of thing on the grid). The sort is over the
  * union, so a resident named "Pyn" sorts beside an
- * object named "Pyn" by id.
+ * object named "Pyn" by id. Since M6 step 63 the
+ * muted groups list in the same order too —
+ * [groupIds] / [groupNames] are the groups' set and
+ * labels, the same union rule.
  */
 fun listedMuteRows(
     mutedIds: Set<UUID>,
@@ -101,6 +115,8 @@ fun listedMuteRows(
     unsyncedIds: Set<UUID>,
     residentIds: Set<UUID> = emptySet(),
     residentNames: Map<UUID, String> = emptyMap(),
+    groupIds: Set<UUID> = emptySet(),
+    groupNames: Map<UUID, String> = emptyMap(),
 ): List<MutedObjectRow> {
     val objectRows = mutedIds.map { id ->
         MutedObjectRow(id, names[id] ?: "", id !in unsyncedIds, MuteKind.OBJECT)
@@ -108,6 +124,9 @@ fun listedMuteRows(
     val residentRows = residentIds.map { id ->
         MutedObjectRow(id, residentNames[id] ?: "", id !in unsyncedIds, MuteKind.RESIDENT)
     }
-    return (objectRows + residentRows)
+    val groupRows = groupIds.map { id ->
+        MutedObjectRow(id, groupNames[id] ?: "", id !in unsyncedIds, MuteKind.GROUP)
+    }
+    return (objectRows + residentRows + groupRows)
         .sortedWith(compareBy({ it.displayName.lowercase() }, { it.id }))
 }

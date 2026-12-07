@@ -254,6 +254,37 @@ data class VrGroupNotices(
         )
     }
 
+    /**
+     * Drop everything one group said (M6 step 63 —
+     * docs/M6-MUTE-GROUP.md): its list, its full
+     * notices, their attachment answers, and the
+     * latest when it names that group. A group with
+     * nothing here returns the same store — the
+     * mute's drop is a no-op for a group that never
+     * spoke, never a fresh object. The list is gone,
+     * not emptied: a group with no list lists
+     * nothing either way, but a dropped list also
+     * forgets the fetch, so reopening its notices
+     * asks the grid again.
+     */
+    fun withoutGroup(groupId: UUID): VrGroupNotices {
+        if (!lists.containsKey(groupId) &&
+            full.values.none { it.groupId == groupId }
+        ) {
+            return this
+        }
+        val droppedNoticeIds = full.values
+            .filter { it.groupId == groupId }
+            .map { it.noticeId }
+            .toSet()
+        return copy(
+            lists = lists - groupId,
+            full = full.filterValues { it.groupId != groupId },
+            latest = if (latest?.groupId == groupId) null else latest,
+            answeredAttachments = answeredAttachments - droppedNoticeIds,
+        )
+    }
+
     /** The store emptied (a fresh login clears it — a new region is a new notice store). */
     fun clear(): VrGroupNotices = EMPTY
 

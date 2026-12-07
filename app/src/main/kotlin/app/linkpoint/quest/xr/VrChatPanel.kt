@@ -308,6 +308,20 @@ fun renderChatPanelPixels(
      */
     leaveLabel: String? = null,
     leaveArmed: Boolean = false,
+    /**
+     * The MUTE button's label (M6 mute a group, step
+     * 63 — docs/M6-MUTE-GROUP.md): the group session
+     * view passes "MUTE" — the session view hides the
+     * FRIENDS button, so the top-row rect right of the
+     * title is free, and MUTE mutes that session's
+     * group — or "MUTED", dimmed, while it already is.
+     * Null draws nothing: the chat view, the IM thread
+     * view and every other caller leave it null — the
+     * rect is the FRIENDS button's there, or the view
+     * has no group to mute.
+     */
+    muteLabel: String? = null,
+    muteDimmed: Boolean = false,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -499,6 +513,32 @@ fun renderChatPanelPixels(
         }
         val leaveY = ly + (lh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, leaveLabel, lineScale, lx + lw / 2, leaveY, BUTTON_TEXT)
+    }
+
+    // MUTE — top row, at the FRIENDS button's rect (M6
+    // step 63): the group session view hides FRIENDS,
+    // so the rect is free — MUTE mutes that session's
+    // group, and the label reads "MUTED", dimmed, while
+    // it already is (the profile view's rule, step 53).
+    // Drawn only when the caller asks (the group
+    // session view): the chat view's rect is the
+    // FRIENDS button's, and the IM thread view's is
+    // inert by the same rule.
+    if (muteLabel != null) {
+        val (mx, my, mw, mh) = intArrayOf(
+            (ChatPanelLayout.friendButton.x * width).toInt(),
+            (ChatPanelLayout.friendButton.y * height).toInt(),
+            (ChatPanelLayout.friendButton.w * width).toInt(),
+            (ChatPanelLayout.friendButton.h * height).toInt(),
+        )
+        val muteHovered = state.hover?.let { ChatPanelLayout.friendButton.contains(it.u, it.v) } ?: false
+        val muteFill = if (muteDimmed) BUTTON_FILL_BUSY else BUTTON_FILL
+        fillRect(pixels, width, height, mx, my, mw, mh, if (muteHovered) BUTTON_FILL_HOVER else muteFill)
+        if (muteHovered) {
+            drawRectOutline(pixels, width, height, mx, my, mw, mh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val muteY = my + (mh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, muteLabel, lineScale, mx + mw / 2, muteY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

@@ -57,6 +57,22 @@ import java.util.UUID
  * there is no id to match — the doc names that
  * limit instead of pretending the filter covers it.
  *
+ * The group half landed as M6 step 63
+ * (docs/M6-MUTE-GROUP.md): the same set, the same
+ * wire, muteType 3 — a muted group's lines and
+ * notices never enqueue (the session's lines drop
+ * with it, so a spammy group goes quiet instead of
+ * filling the log), and the MUTE button on the
+ * group's session view mutes it (the session drops
+ * at once; the membership stays — muting is not
+ * leaving). Group invitations are NOT filtered
+ * either: an invitation carries no inviter id (see
+ * above), and a muted group's own invitation would
+ * carry its group id as the from-agent id — but the
+ * invite log keys on the transaction id, so there
+ * is no group to match there either; the doc names
+ * that limit.
+ *
  * Honesty rules, all harness-checked:
  * - Muting is by object id, never by name: two
  *   objects sharing a name are distinct mutes, and a
@@ -88,6 +104,9 @@ const val MUTE_TYPE_OBJECT: Int = 2
 /** The grid's mute type for a resident (`UpdateMuteListEntry`, Low 263 — the trunk builder's table). */
 const val MUTE_TYPE_RESIDENT: Int = 1
 
+/** The grid's mute type for a group (`UpdateMuteListEntry`, Low 263 — the trunk builder's table). */
+const val MUTE_TYPE_GROUP: Int = 3
+
 /**
  * The objects muted this login, by object id. An
  * immutable value: the loop thread writes it (a MUTE
@@ -97,12 +116,16 @@ const val MUTE_TYPE_RESIDENT: Int = 1
  * as the dialog and question queues. The residents
  * ride the same value (M6 step 53): the listeners
  * read both sets from one swap, so a mute and its
- * filter can never disagree for a frame.
+ * filter can never disagree for a frame. The groups
+ * ride it too (M6 step 63): one swap carries a group
+ * mute and its filter together.
  */
 data class VrMute(
     val mutedObjectIds: Set<UUID> = emptySet(),
     /** The residents muted this login, by agent id (M6 step 53 — docs/M6-MUTE-RESIDENT.md). */
     val mutedResidentIds: Set<UUID> = emptySet(),
+    /** The groups muted this login, by group id (M6 step 63 — docs/M6-MUTE-GROUP.md). */
+    val mutedGroupIds: Set<UUID> = emptySet(),
 ) {
     companion object {
         val EMPTY = VrMute()
@@ -144,4 +167,23 @@ data class VrMute(
      */
     fun withSeededResidents(residentIds: Set<UUID>): VrMute =
         copy(mutedResidentIds = mutedResidentIds + residentIds)
+
+    /** True when this group id is muted — its lines and notices never enqueue. */
+    fun isGroupMuted(groupId: UUID): Boolean = groupId in mutedGroupIds
+
+    /** Mutes one group — muting an already-muted group changes nothing. */
+    fun muteGroup(groupId: UUID): VrMute =
+        copy(mutedGroupIds = mutedGroupIds + groupId)
+
+    /** Unmutes one group — unmuting one that was never muted changes nothing. */
+    fun unmuteGroup(groupId: UUID): VrMute =
+        copy(mutedGroupIds = mutedGroupIds - groupId)
+
+    /**
+     * Merges the grid's seeded group ids in (M6 step
+     * 63 — the seed fetch carries them now): a union,
+     * never a replace — the same rule as [withSeeded].
+     */
+    fun withSeededGroups(groupIds: Set<UUID>): VrMute =
+        copy(mutedGroupIds = mutedGroupIds + groupIds)
 }

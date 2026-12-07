@@ -208,10 +208,15 @@ fun renderMuteListPanelPixels(
     if (state.mode == MuteListPanelMode.DETAIL) {
         val row = state.row
         // Title, centred — the kind, so a resident's
-        // detail never reads as an object's (M6 step 53).
+        // detail never reads as an object's (M6 step 53)
+        // and a group's never reads as either (M6 step 63).
         drawTextCentred(
             pixels, width, height,
-            if (row?.kind == MuteKind.RESIDENT) "MUTED RESIDENT" else "MUTED OBJECT",
+            when (row?.kind) {
+                MuteKind.RESIDENT -> "MUTED RESIDENT"
+                MuteKind.GROUP -> "MUTED GROUP"
+                else -> "MUTED OBJECT"
+            },
             titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
@@ -219,8 +224,8 @@ fun renderMuteListPanelPixels(
             // The details: NAME, TYPE, ID, STATUS — one
             // line each in the log's area. The name is the
             // grid's own text (or the "Object <hex>" /
-            // "Resident <hex>" fallback when the grid
-            // sent none); the id is the full UUID, so two
+            // "Resident <hex>" / "Group <hex>" fallback when
+            // the grid sent none); the id is the full UUID, so two
             // same-named entries stay distinct; the status
             // names a local-only mute, so a mute the grid does
             // not have never reads as held.
@@ -235,7 +240,11 @@ fun renderMuteListPanelPixels(
                 else "STATUS: MUTED — THIS VIEWER ONLY"
             val lines = listOf(
                 "NAME: ${row.displayName}",
-                "TYPE: ${if (row.kind == MuteKind.RESIDENT) "RESIDENT" else "OBJECT"}",
+                "TYPE: ${when (row.kind) {
+                    MuteKind.RESIDENT -> "RESIDENT"
+                    MuteKind.GROUP -> "GROUP"
+                    else -> "OBJECT"
+                }}",
                 "ID: ${row.id}",
                 statusLine,
             )

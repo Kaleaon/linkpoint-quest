@@ -1654,6 +1654,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   entry is owed. Host-verified by ProbeHarness section 116
   (13 checks, harness 1826 total). Still owed: first run
   on a Quest.
+- [x] Mute a group from VR, step 63 (landed Dec 7, 2026 —
+  docs/M6-MUTE-GROUP.md): the pure-Kotlin `VrMute` group
+  set (muteType 3, the same wire as the object / resident
+  halves) + the region connect's `muteGroup` /
+  `unmuteGroup` + the seed's group ids from type-3 entries
+  + the MUTE button on the group session view's FRIENDS
+  rect (one tap, the resident rule — the session and its
+  notices drop at once, the membership stays) + the
+  group-message / notice-list / notice filters + the
+  mute-list view listing groups beside objects and
+  residents, with unmute by kind. Group invitations are
+  NOT filtered (no inviter id; the log keys on the
+  transaction id) and there is no MUTE button on the
+  membership detail (its composer row is quarters-full).
+  Host-verified by ProbeHarness section 117 (17 checks,
+  harness 1843 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

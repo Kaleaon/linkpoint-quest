@@ -36,6 +36,7 @@ import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.LureSend
+import app.linkpoint.quest.xr.MUTE_TYPE_GROUP
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.MUTE_TYPE_RESIDENT
 import app.linkpoint.quest.xr.MuteListFetch
@@ -2742,6 +2743,62 @@ class RegionConnect(
         c.send(
             Messages.removeMuteListEntry(
                 agentId(), sessionId(), residentId, residentName,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Mute one group on the grid (M6 step 63 —
+     * docs/M6-MUTE-GROUP.md): a reliable
+     * UpdateMuteListEntry (Low 263) with muteType 3
+     * (group — the trunk builder's table),
+     * carrying the group's id + name as the grid
+     * sent it. The simulator keeps the record, so the
+     * mute stands on the flat viewer too and across
+     * logins; the shell's local set ([VrMute]) is what
+     * suppresses the group's lines and notices in VR
+     * this login. Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit. The caller
+     * owns the local record (the activity mutes
+     * locally even when this returns false — the
+     * suppression is local and immediate — and the
+     * view's status names the unsynced mute).
+     */
+    fun muteGroup(groupId: UUID, groupName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.updateMuteListEntry(
+                agentId(), sessionId(), groupId, groupName,
+                muteType = MUTE_TYPE_GROUP,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Unmute one group on the grid (M6 step 63 —
+     * docs/M6-MUTE-GROUP.md): a reliable
+     * RemoveMuteListEntry (Low 264) carrying the
+     * group's id + the best-known name ("" when the
+     * shell never learned one — the id is the key,
+     * never an invented name). The simulator drops the
+     * record, so the unmute stands on the flat viewer
+     * too and across logins. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     * The caller owns the local record — and unlike a
+     * mute, the local unmute waits for this send: a
+     * failed send keeps the mute, because the grid
+     * would re-seed it on the next login anyway and a
+     * mute that silently returns reads as broken.
+     */
+    fun unmuteGroup(groupId: UUID, groupName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.removeMuteListEntry(
+                agentId(), sessionId(), groupId, groupName,
             ),
         )
         return true

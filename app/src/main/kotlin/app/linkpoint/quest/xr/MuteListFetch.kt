@@ -86,6 +86,8 @@ data class MuteListSeed(
     val objectIds: Set<UUID>,
     /** The resident ids that suppress their IMs, offers, lures and typing ([VrMute], M6 step 53). */
     val residentIds: Set<UUID> = emptySet(),
+    /** The group ids that suppress their lines and notices ([VrMute], M6 step 63). */
+    val groupIds: Set<UUID> = emptySet(),
     /** The full parsed list — every type — as the file carries it. */
     val entries: List<MuteEntry>,
     /** The `LLCRC` of the file bytes, for the next `MuteListRequest`. */
@@ -313,7 +315,7 @@ class MuteListFetch {
         received.reset()
     }
 
-    /** Build the seed from one file's text + CRC: the object-type and resident-type entries suppress. */
+    /** Build the seed from one file's text + CRC: the object-type, resident-type and group-type entries suppress. */
     private fun seedFrom(rawText: String, crc: Long): MuteListSeed {
         val entries = MuteListCodec.parse(rawText)
         return MuteListSeed(
@@ -323,6 +325,10 @@ class MuteListFetch {
                 .toSet(),
             residentIds = entries
                 .filter { it.type == MuteType.AGENT }
+                .map { it.id }
+                .toSet(),
+            groupIds = entries
+                .filter { it.type == MuteType.GROUP }
                 .map { it.id }
                 .toSet(),
             entries = entries,

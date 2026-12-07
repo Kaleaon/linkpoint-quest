@@ -100,6 +100,17 @@ data class GroupPanelState(
      */
     val leaveLabel: String? = null,
     val leaveArmed: Boolean = false,
+    /**
+     * The MUTE button's label on the session view (M6 step
+     * 63 — mute a group, docs/M6-MUTE-GROUP.md): "MUTE",
+     * or "MUTED" while the session's group is muted.
+     * Null draws nothing — the list view has no session
+     * to mute. [muteDimmed] says the group is muted, so
+     * the button draws dimmed, like the profile view's
+     * MUTED button (M6 step 53).
+     */
+    val muteLabel: String? = null,
+    val muteDimmed: Boolean = false,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -207,6 +218,8 @@ fun renderGroupPanelPixels(
             showImButton = false,
             leaveLabel = state.leaveLabel,
             leaveArmed = state.leaveArmed,
+            muteLabel = state.muteLabel,
+            muteDimmed = state.muteDimmed,
         )
     }
     val pixels = ByteArray(width * height * 4)

@@ -1715,6 +1715,18 @@ class QuestVrActivity : Activity() {
     private var mutedResidentNames: Map<UUID, String> = emptyMap()
 
     /**
+     * The muted groups' best-known names (M6 step 63
+     * — docs/M6-MUTE-GROUP.md): the grid's name per
+     * muted group id — from the seed's entries, or
+     * from the session the wearer muted from. The same
+     * label-only rule as [mutedObjectNames]: the set is
+     * the record, this map is only labels. Same
+     * volatile-swap discipline as [mutedObjects].
+     */
+    @Volatile
+    private var mutedGroupNames: Map<UUID, String> = emptyMap()
+
+    /**
      * The muted objects whose grid send failed (M6 step
      * 37): a mute made in VR whose `UpdateMuteListEntry`
      * never reached the simulator is local-only for this
@@ -3327,6 +3339,14 @@ class QuestVrActivity : Activity() {
                         else if (groupLeave.armed && groupLeave.pendingId == session.groupId) "LEAVE?"
                         else "LEAVE",
                     leaveArmed = groupLeave.armed && groupLeave.pendingId == session.groupId,
+                    // MUTE (M6 step 63): the session view's
+                    // top-row button, on the FRIENDS rect the
+                    // session view hides — "MUTED", dimmed,
+                    // while this group is muted, "MUTE"
+                    // otherwise. A tap mutes the group at
+                    // once (the one-tap rule, step 53).
+                    muteLabel = if (mutedObjects.isGroupMuted(session.groupId)) "MUTED" else "MUTE",
+                    muteDimmed = mutedObjects.isGroupMuted(session.groupId),
                 )
             } else {
                 GroupPanelState(
@@ -3512,6 +3532,7 @@ class QuestVrActivity : Activity() {
             val rows = listedMuteRows(
                 mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
                 mutedObjects.mutedResidentIds, mutedResidentNames,
+                mutedObjects.mutedGroupIds, mutedGroupNames,
             )
             val row = muteListRowId?.let { id -> rows.firstOrNull { it.id == id } }
             val state = if (row != null) {
@@ -3663,7 +3684,7 @@ class QuestVrActivity : Activity() {
                 wornItemIds = wear.worn.keys + wearables.worn.keys + outfit.wornAttachmentIds,
                 playingAnimationIds = playingAnimationIds,
                 activeGestureItemIds = activeGestureItemIds,
-                mutedCount = mutedObjects.mutedObjectIds.size + mutedObjects.mutedResidentIds.size,
+                mutedCount = mutedObjects.mutedObjectIds.size + mutedObjects.mutedResidentIds.size + mutedObjects.mutedGroupIds.size,
                 deleteArmed = inventoryDelete.armed,
                 pendingDeleteId = inventoryDelete.pendingId,
                 moveArmed = inventoryMove.armed,
@@ -4199,6 +4220,7 @@ class QuestVrActivity : Activity() {
                         val rows = listedMuteRows(
                             mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
                             mutedObjects.mutedResidentIds, mutedResidentNames,
+                            mutedObjects.mutedGroupIds, mutedGroupNames,
                         )
                         val row = rows.firstOrNull { it.id == rowId } ?: run {
                             muteListRowId = null
@@ -4219,6 +4241,7 @@ class QuestVrActivity : Activity() {
                     val rows = listedMuteRows(
                         mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
                         mutedObjects.mutedResidentIds, mutedResidentNames,
+                        mutedObjects.mutedGroupIds, mutedGroupNames,
                     ).take(MUTE_LIST_PANEL_VISIBLE_ROWS)
                     val row = rows.getOrNull(hit.index) ?: return
                     muteListRowId = row.id
@@ -5259,9 +5282,13 @@ class QuestVrActivity : Activity() {
                     // The OFFERS button is the chat view's too —
                     // same discipline as IMS / GROUPS (M6 step 9).
                     ChatPanelItem.OFFERS -> return
-                    // The FRIENDS button is the chat view's too —
-                    // same discipline as IMS / GROUPS / OFFERS (M6 step 11).
-                    ChatPanelItem.FRIENDS -> return
+                    // MUTE (M6 step 63) rides the FRIENDS rect:
+                    // the session view hides FRIENDS, so the
+                    // top-row button is MUTE — one tap mutes
+                    // this session's group at once. A tap while
+                    // the group is already muted answers
+                    // "ALREADY MUTED" and sends nothing.
+                    ChatPanelItem.FRIENDS -> muteGroupFromSession()
                     // The INVENTORY button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS (M6 step 14).
                     ChatPanelItem.INVENTORY -> return
@@ -6579,30 +6606,38 @@ class QuestVrActivity : Activity() {
      * the list, and the flat status line's mute note clears
      * when the set empties (nothing is muted anymore);
      * otherwise it keeps naming the last mute. Residents
-     * (M6 step 53) ride the same path — the wire carries
-     * no mute type on removal, so one builder serves both
-     * kinds, and the row's [MuteKind] picks which set drops.
+     * (M6 step 53) and groups (M6 step 63) ride the same
+     * path — the wire carries no mute type on removal, so
+     * one builder serves all three kinds, and the row's
+     * [MuteKind] picks which set drops.
      */
     private fun unmuteMuteListRow(row: MutedObjectRow) {
-        val sent = if (row.kind == MuteKind.RESIDENT) {
-            regionConnect?.unmuteResident(row.id, row.name) ?: false
-        } else {
-            regionConnect?.unmuteObject(row.id, row.name) ?: false
+        val sent = when (row.kind) {
+            MuteKind.RESIDENT -> regionConnect?.unmuteResident(row.id, row.name) ?: false
+            MuteKind.GROUP -> regionConnect?.unmuteGroup(row.id, row.name) ?: false
+            else -> regionConnect?.unmuteObject(row.id, row.name) ?: false
         }
         if (!sent) {
             muteListStatus = "NOT CONNECTED"
             muteListStatusError = true
             return
         }
-        if (row.kind == MuteKind.RESIDENT) {
-            mutedObjects = mutedObjects.unmuteResident(row.id)
-            mutedResidentNames = mutedResidentNames - row.id
-        } else {
-            mutedObjects = mutedObjects.unmute(row.id)
-            mutedObjectNames = mutedObjectNames - row.id
+        when (row.kind) {
+            MuteKind.RESIDENT -> {
+                mutedObjects = mutedObjects.unmuteResident(row.id)
+                mutedResidentNames = mutedResidentNames - row.id
+            }
+            MuteKind.GROUP -> {
+                mutedObjects = mutedObjects.unmuteGroup(row.id)
+                mutedGroupNames = mutedGroupNames - row.id
+            }
+            else -> {
+                mutedObjects = mutedObjects.unmute(row.id)
+                mutedObjectNames = mutedObjectNames - row.id
+            }
         }
         unsyncedMuteIds = unsyncedMuteIds - row.id
-        if (mutedObjects.mutedObjectIds.isEmpty() && mutedObjects.mutedResidentIds.isEmpty()) muteStatus = ""
+        if (mutedObjects.mutedObjectIds.isEmpty() && mutedObjects.mutedResidentIds.isEmpty() && mutedObjects.mutedGroupIds.isEmpty()) muteStatus = ""
         muteListRowId = null
         muteListStatus = "UNMUTED ${row.displayName.uppercase()}"
         muteListStatusError = false
@@ -6617,13 +6652,17 @@ class QuestVrActivity : Activity() {
      * requests the newly-seeded objects already sent drop at once,
      * the same drop a MUTE tap performs. Only newly added objects
      * drop queues (an object already muted had its entries dropped
-     * when it was muted). The status line names the seed when it
-     * added anything, so the wearer knows what went quiet; an empty
-     * seed — or one that added nothing — changes no status. The
-     * views close when their queues empty, the same as a MUTE tap.
-     * The status rewrite posts to the UI thread; the queue and set
-     * swaps follow the listeners' discipline (volatile + immutable
-     * values, written on the region scope).
+     * when it was muted). Residents (M6 step 53) and groups (M6 step
+     * 63) ride the same merge: a newly-seeded resident drops their
+     * queued lures / offers, a newly-seeded group drops its session
+     * and notices — and a seed landing on the open session closes
+     * it. The status line names the seed when it added anything, so
+     * the wearer knows what went quiet; an empty seed — or one that
+     * added nothing — changes no status. The views close when their
+     * queues empty, the same as a MUTE tap. The status rewrite posts
+     * to the UI thread; the queue and set swaps follow the listeners'
+     * discipline (volatile + immutable values, written on the region
+     * scope).
      */
     private fun seedMutedObjects(seed: MuteListSeed) {
         // The seed carries names too (M6 step 37): merge them
@@ -6644,12 +6683,18 @@ class QuestVrActivity : Activity() {
             .filter { it.type == MuteType.AGENT }
             .associate { it.id to it.name }
         mutedResidentNames = mutedResidentNames + seededResidentNames
-        unsyncedMuteIds = unsyncedMuteIds - seed.objectIds - seed.residentIds
+        val seededGroupNames = seed.entries
+            .filter { it.type == MuteType.GROUP }
+            .associate { it.id to it.name }
+        mutedGroupNames = mutedGroupNames + seededGroupNames
+        unsyncedMuteIds = unsyncedMuteIds - seed.objectIds - seed.residentIds - seed.groupIds
         val addedObjects = seed.objectIds - mutedObjects.mutedObjectIds
         val addedResidents = seed.residentIds - mutedObjects.mutedResidentIds
-        if (addedObjects.isEmpty() && addedResidents.isEmpty()) return
+        val addedGroups = seed.groupIds - mutedObjects.mutedGroupIds
+        if (addedObjects.isEmpty() && addedResidents.isEmpty() && addedGroups.isEmpty()) return
         mutedObjects = mutedObjects.withSeeded(seed.objectIds)
             .withSeededResidents(seed.residentIds)
+            .withSeededGroups(seed.groupIds)
         for (objectId in addedObjects) {
             scriptDialogs = scriptDialogs.withoutObject(objectId)
             scriptQuestions = scriptQuestions.withoutObject(objectId)
@@ -6660,9 +6705,25 @@ class QuestVrActivity : Activity() {
             offerLog = offerLog.withoutResident(residentId)
             typing = typing.clearFor(residentId)
         }
+        for (groupId in addedGroups) {
+            groupLog = groupLog.withoutGroup(groupId)
+            groupNotices = groupNotices.withoutGroup(groupId)
+        }
+        // A seeded mute landing on the open session closes
+        // it (M6 step 63): the session is gone, so the
+        // pixels provider would fall back to the list
+        // anyway — the id goes with it, like the MUTE
+        // tap, and the leave arm's pending mark with the
+        // view, like BACK (M6 step 54).
+        val openSessionId = groupSessionId
+        if (openSessionId != null && groupLog.session(openSessionId) == null) {
+            groupSessionId = null
+            groupLeave = groupLeave.clearPending()
+        }
         val parts = buildList {
             if (addedObjects.isNotEmpty()) add("${addedObjects.size} object(s)")
             if (addedResidents.isNotEmpty()) add("${addedResidents.size} resident(s)")
+            if (addedGroups.isNotEmpty()) add("${addedGroups.size} group(s)")
         }
         muteStatus = "${parts.joinToString(", ")} from the grid"
         closeDialogViewIfEmpty()
@@ -7295,6 +7356,57 @@ class QuestVrActivity : Activity() {
         profileStatus = if (synced) "MUTED ${name.uppercase()}"
             else "MUTED ${name.uppercase()} (NOT SYNCED)"
         profileStatusError = false
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * Mutes the open group session's group (M6 step 63
+     * — docs/M6-MUTE-GROUP.md): one tap on the session
+     * view's MUTE button — the group mute's one-tap
+     * rule, the resident profile's rule (step 53), not
+     * the leave's two-tap arm: muting is reversible
+     * from the mute-list view, leaving is not. The
+     * local set joins at once (the suppression is
+     * immediate), the session and its notices drop at
+     * once, and the view falls back to the session
+     * list — the session is gone, so the pixels
+     * provider reads no dead view. The membership
+     * stays: muting is not leaving, and the group
+     * still lists in the membership view. A failed
+     * grid send still mutes locally — the suppression
+     * is local and immediate — and the status names
+     * the unsynced mute ("NOT SYNCED"), never
+     * silently. An already-muted group answers
+     * "ALREADY MUTED" and sends nothing: the button
+     * reads "MUTED" then, and this is the answer for
+     * a tap that lands anyway. No session sends
+     * nothing, silently (there is no group to mute).
+     * The leave arm's pending mark goes with the
+     * view, like BACK (M6 step 54): a live confirm
+     * never carries into another session.
+     */
+    private fun muteGroupFromSession() {
+        val sessionId = groupSessionId ?: return
+        val session = groupLog.session(sessionId) ?: return
+        val groupId = session.groupId
+        val name = session.displayName()
+        if (mutedObjects.isGroupMuted(groupId)) {
+            groupStatus = "ALREADY MUTED"
+            groupStatusError = false
+            return
+        }
+        mutedObjects = mutedObjects.muteGroup(groupId)
+        mutedGroupNames = mutedGroupNames + (groupId to name)
+        groupLog = groupLog.withoutGroup(groupId)
+        groupNotices = groupNotices.withoutGroup(groupId)
+        groupSessionId = null
+        groupLeave = groupLeave.clearPending()
+        val synced = regionConnect?.muteGroup(groupId, name) ?: false
+        unsyncedMuteIds = if (synced) unsyncedMuteIds - groupId else unsyncedMuteIds + groupId
+        muteStatus = name
+        groupStatus = if (synced) "MUTED ${name.uppercase()}"
+            else "MUTED ${name.uppercase()} (NOT SYNCED)"
+        groupStatusError = false
         runOnUiThread { renderStatus() }
     }
 
@@ -10044,6 +10156,7 @@ class QuestVrActivity : Activity() {
                         // view it hangs from.
                         mutedObjectNames = emptyMap()
                         mutedResidentNames = emptyMap()
+                        mutedGroupNames = emptyMap()
                         unsyncedMuteIds = emptySet()
                         muteListOpen = false
                         muteListRowId = null
@@ -10460,9 +10573,25 @@ class QuestVrActivity : Activity() {
                                     // never enqueues (M6 step 53) —
                                     // the same drop as their IM, on
                                     // the same guard: a line from
-                                    // ourselves is never muted.
-                                    if (im.fromAgentId == viewerSession?.agentUuid ||
-                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    // ourselves is never muted. A
+                                    // muted group's line never
+                                    // enqueues either (M6 step 63):
+                                    // the group is the session's
+                                    // groupId when the session
+                                    // stands, else the toAgentId
+                                    // the creation rule reads — and
+                                    // unlike the resident guard, a
+                                    // muted group drops our own
+                                    // echoes too (the base's rule:
+                                    // a muted session suppresses
+                                    // the whole session; our own
+                                    // sends ride the send path, so
+                                    // nothing typed is lost).
+                                    val groupId = groupLog.session(im.sessionId)?.groupId
+                                        ?: im.toAgentId
+                                    if (!mutedObjects.isGroupMuted(groupId) &&
+                                        (im.fromAgentId == viewerSession?.agentUuid ||
+                                            !mutedObjects.isResidentMuted(im.fromAgentId))
                                     ) {
                                         groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
                                             .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
@@ -10954,8 +11083,15 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onGroupNoticesList = { reply ->
-                                    groupNotices = groupNotices.withList(reply.groupId, reply.notices)
-                                    runOnUiThread { renderStatus() }
+                                    // A muted group's list never
+                                    // lands (M6 step 63): the reply
+                                    // is the grid's latest list for
+                                    // that group, and a muted group
+                                    // stays quiet in every surface.
+                                    if (!mutedObjects.isGroupMuted(reply.groupId)) {
+                                        groupNotices = groupNotices.withList(reply.groupId, reply.notices)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // A group notice as an instant
                                 // message (M6 group notices, step
@@ -10975,10 +11111,12 @@ class QuestVrActivity : Activity() {
                                 // group id, never a resident id, so
                                 // there is no resident to match —
                                 // the wearer mutes the group
-                                // itself, not its notices. The
-                                // callback fires on the region
-                                // scope, so the rewrite posts to
-                                // the UI thread.
+                                // itself, not its notices (M6 step
+                                // 63): a muted group's push or
+                                // answer drops below, before it
+                                // joins the store. The callback
+                                // fires on the region scope, so the
+                                // rewrite posts to the UI thread.
                                 onGroupNotice = { im ->
                                     val parsed = Messages.parseGroupNoticePayload(
                                         im.fromAgentId, im.message, im.binaryBucket,
@@ -10994,9 +11132,17 @@ class QuestVrActivity : Activity() {
                                         attachmentAssetType = parsed.attachmentAssetType,
                                         attachmentName = parsed.attachmentName,
                                     )
+                                    // A muted group's notice never
+                                    // lands (M6 step 63): a push or
+                                    // an answer for that group is
+                                    // dropped before it joins the
+                                    // store, so it never becomes
+                                    // the latest either.
                                     val pushed = im.dialog == ImDialog.GROUP_NOTICE
-                                    groupNotices = groupNotices.withNotice(entry, pushed)
-                                    runOnUiThread { renderStatus() }
+                                    if (!mutedObjects.isGroupMuted(entry.groupId)) {
+                                        groupNotices = groupNotices.withNotice(entry, pushed)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // The wearer's L$ balance (M6
                                 // balance, step 48 —

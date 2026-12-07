@@ -459,6 +459,7 @@ import app.linkpoint.quest.xr.GESTURE_ASSET_TYPE
 import app.linkpoint.quest.xr.GestureEntry
 import app.linkpoint.quest.xr.gestureEntryOf
 import app.linkpoint.quest.xr.gestures
+import app.linkpoint.quest.xr.MUTE_TYPE_GROUP
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.MuteKind
 import app.linkpoint.quest.xr.MuteListFetch
@@ -593,6 +594,7 @@ import app.linkpoint.quest.xr.GroupPanelHit
 import app.linkpoint.quest.xr.GroupPanelLayout
 import app.linkpoint.quest.xr.GroupPanelMode
 import app.linkpoint.quest.xr.GroupPanelState
+import app.linkpoint.quest.xr.GroupLine
 import app.linkpoint.quest.xr.GroupSend
 import app.linkpoint.quest.xr.GroupSession
 import app.linkpoint.quest.xr.VrGroupLog
@@ -23494,6 +23496,237 @@ fun main(args: Array<String>) {
     check("notice attachment picker title and empty text are the documented constants") {
         NOTICE_ATTACH_PICKER_TITLE == "ATTACH ITEM" &&
             NOTICE_ATTACH_PICKER_EMPTY_TEXT == "EMPTY FOLDER"
+    }
+
+    // --- 117. M6, step 63 — mute a group from VR
+    // (docs/M6-MUTE-GROUP.md): the object mute's
+    // group half — the same set, the same wire,
+    // muteType 3. A muted group's lines and notices
+    // never enqueue (the session's lines drop with
+    // it, so a spammy group goes quiet instead of
+    // filling the log), the MUTE button on the group's
+    // session view mutes it (the session drops at
+    // once; the membership stays — muting is not
+    // leaving), and the mute-list view lists muted
+    // groups beside objects and residents, with
+    // unmute riding the same RemoveMuteListEntry.
+    // Group invitations are NOT filtered: an
+    // invitation carries no inviter id, and the
+    // invite log keys on the transaction id, so
+    // there is no group to match there either.
+    val muteGroupA = leaveGroupA
+    val muteGroupB = leaveGroupB
+    check("group mute starts empty and muting one group leaves the object and resident sets alone") {
+        val muted = VrMute.EMPTY.muteGroup(muteGroupA)
+        muted.mutedGroupIds == setOf(muteGroupA) &&
+            muted.isGroupMuted(muteGroupA) &&
+            !muted.isGroupMuted(muteGroupB) &&
+            muted.mutedObjectIds.isEmpty() &&
+            muted.mutedResidentIds.isEmpty() &&
+            VrMute.EMPTY.mutedGroupIds.isEmpty()
+    }
+    check("muting an already-muted group changes nothing and unmuting a never-muted one changes nothing") {
+        val once = VrMute.EMPTY.muteGroup(muteGroupA)
+        val twice = once.muteGroup(muteGroupA)
+        val unmuted = once.unmuteGroup(muteGroupB)
+        twice == once && unmuted == once && !once.unmuteGroup(muteGroupA).isGroupMuted(muteGroupA)
+    }
+    check("withSeededGroups merges without unmuting a mute made in VR first") {
+        val made = VrMute.EMPTY.muteGroup(muteGroupA)
+        val seeded = made.withSeededGroups(setOf(muteGroupB))
+        seeded.mutedGroupIds == setOf(muteGroupA, muteGroupB) &&
+            seeded.withSeededGroups(emptySet()) == seeded
+    }
+    check("group, resident and object mutes are independent sets") {
+        val all = VrMute.EMPTY.mute(dialogId(1)).muteResident(chatOther).muteGroup(muteGroupA)
+        val unmutedGroup = all.unmuteGroup(muteGroupA)
+        val unmutedResident = all.unmuteResident(chatOther)
+        val unmutedObject = all.unmute(dialogId(1))
+        all.mutedObjectIds == setOf(dialogId(1)) &&
+            all.mutedResidentIds == setOf(chatOther) &&
+            all.mutedGroupIds == setOf(muteGroupA) &&
+            unmutedGroup.mutedGroupIds.isEmpty() &&
+            unmutedGroup.isResidentMuted(chatOther) && unmutedGroup.isMuted(dialogId(1)) &&
+            unmutedResident.mutedResidentIds.isEmpty() && unmutedResident.isGroupMuted(muteGroupA) &&
+            unmutedObject.mutedObjectIds.isEmpty() && unmutedObject.isGroupMuted(muteGroupA)
+    }
+    check("the seed carries group ids from type-3 entries alongside object and resident ids") {
+        val text = muteFileText(
+            "2 ${dialogId(1)} Vendor 1|0",
+            "1 ${dialogId(2)} Resident Two|0",
+            "3 $muteGroupA Furries of the Grid|0",
+            "0 00000000-0000-0000-0000-000000000000 Some Name|",
+        )
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val half = bytes.size / 2
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        val first = fetch.onPacket(xferPacket0(1L, bytes.size, bytes.copyOfRange(0, half)))
+        val last = fetch.onPacket(xferPacket(1L, 1, bytes.copyOfRange(half, bytes.size), true))
+        val seed = last.seed
+        first.seed == null && last.failed == null && seed != null &&
+            seed.objectIds == setOf(dialogId(1)) &&
+            seed.residentIds == setOf(dialogId(2)) &&
+            seed.groupIds == setOf(muteGroupA) && seed.entries.size == 4 &&
+            seed.crc == MuteListCodec.crc32(bytes) && seed.rawText == text
+    }
+    check("muteGroup sends a reliable UpdateMuteListEntry with muteType 3 and the group id + name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.muteGroup(muteGroupA, "Furries of the Grid")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.UpdateMuteListEntry }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the muted id,
+        // the name, s32 muteType, u32 flags.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == muteGroupA && r?.str1() == "Furries of the Grid" &&
+            r?.s32() == 3 && r?.u32() == 0L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("muteGroup before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.muteGroup(muteGroupA, "Furries of the Grid") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("unmuteGroup sends a reliable RemoveMuteListEntry with the group id + name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.unmuteGroup(muteGroupA, "Furries of the Grid")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.RemoveMuteListEntry }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the muted id, the name.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == muteGroupA && r?.str1() == "Furries of the Grid"
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("unmuteGroup before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.unmuteGroup(muteGroupA, "Furries of the Grid") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("withoutGroup drops a group's session and re-points the latest") {
+        val dropped = leaveLog().withoutGroup(leaveGroupA)
+        dropped.sessions.size == 1 && dropped.latestSessionId == leaveSessB &&
+            dropped.session(leaveSessA) == null &&
+            dropped.session(leaveSessB)?.groupId == leaveGroupB
+    }
+    check("withoutGroup on a log with no session of that group returns the same log") {
+        val log = leaveLog()
+        val kept = log.withoutGroup(UUID.fromString("12121212-1212-1212-1212-121212121212"))
+        kept === log && kept.sessions.size == 2
+    }
+    check("withoutGroup drops a group's notice list, its full notices and the latest when it names that group") {
+        val noticeIdA = UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1")
+        val noticeIdB = UUID.fromString("d2d2d2d2-d2d2-d2d2-d2d2-d2d2d2d2d2d2")
+        val entryA = GroupNoticeEntry(
+            muteGroupA, noticeIdA, 1767225600L, "Pyn", "Dance night", "Friday at 8pm",
+            false, null, null,
+        )
+        val entryB = GroupNoticeEntry(
+            muteGroupB, noticeIdB, 1767229200L, "Sen", "Build day", "Saturday at noon",
+            true, 6, "Zebra",
+        )
+        val store = VrGroupNotices.EMPTY
+            .withList(muteGroupA, listOf(GroupNoticeSummary(muteGroupA, noticeIdA, 1767225600L, "Pyn", "Dance night", false, 0)))
+            .withList(muteGroupB, listOf(GroupNoticeSummary(muteGroupB, noticeIdB, 1767229200L, "Sen", "Build day", true, 6)))
+            .withNotice(entryA, true)
+            .withNotice(entryB, true)
+        val dropped = store.withoutGroup(muteGroupB)
+        dropped.lists.containsKey(muteGroupA) && !dropped.lists.containsKey(muteGroupB) &&
+            dropped.notice(noticeIdA) != null && dropped.notice(noticeIdB) == null &&
+            dropped.listedNotices(muteGroupA).size == 1 &&
+            dropped.listedNotices(muteGroupB).isEmpty() &&
+            dropped.latest == null
+    }
+    check("withoutGroup on a store with nothing of that group returns the same store") {
+        val store = VrGroupNotices.EMPTY
+            .withList(muteGroupA, listOf(GroupNoticeSummary(muteGroupA, UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1"), 1767225600L, "Pyn", "Dance night", false, 0)))
+        val kept = store.withoutGroup(muteGroupB)
+        kept === store
+    }
+    check("mute rows mix groups with residents and objects, sorted by name then id, with the kind on each row") {
+        val rows = listedMuteRows(
+            setOf(dialogId(1)),
+            mapOf(dialogId(1) to "banana"),
+            emptySet(),
+            setOf(chatOther),
+            mapOf(chatOther to "Apple"),
+            setOf(muteGroupA),
+            mapOf(muteGroupA to "Cherry"),
+        )
+        rows.size == 3 &&
+            rows[0].id == chatOther && rows[0].kind == MuteKind.RESIDENT &&
+            rows[0].displayName == "Apple" &&
+            rows[1].id == dialogId(1) && rows[1].kind == MuteKind.OBJECT &&
+            rows[1].displayName == "banana" &&
+            rows[2].id == muteGroupA && rows[2].kind == MuteKind.GROUP &&
+            rows[2].displayName == "Cherry"
+    }
+    check("a muted group with no name reads Group plus its first 8 hex") {
+        val rows = listedMuteRows(
+            emptySet(), emptyMap(), emptySet(),
+            emptySet(), emptyMap(),
+            setOf(muteGroupA), emptyMap(),
+        )
+        rows.singleOrNull()?.displayName == "Group a1a1a1a1" &&
+            rows.singleOrNull()?.name == "" && rows.singleOrNull()?.kind == MuteKind.GROUP
+    }
+    check("group session render draws MUTE teal on the FRIENDS rect, MUTED dim while muted, and nothing without a label") {
+        val state = GroupPanelState(
+            mode = GroupPanelMode.SESSION,
+            groupName = "Furries of the Grid",
+            lines = listOf(GroupLine("Pyn", "hello", false)),
+            muteLabel = "MUTE",
+        )
+        val mutedState = state.copy(muteLabel = "MUTED", muteDimmed = true)
+        val unlabeled = state.copy(muteLabel = null)
+        val plain = renderGroupPanelPixels(state, 1024, 512)
+        val muted = renderGroupPanelPixels(mutedState, 1024, 512)
+        val none = renderGroupPanelPixels(unlabeled, 1024, 512)
+        val (mx, my, mw, mh) = formRectPx(ChatPanelLayout.friendButton, 1024, 512)
+        plain.size == 1024 * 512 * 4 && muted.size == 1024 * 512 * 4 &&
+            none.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(muted) && !plain.contentEquals(none) &&
+            formIs(formPx(plain, 1024, mx + 3, my + 2), 45, 212, 191) &&
+            formIs(formPx(muted, 1024, mx + 3, my + 2), 24, 90, 84) &&
+            !formIs(formPx(none, 1024, mx + 3, my + 2), 45, 212, 191)
+    }
+    check("mute list detail draws the TYPE line: a group detail differs from an object detail") {
+        val objectRow = MutedObjectRow(dialogId(1), "Pyn")
+        val groupRow = MutedObjectRow(dialogId(1), "Pyn", true, MuteKind.GROUP)
+        val objectDetail = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.DETAIL, row = objectRow), 1024, 512,
+        )
+        val groupDetail = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.DETAIL, row = groupRow), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(MuteListDetailLayout.detailArea, 1024, 512)
+        objectDetail.size == 1024 * 512 * 4 && groupDetail.size == 1024 * 512 * 4 &&
+            !objectDetail.contentEquals(groupDetail) &&
+            // "TYPE: GROUP" draws one fewer glyph than
+            // "TYPE: OBJECT" — the count proves the line
+            // carries the kind, not just the title.
+            formCount(groupDetail, 1024, lx, ly, lw, lh, 235, 240, 245) <
+                formCount(objectDetail, 1024, lx, ly, lw, lh, 235, 240, 245)
     }
 
     println()

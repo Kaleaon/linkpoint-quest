@@ -148,6 +148,16 @@ import app.linkpoint.quest.xr.ProfilePanelState
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
+import app.linkpoint.quest.xr.LureDetailHit
+import app.linkpoint.quest.xr.LureDetailLayout
+import app.linkpoint.quest.xr.LurePanelHit
+import app.linkpoint.quest.xr.LurePanelLayout
+import app.linkpoint.quest.xr.LurePanelMode
+import app.linkpoint.quest.xr.LurePanelState
+import app.linkpoint.quest.xr.VrLureLog
+import app.linkpoint.quest.xr.listedLures
+import app.linkpoint.quest.xr.renderTeleportLurePanelPixels
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -799,6 +809,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var friendLog: VrFriendLog = VrFriendLog.EMPTY
+
+    /**
+     * The teleport-lure log (M6, step 47 —
+     * docs/M6-TELEPORT-LURE.md): one entry per teleport
+     * lure, fed by the region connect's onTeleportLure
+     * listener. Volatile, like friendLog: the region scope
+     * writes it while the UI thread reads it (the status
+     * line), and the log is an immutable value, so one
+     * volatile write swaps the whole log — no torn reads. A
+     * fresh login starts a fresh log (a new region is a new
+     * conversation); a disconnect clears it with the
+     * session. The lure view (step 47) is the reader that
+     * clears the unanswered count lure by lure, as the
+     * wearer answers them.
+     */
+    @Volatile
+    private var lureLog: VrLureLog = VrLureLog.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -1752,6 +1779,45 @@ class QuestVrActivity : Activity() {
     /** The last sit pixels rendered + the state they were rendered from (M6 step 31). */
     private var lastSitPixels: ByteArray? = null
     private var lastSitState: SitPanelState? = null
+
+    /**
+     * Whether the panel shows the teleport-lure view instead
+     * of the teleport view (M6, step 47 —
+     * docs/M6-TELEPORT-LURE.md) — the lure list, or one lure
+     * when [lureSessionId] is set. Volatile: the frame loop
+     * thread reads it (the pixels provider) while the loop
+     * thread writes it (a panel click, the teleport view's
+     * LURES button); the loop thread also writes it so the
+     * next frame's pixels switch at once. The lure view's own
+     * state (the open lure) is stepped on the loop thread
+     * (panel clicks) and read on the loop thread (the pixels
+     * provider) — the same thread, so no cross-thread write
+     * races it. The log itself ([lureLog]) is the region
+     * scope's volatile swap.
+     */
+    @Volatile
+    var lureOpen: Boolean = false
+        private set
+
+    /**
+     * The lure the lure view shows, or null for the lure
+     * list (M6, step 47) — loop-thread only, like [lureOpen].
+     */
+    @Volatile
+    var lureSessionId: UUID? = null
+        private set
+
+    /** The lure view's status line (M6, step 47) — loop-thread only, like the view flags above. */
+    private var lureStatus: String = ""
+    private var lureStatusError: Boolean = false
+
+    /**
+     * The last lure pixels rendered for the panel + the state
+     * they were rendered from (M6, step 47) — loop-thread
+     * only, the lure half of the teleport's cache above.
+     */
+    private var lastLurePixels: ByteArray? = null
+    private var lastLureState: LurePanelState? = null
 
     /**
      * Writes a teleport result (M6 step 21) to the view that
@@ -2791,6 +2857,42 @@ class QuestVrActivity : Activity() {
             lastSitState = state
             return pixels
         }
+        if (lureOpen) {
+            // The teleport-lure view (M6, step 47): the lure
+            // list, or one lure when a lure is open — the lure
+            // is read from the live log each frame, so an answer
+            // landing while the view is open shows at once (its
+            // buttons dim the frame it is answered). A lure
+            // whose log cleared under it falls back to the
+            // list, never a dead view.
+            val sessionId = lureSessionId
+            val entry = sessionId?.let { lureLog.entry(it) }
+            val state = if (entry != null) {
+                LurePanelState(
+                    mode = LurePanelMode.LURE,
+                    lure = entry,
+                    hover = hover,
+                    status = lureStatus,
+                    statusError = lureStatusError,
+                )
+            } else {
+                LurePanelState(
+                    mode = LurePanelMode.LIST,
+                    lures = lureLog.listedLures().take(LURE_PANEL_VISIBLE_LURES),
+                    hover = hover,
+                    status = lureStatus,
+                    statusError = lureStatusError,
+                )
+            }
+            val cached = lastLurePixels
+            if (cached != null && lastLureState == state) return cached
+            val pixels = renderTeleportLurePanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastLurePixels = pixels
+            lastLureState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -2811,6 +2913,11 @@ class QuestVrActivity : Activity() {
                 // queue brings the arrival back, so no fresh-login
                 // warning is owed.
                 arrivalHandled = regionConnect?.eventQueueRunning == true,
+                // The LURES badge (M6, step 47): the unanswered
+                // lure count, read live each frame so a lure
+                // arriving while the view is open badges the
+                // button at once.
+                lureCount = lureLog.totalUnanswered,
             )
             val cached = lastTeleportPixels
             if (cached != null && lastTeleportState == state) return cached
@@ -3880,6 +3987,7 @@ class QuestVrActivity : Activity() {
                     profilePeer = null
                     profileStatus = ""
                 }
+                ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
             }
             return
         }
@@ -4036,12 +4144,63 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The teleport-lure view (M6, step 47): the lure list,
+        // or one lure's ACCEPT / DECLINE — the click goes to
+        // its hits instead, and never to the keyboard (the lure
+        // view has no composer, so no keyboard ever opens from
+        // it). A row opens that lure; BACK returns to the
+        // teleport view from the list or to the list from a
+        // lure; an answer tap sends the answer and marks the
+        // entry only after the send succeeds, so a failed send
+        // never reads as answered — and a tap on an
+        // already-answered lure sends nothing at all. A
+        // decline sends no wire message (the flat viewer's
+        // rule), so it marks at once.
+        if (lureOpen && keyboardField == null) {
+            val sessionId = lureSessionId
+            if (sessionId != null) {
+                // One lure: ACCEPT, DECLINE, BACK.
+                when (LureDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    LureDetailHit.Back -> {
+                        // BACK to the lure list — the status
+                        // clears with the view.
+                        lureSessionId = null
+                        lureStatus = ""
+                    }
+                    LureDetailHit.Accept -> answerLure(sessionId, true)
+                    LureDetailHit.Decline -> answerLure(sessionId, false)
+                }
+                return
+            }
+            when (val hit = LurePanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                LurePanelHit.Back -> {
+                    // BACK to the teleport view — the status
+                    // clears with the view.
+                    lureOpen = false
+                    lureSessionId = null
+                    lureStatus = ""
+                }
+                is LurePanelHit.LureRow -> {
+                    val lures = lureLog.listedLures().take(LURE_PANEL_VISIBLE_LURES)
+                    val lure = lures.getOrNull(hit.index) ?: return
+                    // Opening a lure marks nothing — only an
+                    // answer clears the unanswered count, lure
+                    // by lure.
+                    lureSessionId = lure.sessionId
+                    lureStatus = ""
+                }
+            }
+            return
+        }
         // keyboard on that field — DONE on the keyboard returns
         // here; TELEPORT sends the parsed form (the region
         // lookup, then the request); HOME sends the
         // teleport-home request with no form; LANDMARKS opens
         // the landmark picker (M6 step 21); SIT opens the sit
-        // view (M6 step 31); BACK returns to
+        // view (M6 step 31); LURES opens the lure view (M6,
+        // step 47); BACK returns to
         // the chat view (the form + the status stand, so the
         // wearer can read the last result without retyping).
         if (teleportOpen && keyboardField == null) {
@@ -4075,6 +4234,17 @@ class QuestVrActivity : Activity() {
                     sitOpen = true
                     sitStatus = ""
                     sitStatusError = false
+                }
+                TeleportPanelItem.LURES -> {
+                    // The lure view (M6, step 47) — the panel
+                    // switches from the teleport view to the
+                    // lure list; BACK returns here. The status
+                    // clears on open so a stale result never
+                    // reads as this visit's.
+                    lureOpen = true
+                    lureSessionId = null
+                    lureStatus = ""
+                    lureStatusError = false
                 }
                 TeleportPanelItem.BACK -> teleportOpen = false
             }
@@ -5161,6 +5331,37 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Offers the profile's peer a teleport to where we are
+     * (M6, step 47 — docs/M6-TELEPORT-LURE.md) — loop thread.
+     * The offer rides the region connect's `offerTeleport`
+     * (StartLure, Low 70, with the flat viewer's "Join me"
+     * message). No peer, or a send with nowhere to go (not
+     * connected), sends nothing — the first says nothing
+     * (there is no peer to offer to), the last says so on the
+     * view's status line; offering ourselves is refused by
+     * the connect and reads "CANNOT OFFER YOURSELF". A sent
+     * offer says "OFFER SENT" — the wearer sees the offer in
+     * the profile, which is the confirmation. The send itself
+     * rides the circuit's thread-safe `send` (atomic sequence
+     * + channel), so the loop thread may call it.
+     */
+    private fun offerTeleportFromProfile() {
+        val peer = profilePeer ?: return
+        val sent = regionConnect?.offerTeleport(peer) ?: false
+        if (!sent) {
+            profileStatus = if (peer == viewerSession?.agentUuid) {
+                "CANNOT OFFER YOURSELF"
+            } else {
+                "NOT CONNECTED"
+            }
+            profileStatusError = true
+            return
+        }
+        profileStatus = "OFFER SENT"
+        profileStatusError = false
+    }
+
+    /**
      * Sends the group draft (M6 step 6) — loop thread. The draft
      * parses to a send ([GroupSend.parse]); a blank draft sends
      * nothing and says so on the view's status line; a send with
@@ -5379,6 +5580,49 @@ class QuestVrActivity : Activity() {
         friendLog = friendLog.markAnswered(sessionId, accept)
         friendStatus = if (accept) "ACCEPTED" else "DECLINED"
         friendStatusError = false
+    }
+
+    /**
+     * Answers one teleport lure (M6, step 47 —
+     * docs/M6-TELEPORT-LURE.md) — loop thread. The answer
+     * rides the region connect's `answerTeleportLure` (an
+     * accept is a reliable TeleportLureRequest, Low 71, on
+     * the lure's session id; a decline sends no wire message
+     * — the flat viewer's rule — so the connect reports it
+     * sent without touching the circuit). An unknown session,
+     * an already-answered lure, or a send with nowhere to go
+     * (not connected) sends nothing — the first two say
+     * nothing (the tap was on a dimmed button), the last
+     * says so on the view's status line. A sent answer is
+     * marked at once in the log, so the unanswered count
+     * drops lure by lure and the buttons dim — the wearer
+     * sees the answer in the lure, which is the
+     * confirmation. An accept also writes the teleport
+     * status ("ACCEPTED — TELEPORTING...") through
+     * [setTeleportStatus], so the teleport view names the
+     * in-flight move at once; the teleport listeners
+     * (TeleportStart / Progress / Failed / Local, plus the
+     * event queue's TeleportFinish) take the status over
+     * from there. The send itself rides the circuit's
+     * thread-safe `send` (atomic sequence + channel), so the
+     * loop thread may call it; the log write is one volatile
+     * swap, like the region scope's own appends.
+     */
+    private fun answerLure(sessionId: UUID, accept: Boolean) {
+        val entry = lureLog.entry(sessionId) ?: return
+        if (entry.isAnswered) return
+        val sent = regionConnect?.answerTeleportLure(entry, accept) ?: false
+        if (!sent) {
+            lureStatus = "NOT CONNECTED"
+            lureStatusError = true
+            return
+        }
+        lureLog = lureLog.markAnswered(sessionId, accept)
+        lureStatus = if (accept) "ACCEPTED" else "DECLINED"
+        lureStatusError = false
+        if (accept) {
+            setTeleportStatus("ACCEPTED — TELEPORTING...", false)
+        }
     }
 
     /**
@@ -5981,6 +6225,14 @@ class QuestVrActivity : Activity() {
         questionOpenedPanel = false
         inventoryOpen = false
         teleportOpen = false
+        // The teleport-lure view goes with it too (M6, step
+        // 47) — it is a sub-view of the teleport view, so it
+        // closes with the chat panel; the log stands, and the
+        // wearer answers a pending lure from the teleport
+        // view's LURES button next time.
+        lureOpen = false
+        lureSessionId = null
+        lureStatus = ""
         landmarkOpen = false
         sitOpen = false
         sitStatus = ""
@@ -6293,6 +6545,7 @@ class QuestVrActivity : Activity() {
             groupLine() +
             offerLine() +
             friendLine() +
+            lureLine() +
             dialogLine() +
             questionLine() +
             muteLine() +
@@ -6512,6 +6765,21 @@ class QuestVrActivity : Activity() {
         val latest = friendLog.latestEntry ?: return ""
         return " — Friend request: ${latest.describe()}" +
             if (friendLog.totalUnanswered > 0) " (${friendLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Teleport lure: Pyn" while any teleport lure is
+     * logged, or "" before the first lure arrives — plus
+     * " (2 unanswered)" while lures wait for an answer (the
+     * lure view — step 47's panel — clears the count lure by
+     * lure as the wearer answers them; the status line is not
+     * a reader and never clears it: a lure is not public
+     * chat, not a 1:1 IM, and not a group line).
+     */
+    private fun lureLine(): String {
+        val latest = lureLog.latestEntry ?: return ""
+        return " — Teleport lure: ${latest.describe()}" +
+            if (lureLog.totalUnanswered > 0) " (${lureLog.totalUnanswered} unanswered)" else ""
     }
 
     /**
@@ -7194,6 +7462,15 @@ class QuestVrActivity : Activity() {
                         // a friendship offer from the old region
                         // is not waiting in the new one.
                         friendLog = VrFriendLog.EMPTY
+                        // The lure log goes with it (M6, step 47):
+                        // same fresh-conversation rule — a lure
+                        // from the old region is not waiting in
+                        // the new one. The view closes with it.
+                        lureLog = VrLureLog.EMPTY
+                        lureOpen = false
+                        lureSessionId = null
+                        lureStatus = ""
+                        lureStatusError = false
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -7671,6 +7948,20 @@ class QuestVrActivity : Activity() {
                                 // the UI thread.
                                 onFriendshipOffer = { im ->
                                     friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Teleport lures (M6, step 47 —
+                                // docs/M6-TELEPORT-LURE.md):
+                                // dialog-22 lures go to the lure
+                                // log (the 1:1 log ignores them).
+                                // The status line names the latest
+                                // lure meanwhile; the lure view
+                                // (step 47) will answer them. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onTeleportLure = { im ->
+                                    lureLog = lureLog.appendIncoming(im, viewerSession?.agentUuid)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Friends presence (M6 friends list,

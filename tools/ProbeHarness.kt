@@ -473,6 +473,22 @@ import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.LURE_MAX_ENTRIES
+import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
+import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
+import app.linkpoint.quest.xr.LureAnswerState
+import app.linkpoint.quest.xr.LureDetailHit
+import app.linkpoint.quest.xr.LureDetailLayout
+import app.linkpoint.quest.xr.LurePanelHit
+import app.linkpoint.quest.xr.LurePanelLayout
+import app.linkpoint.quest.xr.LurePanelMode
+import app.linkpoint.quest.xr.LurePanelState
+import app.linkpoint.quest.xr.LureSend
+import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.VrLureLog
+import app.linkpoint.quest.xr.listedLures
+import app.linkpoint.quest.xr.toPendingOffer
+import app.linkpoint.quest.xr.renderTeleportLurePanelPixels
 import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.SitPanelHit
@@ -20123,6 +20139,438 @@ fun main(args: Array<String>) {
         plain.size == 1024 * 512 * 4 && withProfile.size == 1024 * 512 * 4 &&
             !plain.contentEquals(withProfile) &&
             formIs(formPx(withProfile, 1024, 850, 11), 45, 212, 191)
+    }
+
+    // --- 101. M6, step 47 — teleport lures: offer + answer
+    // (docs/M6-TELEPORT-LURE.md): dialog 22 feeds a
+    // per-session lure log, the offer rides StartLure (Low
+    // 70, the flat viewer's "Join me"), an accept rides
+    // TeleportLureRequest (Low 71, flags 0), and a decline
+    // sends nothing at all — the flat viewer's rule. The
+    // lure view is a sub-view of the teleport view (the
+    // movement hub), reached from its LURES button; the
+    // offer rides the profile view's OFFER TELEPORT button.
+    val lureSession = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+    val lureSession2 = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    check("lure dialog 22 appends with the sender and the lure text") {
+        val log = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        )
+        val entry = log.entry(lureSession)
+        log.entries.size == 1 && log.latestSessionId == lureSession &&
+            entry?.fromId == chatOther && entry?.fromName == "Pyn" &&
+            entry?.text == "Join me" &&
+            entry?.answer == LureAnswerState.PENDING && log.totalUnanswered == 1 &&
+            log.latestEntry == entry &&
+            entry?.describe() == "Pyn: Join me"
+    }
+    check("lure ignores every dialog that is not a lure, including the offerer's 23/24 answers") {
+        val offered = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        )
+        val others = listOf(
+            ImDialog.MESSAGE_FROM_AGENT, ImDialog.SESSION_SEND,
+            ImDialog.INVENTORY_OFFERED, ImDialog.TASK_INVENTORY_OFFERED,
+            ImDialog.TYPING_START, ImDialog.TYPING_STOP,
+            ImDialog.FRIENDSHIP_OFFERED, ImDialog.FRIENDSHIP_ACCEPTED, ImDialog.FRIENDSHIP_DECLINED,
+            ImDialog.ACCEPT_LURE, ImDialog.DENY_LURE,
+        )
+        val after = others.fold(offered) { log, dialog ->
+            log.appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, dialog, "hello", lureSession2),
+                chatOwn,
+            )
+        }
+        after == offered && VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello", lureSession),
+            chatOwn,
+        ) == VrLureLog.EMPTY
+    }
+    check("lure ignores our own lure") {
+        VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Test Resident", chatOwn, chatOther, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        ) == VrLureLog.EMPTY
+    }
+    check("lure blank sender reads Resident and upgrades on a re-lure, and a blank name never overwrites a real one") {
+        val log = VrLureLog.EMPTY
+            .appendIncoming(
+                friendIncoming("", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+                chatOwn,
+            )
+        log.entries.size == 1 && log.entry(lureSession)?.fromName == "Pyn" &&
+            log.entry(lureSession)?.describe() == "Pyn: Join me"
+    }
+    check("lure blank text still stands, and the display falls back to the sender alone") {
+        val log = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "   ", lureSession),
+            chatOwn,
+        )
+        val entry = log.entry(lureSession)
+        log.entries.size == 1 && entry?.text == "   " &&
+            entry?.describe() == "Pyn" && log.totalUnanswered == 1
+    }
+    check("lure re-offer of an unanswered session replaces it, and a re-offer of an answered session is ignored") {
+        val offered = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        )
+        val refreshed = offered.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Come over", lureSession),
+            chatOwn,
+        )
+        val answered = refreshed.markAnswered(lureSession, true)
+        val reoffered = answered.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me again", lureSession),
+            chatOwn,
+        )
+        refreshed.entries.size == 1 &&
+            refreshed.entry(lureSession)?.text == "Come over" &&
+            refreshed.entry(lureSession)?.answer == LureAnswerState.PENDING &&
+            reoffered == answered &&
+            reoffered.entry(lureSession)?.text == "Come over"
+    }
+    check("lure markAnswered accepts then a second answer is a no-op, and decline marks DECLINED") {
+        val log = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        )
+        val accepted = log.markAnswered(lureSession, true)
+        val again = accepted.markAnswered(lureSession, false)
+        val other = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Sen", imSen, chatOwn, ImDialog.LURE_USER, "Join me", lureSession2),
+            chatOwn,
+        ).markAnswered(lureSession2, false)
+        accepted.entry(lureSession)?.answer == LureAnswerState.ACCEPTED &&
+            accepted.totalUnanswered == 0 &&
+            again === accepted &&
+            other.entry(lureSession2)?.answer == LureAnswerState.DECLINED &&
+            other.totalUnanswered == 0
+    }
+    check("lure log caps at 20, oldest drops") {
+        var log = VrLureLog.EMPTY
+        for (i in 0 until LURE_MAX_ENTRIES + 1) {
+            log = log.appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "come", UUID(0, i.toLong())),
+                chatOwn,
+            )
+        }
+        log.entries.size == LURE_MAX_ENTRIES &&
+            log.entry(UUID(0, 0)) == null &&
+            log.entry(UUID(0, LURE_MAX_ENTRIES.toLong())) != null &&
+            log.latestSessionId == UUID(0, LURE_MAX_ENTRIES.toLong())
+    }
+    check("listedLures puts the latest first then newest-created first") {
+        val log = VrLureLog.EMPTY
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "one", lureSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Sen", imSen, chatOwn, ImDialog.LURE_USER, "two", lureSession2),
+                chatOwn,
+            )
+        val listed = log.listedLures()
+        listed.size == 2 &&
+            listed[0].sessionId == lureSession2 && listed[1].sessionId == lureSession &&
+            VrLureLog.EMPTY.listedLures().isEmpty()
+    }
+    check("startLure is reliable Low 70 with agent, session, message and target in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.startLure(agent, session, chatOther, LURE_OFFER_MESSAGE)
+        val r = WireReader(out.body)
+        out.id == Msg.StartLure && out.reliable && out.body.size == 59 &&
+            r.uuid() == agent && r.uuid() == session && r.u8() == 0 &&
+            r.str1() == LURE_OFFER_MESSAGE && r.u8() == 1 &&
+            r.uuid() == chatOther && r.remaining == 0
+    }
+    check("teleportLureRequest is reliable Low 71 with agent, session, lure and flags 0") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.teleportLureRequest(agent, session, lureSession)
+        val r = WireReader(out.body)
+        out.id == Msg.TeleportLureRequest && out.reliable && out.body.size == 52 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == lureSession &&
+            r.u32() == 0L && r.remaining == 0
+    }
+    check("LureSend accept builds TeleportLureRequest, decline builds nothing") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val entry = TeleportLureEntry(lureSession, chatOther, "Pyn", "Join me")
+        val accept = LureSend(entry, true).toOutgoing(agent, session)
+        val decline = LureSend(entry, false).toOutgoing(agent, session)
+        accept != null && accept.id == Msg.TeleportLureRequest && accept.reliable &&
+            accept.body.size == 52 && decline == null
+    }
+    check("TeleportLureEntry maps to the trunk's PendingOffer.Lure") {
+        val entry = TeleportLureEntry(lureSession, chatOther, "Pyn", "Join me")
+        val pending = entry.toPendingOffer()
+        pending.id == lureSession && pending.fromName == "Pyn" &&
+            pending.text == "Join me" && pending.fromAgentId == chatOther
+    }
+    check("connect delivers a lure to onTeleportLure and onInstantMessage still hears it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardLure = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onTeleportLure = { heardLure += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Pyn", chatOther, ImDialog.LURE_USER, "Join me", lureSession),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Sen", imSen, ImDialog.LURE_USER, "Come over", lureSession2),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardLure.size == 2 &&
+            heardLure[0].dialog == ImDialog.LURE_USER &&
+            heardLure[0].sessionId == lureSession &&
+            heardLure[0].fromAgentId == chatOther &&
+            heardLure[0].message == "Join me" &&
+            heardLure[1].sessionId == lureSession2 &&
+            heardIm.size == 2 &&
+            VrImLog.EMPTY.appendIncoming(heardLure[0], chatOwn) == VrImLog.EMPTY
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onTeleportLure drops lures silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Pyn", chatOther, ImDialog.LURE_USER, "Join me", lureSession),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("offerTeleport sends a reliable StartLure with Join me, and refuses self and a dead circuit") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.offerTeleport(chatOther)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.StartLure }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 59 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 0 && r?.str1() == LURE_OFFER_MESSAGE && r?.u8() == 1 &&
+            r?.uuid() == chatOther && r?.remaining == 0 &&
+            !rc.offerTeleport(chatOwn)
+        rc.disconnect(); scope.cancel()
+        val after = rc.offerTeleport(chatOther)
+        ok && !after && created[0].sent.count { it.id == Msg.StartLure } == 1
+    }
+    check("offerTeleport before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val sent = rc.offerTeleport(chatOther)
+        val ok = !sent && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("answerTeleportLure accept sends TeleportLureRequest, decline sends nothing, both true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        ).entry(lureSession)!!
+        val entry2 = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Sen", imSen, chatOwn, ImDialog.LURE_USER, "Come over", lureSession2),
+            chatOwn,
+        ).entry(lureSession2)!!
+        val accepted = rc.answerTeleportLure(entry, true)
+        val declined = rc.answerTeleportLure(entry2, false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.TeleportLureRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && accepted && declined &&
+            msg != null && msg.reliable && msg.body.size == 52 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == lureSession && r?.u32() == 0L && r?.remaining == 0 &&
+            created[0].sent.count { it.id == Msg.TeleportLureRequest } == 1
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.answerTeleportLure(entry, true)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("lure list hitAt maps rows and BACK, and no hit outside them") {
+        val row = LurePanelLayout.hitAt(0.5f, 0.1211f)
+        val back = LurePanelLayout.hitAt(0.5f, 0.8086f)
+        row == LurePanelHit.LureRow(0) &&
+            back == LurePanelHit.Back &&
+            LurePanelLayout.hitAt(0.5f, 0.9f) == null &&
+            LurePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LurePanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("lure detail hitAt maps ACCEPT, DECLINE and BACK, and no hit outside them") {
+        val accept = LureDetailLayout.hitAt(0.2618f, 0.6758f)
+        val decline = LureDetailLayout.hitAt(0.7383f, 0.6758f)
+        val back = LureDetailLayout.hitAt(0.5f, 0.8086f)
+        accept == LureDetailHit.Accept &&
+            decline == LureDetailHit.Decline &&
+            back == LureDetailHit.Back &&
+            LureDetailLayout.hitAt(0.5f, 0.3f) == null &&
+            LureDetailLayout.hitAt(0.5f, 0.9f) == null &&
+            LureDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LureDetailLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("lure list render draws the rows, unanswered bright, answered dim") {
+        val log = VrLureLog.EMPTY
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "one", lureSession),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Sen", imSen, chatOwn, ImDialog.LURE_USER, "hey", lureSession2),
+                chatOwn,
+            )
+            .markAnswered(lureSession2, true)
+        val pixels = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LIST, lures = log.listedLures()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("lure list render shows NO LURES YET for an empty log and not for a full one") {
+        val empty = renderTeleportLurePanelPixels(LurePanelState(mode = LurePanelMode.LIST), 1024, 512)
+        val log = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "hello", lureSession),
+            chatOwn,
+        )
+        val full = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LIST, lures = log.listedLures()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("lure detail render draws the details and ACCEPT / DECLINE, teal while pending") {
+        val log = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me at the beach", lureSession),
+            chatOwn,
+        )
+        val entry = log.entry(lureSession)!!
+        val pixels = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LURE, lure = entry), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(LureDetailLayout.detailArea, 1024, 512)
+        val (ax, ay, aw, ah) = formRectPx(LureDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(LureDetailLayout.declineButton, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formIs(formPx(pixels, 1024, ax + 3, ay + 2), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0 &&
+            formCount(pixels, 1024, dx, dy, dw, dh, 13, 17, 23) > 0
+    }
+    check("lure detail render dims ACCEPT / DECLINE once answered, and draws BACK teal") {
+        val log = VrLureLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", lureSession),
+            chatOwn,
+        ).markAnswered(lureSession, true)
+        val entry = log.entry(lureSession)!!
+        val pixels = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LURE, lure = entry), 1024, 512,
+        )
+        val (ax, ay, aw, ah) = formRectPx(LureDetailLayout.acceptButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(LureDetailLayout.declineButton, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(LureDetailLayout.backButton, 1024, 512)
+        formIs(formPx(pixels, 1024, ax + 3, ay + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0
+    }
+    check("lure panel render requires a positive size") {
+        runCatching {
+            renderTeleportLurePanelPixels(LurePanelState(mode = LurePanelMode.LIST), 0, 512)
+        }.isFailure &&
+            runCatching {
+                renderTeleportLurePanelPixels(LurePanelState(mode = LurePanelMode.LIST), 1024, 0)
+            }.isFailure &&
+            runCatching {
+                renderTeleportLurePanelPixels(LurePanelState(mode = LurePanelMode.LURE), 0, 512)
+            }.isFailure
+    }
+    check("teleport view draws LURES teal in the free band, badged when lures wait") {
+        val plain = renderTeleportPanelPixels(TeleportPanelState(lureCount = 0), 1024, 512)
+        val badged = renderTeleportPanelPixels(TeleportPanelState(lureCount = 2), 1024, 512)
+        val (x, y, w, h) = formRectPx(TeleportPanelLayout.luresButton, 1024, 512)
+        formIs(formPx(plain, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(badged, 1024, x, y, w, h, 13, 17, 23) >
+            formCount(plain, 1024, x, y, w, h, 13, 17, 23)
+    }
+    check("teleport itemAt hits the LURES button centre and the button sits clear of the other rects") {
+        val button = TeleportPanelLayout.luresButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            TeleportPanelLayout.regionBox, TeleportPanelLayout.xBox,
+            TeleportPanelLayout.yBox, TeleportPanelLayout.zBox,
+            TeleportPanelLayout.teleportButton, TeleportPanelLayout.homeButton,
+            TeleportPanelLayout.landmarksButton, TeleportPanelLayout.sitButton,
+            TeleportPanelLayout.backButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        TeleportPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == TeleportPanelItem.LURES &&
+            inside && !overlap
+    }
+    check("profile view draws OFFER TELEPORT teal on the composer row") {
+        val pixels = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    profilePeerId, "Builder.", "2007-03-14",
+                    UUID(0, 0), "", profileImageId,
+                ),
+            ),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("profile hitAt maps OFFER TELEPORT and BACK, and no hit outside them") {
+        val offer = ProfilePanelLayout.hitAt(0.5f, 0.6758f)
+        val back = ProfilePanelLayout.hitAt(0.5f, 0.8086f)
+        offer == ProfilePanelHit.OfferTeleport &&
+            back == ProfilePanelHit.Back &&
+            ProfilePanelLayout.hitAt(0.5f, 0.3f) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.9f) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            ProfilePanelLayout.hitAt(0.5f, Float.NaN) == null
     }
 
     println()

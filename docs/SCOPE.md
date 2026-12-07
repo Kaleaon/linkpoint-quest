@@ -1318,6 +1318,29 @@ section, docs/M2-RIG-PLACEMENT.md.
   request; a failed profile retries on reopen). Host-verified
   by ProbeHarness section 100 (18 checks, harness 1603 total).
   Still owed: first run on a Quest.
+- [x] Teleport lures: offer + answer, step 47 (landed Dec 6,
+  2026 — docs/M6-TELEPORT-LURE.md): the pure-Kotlin `VrLureLog`
+  (one `TeleportLureEntry` per lure — session id, sender, text,
+  answer state — dialog 22 only, self ignored, blank sender as
+  "Resident", cap 20, `listedLures` latest first) + `LureSend`
+  (accept builds the reliable `TeleportLureRequest`, Low 71,
+  flags 0; decline builds nothing — the flat viewer's rule) +
+  the region connect's `onTeleportLure` listener (dialogs 23/24
+  ignored, as the flat viewer ignores them) + `offerTeleport`
+  (reliable `StartLure`, Low 70, the flat "Join me" message,
+  refusing self) + `answerTeleportLure` + the lure view on the
+  same quad panel (the list + one lure's detail with ACCEPT /
+  DECLINE on the offer detail's answer row) as a sub-view of the
+  teleport view, reached from its LURES button (full width in
+  the free band between the action row and the hint, badged
+  with the unanswered count) + the profile view's OFFER TELEPORT
+  button (composer row, live whenever the view is up) + the
+  activity's volatile `lureLog` / `lureOpen` sub-view /
+  `offerTeleportFromProfile` / `answerLure` (an accept also
+  writes "ACCEPTED — TELEPORTING..." to the teleport status) /
+  `lureLine` on the flat status line + the fresh-login clear.
+  Host-verified by ProbeHarness section 101 (29 checks,
+  harness 1632 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

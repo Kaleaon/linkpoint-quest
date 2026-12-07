@@ -26,8 +26,10 @@ import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
+import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
+import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.MuteListFetchResult
@@ -40,6 +42,7 @@ import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TeleportFinishFacts
+import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
@@ -453,6 +456,21 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onFriendshipOffer: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each teleport lure (M6, step 47 —
+     * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
+     * .InstantMessage` with dialog [ImDialog.LURE_USER] (22),
+     * as the circuit delivers it. The connect delivers every
+     * ImprovedInstantMessage to [onInstantMessage] as well —
+     * a lure reaches both listeners, and each log decides
+     * what counts (the 1:1 log ignores dialog 22, the lure
+     * log ignores everything else). Null means nobody
+     * listens: the lure is dropped, the connect itself is
+     * unaffected, and the connect never answers a lure on
+     * its own. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onTeleportLure: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
      * Called with each script dialog (M6 step 29 —
      * docs/M6-SCRIPT-DIALOG.md): the decoded `Incoming
@@ -1371,6 +1389,17 @@ class RegionConnect(
                 if (m.dialog == ImDialog.FRIENDSHIP_OFFERED) {
                     onFriendshipOffer?.invoke(m)
                 }
+                // Teleport lures (M6, step 47): dialog 22 goes
+                // to the lure listener too — the 1:1 log ignores
+                // it, the lure log ignores everything else, so
+                // each listener is the filter for its own model.
+                // Dialogs 23/24 (ACCEPT_LURE / DENY_LURE — what
+                // the grid sends the offerer) go nowhere: the
+                // flat viewer ignores them, and this shell
+                // follows it.
+                if (m.dialog == ImDialog.LURE_USER) {
+                    onTeleportLure?.invoke(m)
+                }
             }
             is Incoming.ScriptDialog -> {
                 // Script dialogs (M6 step 29 —
@@ -1861,6 +1890,57 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(FriendSend(offer, accept, callingCardFolder).toOutgoing(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * Offer [toId] a teleport to where we are (M6, step 47
+     * — docs/M6-TELEPORT-LURE.md): a reliable StartLure
+     * (Low 70) carrying [message] — the flat viewer's
+     * `offerTeleport` sends exactly that, with its default
+     * "Join me". The simulator turns it into a lure instant
+     * message (dialog 22) for them; the answer comes back
+     * over [answerTeleportLure] when they accept it. Returns
+     * false — and sends nothing — when not CONNECTED, with
+     * no circuit, or when [toId] is ourselves: an offer
+     * before the movement completes, or after a disconnect,
+     * has nowhere to go, and we do not lure ourselves. The
+     * caller owns the offer state (the activity says "OFFER
+     * SENT" only after this returns true, so a failed send
+     * never reads as offered).
+     */
+    fun offerTeleport(toId: UUID, message: String = LURE_OFFER_MESSAGE): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (toId == agentId()) return false
+        c.send(Messages.startLure(agentId(), sessionId(), toId, message))
+        return true
+    }
+
+    /**
+     * Answer one teleport lure (M6, step 47 —
+     * docs/M6-TELEPORT-LURE.md): an accept is a reliable
+     * TeleportLureRequest (Low 71, flags 0) on the lure's
+     * session id as the transaction id — the flat viewer's
+     * `acceptOffer` sends exactly that — and the teleport
+     * listeners (TeleportStart / Progress / Failed / Local,
+     * plus the event queue's TeleportFinish) carry the move
+     * from there. A decline sends NOTHING: the flat viewer's
+     * `declineOffer` sends no message for a lure, so this
+     * returns true without touching the circuit — the
+     * decline is a local drop. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: an
+     * answer before the movement completes, or after a
+     * disconnect, has nowhere to go. The caller owns the
+     * answer state (the activity marks the entry only after
+     * this returns true, so a failed send never reads as
+     * answered).
+     */
+    fun answerTeleportLure(lure: TeleportLureEntry, accept: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val outgoing = LureSend(lure, accept).toOutgoing(agentId(), sessionId()) ?: return true
+        c.send(outgoing)
         return true
     }
 

@@ -15,7 +15,9 @@ import kotlin.math.max
  * and the other chat views — no native change rides this step.
  *
  * The view: a REGION field, X / Y / Z fields, TELEPORT + HOME
- * + LANDMARKS + SIT buttons, BACK. Tapping a field opens the VR keyboard
+ * + LANDMARKS + SIT buttons, LURES (M6, step 47 — the lure
+ * view, a sub-view like the landmark picker and the sit
+ * view), BACK. Tapping a field opens the VR keyboard
  * ([VrKeyboard]) with that field as its field
  * ([LoginFormField.TELEPORT_REGION] / TELEPORT_X / TELEPORT_Y /
  * TELEPORT_Z) — the keyboard's edits land on the form, DONE on
@@ -60,6 +62,17 @@ enum class TeleportPanelItem {
      * its sub-view the way the landmark picker is.
      */
     SIT,
+    /**
+     * Opens the teleport-lure view (M6, step 47) — the
+     * resident's invitations to teleport to where they are,
+     * oldest first, with ACCEPT / DECLINE on each. The lure
+     * view is a sub-view of the teleport view the way the
+     * landmark picker and the sit view are: the teleport
+     * view is the movement hub, and a lure is a movement
+     * invitation. The label carries the unanswered count
+     * while any lure waits for an answer.
+     */
+    LURES,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -73,8 +86,9 @@ enum class TeleportPanelItem {
  * labels at y 128 with their boxes at y 144..196, TELEPORT +
  * HOME + LANDMARKS + SIT at y 216..268 — quarters, like the
  * X / Y / Z row was thirds before the sit button joined it
- * (M6 step 31) — the cross-region hint at y 320, BACK at y
- * 392..436 — the chat DONE's spot, so the close button sits in
+ * (M6 step 31) — LURES at y 268..312, full width in the free
+ * band between the action row and the hint (M6, step 47),
+ * the cross-region hint at y 320, BACK at y 392..436 — the chat DONE's spot, so the close button sits in
  * the same place across views — and the status line at y 478),
  * so the layout survives any panel size.
  */
@@ -95,6 +109,14 @@ object TeleportPanelLayout {
     val landmarksButton = PanelRect(0.5157f, 0.4219f, 0.2031f, 0.1016f)
     /** SIT — the fourth quarter of the action row (M6 step 31): opens the sit view. */
     val sitButton = PanelRect(0.7501f, 0.4219f, 0.2031f, 0.1016f)
+    /**
+     * LURES — full width, in the free band between the action
+     * row and the cross-region hint (M6, step 47): opens the
+     * lure view. The band is empty (the hint sits at y 320,
+     * the button ends at y 312), so the button never covers
+     * anything the view already draws.
+     */
+    val luresButton = PanelRect(0.0469f, 0.5235f, 0.9062f, 0.0859f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -107,6 +129,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.HOME -> homeButton
         TeleportPanelItem.LANDMARKS -> landmarksButton
         TeleportPanelItem.SIT -> sitButton
+        TeleportPanelItem.LURES -> luresButton
         TeleportPanelItem.BACK -> backButton
     }
 
@@ -138,6 +161,8 @@ data class TeleportPanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val arrivalHandled: Boolean = false,
+    /** Lures waiting for an answer (M6, step 47) — the LURES button's badge. */
+    val lureCount: Int = 0,
 )
 
 /**
@@ -201,6 +226,20 @@ fun renderTeleportPanelPixels(
     drawTeleportButton(
         pixels, width, height, state,
         TeleportPanelLayout.sitButton, "SIT", valueScale,
+    )
+
+    // LURES: teal, full width in the free band between the
+    // action row and the cross-region hint (M6, step 47) —
+    // badged with the unanswered count while any lure waits,
+    // like the chat view's OFFERS badge (capped at 99+).
+    val lureLabel = if (state.lureCount > 0) {
+        "LURES (${minOf(state.lureCount, 99)}${if (state.lureCount > 99) "+" else ""})"
+    } else {
+        "LURES"
+    }
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.luresButton, lureLabel, valueScale,
     )
 
     // The cross-region hint, centred between the action row and

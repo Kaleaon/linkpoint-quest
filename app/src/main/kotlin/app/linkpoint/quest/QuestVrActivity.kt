@@ -145,6 +145,11 @@ import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
 import app.linkpoint.quest.xr.VrFriends
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
+import app.linkpoint.quest.xr.FriendRightsDraft
+import app.linkpoint.quest.xr.FriendRightsPanelHit
+import app.linkpoint.quest.xr.FriendRightsPanelLayout
+import app.linkpoint.quest.xr.FriendRightsPanelState
+import app.linkpoint.quest.xr.renderFriendRightsPanelPixels
 import app.linkpoint.quest.xr.ProfilePanelHit
 import app.linkpoint.quest.xr.ProfilePanelLayout
 import app.linkpoint.quest.xr.ProfilePanelState
@@ -1571,6 +1576,26 @@ class QuestVrActivity : Activity() {
     private var friendRemove: FriendRemove = FriendRemove.EMPTY
 
     /**
+     * The rights arm + editor (M6 step 88 —
+     * docs/M6-FRIEND-RIGHTS.md): whether RIGHTS is latched
+     * on the friends list, and the open editor's draft (null
+     * while no editor is open). Loop-thread only, like the
+     * remove arm — except the region scope re-seeds the draft
+     * when the grid's ChangeUserRights echo moves the stored
+     * rights under an open editor (the
+     * onFriendRightsChanged listener), so one write swaps the
+     * whole draft — no torn reads. A fresh login clears both
+     * with the list they name.
+     */
+    private var friendRightsArmed: Boolean = false
+    @Volatile
+    private var friendRightsDraft: FriendRightsDraft? = null
+
+    /** The friend-rights editor's status line (M6 step 88) — loop-thread only, like the draft above. */
+    private var friendRightsStatus: String = ""
+    private var friendRightsStatusError: Boolean = false
+
+    /**
      * The last friends-list pixels rendered for the panel +
      * the state they were rendered from (M6 step 39) —
      * loop-thread only, the friends half of the IM cache
@@ -1578,6 +1603,15 @@ class QuestVrActivity : Activity() {
      */
     private var lastFriendListPixels: ByteArray? = null
     private var lastFriendListState: FriendListPanelState? = null
+
+    /**
+     * The last friend-rights-editor pixels rendered for the
+     * panel + the state they were rendered from (M6 step 88)
+     * — loop-thread only, the editor half of the friends
+     * cache above.
+     */
+    private var lastFriendRightsPixels: ByteArray? = null
+    private var lastFriendRightsState: FriendRightsPanelState? = null
 
     /**
      * Whether the panel shows the resident profile instead of
@@ -4424,6 +4458,34 @@ class QuestVrActivity : Activity() {
             lastGroupState = state
             return pixels
         }
+        val draft = friendRightsDraft
+        if (draft != null) {
+            // The friend-rights editor (M6 step 88): the draft
+            // is read from the live value each frame, so an
+            // echo re-seeding it under an open editor redraws
+            // at once. The name comes from the region connect's
+            // display-name cache — an unresolved friend reads
+            // "Resident" until the lookup answers, never a UUID.
+            // The branch sits above the friends list, so the
+            // editor draws over the list like the profile sits
+            // over the IM thread.
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val state = FriendRightsPanelState(
+                name = names[draft.friendId] ?: "Resident",
+                draft = draft,
+                hover = hover,
+                status = friendRightsStatus,
+                statusError = friendRightsStatusError,
+            )
+            val cached = lastFriendRightsPixels
+            if (cached != null && lastFriendRightsState == state) return cached
+            val pixels = renderFriendRightsPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastFriendRightsPixels = pixels
+            lastFriendRightsState = state
+            return pixels
+        }
         if (friendsOpen) {
             // The friends list (M6 step 39): the rows are read
             // from the live friends value each frame, so a name
@@ -4440,6 +4502,7 @@ class QuestVrActivity : Activity() {
                 statusError = friendListStatusError,
                 removeArmed = friendRemove.armed,
                 removePendingId = friendRemove.pendingId,
+                rightsArmed = friendRightsArmed,
             )
             val cached = lastFriendListPixels
             if (cached != null && lastFriendListState == state) return cached
@@ -7138,6 +7201,30 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The friend-rights editor (M6 step 88): the toggle
+        // rows, APPLY, and BACK — a sub-view of the friends
+        // list, so the branch sits above the list's, and the
+        // editor's clicks never reach the list while it is up.
+        // The keyboard is never up from the editor (it has no
+        // keyboard field), so the guard is only a guard.
+        if (friendRightsDraft != null && keyboardField == null) {
+            when (val hit = FriendRightsPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                is FriendRightsPanelHit.Toggle -> {
+                    val draft = friendRightsDraft ?: return
+                    friendRightsDraft = draft.toggle(hit.bit)
+                    friendRightsStatus = ""
+                    friendRightsStatusError = false
+                }
+                FriendRightsPanelHit.Apply -> applyFriendRights()
+                FriendRightsPanelHit.Back -> {
+                    friendRightsDraft = null
+                    friendRightsStatus = ""
+                    friendRightsStatusError = false
+                }
+            }
+            return
+        }
         // The friends list (M6 step 39): a row opens that
         // friend's IM thread — created empty when they have
         // never messaged, so the composer works at once — and
@@ -7150,24 +7237,40 @@ class QuestVrActivity : Activity() {
         // past them. REMOVE (M6 step 50) latches the remove
         // arm instead: while it is latched a row tap arms or
         // confirms a removal, never a thread — a slip of the
-        // hand can never remove the wrong friend.
+        // hand can never remove the wrong friend. RIGHTS (M6
+        // step 88) latches the rights arm instead: while it is
+        // latched a row tap opens the rights editor for that
+        // friend, never a thread — and the two arms are a
+        // two-way radio, latching one disarms the other.
         if (friendsOpen && keyboardField == null) {
             when (val hit = FriendListPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 FriendListPanelHit.Remove -> {
                     friendRemove = friendRemove.toggleArmed()
+                    friendRightsArmed = false
                     friendListStatus = if (friendRemove.armed) "TAP A FRIEND TO REMOVE" else ""
+                    friendListStatusError = false
+                }
+                FriendListPanelHit.Rights -> {
+                    friendRightsArmed = !friendRightsArmed
+                    friendRemove = FriendRemove.EMPTY
+                    friendListStatus = if (friendRightsArmed) "TAP A FRIEND FOR RIGHTS" else ""
                     friendListStatusError = false
                 }
                 FriendListPanelHit.Back -> {
                     friendsOpen = false
                     friendRemove = friendRemove.clearPending()
+                    friendRightsArmed = false
                     friendListStatus = ""
                 }
                 is FriendListPanelHit.Row -> {
                     val names = regionConnect?.displayNames?.names ?: emptyMap()
                     val rows = friends.listedFriends(names).take(FRIEND_LIST_PANEL_VISIBLE_ROWS)
                     val row = rows.getOrNull(hit.index) ?: return
+                    if (friendRightsArmed) {
+                        openFriendRights(row.id)
+                        return
+                    }
                     val (arm, tap) = friendRemove.tap(row.id)
                     friendRemove = arm
                     when (tap) {
@@ -10797,6 +10900,63 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens the friend-rights editor for [friendId] (M6 step
+     * 88 — docs/M6-FRIEND-RIGHTS.md), loop thread. The draft
+     * seeds from the friend's stored rights — the last echo's
+     * truth — and the RIGHTS arm disarms with the open (the
+     * arm did its job), like the REMOVE arm disarming when a
+     * row opens its thread. An id that is not on the list
+     * opens nothing: the wearer stays on the list, never a
+     * dead editor — the row came from the live list, so this
+     * only fires when a fresh login cleared the list under
+     * the view.
+     */
+    private fun openFriendRights(friendId: UUID) {
+        val entry = friends.entries[friendId] ?: return
+        friendRightsDraft = FriendRightsDraft.fromEntry(entry)
+        friendRightsStatus = ""
+        friendRightsStatusError = false
+        friendRightsArmed = false
+        friendRemove = FriendRemove.EMPTY
+    }
+
+    /**
+     * Sends the open rights draft (M6 step 88 —
+     * docs/M6-FRIEND-RIGHTS.md), loop thread. The draft goes
+     * out through the region connect's `setFriendRights`
+     * (reliable GrantUserRights, Low 320, carrying the
+     * friend's id + the whole new set — the base's
+     * `ViewerSession.setFriendRights`, U-16). An unchanged
+     * draft refuses ("RIGHTS UNCHANGED") instead of sending
+     * a no-op, and a send with nowhere to go says "NOT
+     * CONNECTED", red, leaving the draft standing so the
+     * wearer retries from the same editor. A successful send
+     * closes the editor and says "RIGHTS SENT" on the list's
+     * status line — the local record follows the echo, never
+     * the send, so the list shows the old rights until the
+     * grid's ChangeUserRights answers (see the
+     * onFriendRightsChanged listener).
+     */
+    private fun applyFriendRights() {
+        val draft = friendRightsDraft ?: return
+        if (!draft.differs) {
+            friendRightsStatus = "RIGHTS UNCHANGED"
+            friendRightsStatusError = false
+            return
+        }
+        val sent = regionConnect?.setFriendRights(draft.friendId, draft.draft) ?: false
+        if (!sent) {
+            friendRightsStatus = "NOT CONNECTED"
+            friendRightsStatusError = true
+            return
+        }
+        friendRightsDraft = null
+        friendRightsArmed = false
+        friendListStatus = "RIGHTS SENT"
+        friendListStatusError = false
+    }
+
+    /**
      * Leave one group from the group session view (M6 step
      * 54 — docs/M6-GROUP-LEAVE.md) or the membership detail
      * (M6, step 55 — docs/M6-GROUP-MEMBERSHIP.md), loop
@@ -11774,6 +11934,11 @@ class QuestVrActivity : Activity() {
         friendsOpen = false
         friendRemove = FriendRemove.EMPTY
         friendListStatus = ""
+        // The rights arm + editor go with it too (M6 step
+        // 88) — a draft never stands while the panel is down.
+        friendRightsArmed = false
+        friendRightsDraft = null
+        friendRightsStatus = ""
         // The resident profile goes with it too (M6 step 46)
         // — it is a sub-view of the IM thread view, so it
         // closes with the chat panel; the cache stands, and
@@ -13522,6 +13687,14 @@ class QuestVrActivity : Activity() {
                         // old account too.
                         friendRemove = FriendRemove.EMPTY
                         friendRemovedNotice = ""
+                        // The rights arm + editor go with it
+                        // too (M6, step 88): they name a friend
+                        // from the old account's list, so a
+                        // fresh login disarms them instead of
+                        // offering the old friend's draft.
+                        friendRightsArmed = false
+                        friendRightsDraft = null
+                        friendRightsStatus = ""
                         // The friend-answer notice goes with the
                         // old account too (M6 step 80): it names
                         // a resident who answered the old
@@ -14211,6 +14384,40 @@ class QuestVrActivity : Activity() {
                                         friendRemove = friendRemove.clearPending()
                                     }
                                     friendRemovedNotice = "$name REMOVED YOU"
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // A friend-rights change (M6 step 88 —
+                                // docs/M6-FRIEND-RIGHTS.md): the echo of
+                                // our own GrantUserRights, or a friend's
+                                // change to what we hold over them — the
+                                // list takes the change by the base's
+                                // rule, and an open editor for an
+                                // affected friend re-seeds from the new
+                                // stored rights (the grid is the truth)
+                                // or closes when its friend left the
+                                // list. The callback fires on the
+                                // region scope, so the rewrite posts to
+                                // the UI thread.
+                                onFriendRightsChanged = { change ->
+                                    val selfId = viewerSession?.agentUuid
+                                    if (selfId != null) {
+                                        friends = friends.withFriendRightsChanged(change, selfId)
+                                        val draft = friendRightsDraft
+                                        if (draft != null) {
+                                            val entry = friends.entries[draft.friendId]
+                                            if (entry == null) {
+                                                friendRightsDraft = null
+                                                friendRightsStatus = ""
+                                                friendRightsStatusError = false
+                                            } else if (entry.rightsGiven != draft.storedGiven ||
+                                                entry.rightsHas != draft.storedHas
+                                            ) {
+                                                friendRightsDraft = draft.reseed(
+                                                    entry.rightsGiven, entry.rightsHas,
+                                                )
+                                            }
+                                        }
+                                    }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The grid's answer to leaving a

@@ -138,6 +138,30 @@ sealed class Incoming {
      * (docs/SEAM.md).
      */
     data class FriendshipTerminated(val otherId: UUID) : Incoming()
+    /**
+     * A friend-rights change the simulator reports
+     * (ChangeUserRights, Low 321, sim→viewer): [granterId]
+     * (the packet's AgentData) set the rights each related
+     * agent holds over them. [changes] pairs each related
+     * agent id with its new rights bit set (a
+     * `FriendRights` set — the shell's
+     * `FRIEND_RIGHT_SEE_ONLINE` / `FRIEND_RIGHT_SEE_ON_MAP` /
+     * `FRIEND_RIGHT_MODIFY_OBJECTS`). The message goes to
+     * the granter as the echo of their GrantUserRights and
+     * to the target when map/modify rights change; a
+     * see-online-only change reaches the target as an
+     * online/offline notification instead (the template's
+     * own note). How the session applies a change depends
+     * on which side of it names us — see
+     * `VrFriends.withFriendRightsChanged`. Ported
+     * field-for-field from linkpoint-base (`Messages.kt`) —
+     * the M6 step-88 friend-rights flow
+     * (docs/M6-FRIEND-RIGHTS.md); the android trunk parses
+     * no inbound ChangeUserRights, so this file diverges
+     * from the trunk pin by that port until a trunk
+     * re-vendor brings it in (docs/SEAM.md).
+     */
+    data class FriendRightsChanged(val granterId: UUID, val changes: List<Pair<UUID, Int>>) : Incoming()
     data class UuidNames(val names: List<Triple<UUID, String, String>>) : Incoming()
     data class UuidGroupNames(val names: List<Pair<UUID, String>>) : Incoming()
     data class AgentGroupData(val agentId: UUID, val groups: List<GroupInfo>) : Incoming()
@@ -1056,6 +1080,24 @@ object Messages {
      */
     fun terminateFriendship(agentId: UUID, sessionId: UUID, otherId: UUID) =
         Outgoing(Msg.TerminateFriendship, agentData(agentId, sessionId).uuid(otherId).toByteArray(), true)
+
+    /**
+     * Set the rights [friendId] holds over us
+     * (GrantUserRights, Low 320): AgentData, then one
+     * Rights block — the friend's id and the new
+     * [app.linkpoint.quest.xr.FriendRights] bit set as an
+     * S32. The set replaces the old one wholesale
+     * (LibreMetaverse's GrantRights sends exactly one
+     * block; OpenSim reads Rights[0]). Ported
+     * field-for-field from linkpoint-base (`Messages.kt`) —
+     * the M6 step-88 friend-rights flow
+     * (docs/M6-FRIEND-RIGHTS.md); the android trunk carries
+     * no builder for it, so this file diverges from the
+     * trunk pin by that port until a trunk re-vendor brings
+     * it in (docs/SEAM.md).
+     */
+    fun grantUserRights(agentId: UUID, sessionId: UUID, friendId: UUID, rights: Int) =
+        Outgoing(Msg.GrantUserRights, agentData(agentId, sessionId).u8(1).uuid(friendId).s32(rights).toByteArray(), true)
 
     fun uuidNameRequest(ids: List<UUID>): Outgoing {
         require(ids.size in 1..255) { "1..255 ids per request" }
@@ -2126,6 +2168,13 @@ object Messages {
             Msg.TerminateFriendship -> {
                 r.uuid(); r.uuid() // AgentData: our agent id, then our session id
                 Incoming.FriendshipTerminated(r.uuid())
+            }
+            Msg.ChangeUserRights -> {
+                // AgentData carries only the granter's id (no
+                // session id); then the variable Rights blocks.
+                val granter = r.uuid()
+                val n = r.u8()
+                Incoming.FriendRightsChanged(granter, List(n) { r.uuid() to r.s32() })
             }
             Msg.UUIDNameReply -> {
                 val n = r.u8()

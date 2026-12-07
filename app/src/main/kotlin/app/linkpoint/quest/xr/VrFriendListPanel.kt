@@ -72,14 +72,17 @@ data class FriendListPanelState(
     val statusError: Boolean = false,
     val removeArmed: Boolean = false,
     val removePendingId: UUID? = null,
+    val rightsArmed: Boolean = false,
 )
 
-/** One hit of the friends list — a friend row (by visible index), REMOVE, or BACK. */
+/** One hit of the friends list — a friend row (by visible index), REMOVE, RIGHTS, or BACK. */
 sealed interface FriendListPanelHit {
     /** A tap on the [index]-th visible row — opens that friend's IM thread, or arms/confirms a removal. */
     data class Row(val index: Int) : FriendListPanelHit
     /** REMOVE — latches (or drops) the remove arm (M6 step 50). */
     object Remove : FriendListPanelHit
+    /** RIGHTS — latches (or drops) the rights arm (M6 step 88). */
+    object Rights : FriendListPanelHit
     /** BACK — returns to the IM thread list. */
     object Back : FriendListPanelHit
 }
@@ -94,6 +97,19 @@ sealed interface FriendListPanelHit {
  */
 object FriendListPanelLayout {
     /**
+     * RIGHTS — bottom-right of BACK, the form's button rect
+     * (M6 step 88): the mirror of REMOVE across BACK (the
+     * membership button's rect, 0.7188 — the same gap from
+     * BACK as REMOVE's on the left), so the footer reads
+     * REMOVE / BACK / RIGHTS. The hit test does NOT cover
+     * it through [ImPanelLayout.hitAt] — the shared hit test
+     * must not gain a new arm — the activity checks this
+     * rect here, before delegating, on the friends list
+     * only.
+     */
+    val rightsButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). REMOVE wins
      * over a row — the rects do not overlap, so the order is
@@ -103,10 +119,12 @@ object FriendListPanelLayout {
      * bottom-left of BACK): the friends list has nothing there,
      * and the rect is the button's own — the shared `hitAt`
      * never sees it, so the other panels that share it need no
-     * new arm.
+     * new arm. RIGHTS sits on the mirror rect, bottom-right
+     * of BACK, by the same rule.
      */
     fun hitAt(u: Float, v: Float): FriendListPanelHit? {
         if (ImPanelLayout.friendsButton.contains(u, v)) return FriendListPanelHit.Remove
+        if (rightsButton.contains(u, v)) return FriendListPanelHit.Rights
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> FriendListPanelHit.Back
@@ -209,6 +227,25 @@ fun renderFriendListPanelPixels(
     }
     val removeY = ry + (rh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "REMOVE", valueScale, rx + rw / 2, removeY, BUTTON_TEXT)
+
+    // RIGHTS: teal, bottom-right of BACK — the mirror rect,
+    // free on this view (M6 step 88). Lit while the arm is
+    // latched, so the wearer sees the armed state without
+    // reading the status line.
+    val (gx, gy, gw, gh) = intArrayOf(
+        (FriendListPanelLayout.rightsButton.x * width).toInt(),
+        (FriendListPanelLayout.rightsButton.y * height).toInt(),
+        (FriendListPanelLayout.rightsButton.w * width).toInt(),
+        (FriendListPanelLayout.rightsButton.h * height).toInt(),
+    )
+    val rightsHovered = state.hover?.let { FriendListPanelLayout.rightsButton.contains(it.u, it.v) } ?: false
+    val rightsFill = if (state.rightsArmed || rightsHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, gx, gy, gw, gh, rightsFill)
+    if (rightsHovered) {
+        drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val rightsY = gy + (gh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "RIGHTS", valueScale, gx + gw / 2, rightsY, BUTTON_TEXT)
 
     // BACK: teal, centred under the rows.
     val (bx, by, bw, bh) = intArrayOf(

@@ -437,7 +437,13 @@ Dec 4, 2026 — the remote main head read this run).
   `Msg.GroupRoleUpdate` (Low 378), ported from
   linkpoint-base — the android trunk carries no 378 id —
   same divergence class as the step-16 port. New blob
-  `f5b3539e75a5d8fc704860022a9e73b1c25bfcd7`.
+  `f5b3539e75a5d8fc704860022a9e73b1c25bfcd7`. The blob moved
+  again Dec 7, 2026 (M6 step 88): the file now also carries
+  `Msg.ChangeUserRights` (Low 321), ported from
+  linkpoint-base — the android trunk carries the 320 id
+  (`Msg.GrantUserRights`) but no 321 id — same divergence
+  class as the step-16 port. New blob
+  `04911742f1c87518cdfda33f18c50ee2d46764f9`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -550,7 +556,14 @@ Dec 4, 2026 — the remote main head read this run).
   file, and it is verified field-for-field against Lumiya's
   `AvatarPropertiesUpdate.PackPayload` this step, so no
   divergence is owed for it. New blob
-  `745c145df1075415c376e6ac455cf991bbb5a1f7`.
+  `745c145df1075415c376e6ac455cf991bbb5a1f7`. The blob moved
+  again Dec 7, 2026 (M6 step 88): the file now also carries
+  `grantUserRights` (Low 320) + `Incoming.FriendRightsChanged`
+  + its decode arm, ported field-for-field from
+  linkpoint-base — the android trunk carries no builder for
+  it and parses no inbound ChangeUserRights — same
+  divergence class as the step-16 port. New blob
+  `6de955f1f523ac36fe6bce76ab03fb94b80fe0cb`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

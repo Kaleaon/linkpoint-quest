@@ -245,4 +245,4 @@ carrying the buddy list to the friends model end to end.
 
 - First run on a Quest.
 - Adding friends from VR (needs the wire + the flat viewer's dialog shape).
-- Showing the friends' rights anywhere (a later step's call).
+- Showing the friends' rights anywhere — closed by step 88 (docs/M6-FRIEND-RIGHTS.md): the RIGHTS arm on the list opens the rights editor for one friend, and the echo keeps the list's stored rights current.

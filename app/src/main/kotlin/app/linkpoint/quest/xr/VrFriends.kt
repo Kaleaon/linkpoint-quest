@@ -46,10 +46,11 @@ import java.util.UUID
  *
  * NOT in this step: adding / removing friends (no wire in
  * the vendored trunk yet — the flat viewer's friend
- * add/remove rides its own dialogs), or the friends'
- * rights (the reply's rightsGiven / rightsHas are kept on
- * the entry for a later step, not shown — the list shows
- * presence, not permissions).
+ * add/remove rides its own dialogs). The friends' rights
+ * are edited in their own view (M6 step 88,
+ * docs/M6-FRIEND-RIGHTS.md) — the list itself shows
+ * presence, not permissions, and this file only carries the
+ * stored rights the editor seeds from.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -191,6 +192,55 @@ data class VrFriends(
             FriendEntry(id, FRIEND_RIGHT_SEE_ONLINE, FRIEND_RIGHT_SEE_ONLINE, online = true)
         }
         return copy(entries = entries + (id to entry))
+    }
+
+    /**
+     * One ChangeUserRights applied (M6 step 88 —
+     * docs/M6-FRIEND-RIGHTS.md): the base's
+     * `ViewerSession.applyFriendRights` (U-16), LibreMetaverse's
+     * rule. A change naming a friend updates the rights that
+     * friend holds over us (`rightsGiven`) — that is the shape
+     * of the echo of our own GrantUserRights, where the
+     * granter is us. A change naming *us* means the packet's
+     * granter (a friend) changed the rights we hold over
+     * them, so that friend's `rightsHas` updates instead.
+     * Changes naming ids that are not on the list are ignored
+     * — a stranger's rights change never invents a friend —
+     * and a change that moves no stored value returns this
+     * list unchanged. The caller never applies a send's
+     * rights here: the local copy follows the echo, never
+     * the send, so an echo that never arrives leaves the old
+     * rights standing.
+     */
+    fun withFriendRightsChanged(change: Incoming.FriendRightsChanged, selfId: UUID): VrFriends {
+        val givenUpdates = HashMap<UUID, Int>()
+        val hasUpdates = HashMap<UUID, Int>()
+        for ((related, rights) in change.changes) {
+            if (related == selfId) {
+                if (change.granterId in entries) hasUpdates[change.granterId] = rights
+            } else if (related in entries) {
+                givenUpdates[related] = rights
+            }
+        }
+        if (givenUpdates.isEmpty() && hasUpdates.isEmpty()) return this
+        var changed = false
+        val merged = entries.mapValues { (id, entry) ->
+            var next = entry
+            givenUpdates[id]?.let {
+                if (it != entry.rightsGiven) {
+                    next = next.copy(rightsGiven = it)
+                    changed = true
+                }
+            }
+            hasUpdates[id]?.let {
+                if (it != entry.rightsHas) {
+                    next = next.copy(rightsHas = it)
+                    changed = true
+                }
+            }
+            next
+        }
+        return if (changed) copy(entries = merged) else this
     }
 }
 

@@ -495,10 +495,20 @@ import app.linkpoint.quest.xr.VrFriends
 import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
 import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
 import app.linkpoint.quest.xr.FRIEND_RIGHT_SEE_ONLINE
+import app.linkpoint.quest.xr.FRIEND_RIGHT_SEE_ON_MAP
+import app.linkpoint.quest.xr.FRIEND_RIGHT_MODIFY_OBJECTS
+import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
+import app.linkpoint.quest.xr.FriendRightsDraft
+import app.linkpoint.quest.xr.FriendRightsPanelHit
+import app.linkpoint.quest.xr.FriendRightsPanelLayout
+import app.linkpoint.quest.xr.FriendRightsPanelState
 import app.linkpoint.quest.xr.friendRequestMessageToSend
+import app.linkpoint.quest.xr.friendRightLabel
+import app.linkpoint.quest.xr.friendRightsWords
 import app.linkpoint.quest.xr.friendshipAnswerOf
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
+import app.linkpoint.quest.xr.renderFriendRightsPanelPixels
 import app.linkpoint.quest.xr.PROFILE_ABOUT_MAX_LINES
 import app.linkpoint.quest.xr.ProfileEntry
 import app.linkpoint.quest.xr.ProfilePanelHit
@@ -3306,7 +3316,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "4937984b959ae6c369d88a86be046f29b2385d6d"
+        gitBlobSha(bytes) == "04911742f1c87518cdfda33f18c50ee2d46764f9"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3314,7 +3324,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "745c145df1075415c376e6ac455cf991bbb5a1f7"
+        gitBlobSha(bytes) == "6de955f1f523ac36fe6bce76ab03fb94b80fe0cb"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -27741,6 +27751,191 @@ fun main(args: Array<String>) {
     check("PROFILE_URL has a zero rect and no form field") {
         LoginFormLayout.rect(LoginFormField.PROFILE_URL) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.PROFILE_URL !in LoginFormLayout.formFields
+    }
+
+    // --- 142. M6, step 88 — friend rights from VR
+    // (docs/M6-FRIEND-RIGHTS.md): a RIGHTS arm on the
+    // friends list opens a rights editor for one friend —
+    // three toggle rows (SEE ONLINE / SEE ON MAP / MODIFY
+    // OBJECTS), a draft + APPLY model, and the whole new
+    // set goes out as a reliable GrantUserRights (Low 320)
+    // with the base's setFriendRights; the grid's
+    // ChangeUserRights (Low 321) echoes the change back and
+    // the local record follows the echo, never the send.
+    check("grantUserRights builds a reliable Low 320 with AgentData + count + friend id + S32 rights") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val friend = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.grantUserRights(agent, session, friend, 3)
+        val r = WireReader(out.body)
+        out.id == Msg.GrantUserRights && out.reliable && out.body.size == 53 &&
+            r.uuid() == agent && r.uuid() == session && r.u8() == 1 &&
+            r.uuid() == friend && r.s32() == 3 && r.remaining == 0
+    }
+    check("Messages.parse decodes ChangeUserRights into FriendRightsChanged") {
+        val granter = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val friend = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val other = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val body = WireWriter().uuid(granter).u8(2).uuid(friend).s32(3).uuid(other).s32(0).toByteArray()
+        val m = Messages.parse(Msg.ChangeUserRights, body)
+        m is Incoming.FriendRightsChanged && m.granterId == granter &&
+            m.changes == listOf(friend to 3, other to 0)
+    }
+    check("friendRightLabel names the three bits and nothing else") {
+        friendRightLabel(FRIEND_RIGHT_SEE_ONLINE) == "SEE ONLINE" &&
+            friendRightLabel(FRIEND_RIGHT_SEE_ON_MAP) == "SEE ON MAP" &&
+            friendRightLabel(FRIEND_RIGHT_MODIFY_OBJECTS) == "MODIFY OBJECTS" &&
+            friendRightLabel(0) == null && friendRightLabel(8) == null &&
+            friendRightLabel(-1) == null
+    }
+    check("friendRightsWords joins granted bits in order, NONE when empty") {
+        friendRightsWords(0) == "NONE" &&
+            friendRightsWords(FRIEND_RIGHT_SEE_ONLINE) == "SEE ONLINE" &&
+            friendRightsWords(3) == "SEE ONLINE, SEE ON MAP" &&
+            friendRightsWords(5) == "SEE ONLINE, MODIFY OBJECTS" &&
+            friendRightsWords(7) == "SEE ONLINE, SEE ON MAP, MODIFY OBJECTS"
+    }
+    check("FriendRightsDraft toggles one bit, refuses an unnamed bit, differs only off stored") {
+        val entry = FriendEntry(chatOther, 1, 0)
+        val seeded = FriendRightsDraft.fromEntry(entry)
+        val toggled = seeded.toggle(FRIEND_RIGHT_SEE_ON_MAP)
+        val untoggled = toggled.toggle(FRIEND_RIGHT_SEE_ON_MAP)
+        val unnamed = seeded.toggle(8)
+        val reseeded = seeded.reseed(5, 2)
+        seeded.draft == 1 && !seeded.differs &&
+            toggled.draft == 3 && toggled.differs &&
+            untoggled == seeded && unnamed == seeded &&
+            reseeded.storedGiven == 5 && reseeded.draft == 5 &&
+            reseeded.storedHas == 2 && !reseeded.differs
+    }
+    check("VrFriends.withFriendRightsChanged updates given for a named friend, has for the granter, ignores strangers") {
+        val list = VrFriends.fromLogin(
+            listOf(Buddy(chatOther.toString(), 1, 0), Buddy(profilePeerId.toString(), 0, 3)),
+        )
+        val echo = list.withFriendRightsChanged(
+            Incoming.FriendRightsChanged(chatOwn, listOf(chatOther to 3)), chatOwn,
+        )
+        val granted = echo.withFriendRightsChanged(
+            Incoming.FriendRightsChanged(chatOther, listOf(chatOwn to 5)), chatOwn,
+        )
+        val stranger = granted.withFriendRightsChanged(
+            Incoming.FriendRightsChanged(
+                chatOther,
+                listOf(UUID.fromString("55555555-5555-5555-5555-555555555555") to 7),
+            ),
+            chatOwn,
+        )
+        val same = granted.withFriendRightsChanged(
+            Incoming.FriendRightsChanged(chatOwn, listOf(chatOther to 3)), chatOwn,
+        )
+        echo.entries[chatOther]?.rightsGiven == 3 &&
+            echo.entries[chatOther]?.rightsHas == 0 &&
+            granted.entries[chatOther]?.rightsHas == 5 &&
+            granted.entries[chatOther]?.rightsGiven == 3 &&
+            stranger === granted && same === granted
+    }
+    check("setFriendRights sends a reliable GrantUserRights and returns true; before connect false; unknown bits false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.setFriendRights(chatOther, 3)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.GrantUserRights }
+        val r = msg?.let { WireReader(it.body) }
+        val badBits = rc.setFriendRights(chatOther, 8)
+        val grantCount = created[0].sent.count { it.id == Msg.GrantUserRights }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 53 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u8() == 1 && r?.uuid() == chatOther && r?.s32() == 3 && r?.remaining == 0 &&
+            !badBits && grantCount == 1
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.setFriendRights(chatOther, 3)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("connect delivers ChangeUserRights to onFriendRightsChanged") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.FriendRightsChanged>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onFriendRightsChanged = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ChangeUserRights,
+            WireWriter().uuid(chatOwn).u8(1).uuid(chatOther).s32(3).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].granterId == chatOwn &&
+            heard[0].changes == listOf(chatOther to 3)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onFriendRightsChanged drops the change silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ChangeUserRights,
+            WireWriter().uuid(chatOwn).u8(1).uuid(chatOther).s32(3).toByteArray(),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("friends list hitAt maps RIGHTS on the mirror rect, BACK first, rows after") {
+        FriendListPanelLayout.hitAt(0.836f, 0.8086f) == FriendListPanelHit.Rights &&
+            FriendListPanelLayout.hitAt(0.7188f, 0.8086f) == FriendListPanelHit.Rights &&
+            FriendListPanelLayout.hitAt(0.96f, 0.8086f) == null &&
+            FriendListPanelLayout.hitAt(0.5f, 0.8086f) == FriendListPanelHit.Back &&
+            FriendListPanelLayout.hitAt(0.1641f, 0.8086f) == FriendListPanelHit.Remove
+    }
+    check("friend rights editor hitAt maps the three toggle rows, APPLY, BACK") {
+        FriendRightsPanelLayout.hitAt(0.5f, 0.1758f) == FriendRightsPanelHit.Toggle(FRIEND_RIGHT_SEE_ONLINE) &&
+            FriendRightsPanelLayout.hitAt(0.5f, 0.2305f) == FriendRightsPanelHit.Toggle(FRIEND_RIGHT_SEE_ON_MAP) &&
+            FriendRightsPanelLayout.hitAt(0.5f, 0.2852f) == FriendRightsPanelHit.Toggle(FRIEND_RIGHT_MODIFY_OBJECTS) &&
+            FriendRightsPanelLayout.hitAt(0.5f, 0.1211f) == null &&
+            FriendRightsPanelLayout.hitAt(0.5f, 0.3399f) == null &&
+            FriendRightsPanelLayout.hitAt(0.1641f, 0.8086f) == FriendRightsPanelHit.Apply &&
+            FriendRightsPanelLayout.hitAt(0.5f, 0.8086f) == FriendRightsPanelHit.Back &&
+            FriendRightsPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            FriendRightsPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("friend rights editor render: a toggled bit and a differing draft both change pixels") {
+        val entry = FriendEntry(chatOther, 1, 0)
+        val seeded = FriendRightsDraft.fromEntry(entry)
+        val base = renderFriendRightsPanelPixels(
+            FriendRightsPanelState(name = "Pyn", draft = seeded), 1024, 512,
+        )
+        val toggled = renderFriendRightsPanelPixels(
+            FriendRightsPanelState(name = "Pyn", draft = seeded.toggle(FRIEND_RIGHT_SEE_ONLINE)), 1024, 512,
+        )
+        val settled = renderFriendRightsPanelPixels(
+            FriendRightsPanelState(name = "Pyn", draft = seeded.reseed(0, 0)), 1024, 512,
+        )
+        !toggled.contentEquals(base) && !settled.contentEquals(base) && !toggled.contentEquals(settled)
+    }
+    check("friends list render draws RIGHTS teal, lit while armed") {
+        val names = mapOf(chatOther to "Pyn")
+        val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 1, 0)))
+            .listedFriends(names)
+        val plain = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows), 1024, 512,
+        )
+        val armed = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows, rightsArmed = true), 1024, 512,
+        )
+        formIs(formPx(plain, 1024, 740, 396), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 740, 396), 94, 234, 212) &&
+            !plain.contentEquals(armed)
     }
 
     println()

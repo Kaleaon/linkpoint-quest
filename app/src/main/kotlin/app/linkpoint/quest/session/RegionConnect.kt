@@ -28,6 +28,7 @@ import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
@@ -581,6 +582,25 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onFriendshipTerminated: ((Incoming.FriendshipTerminated) -> Unit)? = null,
+    /**
+     * Called with each friend-rights change (M6 step 88 —
+     * docs/M6-FRIEND-RIGHTS.md): the decoded `Incoming
+     * .FriendRightsChanged` (ChangeUserRights, Low 321), as
+     * the circuit delivers it. The simulator sends it to the
+     * granter as the echo of their GrantUserRights and to
+     * the target when map/modify rights change — so the
+     * listener's model applies each change to the buddy
+     * list by the base's rule (a change naming a friend
+     * updates the rights that friend holds over us; a
+     * change naming us updates what we hold over the
+     * granter), and changes naming ids that are not buddies
+     * are ignored there, never invented into friends. Null
+     * means nobody listens: the change is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onFriendRightsChanged: ((Incoming.FriendRightsChanged) -> Unit)? = null,
     /**
      * Called with the grid's answer to leaving a group (M6
      * step 54 — docs/M6-GROUP-LEAVE.md): the decoded
@@ -1768,6 +1788,16 @@ class RegionConnect(
                 // without affecting the connection.
                 onFriendshipTerminated?.invoke(m)
             }
+            is Incoming.FriendRightsChanged -> {
+                // A friend-rights change (M6 step 88 —
+                // docs/M6-FRIEND-RIGHTS.md): the change goes
+                // to the listener (the activity's friends
+                // list, which applies it by the base's rule);
+                // the connect itself never answers it, and a
+                // missing listener drops it without affecting
+                // the connection.
+                onFriendRightsChanged?.invoke(m)
+            }
             is Incoming.LeaveGroupReply -> {
                 // The grid's answer to leaving a group (M6
                 // step 54 — docs/M6-GROUP-LEAVE.md): the
@@ -2411,6 +2441,35 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.terminateFriendship(agentId(), sessionId(), friendId))
+        return true
+    }
+
+    /**
+     * Set the rights [friendId] holds over us to [rights]
+     * (M6 step 88 — docs/M6-FRIEND-RIGHTS.md): a reliable
+     * GrantUserRights (Low 320) carrying the friend's id +
+     * the new bit set — the base's
+     * `ViewerSession.setFriendRights` (U-16) sends exactly
+     * this, one Rights block, the set replacing the old one
+     * wholesale. The grid answers with a ChangeUserRights
+     * echo (Low 321) on the [onFriendRightsChanged]
+     * listener — the local copy does NOT change with the
+     * send, and the caller records nothing until that echo
+     * applies (the base's rule: LibreMetaverse's flow).
+     * Returns false — and sends nothing — when not
+     * CONNECTED, with no circuit, or when [rights] carries
+     * a bit outside the named set: a removal before the
+     * movement completes, or after a disconnect, has
+     * nowhere to go, and an unknown bit is never a right.
+     * The caller owns the editor state (the activity closes
+     * the editor only after this returns true, so a failed
+     * send never reads as applied).
+     */
+    fun setFriendRights(friendId: UUID, rights: Int): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (rights and FRIEND_RIGHTS_ALL.inv() != 0) return false
+        c.send(Messages.grantUserRights(agentId(), sessionId(), friendId, rights))
         return true
     }
 

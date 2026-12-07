@@ -1,6 +1,6 @@
 # M6, step 52 — the group-profile lookup for invite rows (Dec 6, 2026)
 
-Landed Dec 6, 2026 (remote TBD). Still UNVERIFIED-ON-DEVICE:
+Landed Dec 6, 2026 (remote 4411ab15b92ed383f52e640b18336ba7322f17e7). Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 
 The group invitation (step 51) carries no group name: the grid

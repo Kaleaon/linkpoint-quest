@@ -1,7 +1,6 @@
 # M6, step 80 — offer friendship from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote `` — the docs follow-up fills
-in the sha). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `01d202b89a0a6a520fe596bc98fcf69b9b0cb3e2`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The viewer could answer friendship offers (steps 10/11:

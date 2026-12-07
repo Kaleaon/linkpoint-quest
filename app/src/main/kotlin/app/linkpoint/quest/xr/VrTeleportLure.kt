@@ -174,6 +174,22 @@ data class VrLureLog(
         return copy(entries = entries + (sessionId to answered))
     }
 
+    /**
+     * Drops every entry from one resident (M6 step 53
+     * — docs/M6-MUTE-RESIDENT.md): muting them drops
+     * their queued lures at once, so a muted
+     * resident's unanswered lures never sit in the
+     * view. The latest re-points at the newest
+     * remaining entry (or null when none remain) —
+     * never at a dropped one. A resident with no
+     * entries returns this log unchanged.
+     */
+    fun withoutResident(residentId: UUID): VrLureLog {
+        val kept = entries.filterValues { it.fromId != residentId }
+        if (kept.size == entries.size) return this
+        return copy(entries = kept, latestSessionId = kept.keys.lastOrNull())
+    }
+
     /** The log emptied (a disconnect clears it — a new region is a new conversation). */
     fun clear(): VrLureLog = EMPTY
 

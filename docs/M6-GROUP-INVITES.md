@@ -126,11 +126,14 @@ online IM and the offline capability.
   arrives through the group-profile lookup (step 52,
   docs/M6-GROUP-PROFILE.md), which asks the dataserver for it
   once per group per login.
-- The quest has no resident mute yet (the mute surface covers
-  objects only — docs/M6-MUTE.md), so unlike the flat viewer this
-  log does not filter invitations from muted residents: there is
-  no muted-resident set to check against. When resident mute
-  lands, this log gains the filter with it.
+- Resident mute landed as step 53
+  (docs/M6-MUTE-RESIDENT.md), but this log still does
+  not filter invitations from muted residents: the
+  invitation carries the inviter's name only, never
+  their id — the wire's from-agent id is the group id
+  — so there is no id to match. The wearer can still
+  mute the inviter from their profile; the invitation
+  itself stays until answered or dismissed.
 - An offline invitation's answer is one POST, never retried, and
   the entry stays PENDING until the capability answers — the
   wearer can tap again after a "NOT SENT". An online invitation's

@@ -42,6 +42,21 @@ import java.util.UUID
  * merge, never a replace, so a mute made in VR
  * before the seed lands survives it.
  *
+ * The resident half landed as M6 step 53
+ * (docs/M6-MUTE-RESIDENT.md): the same set, the same
+ * wire, muteType 1 — the muted residents' IMs,
+ * group lines, inventory offers, friendship offers,
+ * teleport lures and typing notices never enqueue,
+ * and the MUTE button on a resident's profile view
+ * mutes them (their queued lures / offers drop at
+ * once, their IM history stays — a mute blocks new
+ * arrivals, it never erases a conversation). Group
+ * invitations are NOT filtered: the invitation
+ * carries the inviter's name only, never their id
+ * (the wire's from-agent id is the group id), so
+ * there is no id to match — the doc names that
+ * limit instead of pretending the filter covers it.
+ *
  * Honesty rules, all harness-checked:
  * - Muting is by object id, never by name: two
  *   objects sharing a name are distinct mutes, and a
@@ -70,16 +85,24 @@ import java.util.UUID
 /** The grid's mute type for an object (`UpdateMuteListEntry`, Low 263 — the trunk builder's table). */
 const val MUTE_TYPE_OBJECT: Int = 2
 
+/** The grid's mute type for a resident (`UpdateMuteListEntry`, Low 263 — the trunk builder's table). */
+const val MUTE_TYPE_RESIDENT: Int = 1
+
 /**
  * The objects muted this login, by object id. An
  * immutable value: the loop thread writes it (a MUTE
  * tap) while the region scope reads it (the dialog /
  * question listeners), so one volatile write swaps
  * the whole set — no torn reads, the same discipline
- * as the dialog and question queues.
+ * as the dialog and question queues. The residents
+ * ride the same value (M6 step 53): the listeners
+ * read both sets from one swap, so a mute and its
+ * filter can never disagree for a frame.
  */
 data class VrMute(
     val mutedObjectIds: Set<UUID> = emptySet(),
+    /** The residents muted this login, by agent id (M6 step 53 — docs/M6-MUTE-RESIDENT.md). */
+    val mutedResidentIds: Set<UUID> = emptySet(),
 ) {
     companion object {
         val EMPTY = VrMute()
@@ -102,4 +125,23 @@ data class VrMute(
      */
     fun withSeeded(objectIds: Set<UUID>): VrMute =
         copy(mutedObjectIds = mutedObjectIds + objectIds)
+
+    /** True when this resident id is muted — their IMs, offers, lures and typing never enqueue. */
+    fun isResidentMuted(residentId: UUID): Boolean = residentId in mutedResidentIds
+
+    /** Mutes one resident — muting an already-muted resident changes nothing. */
+    fun muteResident(residentId: UUID): VrMute =
+        copy(mutedResidentIds = mutedResidentIds + residentId)
+
+    /** Unmutes one resident — unmuting one that was never muted changes nothing. */
+    fun unmuteResident(residentId: UUID): VrMute =
+        copy(mutedResidentIds = mutedResidentIds - residentId)
+
+    /**
+     * Merges the grid's seeded resident ids in (M6 step
+     * 53 — the seed fetch carries them now): a union,
+     * never a replace — the same rule as [withSeeded].
+     */
+    fun withSeededResidents(residentIds: Set<UUID>): VrMute =
+        copy(mutedResidentIds = mutedResidentIds + residentIds)
 }

@@ -32,27 +32,49 @@ import java.util.UUID
  * not have. A seeded id is synced by definition; a
  * successful unmute drops the row entirely.
  *
+ * The resident half landed as M6 step 53
+ * (docs/M6-MUTE-RESIDENT.md): muted residents list
+ * beside muted objects — one row per muted resident,
+ * by agent id, with the same name-or-fallback rule
+ * ("Resident <first 8 hex>") and the same unmute
+ * wire. The row's [kind] tells the detail view
+ * which it is, so the TYPE line never has to guess
+ * from the name.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
+
+/** What a mute-list row mutes — an object, or a resident (M6 step 53). */
+enum class MuteKind {
+    OBJECT,
+    RESIDENT,
+}
 
 /**
  * One muted object as the list shows it: the grid's
  * id, the best-known name (blank when the shell never
  * learned one), and whether the grid holds the mute.
+ * Since M6 step 53 the same row carries a muted
+ * resident ([kind] == [MuteKind.RESIDENT]) — the id
+ * is then the agent id, never an object id.
  */
 data class MutedObjectRow(
     val id: UUID,
     val name: String = "",
     val synced: Boolean = true,
+    val kind: MuteKind = MuteKind.OBJECT,
 ) {
     /**
      * The row's text: the grid's name, or "Object
-     * <first 8 hex>" when the grid sent none — never a
-     * blank row. Display-only: the unmute wire carries
-     * [name], never this fallback.
+     * <first 8 hex>" — "Resident <first 8 hex>" for
+     * a resident row — when the grid sent none —
+     * never a blank row. Display-only: the unmute
+     * wire carries [name], never this fallback.
      */
     val displayName: String
-        get() = if (name.isNotBlank()) name else "Object ${id.toString().take(8)}"
+        get() = if (name.isNotBlank()) name
+            else if (kind == MuteKind.RESIDENT) "Resident ${id.toString().take(8)}"
+            else "Object ${id.toString().take(8)}"
 }
 
 /**
@@ -64,13 +86,28 @@ data class MutedObjectRow(
  * label). Names with no muted id list nothing: the
  * set is the record, the map is only labels. An
  * unsynced id rides its row's [MutedObjectRow.synced]
- * as false; every other row is synced.
+ * as false; every other row is synced. Since M6 step
+ * 53 the muted residents list in the same order, in
+ * the same list — [residentIds] / [residentNames]
+ * are the residents' set and labels, an object id
+ * and a resident id never colliding (an id is one
+ * kind of thing on the grid). The sort is over the
+ * union, so a resident named "Pyn" sorts beside an
+ * object named "Pyn" by id.
  */
 fun listedMuteRows(
     mutedIds: Set<UUID>,
     names: Map<UUID, String>,
     unsyncedIds: Set<UUID>,
-): List<MutedObjectRow> =
-    mutedIds.map { id ->
-        MutedObjectRow(id, names[id] ?: "", id !in unsyncedIds)
-    }.sortedWith(compareBy({ it.displayName.lowercase() }, { it.id }))
+    residentIds: Set<UUID> = emptySet(),
+    residentNames: Map<UUID, String> = emptyMap(),
+): List<MutedObjectRow> {
+    val objectRows = mutedIds.map { id ->
+        MutedObjectRow(id, names[id] ?: "", id !in unsyncedIds, MuteKind.OBJECT)
+    }
+    val residentRows = residentIds.map { id ->
+        MutedObjectRow(id, residentNames[id] ?: "", id !in unsyncedIds, MuteKind.RESIDENT)
+    }
+    return (objectRows + residentRows)
+        .sortedWith(compareBy({ it.displayName.lowercase() }, { it.id }))
+}

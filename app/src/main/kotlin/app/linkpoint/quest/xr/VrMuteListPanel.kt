@@ -69,7 +69,7 @@ import kotlin.math.max
 /** How many muted objects the list shows — the newest ones, by name. */
 const val MUTE_LIST_PANEL_VISIBLE_ROWS: Int = 9
 
-/** Which mute-list view the panel shows — the muted-object list, or one object's detail. */
+/** Which mute-list view the panel shows — the muted list, or one entry's detail. */
 enum class MuteListPanelMode {
     LIST,
     DETAIL,
@@ -207,17 +207,21 @@ fun renderMuteListPanelPixels(
 
     if (state.mode == MuteListPanelMode.DETAIL) {
         val row = state.row
-        // Title, centred.
+        // Title, centred — the kind, so a resident's
+        // detail never reads as an object's (M6 step 53).
         drawTextCentred(
-            pixels, width, height, "MUTED OBJECT", titleScale,
+            pixels, width, height,
+            if (row?.kind == MuteKind.RESIDENT) "MUTED RESIDENT" else "MUTED OBJECT",
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (row != null) {
-            // The details: NAME, ID, STATUS — one line each in
-            // the log's area. The name is the grid's own text
-            // (or the "Object <hex>" fallback when the grid
+            // The details: NAME, TYPE, ID, STATUS — one
+            // line each in the log's area. The name is the
+            // grid's own text (or the "Object <hex>" /
+            // "Resident <hex>" fallback when the grid
             // sent none); the id is the full UUID, so two
-            // same-named objects stay distinct; the status
+            // same-named entries stay distinct; the status
             // names a local-only mute, so a mute the grid does
             // not have never reads as held.
             val (lx, ly, lw) = intArrayOf(
@@ -231,6 +235,7 @@ fun renderMuteListPanelPixels(
                 else "STATUS: MUTED — THIS VIEWER ONLY"
             val lines = listOf(
                 "NAME: ${row.displayName}",
+                "TYPE: ${if (row.kind == MuteKind.RESIDENT) "RESIDENT" else "OBJECT"}",
                 "ID: ${row.id}",
                 statusLine,
             )
@@ -271,13 +276,15 @@ fun renderMuteListPanelPixels(
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
     } else {
-        // Title, centred.
+        // Title, centred — the list holds objects and
+        // residents both now (M6 step 53), so it is
+        // "MUTED", never "MUTED OBJECTS".
         drawTextCentred(
-            pixels, width, height, "MUTED OBJECTS", titleScale,
+            pixels, width, height, "MUTED", titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
-        // The muted objects: one row each, by name — or the
+        // The muted entries: one row each, by name — or the
         // empty hint when nothing is muted.
         val (lx, ly, lw, lh) = intArrayOf(
             (ImPanelLayout.threadArea.x * width).toInt(),

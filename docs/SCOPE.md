@@ -1452,6 +1452,26 @@ section, docs/M2-RIG-PLACEMENT.md.
   on list open, and on detail open, named on the flat status
   line too. Host-verified by ProbeHarness section 106 (16
   checks, harness 1711 total). Still owed: first run on a Quest.
+- [x] Resident mute from VR, step 53 (landed Dec 6, 2026 —
+  docs/M6-MUTE-RESIDENT.md): the object mute's resident half —
+  the pure-Kotlin `VrMute` gains the resident set (`MUTE_TYPE_RESIDENT`
+  = 1) beside the object set + the region connect's `muteResident` /
+  `unmuteResident` (reliable UpdateMuteListEntry / RemoveMuteListEntry,
+  Low 263 / 264 — the trunk builders, so no SEAM entry is owed) + the
+  seed's `residentIds` from the file's type-1 entries + the activity's
+  listener filters (a muted resident's IMs, group lines, inventory
+  offers, friendship offers, teleport lures and typing notices never
+  enqueue; own messages never muted) + MUTE on the profile view's
+  composer row (thirds now — OFFER TELEPORT / MUTE / PAY, "MUTED"
+  dimmed while muted) + `withoutResident` on the lure / friend / offer
+  logs (queued entries drop on mute, the latest re-pointing) + the
+  mute-list view listing residents beside objects (TYPE line on the
+  detail, "MUTED" as the list title, UNMUTE dispatching by kind) +
+  the inventory MUTED badge counting both sets. Group invitations are
+  NOT filtered: the invitation carries the inviter's name only, never
+  their id (the wire's from-agent id is the group id), so there is no
+  id to match. Host-verified by ProbeHarness section 107 (18 checks,
+  harness 1729 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

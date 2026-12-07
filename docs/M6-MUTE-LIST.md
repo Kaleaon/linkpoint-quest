@@ -142,10 +142,10 @@ list.
 
 ## What this step does not do
 
-- No muting of residents, groups, or by-name entries
-  — the list holds objects only, the step-35 scope;
-  the seed parses the other types but never lists
-  them.
+- No muting of groups or by-name entries — the list
+  holds objects and, since step 53
+  (docs/M6-MUTE-RESIDENT.md), residents; the seed
+  parses the other types but never lists them.
 - No Layer 2 — a muted object's pose stream, if it
   ever speaks one, is not filtered here; the mute
   silences its dialogs and permission requests only.

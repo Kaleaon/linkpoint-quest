@@ -448,6 +448,7 @@ import app.linkpoint.quest.xr.GestureEntry
 import app.linkpoint.quest.xr.gestureEntryOf
 import app.linkpoint.quest.xr.gestures
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
+import app.linkpoint.quest.xr.MuteKind
 import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.MUTE_LIST_PANEL_VISIBLE_ROWS
@@ -18188,11 +18189,12 @@ fun main(args: Array<String>) {
     // (seed from the cache), MuteListUpdate (an Xfer
     // download of the pipe-delimited file), or a
     // GenericMessage "emptymutelist" (seed empty) — and
-    // only the file's object-type entries suppress
-    // dialogs in VR. The fetch is one request → one
-    // answer → at most one download; packets confirm
-    // each chunk and complete only on EOF at the
-    // announced size.
+    // the file's object-type entries suppress dialogs in
+    // VR while its resident-type entries suppress their
+    // arrivals (M6 step 53 — docs/M6-MUTE-RESIDENT.md).
+    // The fetch is one request → one answer → at most one
+    // download; packets confirm each chunk and complete
+    // only on EOF at the announced size.
     val muteAgent = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val muteSession = UUID.fromString("22222222-2222-2222-2222-222222222222")
     fun muteFileText(vararg lines: String) = lines.joinToString("") { "$it\n" }
@@ -20932,16 +20934,18 @@ fun main(args: Array<String>) {
             "L\$ 50 FROM Sen" &&
             payNoticeLine(PayNotice.Other, nameOf) == null
     }
-    check("profile hitAt maps PAY on its half and OFFER TELEPORT on its half, BACK first") {
+    check("profile hitAt maps OFFER TELEPORT, MUTE and PAY on their thirds, BACK first") {
         val offer = ProfilePanelLayout.hitAt(0.25f, 0.6758f)
+        val mute = ProfilePanelLayout.hitAt(0.5f, 0.6758f)
         val pay = ProfilePanelLayout.hitAt(0.75f, 0.6758f)
         val back = ProfilePanelLayout.hitAt(0.5f, 0.8086f)
         offer == ProfilePanelHit.OfferTeleport &&
+            mute == ProfilePanelHit.Mute &&
             pay == ProfilePanelHit.Pay &&
             back == ProfilePanelHit.Back &&
-            // The midpoint between the halves is the gap
-            // between the buttons, not a button.
-            ProfilePanelLayout.hitAt(0.5f, 0.6758f) == null &&
+            // The gaps between the thirds are not buttons.
+            ProfilePanelLayout.hitAt(0.345f, 0.6758f) == null &&
+            ProfilePanelLayout.hitAt(0.655f, 0.6758f) == null &&
             ProfilePanelLayout.hitAt(0.5f, 0.3f) == null &&
             ProfilePanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
@@ -21797,6 +21801,223 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         pixels.size == 1024 * 512 * 4
+    }
+
+    // --- 107. M6, step 53 — mute residents from VR
+    // (docs/M6-MUTE-RESIDENT.md): the object mute's
+    // resident half — the same set, the same wire,
+    // muteType 1. A muted resident's IMs, group lines,
+    // inventory offers, friendship offers, teleport
+    // lures and typing notices never enqueue (the
+    // activity's listeners drop them, own messages
+    // never muted); the profile view gains MUTE on its
+    // composer row (thirds now), and the mute-list
+    // view lists residents beside objects, with
+    // unmute riding the same RemoveMuteListEntry.
+    // Group invitations are NOT filtered: the
+    // invitation carries the inviter's name only, never
+    // their id — the wire's from-agent id is the group
+    // id — so there is no id to match.
+    val muteResB = dialogId(5)
+    val muteSessA = UUID.fromString("e1e1e1e1-e1e1-e1e1-e1e1-e1e1e1e1e1e1")
+    val muteSessB = UUID.fromString("e2e2e2e2-e2e2-e2e2-e2e2-e2e2e2e2e2e2")
+    check("resident mute starts empty and muting one resident leaves the object set alone") {
+        val muted = VrMute.EMPTY.muteResident(chatOther)
+        muted.mutedResidentIds == setOf(chatOther) &&
+            muted.isResidentMuted(chatOther) &&
+            !muted.isResidentMuted(muteResB) &&
+            muted.mutedObjectIds.isEmpty() &&
+            VrMute.EMPTY.mutedResidentIds.isEmpty()
+    }
+    check("muting an already-muted resident changes nothing and unmuting a never-muted one changes nothing") {
+        val once = VrMute.EMPTY.muteResident(chatOther)
+        val twice = once.muteResident(chatOther)
+        val unmuted = once.unmuteResident(muteResB)
+        twice == once && unmuted == once && !once.unmuteResident(chatOther).isResidentMuted(chatOther)
+    }
+    check("withSeededResidents merges without unmuting a mute made in VR first") {
+        val made = VrMute.EMPTY.muteResident(chatOther)
+        val seeded = made.withSeededResidents(setOf(muteResB))
+        seeded.mutedResidentIds == setOf(chatOther, muteResB) &&
+            seeded.withSeededResidents(emptySet()) == seeded
+    }
+    check("resident and object mutes are independent sets") {
+        val both = VrMute.EMPTY.mute(dialogId(1)).muteResident(chatOther)
+        val unmutedObject = both.unmute(dialogId(1))
+        val unmutedResident = both.unmuteResident(chatOther)
+        both.mutedObjectIds == setOf(dialogId(1)) && both.mutedResidentIds == setOf(chatOther) &&
+            unmutedObject.mutedObjectIds.isEmpty() && unmutedObject.isResidentMuted(chatOther) &&
+            unmutedResident.mutedResidentIds.isEmpty() && unmutedResident.isMuted(dialogId(1))
+    }
+    check("the seed carries resident ids from type-1 entries alongside object ids") {
+        val text = muteFileText(
+            "2 ${dialogId(1)} Vendor 1|0",
+            "1 ${dialogId(2)} Resident Two|0",
+            "0 00000000-0000-0000-0000-000000000000 Some Name|",
+        )
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val half = bytes.size / 2
+        val fetch = MuteListFetch()
+        fetch.request(muteAgent, muteSession, 0L)
+        fetch.onMuteListUpdate("mutelist-123.dat")
+        val first = fetch.onPacket(xferPacket0(1L, bytes.size, bytes.copyOfRange(0, half)))
+        val last = fetch.onPacket(xferPacket(1L, 1, bytes.copyOfRange(half, bytes.size), true))
+        val seed = last.seed
+        first.seed == null && last.failed == null && seed != null &&
+            seed.objectIds == setOf(dialogId(1)) &&
+            seed.residentIds == setOf(dialogId(2)) && seed.entries.size == 3 &&
+            seed.crc == MuteListCodec.crc32(bytes) && seed.rawText == text
+    }
+    check("muteResident sends a reliable UpdateMuteListEntry with muteType 1 and the resident id + name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.muteResident(chatOther, "Pyn")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.UpdateMuteListEntry }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the muted id,
+        // the name, s32 muteType, u32 flags.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == chatOther && r?.str1() == "Pyn" &&
+            r?.s32() == 1 && r?.u32() == 0L
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("muteResident before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.muteResident(chatOther, "Pyn") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("unmuteResident sends a reliable RemoveMuteListEntry with the resident id + name") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.unmuteResident(chatOther, "Pyn")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.RemoveMuteListEntry }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the muted id, the name.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == chatOther && r?.str1() == "Pyn"
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("unmuteResident before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.unmuteResident(chatOther, "Pyn") && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("withoutResident drops a lure from that resident and re-points the latest") {
+        val log = VrLureLog.EMPTY
+            .appendIncoming(friendIncoming("Pyn", chatOther, chatOwn, ImDialog.LURE_USER, "Join me", muteSessA), chatOwn)
+            .appendIncoming(friendIncoming("Sen", muteResB, chatOwn, ImDialog.LURE_USER, "Come here", muteSessB), chatOwn)
+        val dropped = log.withoutResident(chatOther)
+        dropped.entries.size == 1 && dropped.latestSessionId == muteSessB &&
+            dropped.latestEntry?.fromId == muteResB && dropped.totalUnanswered == 1 &&
+            dropped.entry(muteSessA) == null
+    }
+    check("withoutResident drops a friendship offer from that resident and re-points the latest") {
+        val log = VrFriendLog.EMPTY
+            .appendIncoming(friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "Pyn has offered you friendship", muteSessA), chatOwn)
+            .appendIncoming(friendIncoming("Sen", muteResB, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "Sen has offered you friendship", muteSessB), chatOwn)
+        val dropped = log.withoutResident(chatOther)
+        dropped.entries.size == 1 && dropped.latestSessionId == muteSessB &&
+            dropped.latestEntry?.fromId == muteResB && dropped.totalUnanswered == 1 &&
+            dropped.entry(muteSessA) == null
+    }
+    check("withoutResident drops an inventory offer from that resident and re-points the latest") {
+        val log = VrOfferLog.EMPTY
+            .appendIncoming(offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, muteSessA), chatOwn)
+            .appendIncoming(offerIncoming("Sen", muteResB, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, muteSessB), chatOwn)
+        val dropped = log.withoutResident(chatOther)
+        dropped.entries.size == 1 && dropped.latestSessionId == muteSessB &&
+            dropped.latestEntry?.fromId == muteResB && dropped.totalUnanswered == 1 &&
+            dropped.entry(muteSessA) == null
+    }
+    check("withoutResident on a log with no entry from that resident returns the same log") {
+        val log = VrLureLog.EMPTY
+            .appendIncoming(friendIncoming("Sen", muteResB, chatOwn, ImDialog.LURE_USER, "Come here", muteSessB), chatOwn)
+        val kept = log.withoutResident(chatOther)
+        kept === log && kept.entries.size == 1 && kept.latestSessionId == muteSessB
+    }
+    check("mute rows mix residents and objects, sorted by name then id, with the kind on each row") {
+        val rows = listedMuteRows(
+            setOf(dialogId(1)),
+            mapOf(dialogId(1) to "banana"),
+            emptySet(),
+            setOf(chatOther),
+            mapOf(chatOther to "Apple"),
+        )
+        rows.size == 2 &&
+            rows[0].id == chatOther && rows[0].kind == MuteKind.RESIDENT &&
+            rows[0].displayName == "Apple" && rows[0].synced &&
+            rows[1].id == dialogId(1) && rows[1].kind == MuteKind.OBJECT &&
+            rows[1].displayName == "banana"
+    }
+    check("a muted resident with no name reads Resident plus its first 8 hex") {
+        val rows = listedMuteRows(emptySet(), emptyMap(), emptySet(), setOf(dialogId(1)), emptyMap())
+        rows.singleOrNull()?.displayName == "Resident 44444444" &&
+            rows.singleOrNull()?.name == "" && rows.singleOrNull()?.kind == MuteKind.RESIDENT
+    }
+    check("a resident row's unsynced flag rides the row and an object row stays synced") {
+        val rows = listedMuteRows(
+            setOf(dialogId(1)),
+            mapOf(dialogId(1) to "Vendor 1"),
+            setOf(chatOther),
+            setOf(chatOther),
+            mapOf(chatOther to "Pyn"),
+        )
+        rows.size == 2 &&
+            rows.first { it.id == chatOther }.synced == false &&
+            rows.first { it.id == dialogId(1) }.synced == true
+    }
+    check("profile render draws MUTE teal on the composer row and MUTED dim while muted") {
+        val plain = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn"), 1024, 512,
+        )
+        val muted = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", muted = true), 1024, 512,
+        )
+        val (mx, my, mw, mh) = formRectPx(ProfilePanelLayout.muteButton, 1024, 512)
+        val (ox, oy, ow, oh) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        val (px, py, pw, ph) = formRectPx(ProfilePanelLayout.payButton, 1024, 512)
+        plain.size == 1024 * 512 * 4 && muted.size == 1024 * 512 * 4 &&
+            !plain.contentEquals(muted) &&
+            formIs(formPx(plain, 1024, mx + 3, my + 2), 45, 212, 191) &&
+            formIs(formPx(muted, 1024, mx + 3, my + 2), 24, 90, 84) &&
+            formIs(formPx(plain, 1024, ox + 3, oy + 2), 45, 212, 191) &&
+            formIs(formPx(plain, 1024, px + 3, py + 2), 45, 212, 191)
+    }
+    check("mute list detail draws the TYPE line: a resident detail differs from an object detail") {
+        val objectRow = MutedObjectRow(dialogId(1), "Pyn")
+        val residentRow = MutedObjectRow(dialogId(1), "Pyn", true, MuteKind.RESIDENT)
+        val objectDetail = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.DETAIL, row = objectRow), 1024, 512,
+        )
+        val residentDetail = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.DETAIL, row = residentRow), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(MuteListDetailLayout.detailArea, 1024, 512)
+        objectDetail.size == 1024 * 512 * 4 && residentDetail.size == 1024 * 512 * 4 &&
+            !objectDetail.contentEquals(residentDetail) &&
+            // "TYPE: RESIDENT" draws two more glyphs than
+            // "TYPE: OBJECT" — the count proves the line
+            // carries the kind, not just the title.
+            formCount(residentDetail, 1024, lx, ly, lw, lh, 235, 240, 245) >
+                formCount(objectDetail, 1024, lx, ly, lw, lh, 235, 240, 245)
     }
 
     println()

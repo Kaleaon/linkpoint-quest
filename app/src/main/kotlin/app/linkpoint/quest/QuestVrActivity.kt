@@ -126,6 +126,7 @@ import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
 import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.MUTE_LIST_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.MuteKind
 import app.linkpoint.quest.xr.MutedObjectRow
 import app.linkpoint.quest.xr.MuteListDetailHit
 import app.linkpoint.quest.xr.MuteListDetailLayout
@@ -1549,6 +1550,18 @@ class QuestVrActivity : Activity() {
     private var mutedObjectNames: Map<UUID, String> = emptyMap()
 
     /**
+     * The muted residents' best-known names (M6 step 53
+     * — docs/M6-MUTE-RESIDENT.md): the grid's name per
+     * muted resident id — from the seed's entries, or
+     * from the profile the wearer muted from. The same
+     * label-only rule as [mutedObjectNames]: the set is
+     * the record, this map is only labels. Same
+     * volatile-swap discipline as [mutedObjects].
+     */
+    @Volatile
+    private var mutedResidentNames: Map<UUID, String> = emptyMap()
+
+    /**
      * The muted objects whose grid send failed (M6 step
      * 37): a mute made in VR whose `UpdateMuteListEntry`
      * never reached the simulator is local-only for this
@@ -1564,8 +1577,8 @@ class QuestVrActivity : Activity() {
     /**
      * Whether the panel shows the mute-list view instead
      * of the inventory view (M6 step 37 —
-     * docs/M6-MUTE-LIST.md) — the muted objects, with
-     * unmute. A sub-view of the inventory view: the
+     * docs/M6-MUTE-LIST.md) — the muted objects and
+     * residents (step 53), with unmute. A sub-view of the inventory view: the
      * inventory stays open underneath (the pixels
      * provider checks this flag first, the click
      * dispatch too), and BACK from the list returns to
@@ -2778,6 +2791,11 @@ class QuestVrActivity : Activity() {
                 statusError = profileStatusError,
                 payArmed = payArmed,
                 payDraft = payDraft,
+                // MUTE reads the live set each frame (M6 step
+                // 53), so a mute landing while the view is open
+                // dims its button the same frame — the same
+                // live-read discipline as the offer view.
+                muted = peer?.let { mutedObjects.isResidentMuted(it) } ?: false,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -2880,6 +2898,7 @@ class QuestVrActivity : Activity() {
             // the list returns to it.
             val rows = listedMuteRows(
                 mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                mutedObjects.mutedResidentIds, mutedResidentNames,
             )
             val row = muteListRowId?.let { id -> rows.firstOrNull { it.id == id } }
             val state = if (row != null) {
@@ -3031,7 +3050,7 @@ class QuestVrActivity : Activity() {
                 wornItemIds = wear.worn.keys + wearables.worn.keys + outfit.wornAttachmentIds,
                 playingAnimationIds = playingAnimationIds,
                 activeGestureItemIds = activeGestureItemIds,
-                mutedCount = mutedObjects.mutedObjectIds.size,
+                mutedCount = mutedObjects.mutedObjectIds.size + mutedObjects.mutedResidentIds.size,
                 deleteArmed = inventoryDelete.armed,
                 pendingDeleteId = inventoryDelete.pendingId,
                 moveArmed = inventoryMove.armed,
@@ -3536,6 +3555,7 @@ class QuestVrActivity : Activity() {
                     MuteListDetailHit.Unmute -> {
                         val rows = listedMuteRows(
                             mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                            mutedObjects.mutedResidentIds, mutedResidentNames,
                         )
                         val row = rows.firstOrNull { it.id == rowId } ?: run {
                             muteListRowId = null
@@ -3555,6 +3575,7 @@ class QuestVrActivity : Activity() {
                 is MuteListPanelHit.Row -> {
                     val rows = listedMuteRows(
                         mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                        mutedObjects.mutedResidentIds, mutedResidentNames,
                     ).take(MUTE_LIST_PANEL_VISIBLE_ROWS)
                     val row = rows.getOrNull(hit.index) ?: return
                     muteListRowId = row.id
@@ -4346,6 +4367,7 @@ class QuestVrActivity : Activity() {
                     payCursor = 0
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
+                ProfilePanelHit.Mute -> muteResidentFromProfile()
                 ProfilePanelHit.Pay -> payFromProfile()
             }
             return
@@ -5356,34 +5378,46 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Unmutes one object from the mute-list view (M6 step
+     * Unmutes one entry from the mute-list view (M6 step
      * 37 — loop thread): the detail's UNMUTE tap. The grid
      * send goes first — a reliable `RemoveMuteListEntry`
-     * (Low 264) carrying the object's id + the best-known
+     * (Low 264) carrying the entry's id + the best-known
      * name (blank when the shell never learned one — the
      * id is the key, never an invented name) — and the
      * local record drops only when the send succeeds. A
      * failed send keeps the mute and names the refusal
      * ("NOT CONNECTED"): unlike a mute, a failed unmute
-     * must not pretend the object can talk again, because
+     * must not pretend the entry can talk again, because
      * the grid would re-seed it on the next login anyway.
      * On success the row leaves the set, its name and any
      * unsynced mark go with it, the detail closes back to
      * the list, and the flat status line's mute note clears
      * when the set empties (nothing is muted anymore);
-     * otherwise it keeps naming the last mute.
+     * otherwise it keeps naming the last mute. Residents
+     * (M6 step 53) ride the same path — the wire carries
+     * no mute type on removal, so one builder serves both
+     * kinds, and the row's [MuteKind] picks which set drops.
      */
     private fun unmuteMuteListRow(row: MutedObjectRow) {
-        val sent = regionConnect?.unmuteObject(row.id, row.name) ?: false
+        val sent = if (row.kind == MuteKind.RESIDENT) {
+            regionConnect?.unmuteResident(row.id, row.name) ?: false
+        } else {
+            regionConnect?.unmuteObject(row.id, row.name) ?: false
+        }
         if (!sent) {
             muteListStatus = "NOT CONNECTED"
             muteListStatusError = true
             return
         }
-        mutedObjects = mutedObjects.unmute(row.id)
-        mutedObjectNames = mutedObjectNames - row.id
+        if (row.kind == MuteKind.RESIDENT) {
+            mutedObjects = mutedObjects.unmuteResident(row.id)
+            mutedResidentNames = mutedResidentNames - row.id
+        } else {
+            mutedObjects = mutedObjects.unmute(row.id)
+            mutedObjectNames = mutedObjectNames - row.id
+        }
         unsyncedMuteIds = unsyncedMuteIds - row.id
-        if (mutedObjects.mutedObjectIds.isEmpty()) muteStatus = ""
+        if (mutedObjects.mutedObjectIds.isEmpty() && mutedObjects.mutedResidentIds.isEmpty()) muteStatus = ""
         muteListRowId = null
         muteListStatus = "UNMUTED ${row.displayName.uppercase()}"
         muteListStatusError = false
@@ -5413,20 +5447,39 @@ class QuestVrActivity : Activity() {
         // definition, so it leaves the unsynced set. This runs
         // even when the seed added no new ids: a VR mute
         // recorded under a blank name gains its grid name
-        // from the seed.
+        // from the seed. Residents ride the same merge (M6
+        // step 53): their names come from the seed's
+        // resident-type entries, and their queued lures /
+        // offers drop like the objects' dialogs did.
         val seededNames = seed.entries
             .filter { it.type == MuteType.OBJECT }
             .associate { it.id to it.name }
         mutedObjectNames = mutedObjectNames + seededNames
-        unsyncedMuteIds = unsyncedMuteIds - seed.objectIds
-        val added = seed.objectIds - mutedObjects.mutedObjectIds
-        if (added.isEmpty()) return
+        val seededResidentNames = seed.entries
+            .filter { it.type == MuteType.AGENT }
+            .associate { it.id to it.name }
+        mutedResidentNames = mutedResidentNames + seededResidentNames
+        unsyncedMuteIds = unsyncedMuteIds - seed.objectIds - seed.residentIds
+        val addedObjects = seed.objectIds - mutedObjects.mutedObjectIds
+        val addedResidents = seed.residentIds - mutedObjects.mutedResidentIds
+        if (addedObjects.isEmpty() && addedResidents.isEmpty()) return
         mutedObjects = mutedObjects.withSeeded(seed.objectIds)
-        for (objectId in added) {
+            .withSeededResidents(seed.residentIds)
+        for (objectId in addedObjects) {
             scriptDialogs = scriptDialogs.withoutObject(objectId)
             scriptQuestions = scriptQuestions.withoutObject(objectId)
         }
-        muteStatus = "${added.size} object(s) from the grid"
+        for (residentId in addedResidents) {
+            lureLog = lureLog.withoutResident(residentId)
+            friendLog = friendLog.withoutResident(residentId)
+            offerLog = offerLog.withoutResident(residentId)
+            typing = typing.clearFor(residentId)
+        }
+        val parts = buildList {
+            if (addedObjects.isNotEmpty()) add("${addedObjects.size} object(s)")
+            if (addedResidents.isNotEmpty()) add("${addedResidents.size} resident(s)")
+        }
+        muteStatus = "${parts.joinToString(", ")} from the grid"
         closeDialogViewIfEmpty()
         closeQuestionViewIfEmpty()
         runOnUiThread { renderStatus() }
@@ -5867,6 +5920,55 @@ class QuestVrActivity : Activity() {
         payCursor = 0
         profileStatus = "PAYING L$ $amount..."
         profileStatusError = false
+    }
+
+    /**
+     * Mutes the profile's peer (M6 step 53 —
+     * docs/M6-MUTE-RESIDENT.md) — loop thread. The
+     * peer joins this login's resident set at once
+     * (the local suppression is immediate — their
+     * queued lures / friendship offers / inventory
+     * offers drop with the tap, and their typing
+     * presence clears), and the grid records the mute
+     * (reliable UpdateMuteListEntry, muteType 1). A
+     * failed grid send still mutes locally — the
+     * suppression is local and immediate — and the
+     * status names the unsynced mute ("NOT SYNCED"),
+     * never silently. An already-muted peer answers
+     * "ALREADY MUTED" and sends nothing: the button
+     * reads "MUTED" then, and this is the answer for
+     * a tap that lands anyway. No peer sends nothing,
+     * silently (there is no peer to mute); muting
+     * ourselves is refused ("CANNOT MUTE YOURSELF")
+     * — the profile view never opens on ourselves,
+     * and the guard says so anyway.
+     */
+    private fun muteResidentFromProfile() {
+        val peer = profilePeer ?: return
+        if (peer == viewerSession?.agentUuid) {
+            profileStatus = "CANNOT MUTE YOURSELF"
+            profileStatusError = true
+            return
+        }
+        val name = regionConnect?.displayNames?.names?.get(peer) ?: "Resident"
+        if (mutedObjects.isResidentMuted(peer)) {
+            profileStatus = "ALREADY MUTED"
+            profileStatusError = false
+            return
+        }
+        mutedObjects = mutedObjects.muteResident(peer)
+        mutedResidentNames = mutedResidentNames + (peer to name)
+        lureLog = lureLog.withoutResident(peer)
+        friendLog = friendLog.withoutResident(peer)
+        offerLog = offerLog.withoutResident(peer)
+        typing = typing.clearFor(peer)
+        val synced = regionConnect?.muteResident(peer, name) ?: false
+        unsyncedMuteIds = if (synced) unsyncedMuteIds - peer else unsyncedMuteIds + peer
+        muteStatus = name
+        profileStatus = if (synced) "MUTED ${name.uppercase()}"
+            else "MUTED ${name.uppercase()} (NOT SYNCED)"
+        profileStatusError = false
+        runOnUiThread { renderStatus() }
     }
 
     /**
@@ -8242,6 +8344,7 @@ class QuestVrActivity : Activity() {
                         // closes with the panel, like the inventory
                         // view it hangs from.
                         mutedObjectNames = emptyMap()
+                        mutedResidentNames = emptyMap()
                         unsyncedMuteIds = emptySet()
                         muteListOpen = false
                         muteListRowId = null
@@ -8593,23 +8696,38 @@ class QuestVrActivity : Activity() {
                                 // a reader: opening it marks
                                 // nothing.
                                 onInstantMessage = { im ->
-                                    val ownId = viewerSession?.agentUuid
-                                    val peerId = if (ownId != null && im.fromAgentId == ownId) {
-                                        im.toAgentId
-                                    } else {
-                                        im.fromAgentId
+                                    // A muted resident's IM never
+                                    // enqueues (M6 step 53,
+                                    // docs/M6-MUTE-RESIDENT.md): the
+                                    // mute blocks new arrivals, never
+                                    // erases the thread's history — a
+                                    // message from ourselves is never
+                                    // muted (the own id can never
+                                    // join the set; the guard says so
+                                    // anyway). The callback fires on
+                                    // the region scope, so the rewrite
+                                    // posts to the UI thread.
+                                    if (im.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    ) {
+                                        val ownId = viewerSession?.agentUuid
+                                        val peerId = if (ownId != null && im.fromAgentId == ownId) {
+                                            im.toAgentId
+                                        } else {
+                                            im.fromAgentId
+                                        }
+                                        imLog = imLog.appendIncoming(im, ownId)
+                                            .let { if (imOpen && imPeer == peerId) it.markRead(peerId) else it }
+                                        // A message from the peer ends
+                                        // their typing (M6 step 7): they
+                                        // sent the text, so the presence
+                                        // clears even when the simulator's
+                                        // stop notice never arrives.
+                                        if (im.dialog == ImDialog.MESSAGE_FROM_AGENT) {
+                                            typing = typing.clearFor(peerId)
+                                        }
+                                        runOnUiThread { renderStatus() }
                                     }
-                                    imLog = imLog.appendIncoming(im, ownId)
-                                        .let { if (imOpen && imPeer == peerId) it.markRead(peerId) else it }
-                                    // A message from the peer ends
-                                    // their typing (M6 step 7): they
-                                    // sent the text, so the presence
-                                    // clears even when the simulator's
-                                    // stop notice never arrives.
-                                    if (im.dialog == ImDialog.MESSAGE_FROM_AGENT) {
-                                        typing = typing.clearFor(peerId)
-                                    }
-                                    runOnUiThread { renderStatus() }
                                 },
                                 // Group sessions (M6 chat, step 5):
                                 // dialog-17 lines go to the group
@@ -8626,9 +8744,18 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onGroupMessage = { im ->
-                                    groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
-                                        .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
-                                    runOnUiThread { renderStatus() }
+                                    // A muted resident's group line
+                                    // never enqueues (M6 step 53) —
+                                    // the same drop as their IM, on
+                                    // the same guard: a line from
+                                    // ourselves is never muted.
+                                    if (im.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    ) {
+                                        groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
+                                            .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // Typing notices (M6 chat, step 7):
                                 // dialogs 41/42 mark a correspondent
@@ -8638,8 +8765,18 @@ class QuestVrActivity : Activity() {
                                 // the panel reads the volatile on the
                                 // loop thread and prunes it with the
                                 // frame time.
+                                // A muted resident's typing never
+                                // shows either (M6 step 53): the
+                                // notice is presence, not a message,
+                                // but a muted resident stays quiet
+                                // in every surface — the same guard
+                                // as their IM.
                                 onTyping = { m ->
-                                    typing = typing.note(m, viewerSession?.agentUuid, System.currentTimeMillis())
+                                    if (m.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(m.fromAgentId)
+                                    ) {
+                                        typing = typing.note(m, viewerSession?.agentUuid, System.currentTimeMillis())
+                                    }
                                 },
                                 // The wearer's group list (M6
                                 // chat, step 6): the sessions take
@@ -8692,8 +8829,17 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onInventoryOffer = { im ->
-                                    offerLog = offerLog.appendIncoming(im, viewerSession?.agentUuid)
-                                    runOnUiThread { renderStatus() }
+                                    // A muted resident's inventory
+                                    // offer never enqueues (M6 step
+                                    // 53) — an offer is an IM, and a
+                                    // muted resident's IMs go quiet
+                                    // in every surface.
+                                    if (im.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    ) {
+                                        offerLog = offerLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // Friendship offers (M6 chat, step
                                 // 10): dialog-38 offers go to the
@@ -8705,8 +8851,17 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onFriendshipOffer = { im ->
-                                    friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
-                                    runOnUiThread { renderStatus() }
+                                    // A muted resident's friendship
+                                    // offer never enqueues (M6 step
+                                    // 53): muting them is the refusal
+                                    // — their re-request never reaches
+                                    // the view to be answered again.
+                                    if (im.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    ) {
+                                        friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // Teleport lures (M6, step 47 —
                                 // docs/M6-TELEPORT-LURE.md):
@@ -8719,8 +8874,17 @@ class QuestVrActivity : Activity() {
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onTeleportLure = { im ->
-                                    lureLog = lureLog.appendIncoming(im, viewerSession?.agentUuid)
-                                    runOnUiThread { renderStatus() }
+                                    // A muted resident's lure never
+                                    // enqueues (M6 step 53): a lure
+                                    // is an invitation to follow them,
+                                    // and a muted resident's
+                                    // invitations go quiet.
+                                    if (im.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    ) {
+                                        lureLog = lureLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // Group invitations (M6, step 51 —
                                 // docs/M6-GROUP-INVITES.md):
@@ -8733,6 +8897,18 @@ class QuestVrActivity : Activity() {
                                 // region scope, so the rewrite posts
                                 // to the UI thread.
                                 onGroupInvite = { im ->
+                                    // Group invitations are NOT
+                                    // filtered by the resident mute
+                                    // (M6 step 53): the invitation
+                                    // carries the inviter's name only,
+                                    // never their id — the wire's
+                                    // from-agent id IS the group id
+                                    // (VrGroupInviteLog), so there is
+                                    // no resident id to match. The
+                                    // wearer can still mute the
+                                    // inviter from their profile; the
+                                    // invitation itself stays until
+                                    // answered or dismissed.
                                     groupInviteLog = groupInviteLog.appendIncoming(im, viewerSession?.agentUuid)
                                     // The invitation carries no group
                                     // name (step 52): ask the

@@ -58,11 +58,11 @@ legacy `"0 <null-uuid> <name>|\n"` by-name form.
 The vendored trunk codec (`MuteListCodec` in
 `Models.kt`) parses it (malformed lines are
 skipped, never failing the whole list), formats it,
-and computes its `LLCRC` (IEEE CRC-32). Only the
-object-type entries seed the VR mute set:
-resident / group / by-name entries are parsed —
-and cached, in the raw text — but never suppress a
-dialog, the step-35 scope (objects only).
+and computes its `LLCRC` (IEEE CRC-32). The object-type
+entries seed the VR mute set, and — since step 53
+(docs/M6-MUTE-RESIDENT.md) — the resident-type entries
+seed it too; group / by-name entries are parsed — and
+cached, in the raw text — but never suppress anything.
 
 ## The model
 

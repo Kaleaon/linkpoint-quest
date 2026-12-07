@@ -42,11 +42,13 @@ import java.util.UUID
  *   the last packet carries the EOF bit
  *   (`0x80000000`). Completion parses the bytes as
  *   the pipe-delimited mute file
- *   (`MuteListCodec.parse`) and seeds only the
- *   object-type entries — resident / group / by-name
- *   entries are parsed (and cached, in the raw text)
- *   but never suppress a dialog: this step mutes
- *   objects only, the step-35 scope.
+ *   (`MuteListCodec.parse`) and seeds the object-type
+ *   entries — and, since M6 step 53
+ *   (docs/M6-MUTE-RESIDENT.md), the resident-type
+ *   entries too. Group / by-name entries are parsed
+ *   (and cached, in the raw text) but never suppress
+ *   anything: this step mutes objects and residents
+ *   only, the step-35 + step-53 scope.
  *
  * Honesty rules, all harness-checked:
  * - The xfer id is ours: an incrementing counter
@@ -78,10 +80,12 @@ import java.util.UUID
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** The grid's mute list, reduced to what VR suppresses: the object-type entries. */
+/** The grid's mute list, reduced to what VR suppresses: the object-type and resident-type entries. */
 data class MuteListSeed(
     /** The object ids that suppress dialogs / permission requests ([VrMute]). */
     val objectIds: Set<UUID>,
+    /** The resident ids that suppress their IMs, offers, lures and typing ([VrMute], M6 step 53). */
+    val residentIds: Set<UUID> = emptySet(),
     /** The full parsed list — every type — as the file carries it. */
     val entries: List<MuteEntry>,
     /** The `LLCRC` of the file bytes, for the next `MuteListRequest`. */
@@ -309,12 +313,16 @@ class MuteListFetch {
         received.reset()
     }
 
-    /** Build the seed from one file's text + CRC: only object-type entries suppress. */
+    /** Build the seed from one file's text + CRC: the object-type and resident-type entries suppress. */
     private fun seedFrom(rawText: String, crc: Long): MuteListSeed {
         val entries = MuteListCodec.parse(rawText)
         return MuteListSeed(
             objectIds = entries
                 .filter { it.type == MuteType.OBJECT }
+                .map { it.id }
+                .toSet(),
+            residentIds = entries
+                .filter { it.type == MuteType.AGENT }
                 .map { it.id }
                 .toSet(),
             entries = entries,

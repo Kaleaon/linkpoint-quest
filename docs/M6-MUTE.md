@@ -137,7 +137,9 @@ silently.
 - No muting of residents, groups, or by-name entries
   — only objects, only from the two script views.
   The wire carries the other types; the views do
-  not offer them yet.
+  not offer them yet. (Residents landed later as
+  step 53 — docs/M6-MUTE-RESIDENT.md — from the
+  profile view, not from here.)
 - No Layer 2 — a muted object's pose stream, if it
   ever speaks one, is not filtered here; the mute
   silences its dialogs and permission requests only.

@@ -209,6 +209,22 @@ data class VrFriendLog(
         return copy(entries = entries + (sessionId to answered))
     }
 
+    /**
+     * Drops every entry from one resident (M6 step 53
+     * — docs/M6-MUTE-RESIDENT.md): muting them drops
+     * their queued friendship offers at once, so a
+     * muted resident's unanswered offers never sit in
+     * the view. The latest re-points at the newest
+     * remaining entry (or null when none remain) —
+     * never at a dropped one. A resident with no
+     * entries returns this log unchanged.
+     */
+    fun withoutResident(residentId: UUID): VrFriendLog {
+        val kept = entries.filterValues { it.fromId != residentId }
+        if (kept.size == entries.size) return this
+        return copy(entries = kept, latestSessionId = kept.keys.lastOrNull())
+    }
+
     /** The log emptied (a disconnect clears it — a new region is a new conversation). */
     fun clear(): VrFriendLog = EMPTY
 

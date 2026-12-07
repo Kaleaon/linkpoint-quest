@@ -116,6 +116,9 @@ the list lives where the threads do.
 
 ## Step 50 — remove a friend from VR (Dec 6, 2026)
 
+Landed Dec 6, 2026 (remote 0a7cb7beec6e06024be358aa34b5179db7e2164c). Still
+UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+
 The flat viewer ends friendships from its friends list; VR
 had no way to remove anyone — the wearer could only watch a
 friend go offline. This step closes that gap, both ways: the

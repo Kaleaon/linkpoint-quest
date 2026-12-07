@@ -120,7 +120,7 @@ here has run on a Quest.
 
 ## Verification
 
-ProbeHarness section 113 (10 checks, harness 1787
+ProbeHarness section 113 (12 checks, harness 1789
 total): the DEST_GROUP bit (2, the base's value); the
 flags byte written (2 for a group gift, 0 by default);
 the group-shaped validation (a whole amount within the

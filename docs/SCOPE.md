@@ -1603,8 +1603,8 @@ section, docs/M2-RIG-PLACEMENT.md.
   list + the group-shaped validation (no self check — a
   group id is never the wearer) + the GROUP_PAY_AMOUNT
   keyboard field, separate state from the resident one.
-  Host-verified by ProbeHarness section 113 (10 checks,
-  harness 1787 total). Still owed: first run on a Quest.
+  Host-verified by ProbeHarness section 113 (12 checks,
+  harness 1789 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

@@ -9,6 +9,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.GroupInfo
+import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
@@ -502,6 +503,7 @@ import app.linkpoint.quest.xr.GroupInvitePanelMode
 import app.linkpoint.quest.xr.GroupInvitePanelState
 import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.VrGroupInviteLog
+import app.linkpoint.quest.xr.VrGroupProfiles
 import app.linkpoint.quest.xr.listedInvites
 import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
 import app.linkpoint.quest.xr.VrBalance
@@ -21577,6 +21579,224 @@ fun main(args: Array<String>) {
             .appendIncoming(inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "two", inviteSession2, inviteBucket(0)), chatOwn)
         val listed = log.listedInvites()
         listed.size == 2 && listed[0].sessionId == inviteSession2 && listed[1].sessionId == inviteSession
+    }
+
+    // --- 106. M6, step 52 — the group-profile lookup for
+    // invite rows (docs/M6-GROUP-PROFILE.md): the invitation
+    // carries no group name, so the dataserver is asked for
+    // it — a reliable GroupProfileRequest (Low 351) per group,
+    // answered by a GroupProfileReply (Low 352) whose name
+    // joins this login's cache — and the invite rows prefix
+    // it while the detail shows it on a GROUP line, reading
+    // "GROUP: ..." until the lookup answers. A group is asked
+    // for at most once per login; a send with nowhere to go
+    // retries on the next open.
+    val groupProfileFounderId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+    val groupProfileInsigniaId = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    val groupProfileOwnerId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd")
+    fun groupProfileReplyBody(
+        group: UUID = inviteGroup,
+        name: String = "Furries of the Grid",
+        charter: String = "We gather.",
+        memberTitle: String = "Member",
+        fee: Int = 300,
+        openEnrollment: Boolean = true,
+        members: Int = 42,
+        roles: Int = 3,
+        ownerRole: UUID? = null,
+    ): ByteArray {
+        val w = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(group).str1(name).str2(charter).bool(true).str1(memberTitle)
+            .u64(0L).uuid(groupProfileInsigniaId).uuid(groupProfileFounderId)
+            .s32(fee).bool(openEnrollment).s32(0).s32(members).s32(roles)
+            .bool(true).bool(false)
+        if (ownerRole != null) w.uuid(ownerRole)
+        return w.toByteArray()
+    }
+    fun inviteEntryNamed(): GroupInviteEntry = VrGroupInviteLog.EMPTY.appendIncoming(
+        inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+        chatOwn,
+    ).entry(inviteSession)!!
+    check("VrGroupProfiles starts empty: no name, and every group still needs asking for") {
+        val cache = VrGroupProfiles.EMPTY
+        cache.nameFor(inviteGroup) == null && cache.needsRequest(inviteGroup) &&
+            cache.nameFor(inviteGroup2) == null && cache.needsRequest(inviteGroup2)
+    }
+    check("withRequested marks a group asked-for so needsRequest goes false without a name") {
+        val cache = VrGroupProfiles.EMPTY.withRequested(inviteGroup)
+        !cache.needsRequest(inviteGroup) && cache.nameFor(inviteGroup) == null &&
+            cache.needsRequest(inviteGroup2)
+    }
+    check("withProfile caches the name and clears asked-for") {
+        val profile = GroupProfile(
+            inviteGroup, "Furries of the Grid", "We gather.", "Member",
+            groupProfileFounderId, groupProfileInsigniaId, 300, true, 42, 3,
+        )
+        val cache = VrGroupProfiles.EMPTY.withRequested(inviteGroup).withProfile(profile)
+        cache.nameFor(inviteGroup) == "Furries of the Grid" && !cache.needsRequest(inviteGroup)
+    }
+    check("withProfile with a blank name caches nothing but the id stays asked-for, so it never re-asks") {
+        val profile = GroupProfile(
+            inviteGroup, "   ", "We gather.", "Member",
+            groupProfileFounderId, groupProfileInsigniaId, 300, true, 42, 3,
+        )
+        val cache = VrGroupProfiles.EMPTY.withRequested(inviteGroup).withProfile(profile)
+        cache.nameFor(inviteGroup) == null && !cache.needsRequest(inviteGroup)
+    }
+    check("withProfile keeps the first group's name when a second group's reply lands") {
+        val first = GroupProfile(
+            inviteGroup, "Furries of the Grid", "We gather.", "Member",
+            groupProfileFounderId, groupProfileInsigniaId, 300, true, 42, 3,
+        )
+        val second = GroupProfile(
+            inviteGroup2, "Builders Anonymous", "We build.", "Member",
+            groupProfileFounderId, groupProfileInsigniaId, 0, true, 7, 1,
+        )
+        val cache = VrGroupProfiles.EMPTY.withProfile(first).withProfile(second)
+        cache.nameFor(inviteGroup) == "Furries of the Grid" &&
+            cache.nameFor(inviteGroup2) == "Builders Anonymous"
+    }
+    check("withRequestFailed un-marks the group so the view retries it, keeping a cached name") {
+        val profile = GroupProfile(
+            inviteGroup, "Furries of the Grid", "We gather.", "Member",
+            groupProfileFounderId, groupProfileInsigniaId, 300, true, 42, 3,
+        )
+        val named = VrGroupProfiles.EMPTY.withProfile(profile).withRequestFailed(inviteGroup)
+        val unnamed = VrGroupProfiles.EMPTY.withRequested(inviteGroup).withRequestFailed(inviteGroup)
+        named.nameFor(inviteGroup) == "Furries of the Grid" && !named.needsRequest(inviteGroup) &&
+            unnamed.nameFor(inviteGroup) == null && unnamed.needsRequest(inviteGroup)
+    }
+    check("groupProfileRequest is reliable Low 351 with agent, session, group in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.groupProfileRequest(agent, session, inviteGroup)
+        val r = WireReader(out.body)
+        out.id == Msg.GroupProfileRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == inviteGroup &&
+            r.remaining == 0
+    }
+    check("Messages.parse decodes GroupProfileReply field-for-field") {
+        val parsed = Messages.parse(Msg.GroupProfileReply, groupProfileReplyBody())
+        parsed is Incoming.GroupProfileReply &&
+            parsed.profile.groupId == inviteGroup &&
+            parsed.profile.name == "Furries of the Grid" &&
+            parsed.profile.charter == "We gather." &&
+            parsed.profile.memberTitle == "Member" &&
+            parsed.profile.founderId == groupProfileFounderId &&
+            parsed.profile.insigniaId == groupProfileInsigniaId &&
+            parsed.profile.membershipFee == 300 &&
+            parsed.profile.openEnrollment &&
+            parsed.profile.memberCount == 42 &&
+            parsed.profile.roleCount == 3
+    }
+    check("Messages.parse decodes a GroupProfileReply with a trailing OwnerRole the same way") {
+        val parsed = Messages.parse(
+            Msg.GroupProfileReply,
+            groupProfileReplyBody(ownerRole = groupProfileOwnerId),
+        )
+        parsed is Incoming.GroupProfileReply &&
+            parsed.profile.groupId == inviteGroup &&
+            parsed.profile.name == "Furries of the Grid"
+    }
+    check("requestGroupProfile sends a reliable GroupProfileRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestGroupProfile(inviteGroup)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupProfileRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == inviteGroup && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestGroupProfile before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.requestGroupProfile(inviteGroup) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("region connect delivers GroupProfileReply to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.GroupProfileReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupProfile = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.GroupProfileReply, groupProfileReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 &&
+            seen[0].profile.groupId == inviteGroup &&
+            seen[0].profile.name == "Furries of the Grid" &&
+            seen[0].profile.membershipFee == 300
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("GroupInviteEntry.describe prefixes the resolved group name and reads plain without one") {
+        val entry = inviteEntryNamed()
+        entry.describe("Furries of the Grid") == "Furries of the Grid - Pyn: join us" &&
+            entry.describe() == "Pyn: join us" &&
+            entry.describe("") == "Pyn: join us" &&
+            entry.describe("   ") == "Pyn: join us" &&
+            entry.copy(text = "").describe("Furries of the Grid") == "Furries of the Grid - Pyn"
+    }
+    check("group invite detail render draws the resolved name and GROUP ... while it has not landed") {
+        val entry = inviteEntryNamed()
+        val (lx, ly, lw, lh) = formRectPx(GroupInviteDetailLayout.detailArea, 1024, 512)
+        val unnamed = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.INVITE, invite = entry), 1024, 512,
+        )
+        val named = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.INVITE, invite = entry,
+                groupNames = mapOf(inviteGroup to "Furries of the Grid"),
+            ),
+            1024, 512,
+        )
+        !unnamed.contentEquals(named) &&
+            formCount(named, 1024, lx, ly, lw, lh, 235, 240, 245) >
+                formCount(unnamed, 1024, lx, ly, lw, lh, 235, 240, 245)
+    }
+    check("group invite list render prefixes the resolved name on the row") {
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(0)),
+            chatOwn,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        val unnamed = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.LIST, invites = log.listedInvites()), 1024, 512,
+        )
+        val named = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.LIST, invites = log.listedInvites(),
+                groupNames = mapOf(inviteGroup to "Furries of the Grid"),
+            ),
+            1024, 512,
+        )
+        !unnamed.contentEquals(named) &&
+            formCount(named, 1024, lx, ly, lw, lh, 235, 240, 245) >
+                formCount(unnamed, 1024, lx, ly, lw, lh, 235, 240, 245)
+    }
+    check("group invite detail render with a very long group name clips without crashing") {
+        val entry = inviteEntryNamed()
+        val pixels = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.INVITE, invite = entry,
+                groupNames = mapOf(inviteGroup to "Furries of the Grid ".repeat(20).trim()),
+            ),
+            1024, 512,
+        )
+        pixels.size == 1024 * 512 * 4
     }
 
     println()

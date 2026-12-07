@@ -1436,6 +1436,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   the flat status line. Host-verified by ProbeHarness section
   105 (25 checks, harness 1695 total). Still owed: first run on
   a Quest.
+- [x] Group-profile lookup for invite rows, step 52 (landed Dec 6,
+  2026 — docs/M6-GROUP-PROFILE.md): the pure-Kotlin
+  `VrGroupProfiles` cache (the resolved group names by group id
+  + the ids already asked for, one request per group per login,
+  a blank-name reply caching nothing while the id stays
+  asked-for, a send with nowhere to go retrying on the next
+  open) + the region connect's `requestGroupProfile` (a reliable
+  GroupProfileRequest, Low 351 — the trunk's builder,
+  byte-identical to linkpoint-base's, so no SEAM entry is owed)
+  + `onGroupProfile` (the trunk's GroupProfileReply decode, Low
+  352, including the optional trailing OwnerRole) + the invite
+  detail's GROUP line (the resolved name, "..." until the lookup
+  answers) and the list rows' name prefix, asked for on arrival,
+  on list open, and on detail open, named on the flat status
+  line too. Host-verified by ProbeHarness section 106 (16
+  checks, harness 1711 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

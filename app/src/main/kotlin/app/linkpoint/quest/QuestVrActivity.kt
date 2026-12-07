@@ -175,6 +175,7 @@ import app.linkpoint.quest.xr.GroupInvitePanelLayout
 import app.linkpoint.quest.xr.GroupInvitePanelMode
 import app.linkpoint.quest.xr.GroupInvitePanelState
 import app.linkpoint.quest.xr.VrGroupInviteLog
+import app.linkpoint.quest.xr.VrGroupProfiles
 import app.linkpoint.quest.xr.listedInvites
 import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
 import app.linkpoint.quest.xr.dialogTextToSend
@@ -942,6 +943,22 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupInviteLog: VrGroupInviteLog = VrGroupInviteLog.EMPTY
+
+    /**
+     * The group names this login (M6, step 52 —
+     * docs/M6-GROUP-PROFILE.md): the dataserver's
+     * GroupProfileReply names, keyed by group id, fed by the
+     * region connect's onGroupProfile listener. Volatile,
+     * like groupInviteLog: the region scope writes it while
+     * the UI thread reads it (the status line) and the loop
+     * thread reads it too (the pixels provider), and the
+     * model is an immutable value, so one volatile write
+     * swaps the whole cache — no torn reads. A fresh login
+     * starts empty (a new region is a new conversation);
+     * a disconnect clears it with the session.
+     */
+    @Volatile
+    private var groupProfiles: VrGroupProfiles = VrGroupProfiles.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -2640,6 +2657,7 @@ class QuestVrActivity : Activity() {
                 GroupInvitePanelState(
                     mode = GroupInvitePanelMode.INVITE,
                     invite = entry,
+                    groupNames = groupProfiles.names,
                     answering = sessionId in groupInviteAnswering,
                     hover = hover,
                     status = groupInviteStatus,
@@ -2649,6 +2667,7 @@ class QuestVrActivity : Activity() {
                 GroupInvitePanelState(
                     mode = GroupInvitePanelMode.LIST,
                     invites = groupInviteLog.listedInvites().take(GROUP_INVITE_PANEL_VISIBLE_INVITES),
+                    groupNames = groupProfiles.names,
                     hover = hover,
                     status = groupInviteStatus,
                     statusError = groupInviteStatusError,
@@ -4152,7 +4171,13 @@ class QuestVrActivity : Activity() {
                     val invite = invites.getOrNull(hit.index) ?: return
                     // Opening an invitation marks nothing — only
                     // an answer clears the unanswered count,
-                    // invitation by invitation.
+                    // invitation by invitation — but it asks for
+                    // the group's name when the lookup has not
+                    // answered yet (step 52): the arrival-time
+                    // request may have had nowhere to go, and
+                    // the detail reads "GROUP: ..." until the
+                    // name lands.
+                    requestGroupProfileFor(invite.groupId)
                     groupInviteSessionId = invite.sessionId
                     groupInviteStatus = ""
                 }
@@ -4215,6 +4240,15 @@ class QuestVrActivity : Activity() {
                 groupInviteOpen = true
                 groupInviteSessionId = null
                 groupInviteStatus = ""
+                // Opening the list asks for the names it does not
+                // have yet (step 52): an invitation that arrived
+                // before this login's cache, or whose arrival-time
+                // request had nowhere to go, gets its name here —
+                // the lookup dedups, so a group already asked for
+                // costs nothing.
+                groupInviteLog.listedInvites()
+                    .take(GROUP_INVITE_PANEL_VISIBLE_INVITES)
+                    .forEach { requestGroupProfileFor(it.groupId) }
                 return
             }
             when (val hit = GroupPanelLayout.hitAt(click.u, click.v)) {
@@ -5706,6 +5740,31 @@ class QuestVrActivity : Activity() {
             profiles = profiles.markFailed(peerId)
             profileStatus = "NOT CONNECTED"
             profileStatusError = true
+        }
+    }
+
+    /**
+     * Ask the dataserver for one group's name (M6
+     * group-profile lookup, step 52 —
+     * docs/M6-GROUP-PROFILE.md) — loop thread or region
+     * scope. A group already named, or already asked for, is
+     * never re-asked: the cache's [VrGroupProfiles
+     * .needsRequest] is the dedup, so an invitation arriving,
+     * the invite list opening, and the detail opening all
+     * call this and only the first one sends. The send
+     * itself rides the circuit's thread-safe `send`, so the
+     * loop thread may call it; the cache write is one
+     * volatile swap, like the region scope's own merges. A
+     * send with nowhere to go (not connected) un-marks the
+     * group, so opening the view again retries it — a
+     * request that never went out never reads as a profile
+     * still coming.
+     */
+    private fun requestGroupProfileFor(groupId: UUID) {
+        if (!groupProfiles.needsRequest(groupId)) return
+        groupProfiles = groupProfiles.withRequested(groupId)
+        if (regionConnect?.requestGroupProfile(groupId) != true) {
+            groupProfiles = groupProfiles.withRequestFailed(groupId)
         }
     }
 
@@ -7431,7 +7490,7 @@ class QuestVrActivity : Activity() {
      */
     private fun groupInviteLine(): String {
         val latest = groupInviteLog.latestEntry ?: return ""
-        return " — Group invite: ${latest.describe()}" +
+        return " — Group invite: ${latest.describe(groupProfiles.nameFor(latest.groupId))}" +
             if (groupInviteLog.totalUnanswered > 0) " (${groupInviteLog.totalUnanswered} unanswered)" else ""
     }
 
@@ -8136,6 +8195,13 @@ class QuestVrActivity : Activity() {
                         groupInviteStatus = ""
                         groupInviteStatusError = false
                         groupInviteAnswering = emptySet()
+                        // The group names go with it (M6, step
+                        // 52): same fresh-conversation rule — a
+                        // name from the old region is not a name
+                        // in the new one, and the lookup re-asks
+                        // for the groups the new region's
+                        // invitations name.
+                        groupProfiles = VrGroupProfiles.EMPTY
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -8668,6 +8734,14 @@ class QuestVrActivity : Activity() {
                                 // to the UI thread.
                                 onGroupInvite = { im ->
                                     groupInviteLog = groupInviteLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    // The invitation carries no group
+                                    // name (step 52): ask the
+                                    // dataserver for it now, so the
+                                    // name is there when the wearer
+                                    // opens the invite — the lookup
+                                    // dedups, so a re-invitation to
+                                    // the same group costs nothing.
+                                    requestGroupProfileFor(im.fromAgentId)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Friends presence (M6 friends list,
@@ -8857,6 +8931,20 @@ class QuestVrActivity : Activity() {
                                     ) {
                                         regionScope.launch { regionConnect?.resolveDisplayNames(setOf(partner)) }
                                     }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // A group's profile (M6 group-profile
+                                // lookup, step 52 —
+                                // docs/M6-GROUP-PROFILE.md): the name
+                                // joins this login's group-name cache
+                                // — the invite rows rename at once
+                                // when it lands, and the flat status
+                                // line re-renders with it. The
+                                // callback fires on the region scope,
+                                // so the rewrite posts to the UI
+                                // thread.
+                                onGroupProfile = { reply ->
+                                    groupProfiles = groupProfiles.withProfile(reply.profile)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The wearer's L$ balance (M6

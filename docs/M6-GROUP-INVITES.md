@@ -122,9 +122,10 @@ online IM and the offline capability.
 - The group's NAME is not in the invitation: the grid sends the
   group's id, the inviter's name, the message, the fee and the
   role id — no display name. The view shows the inviter, the
-  message and the fee, and never invents a group name. A
-  group-profile lookup (the `GroupProfile` capability) that names
-  the group is a later chunk, not this step.
+  message and the fee, and never invents a group name; the name
+  arrives through the group-profile lookup (step 52,
+  docs/M6-GROUP-PROFILE.md), which asks the dataserver for it
+  once per group per login.
 - The quest has no resident mute yet (the mute surface covers
   objects only — docs/M6-MUTE.md), so unlike the flat viewer this
   log does not filter invitations from muted residents: there is

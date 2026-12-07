@@ -600,6 +600,22 @@ class RegionConnect(
      */
     private val onProfile: ((Incoming.AvatarProperties) -> Unit)? = null,
     /**
+     * Called with a group's profile (M6 group-profile
+     * lookup, step 52 — docs/M6-GROUP-PROFILE.md): the
+     * decoded `Incoming.GroupProfileReply`
+     * (GroupProfileReply, Low 352), as the circuit delivers
+     * it. The simulator sends it in answer to the
+     * [requestGroupProfile] this connect makes — the
+     * listener's model caches the name by group id, and a
+     * reply for a group nobody asked about is cached all the
+     * same (the grid only answers a request, so an unasked
+     * reply cannot arrive). Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onGroupProfile: ((Incoming.GroupProfileReply) -> Unit)? = null,
+    /**
      * Called with the wearer's L$ balance (M6 balance, step 48 —
      * docs/M6-BALANCE.md): the decoded `Incoming.MoneyBalance`
      * (MoneyBalanceReply, Low 314), as the circuit delivers it.
@@ -1595,6 +1611,16 @@ class RegionConnect(
                 // without affecting the connection.
                 onProfile?.invoke(m)
             }
+            is Incoming.GroupProfileReply -> {
+                // A group's profile (M6 group-profile lookup,
+                // step 52 — docs/M6-GROUP-PROFILE.md): the reply
+                // goes to the listener (the activity's group-name
+                // cache); the connect itself never answers a
+                // profile on its own, and a missing listener
+                // drops the reply without affecting the
+                // connection.
+                onGroupProfile?.invoke(m)
+            }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
                 // docs/M6-BALANCE.md): the reply goes to the
@@ -2207,6 +2233,32 @@ class RegionConnect(
         c.send(
             Messages.avatarPropertiesRequest(
                 agentId(), sessionId(), avatarId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one group's profile (M6
+     * group-profile lookup, step 52 —
+     * docs/M6-GROUP-PROFILE.md): a reliable
+     * GroupProfileRequest (Low 351) carrying our agent +
+     * session ids and the group id. The reply arrives as
+     * `Incoming.GroupProfileReply` on the [onGroupProfile]
+     * listener — the caller owns the cache (the activity
+     * marks the id asked-for before this returns, and
+     * un-marks it when it returns false, so a failed send
+     * never reads as a profile still coming). Returns false
+     * — and sends nothing — when not CONNECTED or with no
+     * circuit: a request before the movement completes, or
+     * after a disconnect, has nowhere to go.
+     */
+    fun requestGroupProfile(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupProfileRequest(
+                agentId(), sessionId(), groupId,
             ),
         )
         return true

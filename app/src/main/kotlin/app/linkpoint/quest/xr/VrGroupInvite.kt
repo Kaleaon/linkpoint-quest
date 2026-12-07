@@ -102,10 +102,15 @@ import java.util.UUID
  *   message.
  * - The group's NAME is not in the invitation: the grid
  *   sends the group's id, the inviter's name, the message,
- *   the fee and the role id — no display name. The view shows
- *   the inviter, the message and the fee, and never invents
- *   a group name; a group-profile lookup (the `GroupProfile`
- *   capability) is a later chunk, named in the doc.
+ *   the fee and the role id — no display name. The view
+ *   shows the inviter, the message and the fee, and never
+ *   invents a group name; the name arrives through the
+ *   group-profile lookup (step 52, docs/M6-GROUP-PROFILE.md
+ *   — [VrGroupProfiles]), which asks the dataserver for it
+ *   once per group per login and prefixes it on the rows and
+ *   the detail once it lands. Until it lands the detail
+ *   reads "GROUP: ..." and the rows read without a prefix —
+ *   the invitation is real, the name is only missing.
  * - A re-invitation of an unanswered session replaces the
  *   entry (same invitation, possibly updated text); a
  *   re-invitation of an answered session is ignored — the
@@ -174,8 +179,18 @@ data class GroupInviteEntry(
     val offline: Boolean,
     val answer: GroupInviteAnswerState = GroupInviteAnswerState.PENDING,
 ) {
-    /** "Pyn" — the inviter, or the invitation's text when the grid sent one, as the status line shows it. */
-    fun describe(): String = if (text.isBlank()) fromName else "$fromName: $text"
+    /**
+     * "Pyn" — the inviter, or the invitation's text when the
+     * grid sent one, as the status line shows it — prefixed
+     * with the group's name when [groupName] is known (step
+     * 52: "Furries - Pyn: join us"), so the wearer knows
+     * which group the invitation is for. The dash is ASCII:
+     * the panel font carries no em-dash.
+     */
+    fun describe(groupName: String? = null): String {
+        val who = if (text.isBlank()) fromName else "$fromName: $text"
+        return if (groupName.isNullOrBlank()) who else "$groupName - $who"
+    }
 
     /** "L$ 300" — or "FREE" when joining costs nothing — as the invite view shows it. */
     fun feeLine(): String = if (fee > 0) "L$ $fee" else "FREE"

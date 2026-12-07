@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import java.util.UUID
 import kotlin.math.max
 
 /**
@@ -51,8 +52,10 @@ import kotlin.math.max
  * it before opening the panel.
  *
  * The group's name is not in the invitation (see
- * [VrGroupInvite.kt]) — the detail shows the inviter, the
- * message and the fee, never an invented name.
+ * [VrGroupInvite.kt]) — the detail shows it once the
+ * group-profile lookup (step 52, docs/M6-GROUP-PROFILE.md)
+ * answers, and reads "GROUP: ..." until then, never an
+ * invented name; the list rows prefix it the same way.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -73,7 +76,12 @@ enum class GroupInvitePanelMode {
  * .listedInvites]); INVITE draws [invite] (the open
  * invitation, or null when the log cleared under it — the
  * activity falls back to the list) with its ACCEPT / DECLINE
- * buttons. [answering] is true while an offline invitation's
+ * buttons. [groupNames] is the resolved group names by group
+ * id (step 52 — [VrGroupProfiles]): the list rows prefix
+ * them and the detail shows them, so a name resolving while
+ * the view is open renames the rows at once, and an
+ * unresolved group reads without a prefix, never a UUID.
+ * [answering] is true while an offline invitation's
  * capability answer is in flight — the buttons draw dimmed
  * and are inert until it lands. [hover] is the loop thread's
  * live hover. [status] is the one-line confirmation /
@@ -83,6 +91,7 @@ data class GroupInvitePanelState(
     val mode: GroupInvitePanelMode,
     val invites: List<GroupInviteEntry> = emptyList(),
     val invite: GroupInviteEntry? = null,
+    val groupNames: Map<UUID, String> = emptyMap(),
     val answering: Boolean = false,
     val hover: LoginFormHover? = null,
     val status: String = "",
@@ -152,7 +161,7 @@ sealed interface GroupInviteDetailHit {
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
- * 48..300 — the chat log's area, four lines at 28 px pitch —
+ * 48..300 — the chat log's area, five lines at 28 px pitch —
  * ACCEPT / DECLINE at y 320..372, the composer's row, BACK at
  * y 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size. The rects are
@@ -195,23 +204,28 @@ object GroupInviteDetailLayout {
  * any size works — the layout is fractional, the font scales
  * with the height.
  *
- * LIST: one row per invitation — the inviter plus the message
- * ([GroupInviteEntry.describe]), with the answer state while
- * answered (" (ACCEPTED)" / " (DECLINED)") — unanswered rows
- * bright, answered rows dim, so the eye finds the unanswered
- * first; or the empty hint when no invitation exists yet, so
- * an empty log reads as empty, never as a broken panel.
- * INVITE: the invitation's details — FROM, MESSAGE (the
- * grid's own text, or "—" when the grid sent none), FEE
- * ("L$ 300", or "FREE" when joining costs nothing) and
- * STATUS (PENDING / ACCEPTED / DECLINED) — with ACCEPT and
- * DECLINE side by side and BACK under them; the answer
- * buttons draw teal while the invitation is unanswered and
- * dimmed once it is answered (or while its capability answer
- * is in flight), so an answered invitation never reads as
- * answerable. A row longer than the invite area clips to its
- * prefix; a status longer than the panel clips to its centred
- * prefix.
+ * LIST: one row per invitation — the group name when the
+ * lookup answered it, then the inviter plus the message
+ * ([GroupInviteEntry.describe] with the resolved name — an
+ * unresolved group reads without a prefix, never a UUID),
+ * with the answer state while answered (" (ACCEPTED)" /
+ * " (DECLINED)") — unanswered rows bright, answered rows
+ * dim, so the eye finds the unanswered first; or the empty
+ * hint when no invitation exists yet, so an empty log reads
+ * as empty, never as a broken panel.
+ * INVITE: the invitation's details — GROUP (the resolved
+ * name, or "..." while the lookup has not answered — the
+ * dots are ASCII, so the panel font carries them), FROM,
+ * MESSAGE (the grid's own text, or "—" when the grid sent
+ * none), FEE ("L$ 300", or "FREE" when joining costs
+ * nothing) and STATUS (PENDING / ACCEPTED / DECLINED) — with
+ * ACCEPT and DECLINE side by side and BACK under them; the
+ * answer buttons draw teal while the invitation is
+ * unanswered and dimmed once it is answered (or while its
+ * capability answer is in flight), so an answered
+ * invitation never reads as answerable. A row longer than
+ * the invite area clips to its prefix; a status longer than
+ * the panel clips to its centred prefix.
  */
 fun renderGroupInvitePanelPixels(
     state: GroupInvitePanelState,
@@ -237,12 +251,14 @@ fun renderGroupInvitePanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (invite != null) {
-            // The details: FROM, MESSAGE, FEE, STATUS — one
-            // line each in the log's area. The message is the
-            // grid's own text; when the grid sent none the
-            // line reads "—", never an invented message. The
-            // group's name is not in the invitation, so no
-            // line pretends to name it.
+            // The details: GROUP, FROM, MESSAGE, FEE, STATUS —
+            // one line each in the log's area. The group name is
+            // the lookup's answer (step 52); while it has not
+            // landed the line reads "GROUP: ..." — the dots are
+            // ASCII, so the panel font carries them — never an
+            // invented name and never a UUID. The message is the
+            // grid's own text; when the grid sent none the line
+            // reads "—", never an invented message.
             val (lx, ly, lw) = intArrayOf(
                 (GroupInviteDetailLayout.detailArea.x * width).toInt(),
                 (GroupInviteDetailLayout.detailArea.y * height).toInt(),
@@ -251,6 +267,7 @@ fun renderGroupInvitePanelPixels(
             val linePitch = pxScale(14, height) * 2
             val maxChars = max(1, lw / (6 * lineScale))
             val lines = listOf(
+                "GROUP: ${state.groupNames[invite.groupId] ?: "..."}",
                 "FROM: ${invite.fromName}",
                 "MESSAGE: ${invite.text.ifBlank { "—" }}",
                 "FEE: ${invite.feeLine()}",
@@ -355,7 +372,7 @@ fun renderGroupInvitePanelPixels(
             shown.forEachIndexed { i, invite ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val row = buildString {
-                    append(invite.describe())
+                    append(invite.describe(state.groupNames[invite.groupId]))
                     when (invite.answer) {
                         GroupInviteAnswerState.ACCEPTED -> append(" (ACCEPTED)")
                         GroupInviteAnswerState.DECLINED -> append(" (DECLINED)")

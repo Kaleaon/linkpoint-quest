@@ -55,16 +55,17 @@ exactly where they were, so no SEAM entry is owed.
 - The profile picture: the entry carries the image id, but
   the panel is text — fetching the picture over GetTexture
   and drawing it is a later chunk, unchanged from step 46.
-- Editing our own profile: the dataserver's
-  AvatarPropertiesUpdate (Low 174) is a write the flat
-  viewer owns — VR reads profiles only, for now, unchanged
-  from step 46.
+- Editing our own profile's about text: landed as M6 step
+  86 (docs/M6-OWN-PROFILE-EDIT.md) — EDIT ABOUT on our own
+  profile sends the AvatarPropertiesUpdate (Low 174), and
+  the re-ask after a sent edit is the same refresh this doc
+  describes.
 - A manual refresh while the profile is open: the refresh
-  rides reopening, not a button — BACK is the panel's only
-  hit besides the composer row, and the panel has no free
-  band for a REFRESH row. Re-opening the profile re-asks;
-  a refresh button is a later chunk's layout decision, not
-  a squeeze.
+  rides reopening (and the re-ask after a sent about edit),
+  not a button — BACK is the panel's only hit besides the
+  composer row and EDIT ABOUT, which now holds the free band
+  between BACK and the status line. A refresh button is a
+  later chunk's layout decision, not a squeeze.
 - The group mask on the inspector: still unrendered — the
   panel has no free band left for it, unchanged from step
   82. A group line is a later chunk's layout decision, not

@@ -77,7 +77,13 @@ import kotlin.math.max
  * is latched (M6 step 80 — the wearer is entering the
  * friendship message); [isFriend] while the peer is already
  * on the friends list (M6 step 80): the ADD FRIEND button
- * reads "FRIEND", dimmed and inert.
+ * reads "FRIEND", dimmed and inert. [isOwn] while the open
+ * profile is the wearer's own (M6 step 86): the EDIT ABOUT
+ * button draws, and only then — a peer's profile never
+ * offers to rewrite their about. [editAboutArmed] while the
+ * own-about arm is latched (M6 step 86 — the wearer is
+ * entering the new about text); [aboutDraft] the draft, so
+ * the button reads lit while the arm stands.
  */
 data class ProfilePanelState(
     val displayName: String = "",
@@ -94,9 +100,12 @@ data class ProfilePanelState(
     val lureArmed: Boolean = false,
     val friendArmed: Boolean = false,
     val isFriend: Boolean = false,
+    val isOwn: Boolean = false,
+    val editAboutArmed: Boolean = false,
+    val aboutDraft: String = "",
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, or ADD FRIEND. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, or EDIT ABOUT. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -136,6 +145,18 @@ sealed interface ProfilePanelHit {
      * list view.
      */
     object AddFriend : ProfilePanelHit
+    /**
+     * EDIT ABOUT — rewrites our own about text (M6, step
+     * 86): the first tap latches the own-about arm and opens
+     * the VR keyboard prefilled with the current about; the
+     * second tap, with the draft standing, sends the
+     * AvatarPropertiesUpdate. The button draws only while
+     * the open profile is our own — the hit still lands on
+     * a peer's profile (the rect is geometry, not state),
+     * and the activity answers it with silence, never with
+     * an edit.
+     */
+    object EditAbout : ProfilePanelHit
 }
 
 /**
@@ -147,7 +168,10 @@ sealed interface ProfilePanelHit {
  * ABOUT label 148, the wrapped ABOUT lines 176..260, URL 292
  * — OFFER TELEPORT left, MUTE middle and PAY right at y
  * 320..372, the composer row in thirds (M6, steps 47, 53
- * and 49) — BACK at y 392..436, the form's button rect, the status
+ * and 49) — BACK at y 392..436, the form's button rect, EDIT
+ * ABOUT full width at y 440..472 in the free band between
+ * BACK and the status line (M6, step 86 — drawn only while
+ * the open profile is our own), the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
  * profile reads as a detail view, not a new shape.
@@ -210,6 +234,18 @@ object ProfilePanelLayout {
     val friendButton = PanelRect(0.7441f, 0.625f, 0.2090f, 0.1016f)
 
     /**
+     * EDIT ABOUT — full width in the free band between BACK
+     * and the status line (M6, step 86): the band is 42 px at
+     * the default panel size, so one 32 px row fits with room
+     * on both sides. It draws only while the open profile is
+     * the wearer's own — a peer's profile leaves the band
+     * empty, as before — and the hit still lands there
+     * (the rect is geometry, not state), so the activity
+     * answers a peer's tap with silence, never with an edit.
+     */
+    val editAboutButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
+
+    /**
      * The profile hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK wins over OFFER TELEPORT, MUTE, PAY and ADD FRIEND — the rects do not
@@ -223,6 +259,7 @@ object ProfilePanelLayout {
         if (muteButton.contains(u, v)) return ProfilePanelHit.Mute
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
+        if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
         return null
     }
 }
@@ -501,6 +538,30 @@ fun renderProfilePanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // EDIT ABOUT: teal, full width in the free band between
+    // BACK and the status line (M6 step 86) — drawn only
+    // while the open profile is the wearer's own, so a peer's
+    // profile leaves the band empty, as before. Lit while
+    // the own-about arm is latched (the inventory buttons'
+    // discipline), so the wearer sees the second tap is the
+    // send.
+    if (state.isOwn) {
+        val (ex, ey, ew, eh) = intArrayOf(
+            (ProfilePanelLayout.editAboutButton.x * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.y * height).toInt(),
+            (ProfilePanelLayout.editAboutButton.w * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.h * height).toInt(),
+        )
+        val editHovered = state.hover?.let { ProfilePanelLayout.editAboutButton.contains(it.u, it.v) } ?: false
+        val editFill = if (state.editAboutArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, ex, ey, ew, eh, if (editHovered) BUTTON_FILL_HOVER else editFill)
+        if (editHovered) {
+            drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val editY = ey + (eh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT ABOUT", valueScale, ex + ew / 2, editY, BUTTON_TEXT)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

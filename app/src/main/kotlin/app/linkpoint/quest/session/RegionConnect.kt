@@ -27,6 +27,7 @@ import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
+import app.linkpoint.quest.xr.allowPublishOf
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
@@ -42,6 +43,7 @@ import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.Locomotion
 import app.linkpoint.quest.xr.LocomotionIntent
 import app.linkpoint.quest.xr.LureSend
+import app.linkpoint.quest.xr.maturePublishOf
 import app.linkpoint.quest.xr.MUTE_TYPE_GROUP
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.MUTE_TYPE_RESIDENT
@@ -53,6 +55,7 @@ import app.linkpoint.quest.xr.noticeAttachmentBucket
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
+import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
@@ -63,6 +66,7 @@ import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.noticeSendText
 import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.VrOutfit
+import app.linkpoint.quest.xr.ProfileEntry
 import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
 import java.io.IOException
@@ -2957,6 +2961,36 @@ class RegionConnect(
         c.send(
             Messages.avatarPropertiesRequest(
                 agentId(), sessionId(), avatarId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Rewrite our own profile's about text (M6 own-profile
+     * edit, step 86 — docs/M6-OWN-PROFILE-EDIT.md): a
+     * reliable AvatarPropertiesUpdate (Low 174) carrying the
+     * cached entry's whole record back — its image id,
+     * first-life image id, first-life about text and profile
+     * URL unchanged, the publish flags as the reply's Flags
+     * word read them — with only the about text new. The
+     * dataserver sends no reply to an update; the caller
+     * re-requests the profile (the step-85 refresh) so the
+     * panel shows the grid's record once it lands. Returns
+     * false — and sends nothing — when not CONNECTED or with
+     * no circuit.
+     */
+    fun updateOwnProfileAbout(entry: ProfileEntry, aboutText: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarPropertiesUpdate(
+                agentId(), sessionId(),
+                entry.imageId, entry.flImageId,
+                aboutText.take(OWN_PROFILE_ABOUT_MAX_LENGTH),
+                entry.flAboutText,
+                allowPublishOf(entry.flags), maturePublishOf(entry.flags),
+                entry.profileUrl,
             ),
         )
         return true

@@ -539,7 +539,18 @@ Dec 4, 2026 — the remote main head read this run).
   `createInventoryItem` (Low 305), ported field-for-field
   from linkpoint-base — the android trunk carries no builder
   for it — same divergence class as the step-16 port. New blob
-  `bbd9116cf6eea65260b8a7d5b4b0541970e60c4a`.
+  `bbd9116cf6eea65260b8a7d5b4b0541970e60c4a`. The blob moved
+  again Dec 7, 2026 (M6 step 86): `Incoming.AvatarProperties`
+  now also carries the reply's FLImageID + FLAboutText
+  (defaulted, so older constructions keep compiling), ported
+  field-for-field from linkpoint-base — the android trunk
+  reads and discards them — same divergence class as the
+  step-16 port. The `avatarPropertiesUpdate` builder (Low
+  174) the send rides needed no port: it was already in the
+  file, and it is verified field-for-field against Lumiya's
+  `AvatarPropertiesUpdate.PackPayload` this step, so no
+  divergence is owed for it. New blob
+  `745c145df1075415c376e6ac455cf991bbb5a1f7`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

@@ -96,9 +96,12 @@ on a panel one tap past the conversation.
   drawing it is a later chunk (the baked-texture path, steps
   M3, already fetches and uploads textures; the picture is the
   same shape with a different capability).
-- Editing our own profile: the dataserver's
-  AvatarPropertiesUpdate (Low 174) is a write the flat viewer
-  owns — VR reads profiles only, for now.
+- Editing our own profile's about text: landed as M6 step
+  86 (docs/M6-OWN-PROFILE-EDIT.md) — EDIT ABOUT on our own
+  profile sends the AvatarPropertiesUpdate (Low 174) with
+  the whole record back, only the about new. Editing the
+  first-life text, the profile URL or the publish flags
+  from VR is still a later chunk.
 - Profiles from anywhere but a thread: the radar and the
   friends list both open threads, so the profile is one tap
   past any of them — no second entry point was added.

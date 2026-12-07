@@ -81,6 +81,21 @@ sealed class Incoming {
     data class AvatarProperties(
         val avatarId: UUID, val imageId: UUID, val partnerId: UUID, val aboutText: String, val bornOn: String,
         val profileUrl: String, val flags: Long,
+        /**
+         * First-life picture (the reply's FLImageID) — the
+         * base carries it; the trunk used to discard it. M6
+         * step 86 carries it now so an about edit can send
+         * the whole record back (docs/M6-OWN-PROFILE-EDIT.md):
+         * an update that zeroed it would wipe the wearer's
+         * first-life picture.
+         */
+        val flImageId: UUID = UUID(0, 0),
+        /**
+         * First-life about text (FLAboutText) — likewise newly
+         * carried, for the same send-back; the base carries it
+         * too.
+         */
+        val flAboutText: String = "",
     ) : Incoming()
     /** AvatarAppearance (Low 158): baked texture entry, visual shape parameters, and hover offset for an avatar. */
     data class AvatarAppearance(
@@ -2261,9 +2276,9 @@ object Messages {
             Msg.KickUser -> { r.bytes(6); r.uuid(); r.uuid(); Incoming.KickUser(r.str2()) }
             Msg.AvatarPropertiesReply -> {
                 r.uuid(); val avatar = r.uuid()
-                val image = r.uuid(); r.uuid(); val partner = r.uuid()
-                val about = r.str2(); r.str1(); val born = r.str1(); val url = r.str1(); r.bin1()
-                Incoming.AvatarProperties(avatar, image, partner, about, born, url, r.u32())
+                val image = r.uuid(); val flImage = r.uuid(); val partner = r.uuid()
+                val about = r.str2(); val flAbout = r.str1(); val born = r.str1(); val url = r.str1(); r.bin1()
+                Incoming.AvatarProperties(avatar, image, partner, about, born, url, r.u32(), flImage, flAbout)
             }
             Msg.AvatarAppearance -> {
                 val avatar = r.uuid()

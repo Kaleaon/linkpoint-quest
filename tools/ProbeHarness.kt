@@ -508,6 +508,10 @@ import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.maturePublishOf
+import app.linkpoint.quest.xr.validateOwnAbout
 import app.linkpoint.quest.xr.OBJECT_INSPECT_DESCRIPTION_MAX_LINES
 import app.linkpoint.quest.xr.ObjectInspectEntry
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
@@ -3308,7 +3312,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "bbd9116cf6eea65260b8a7d5b4b0541970e60c4a"
+        gitBlobSha(bytes) == "745c145df1075415c376e6ac455cf991bbb5a1f7"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -20769,7 +20773,9 @@ fun main(args: Array<String>) {
         offer == ProfilePanelHit.OfferTeleport &&
             back == ProfilePanelHit.Back &&
             ProfilePanelLayout.hitAt(0.5f, 0.3f) == null &&
-            ProfilePanelLayout.hitAt(0.5f, 0.9f) == null &&
+            // y 0.9 used to miss; step 86 put EDIT ABOUT in the
+            // 0.8594..0.9219 band, so the miss point moved below it.
+            ProfilePanelLayout.hitAt(0.5f, 0.93f) == null &&
             ProfilePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
             ProfilePanelLayout.hitAt(0.5f, Float.NaN) == null
     }
@@ -27464,6 +27470,167 @@ fun main(args: Array<String>) {
         )
         refreshing.contentEquals(loaded) && failedRefresh.contentEquals(loaded) &&
             !refreshing.contentEquals(loading) && !failedRefresh.contentEquals(failed)
+    }
+
+    // --- 140. M6, step 86 — edit our own profile's about
+    // text from VR (docs/M6-OWN-PROFILE-EDIT.md): the
+    // dataserver's AvatarPropertiesUpdate (Low 174) carries
+    // the cached entry's whole record back — its image id,
+    // first-life image id, first-life about text and profile
+    // URL unchanged, the publish flags as the reply's Flags
+    // word read them — with only the about text new. The
+    // builder is verified field-for-field against Lumiya's
+    // PackPayload; the flags bits (0x1 allow, 0x2 mature)
+    // are the way Lumiya's own about-edit fragment reads
+    // them. The EDIT ABOUT button draws only while the open
+    // profile is our own.
+    check("own about flags read bit 0 allow-publish and bit 1 mature-publish") {
+        allowPublishOf(0L) == false && maturePublishOf(0L) == false &&
+            allowPublishOf(1L) == true && maturePublishOf(1L) == false &&
+            allowPublishOf(2L) == false && maturePublishOf(2L) == true &&
+            allowPublishOf(3L) == true && maturePublishOf(3L) == true &&
+            allowPublishOf(4L) == false && maturePublishOf(4L) == false
+    }
+    check("validateOwnAbout refuses only an unchanged draft; a blank draft clears") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        validateOwnAbout(entry, "Builder of small worlds.") == "ABOUT UNCHANGED" &&
+            validateOwnAbout(entry, "Builder of bigger worlds.") == null &&
+            validateOwnAbout(entry, "") == null
+    }
+    check("avatarPropertiesUpdate is a reliable Low 174 with the record's fields in Lumiya's order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val out = Messages.avatarPropertiesUpdate(
+            agentId = agent, sessionId = session,
+            imageId = profileImageId, flImageId = flImage,
+            aboutText = "Hello world.", flAboutText = "",
+            allowPublish = true, maturePublish = false, profileUrl = "",
+        )
+        val r = WireReader(out.body)
+        val overLong = Messages.avatarPropertiesUpdate(
+            agentId = agent, sessionId = session,
+            imageId = profileImageId, flImageId = flImage,
+            aboutText = "x".repeat(5000), flAboutText = "",
+            allowPublish = true, maturePublish = false, profileUrl = "",
+        )
+        val overReader = WireReader(overLong.body)
+        repeat(4) { overReader.uuid() }
+        out.id == Msg.AvatarPropertiesUpdate && out.reliable && out.body.size == 85 &&
+            // 85, not 82: the trunk's str1/str2 count the NUL
+            // terminator in the length (Wire.kt), so each of the
+            // three variable fields costs one byte more than the
+            // bare text length.
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == profileImageId && r.uuid() == flImage &&
+            r.str2() == "Hello world." && r.str1() == "" &&
+            r.bool() == true && r.bool() == false && r.str1() == "" &&
+            r.remaining == 0 && overReader.str2().length == OWN_PROFILE_ABOUT_MAX_LENGTH
+    }
+    check("Messages.parse decodes AvatarPropertiesReply carrying the first-life fields and flags") {
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val body = WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(profilePeerId).uuid(profileImageId).uuid(flImage).uuid(profilePartnerId)
+            .str2("Builder of small worlds.").str1("First life.").str1("2007-03-14")
+            .str1("https://example.invalid/pyn").bin1(byteArrayOf(0))
+            .u32(3L).toByteArray()
+        val parsed = Messages.parse(Msg.AvatarPropertiesReply, body)
+        parsed is Incoming.AvatarProperties &&
+            parsed.avatarId == profilePeerId && parsed.imageId == profileImageId &&
+            parsed.flImageId == flImage && parsed.flAboutText == "First life." &&
+            parsed.partnerId == profilePartnerId &&
+            parsed.aboutText == "Builder of small worlds." &&
+            parsed.bornOn == "2007-03-14" &&
+            parsed.profileUrl == "https://example.invalid/pyn" && parsed.flags == 3L
+    }
+    check("profileEntryOf carries the first-life fields and flags") {
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val props = Incoming.AvatarProperties(
+            profilePeerId, profileImageId, profilePartnerId,
+            "Builder of small worlds.", "2007-03-14",
+            "https://example.invalid/pyn", 3L, flImage, "First life.",
+        )
+        val entry = profileEntryOf(props)
+        entry == ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            flImage, "First life.", 3L,
+        )
+    }
+    check("region connect sends our about edit as a reliable AvatarPropertiesUpdate; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            flImage, "First life.", 3L,
+        )
+        val sent = rc.updateOwnProfileAbout(entry, "Builder of bigger worlds.")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 136 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profileImageId && r?.uuid() == flImage &&
+            r?.str2() == "Builder of bigger worlds." && r?.str1() == "First life." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.updateOwnProfileAbout(entry, "Builder of bigger worlds.")
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("profile layout: EDIT ABOUT hits its band and nothing else hits") {
+        ProfilePanelLayout.hitAt(0.5f, 0.8906f) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.5f, 0.855f) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.93f) == null &&
+            ProfilePanelLayout.hitAt(0.03f, 0.8906f) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.8906f) == null
+    }
+    check("profile render: EDIT ABOUT draws only for our own profile, lit while armed") {
+        val fixture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val base = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = fixture, partnerName = "Sen"),
+            1024, 512,
+        )
+        val own = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        val ownArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                isOwn = true, editAboutArmed = true,
+            ),
+            1024, 512,
+        )
+        val notOwnArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                editAboutArmed = true,
+            ),
+            1024, 512,
+        )
+        !own.contentEquals(base) && !ownArmed.contentEquals(own) &&
+            notOwnArmed.contentEquals(base)
+    }
+    check("PROFILE_ABOUT has a zero rect and no form field") {
+        LoginFormLayout.rect(LoginFormField.PROFILE_ABOUT) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PROFILE_ABOUT !in LoginFormLayout.formFields
     }
 
     println()

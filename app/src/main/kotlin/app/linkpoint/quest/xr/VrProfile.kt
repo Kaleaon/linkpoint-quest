@@ -58,7 +58,15 @@ const val PROFILE_ABOUT_MAX_LINES: Int = 4
  * profile URL (blank when none), and the profile image's
  * asset id (the zero UUID when the resident has no profile
  * picture — the image itself is not fetched: the panel is
- * text, and a picture fetch is a later chunk).
+ * text, and a picture fetch is a later chunk). The
+ * first-life picture id and first-life about text ride too
+ * (M6 step 86 — docs/M6-OWN-PROFILE-EDIT.md): an about edit
+ * sends the whole record back, and a send that zeroed them
+ * would wipe the wearer's first-life picture and text.
+ * [flags] is the reply's Flags word: bit 0 is allow-publish,
+ * bit 1 mature-publish (Lumiya's about-edit fragment reads
+ * them that way), so the edit preserves the wearer's publish
+ * choices instead of the builder's defaults.
  */
 data class ProfileEntry(
     val avatarId: UUID,
@@ -67,6 +75,9 @@ data class ProfileEntry(
     val partnerId: UUID,
     val profileUrl: String,
     val imageId: UUID,
+    val flImageId: UUID = UUID(0, 0),
+    val flAboutText: String = "",
+    val flags: Long = 0L,
 )
 
 /**
@@ -83,6 +94,9 @@ fun profileEntryOf(props: Incoming.AvatarProperties): ProfileEntry = ProfileEntr
     partnerId = props.partnerId,
     profileUrl = props.profileUrl,
     imageId = props.imageId,
+    flImageId = props.flImageId,
+    flAboutText = props.flAboutText,
+    flags = props.flags,
 )
 
 /**

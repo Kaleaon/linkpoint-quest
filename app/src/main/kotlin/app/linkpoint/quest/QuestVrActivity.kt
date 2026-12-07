@@ -328,6 +328,8 @@ import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.ROLE_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
+import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.validateOwnAbout
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
@@ -1043,6 +1045,26 @@ class QuestVrActivity : Activity() {
     private var friendRequestArmed: Boolean = false
     private var friendRequestDraft: String = ""
     private var friendRequestCursor: Int = 0
+
+    /**
+     * The own-about arm on the profile view (M6 own-profile
+     * edit, step 86): whether EDIT ABOUT is latched and the
+     * about draft the VR keyboard types. Loop-thread only,
+     * like the friend-request arm: the first EDIT ABOUT tap
+     * latches the arm and opens the keyboard on
+     * PROFILE_ABOUT, prefilled with the current about; DONE
+     * returns with the draft standing; the second tap sends
+     * the AvatarPropertiesUpdate. Closing the profile (BACK,
+     * or the chat panel) disarms it and clears the draft, so
+     * a standing draft can never fire later by surprise; a
+     * fresh login clears it too. The arm only ever latches
+     * while the open profile is our own — a peer's profile
+     * never shows the button, and a tap in the empty band
+     * answers with silence.
+     */
+    private var ownAboutArmed: Boolean = false
+    private var ownAboutDraft: String = ""
+    private var ownAboutCursor: Int = 0
 
     /**
      * The group-pay arm on the membership detail (M6 pay,
@@ -3372,6 +3394,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
+                    LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
                     LoginFormField.NOTICE_BODY -> noticeBodyDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
@@ -3396,6 +3419,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
+                    LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
                     LoginFormField.NOTICE_BODY -> noticeBodyCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
@@ -3837,6 +3861,14 @@ class QuestVrActivity : Activity() {
                 // as the mute button above it.
                 friendArmed = friendRequestArmed,
                 isFriend = peer?.let { friends.entries.containsKey(it) } ?: false,
+                // EDIT ABOUT reads the live agent id each frame
+                // (M6 step 86), so the button draws exactly while
+                // the open profile is our own — a peer's profile
+                // never offers it, and the arm's draft rides the
+                // state so the button reads lit while it stands.
+                isOwn = peer != null && peer == viewerSession?.agentUuid,
+                editAboutArmed = ownAboutArmed,
+                aboutDraft = ownAboutDraft,
                 // MUTE reads the live set each frame (M6 step
                 // 53), so a mute landing while the view is open
                 // dims its button the same frame — the same
@@ -6098,11 +6130,18 @@ class QuestVrActivity : Activity() {
                     friendRequestArmed = false
                     friendRequestDraft = ""
                     friendRequestCursor = 0
+                    // The own-about arm goes with it too (M6
+                    // step 86): a standing about can never
+                    // fire later by surprise either.
+                    ownAboutArmed = false
+                    ownAboutDraft = ""
+                    ownAboutCursor = 0
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
                 ProfilePanelHit.Mute -> muteResidentFromProfile()
                 ProfilePanelHit.Pay -> payFromProfile()
                 ProfilePanelHit.AddFriend -> offerFriendshipFromProfile()
+                ProfilePanelHit.EditAbout -> editOwnAboutFromProfile()
             }
             return
         }
@@ -7895,6 +7934,28 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = peer == null
                     }
+                    if (keyboardField == LoginFormField.PROFILE_ABOUT) {
+                        // DONE on the own-about keyboard returns to
+                        // the profile view with the draft standing
+                        // (M6 step 86): the status names the about
+                        // to apply, so the wearer sees the new text
+                        // before tapping EDIT ABOUT — or the
+                        // refusal, when the draft cannot be sent. A
+                        // blank draft clears the about, so the
+                        // status names that. The entry comes from
+                        // the live cache, so a profile that left
+                        // the cache under the keyboard reads as
+                        // gone, never as edited.
+                        val entry = profilePeer?.let { profiles.entryFor(it) }
+                        val refusal = entry?.let { validateOwnAbout(it, ownAboutDraft) }
+                        profileStatus = when {
+                            entry == null -> "PROFILE NO LONGER HERE"
+                            refusal != null -> refusal
+                            ownAboutDraft.isBlank() -> "CLEAR ABOUT"
+                            else -> "APPLY ABOUT TO $ownAboutDraft"
+                        }
+                        profileStatusError = entry == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // DONE on the group-pay keyboard returns
                         // to the membership detail with the draft
@@ -8132,6 +8193,20 @@ class QuestVrActivity : Activity() {
                         friendRequestCursor = result.cursor.coerceAtMost(friendRequestDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PROFILE_ABOUT) {
+                        // The own-about draft is the same, on the
+                        // PROFILE_ABOUT field (M6 step 86): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the profile view, not the form. The
+                        // draft is trimmed to the wire's Variable 2
+                        // field as it is typed, so the about the
+                        // wearer sees is the about the grid gets.
+                        val result = applyKeyboardEdit(ownAboutDraft, ownAboutCursor, edit) ?: return
+                        ownAboutDraft = result.text.take(OWN_PROFILE_ABOUT_MAX_LENGTH)
+                        ownAboutCursor = result.cursor.coerceAtMost(ownAboutDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // The group-pay draft is the same, on the
                         // GROUP_PAY_AMOUNT field (M6 step 59): the
@@ -8290,6 +8365,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.FRIEND_MESSAGE -> {}
+                // PROFILE ABOUT is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 86):
+                // the keyboard opens on it from the profile
+                // view, never from a form tap.
+                LoginFormField.PROFILE_ABOUT -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -9533,6 +9613,76 @@ class QuestVrActivity : Activity() {
         friendRequestCursor = 0
         profileStatus = "REQUEST SENT"
         profileStatusError = false
+    }
+
+    /**
+     * Rewrites our own profile's about text (M6, step 86 —
+     * docs/M6-OWN-PROFILE-EDIT.md) — loop thread. The
+     * role-description edit's shape, on our own profile: the
+     * first EDIT ABOUT tap latches the own-about arm and opens
+     * the VR keyboard on PROFILE_ABOUT, prefilled with the
+     * current about; DONE returns with the draft standing and
+     * the status naming the about to apply, or the refusal.
+     * The second tap sends the AvatarPropertiesUpdate through
+     * the region connect's `updateOwnProfileAbout` — the
+     * cached entry's whole record back, only the about new.
+     * A peer's profile never reaches here with an edit: the
+     * button draws only while the open profile is our own,
+     * and a tap in the empty band on a peer's profile returns
+     * silently. No entry (the profile never loaded) refuses
+     * with "NO PROFILE LOADED"; an unchanged draft refuses
+     * with "ABOUT UNCHANGED"; a blank draft is a real edit
+     * (it clears the about). A send with nowhere to go (not
+     * connected) stays armed, so the wearer retries instead
+     * of starting over. A sent edit disarms, clears the
+     * draft, says "ABOUT SAVED", and re-asks the profile —
+     * the dataserver sends no reply to an update, so the
+     * panel shows the grid's record once the refresh lands;
+     * the refresh is best-effort (the send just proved the
+     * circuit), and a missed one still heals on the next
+     * reopen, the step-85 rule. The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread may
+     * call it.
+     */
+    private fun editOwnAboutFromProfile() {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        val entry = profiles.entryFor(peer)
+        if (entry == null) {
+            profileStatus = "NO PROFILE LOADED"
+            profileStatusError = true
+            return
+        }
+        if (!ownAboutArmed) {
+            ownAboutArmed = true
+            ownAboutDraft = entry.aboutText
+            ownAboutCursor = ownAboutDraft.length
+            this.keyboardField = LoginFormField.PROFILE_ABOUT
+            keyboard.reset()
+            profileStatus = "TYPE THE NEW ABOUT"
+            profileStatusError = false
+            return
+        }
+        val applied = ownAboutDraft.take(OWN_PROFILE_ABOUT_MAX_LENGTH)
+        val refusal = validateOwnAbout(entry, applied)
+        if (refusal != null) {
+            profileStatus = refusal
+            profileStatusError = true
+            return
+        }
+        val sent = regionConnect?.updateOwnProfileAbout(entry, applied) ?: false
+        if (!sent) {
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+            return
+        }
+        ownAboutArmed = false
+        ownAboutDraft = ""
+        ownAboutCursor = 0
+        profileStatus = "ABOUT SAVED"
+        profileStatusError = false
+        profiles = profiles.markLoading(peer)
+        regionConnect?.requestProfile(peer)
     }
 
     /**
@@ -11497,6 +11647,10 @@ class QuestVrActivity : Activity() {
         friendRequestArmed = false
         friendRequestDraft = ""
         friendRequestCursor = 0
+        // The own-about arm goes with it too (M6 step 86).
+        ownAboutArmed = false
+        ownAboutDraft = ""
+        ownAboutCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -13373,6 +13527,12 @@ class QuestVrActivity : Activity() {
                         friendRequestArmed = false
                         friendRequestDraft = ""
                         friendRequestCursor = 0
+                        // The own-about arm disarms with its
+                        // draft too (M6 step 86) — the profile
+                        // itself closes with the panel above.
+                        ownAboutArmed = false
+                        ownAboutDraft = ""
+                        ownAboutCursor = 0
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0

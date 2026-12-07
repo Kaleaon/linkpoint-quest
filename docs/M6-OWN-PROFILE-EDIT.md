@@ -1,6 +1,6 @@
 # M6, step 86 — edit our own profile's about text from VR (Dec 7, 2026)
 
-Remote: <step sha — filled on landing>.
+Remote: 796257deab94c7612cf2b928c59aee6e3bc62c4b.
 
 Editing our own profile, from VR at last: the profile view
 gains EDIT ABOUT, and a tap rewrites the about text the

@@ -1,6 +1,6 @@
 # M6, step 70 — a group's roles, read from VR
 
-Landed Dec 7, 2026 — remote `TBD` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `c36a73433330be630066359794f1e498821d40b7` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

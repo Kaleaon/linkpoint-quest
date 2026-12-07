@@ -666,6 +666,10 @@ import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.membersTitle
 import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
+import app.linkpoint.quest.xr.GROUP_POWERS_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GROUP_POWERS
+import app.linkpoint.quest.xr.GROUP_POWER_LAND_RETURN_COMPOSITE
+import app.linkpoint.quest.xr.GroupPowerLine
 import app.linkpoint.quest.xr.GROUP_ROLES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupRolesDetailHit
 import app.linkpoint.quest.xr.GroupRolesDetailLayout
@@ -675,10 +679,17 @@ import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.VrGroupRoles
+import app.linkpoint.quest.xr.groupPowerLines
+import app.linkpoint.quest.xr.groupPowersTitle
+import app.linkpoint.quest.xr.namedPowerCount
+import app.linkpoint.quest.xr.powerLinesPageCount
+import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.roleDescriptionLines
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
 import app.linkpoint.quest.xr.rolesTitle
+import app.linkpoint.quest.xr.unknownPowerBits
+import app.linkpoint.quest.xr.unknownPowerBitsLabel
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
@@ -25136,6 +25147,218 @@ fun main(args: Array<String>) {
             !formIs(formPx(without, 1024, 56, 264), 45, 212, 191) &&
             !formIs(formPx(without, 1024, 536, 264), 45, 212, 191) &&
             !withBoth.contentEquals(without)
+    }
+
+    // --- 125. M6, step 71 — a role's named powers, read from VR
+    // (docs/M6-GROUP-POWERS.md): the powers bitmask step 70
+    // rode on the model becomes the names the viewer lists —
+    // Lumiya's SLGroupInfo table verbatim (47 single-bit
+    // powers, bits 1..45, 47 and 48), grouped under the
+    // wiki's sections, with bits 0 and 46 and anything above
+    // 48 reading as an unknown-bits line instead of an
+    // invented name. The role detail gains a POWERS button
+    // (the teleport HISTORY button's shape) opening a
+    // paged, read-only powers view.
+    fun powerBit(label: String): Long = GROUP_POWERS.first { it.label == label }.bit
+    check("GROUP_POWERS holds 47 single-bit powers in ascending bit order, Lumiya's table verbatim") {
+        val bits = GROUP_POWERS.map { it.bit }
+        GROUP_POWERS.size == 47 && bits == bits.sorted() && bits.toSet().size == 47 &&
+            bits.all { it != 0L && (it and (it - 1L)) == 0L } &&
+            powerBit("Invite People to this Group") == 2L &&
+            powerBit("Eject Members from this Group") == 4L &&
+            powerBit("Create new Roles") == 16L &&
+            powerBit("Deed land and buy land for group") == 4096L &&
+            powerBit("Join group chat") == 65536L &&
+            powerBit("Eject and freeze Residents on parcels") == 4294967296L &&
+            powerBit("Send group notices") == 4398046511104L &&
+            powerBit("Show members in group search") == 140737488355328L &&
+            powerBit("Return group-owned objects") == 281474976710656L &&
+            bits.min() == 2L && bits.max() == 281474976710656L &&
+            // Bits 0 and 46 carry no name in Lumiya's table.
+            bits.none { it == 1L || it == 70368744177664L }
+    }
+    check("the composite GP_LAND_RETURN is the three return bits, not a table entry") {
+        GROUP_POWER_LAND_RETURN_COMPOSITE ==
+            powerBit("Return objects set to group") or
+            powerBit("Return objects owned by others") or
+            powerBit("Return group-owned objects") &&
+            GROUP_POWER_LAND_RETURN_COMPOSITE == 281500746514432L &&
+            GROUP_POWERS.none { it.bit == GROUP_POWER_LAND_RETURN_COMPOSITE }
+    }
+    check("namedPowerCount counts the named powers a mask grants") {
+        // 0xFF carries bit 0, which no power names — seven
+        // named, not eight; 6 is INVITE + EJECT exactly.
+        namedPowerCount(0L) == 0 && namedPowerCount(0xFFL) == 7 &&
+            namedPowerCount(6L) == 2 && namedPowerCount(-1L) == 47 &&
+            namedPowerCount(GROUP_POWER_LAND_RETURN_COMPOSITE) == 3
+    }
+    check("groupPowerLines groups granted powers under one header per section, in bit order") {
+        // 0xFE is bits 1..7 — no bit 0, so no unknown-bits
+        // line rides the list.
+        val lines = groupPowerLines(0xFEL)
+        val mixed = groupPowerLines(65536L or 134217728L or 16777216L)
+        lines.size == 9 &&
+            lines[0] == GroupPowerLine.Section("MEMBERSHIP") &&
+            (lines[1] as GroupPowerLine.Power).power.label == "Invite People to this Group" &&
+            (lines[2] as GroupPowerLine.Power).power.label == "Eject Members from this Group" &&
+            (lines[3] as GroupPowerLine.Power).power.label == "Toggle Open Enrollment and change Enrollment Fee" &&
+            lines[4] == GroupPowerLine.Section("ROLES") &&
+            (lines[5] as GroupPowerLine.Power).power.label == "Create new Roles" &&
+            (lines[8] as GroupPowerLine.Power).power.label == "Assign Members to Assigner's Roles" &&
+            lines.filterIsInstance<GroupPowerLine.Section>().map { it.name } == listOf("MEMBERSHIP", "ROLES") &&
+            // The sections interleave in bit order (CHAT's
+            // bits sit at 16, 27 and 37) — the lines still
+            // group each section once, CHAT before PARCEL
+            // POWERS, the powers in bit order inside it.
+            mixed.size == 5 &&
+            mixed.filterIsInstance<GroupPowerLine.Section>().map { it.name } == listOf("CHAT", "PARCEL POWERS") &&
+            (mixed[1] as GroupPowerLine.Power).power.label == "Join group chat" &&
+            (mixed[2] as GroupPowerLine.Power).power.label == "Use group voice chat" &&
+            (mixed[4] as GroupPowerLine.Power).power.label == "Always allow Fly"
+    }
+    check("groupPowerLines is empty for a mask granting nothing") {
+        groupPowerLines(0L).isEmpty() && unknownPowerBits(0L).isEmpty()
+    }
+    check("unknownPowerBits names the bits Lumiya's table leaves unnamed") {
+        // 0xFE is bits 1..7 — all named; 0xFF adds bit 0,
+        // which is not.
+        unknownPowerBits(0xFEL).isEmpty() &&
+            unknownPowerBits(0xFFL) == listOf(0) &&
+            unknownPowerBits(1L or 70368744177664L) == listOf(0, 46) &&
+            unknownPowerBits(-1L) == (listOf(0, 46) + (49..63).toList()) &&
+            unknownPowerBits(-1L).size == 17
+    }
+    check("unknownPowerBitsLabel collapses consecutive bits to ranges") {
+        unknownPowerBitsLabel(emptyList()) == "" &&
+            unknownPowerBitsLabel(listOf(3)) == "UNKNOWN POWERS: BIT 3" &&
+            unknownPowerBitsLabel(listOf(0, 46)) == "UNKNOWN POWERS: BITS 0, 46" &&
+            unknownPowerBitsLabel((49..63).toList()) == "UNKNOWN POWERS: BITS 49-63" &&
+            unknownPowerBitsLabel(listOf(0, 46) + (49..63).toList()) == "UNKNOWN POWERS: BITS 0, 46, 49-63"
+    }
+    check("groupPowerLines ends an all-powers mask with the unknown-bits line") {
+        val lines = groupPowerLines(-1L)
+        val sections = lines.filterIsInstance<GroupPowerLine.Section>().map { it.name }
+        lines.size == 13 + 47 + 1 &&
+            sections.size == 13 && sections.toSet().size == 13 &&
+            lines.last() == GroupPowerLine.Unknown((listOf(0, 46) + (49..63).toList())) &&
+            lines.filterIsInstance<GroupPowerLine.Power>().size == 47
+    }
+    check("every power's label is ASCII, non-blank, and unique; every section is one of the thirteen") {
+        val sections = setOf(
+            "MEMBERSHIP", "ROLES", "GROUP IDENTITY", "PARCEL MANAGEMENT", "PARCEL IDENTITY",
+            "PARCEL SETTINGS", "PARCEL POWERS", "PARCEL ACCESS", "PARCEL CONTENT",
+            "OBJECT MANAGEMENT", "ACCOUNTING", "CHAT", "NOTICES",
+        )
+        GROUP_POWERS.all { it.label.isNotBlank() && it.label.all { c -> c.code in 32..126 } } &&
+            GROUP_POWERS.map { it.label }.toSet().size == 47 &&
+            GROUP_POWERS.all { it.section in sections } &&
+            GROUP_POWERS.map { it.section }.toSet() == sections
+    }
+    check("powerLinesPageCount and powerLinesPageRows page at nine lines and clamp a stale page") {
+        val lines = groupPowerLines(-1L)
+        val count = powerLinesPageCount(lines)
+        val first = powerLinesPageRows(lines, 0)
+        val last = powerLinesPageRows(lines, 6)
+        val before = powerLinesPageRows(lines, -1)
+        val past = powerLinesPageRows(lines, 99)
+        count == 7 && first.size == 9 && last.size == 7 &&
+            first == before && last == past &&
+            first[0] == GroupPowerLine.Section("MEMBERSHIP") &&
+            last.last() == GroupPowerLine.Unknown((listOf(0, 46) + (49..63).toList())) &&
+            powerLinesPageCount(emptyList()) == 1 &&
+            powerLinesPageRows(emptyList(), 0).isEmpty() &&
+            GROUP_POWERS_PANEL_VISIBLE_ROWS == 9
+    }
+    check("groupPowersTitle carries the named count and the page") {
+        groupPowersTitle(12, 0, 1) == "POWERS (12)" &&
+            groupPowersTitle(12, 1, 3) == "POWERS (12) (2/3)" &&
+            groupPowersTitle(0, 0, 1) == "POWERS (0)" &&
+            groupPowersTitle(47, 6, 7) == "POWERS (47) (7/7)"
+    }
+    check("GroupRoleRow.fromRole carries the powers mask") {
+        val row = GroupRoleRow.fromRole(GroupRole(roleA, "Officers", "Officer", "Runs things.", 0xFFL, 5))
+        // 0xFF carries bit 0, which no power names — seven
+        // named, not eight.
+        row.powers == 0xFFL && namedPowerCount(row.powers) == 7 &&
+            GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5).powers == 0L
+    }
+    check("GroupRolesDetailLayout hit-tests POWERS on its rect and BACK, nothing else") {
+        GroupRolesDetailLayout.hitAt(0.5f, 0.707f) == GroupRolesDetailHit.Powers &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.8085f) == GroupRolesDetailHit.Back &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupRolesDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            GroupRolesDetailLayout.powersButton == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    }
+    check("role detail render draws POWERS teal with the named count, and nothing without a role") {
+        val withPowers = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE,
+                role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL),
+            ), 1024, 512,
+        )
+        val withoutPowers = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE,
+                role = GroupRoleRow(roleB, "Members", "", "", 12, 0L),
+            ), 1024, 512,
+        )
+        val noRole = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE), 1024, 512,
+        )
+        withPowers.size == 1024 * 512 * 4 &&
+            // Near the button's ends, clear of the centred
+            // label — the step-70 ROLES probe's idiom.
+            formIs(formPx(withPowers, 1024, 100, 362), 45, 212, 191) &&
+            formIs(formPx(withPowers, 1024, 924, 362), 45, 212, 191) &&
+            formIs(formPx(withoutPowers, 1024, 100, 362), 45, 212, 191) &&
+            !formIs(formPx(noRole, 1024, 100, 362), 45, 212, 191) &&
+            !withPowers.contentEquals(withoutPowers)
+    }
+    check("powers view render lists granted powers under dim section headers, and reads empty honestly") {
+        val lines = groupPowerLines(0xFFL)
+        val full = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS,
+                role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5, 0xFFL),
+                powerLines = lines, powerLineCount = lines.size, powerPage = 0, powerPageCount = 1,
+            ), 1024, 512,
+        )
+        val empty = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS,
+                role = GroupRoleRow(roleB, "Members", "", "", 12, 0L),
+                powerLines = emptyList(), powerLineCount = 0, powerPage = 0, powerPageCount = 1,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        full.size == 1024 * 512 * 4 && empty.size == 1024 * 512 * 4 &&
+            // The power rows draw bright, the section headers dim.
+            formCount(full, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            !full.contentEquals(empty)
+    }
+    check("powers view render pages the footer like the list") {
+        val lines = groupPowerLines(-1L)
+        val first = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS,
+                role = GroupRoleRow(roleA, "Owners", "Owner", "", 1, -1L),
+                powerLines = powerLinesPageRows(lines, 0), powerLineCount = lines.size,
+                powerPage = 0, powerPageCount = powerLinesPageCount(lines),
+            ), 1024, 512,
+        )
+        val last = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.POWERS,
+                role = GroupRoleRow(roleA, "Owners", "Owner", "", 1, -1L),
+                powerLines = powerLinesPageRows(lines, 6), powerLineCount = lines.size,
+                powerPage = 6, powerPageCount = powerLinesPageCount(lines),
+            ), 1024, 512,
+        )
+        first.size == 1024 * 512 * 4 && last.size == 1024 * 512 * 4 &&
+            powerLinesPageCount(lines) == 7 && !first.contentEquals(last)
     }
 
     println()

@@ -307,6 +307,9 @@ import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.VrGroupRoles
+import app.linkpoint.quest.xr.groupPowerLines
+import app.linkpoint.quest.xr.powerLinesPageCount
+import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
@@ -2586,6 +2589,16 @@ class QuestVrActivity : Activity() {
     /** The roles list's page (M6, step 70) — loop-thread only, like the view flags above. */
     private var rolesPage: Int = 0
 
+    /**
+     * The role's powers view (M6, step 71) — open while the
+     * wearer reads one role's named powers, with its own
+     * page. Loop-thread only, like the view flags above:
+     * BACK on the powers view returns to the role detail,
+     * BACK on the detail closes the powers view with it.
+     */
+    private var rolesPowersOpen: Boolean = false
+    private var rolesPowersPage: Int = 0
+
     /** The roles view's status line (M6, step 70) — loop-thread only, like the view flags above. */
     private var rolesStatus: String = ""
     private var rolesStatusError: Boolean = false
@@ -3573,6 +3586,8 @@ class QuestVrActivity : Activity() {
                 groupRolesOpen = false
                 rolesGroupId = null
                 rolesRoleId = null
+                rolesPowersOpen = false
+                rolesPowersPage = 0
                 rolesStatus = ""
             } else {
                 val listed = groupRoles.listedRoles(groupId)
@@ -3583,7 +3598,39 @@ class QuestVrActivity : Activity() {
                 // its detail is open re-sorts it the same
                 // frame.
                 val openRole = rolesRoleId?.let { id -> listed.firstOrNull { it.id == id } }
-                val state = if (openRole != null) {
+                if (openRole == null && rolesPowersOpen) {
+                    // The role left the store under its powers
+                    // view — the view closes with it, so a
+                    // reopened role starts at its detail,
+                    // never straight at a stale powers list.
+                    rolesPowersOpen = false
+                    rolesPowersPage = 0
+                }
+                val state = if (openRole != null && rolesPowersOpen) {
+                    // The powers view (M6, step 71): the open
+                    // role's granted powers under their
+                    // section headers, nine lines a page — a
+                    // reply landing while it is open re-sorts
+                    // the role the same frame, like the
+                    // detail. A role that left the store
+                    // under it falls back to the list: the
+                    // powers view never outlives its role.
+                    val lines = groupPowerLines(openRole.powers)
+                    val lineCount = powerLinesPageCount(lines)
+                    val powerPage = rolesPowersPage.coerceIn(0, lineCount - 1)
+                    GroupRolesPanelState(
+                        mode = GroupRolesPanelMode.POWERS,
+                        role = openRole,
+                        groupName = entry.displayName(),
+                        powerLines = powerLinesPageRows(lines, powerPage),
+                        powerLineCount = lines.size,
+                        powerPage = powerPage,
+                        powerPageCount = lineCount,
+                        hover = hover,
+                        status = rolesStatus,
+                        statusError = rolesStatusError,
+                    )
+                } else if (openRole != null) {
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.ROLE,
                         role = openRole,
@@ -5625,7 +5672,38 @@ class QuestVrActivity : Activity() {
                 groupRolesOpen = false
                 rolesGroupId = null
                 rolesRoleId = null
+                rolesPowersOpen = false
+                rolesPowersPage = 0
                 rolesStatus = ""
+            } else if (rolesRoleId != null && rolesPowersOpen) {
+                // The powers view (M6, step 71): PREV / NEXT
+                // walk the lines, BACK returns to the role
+                // detail — the rows are a read, so a row tap
+                // is a no-op, never a dead hit.
+                when (val hit = GroupRolesPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupRolesPanelHit.Back -> {
+                        // BACK to the role detail — the page
+                        // goes with it, so reopening starts at
+                        // the first page.
+                        rolesPowersOpen = false
+                        rolesPowersPage = 0
+                        rolesStatus = ""
+                    }
+                    GroupRolesPanelHit.Prev -> {
+                        if (rolesPowersPage > 0) rolesPowersPage--
+                    }
+                    GroupRolesPanelHit.Next -> {
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        val lines = openRole?.let { groupPowerLines(it.powers) } ?: emptyList()
+                        val count = powerLinesPageCount(lines)
+                        if (rolesPowersPage < count - 1) rolesPowersPage++
+                    }
+                    is GroupRolesPanelHit.Row -> {
+                        // A power opens nothing — the view is
+                        // a read.
+                    }
+                }
             } else if (rolesRoleId != null) {
                 when (GroupRolesDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
@@ -5634,6 +5712,22 @@ class QuestVrActivity : Activity() {
                         // goes with it.
                         rolesRoleId = null
                         rolesStatus = ""
+                    }
+                    GroupRolesDetailHit.Powers -> {
+                        // POWERS opens the role's powers list
+                        // at the first page — the role is the
+                        // listed join's, so a role that left
+                        // the store under its detail never
+                        // opens a stale powers list.
+                        val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
+                        if (openRole == null) {
+                            rolesRoleId = null
+                            rolesStatus = ""
+                        } else {
+                            rolesPowersOpen = true
+                            rolesPowersPage = 0
+                            rolesStatus = ""
+                        }
                     }
                 }
             } else {
@@ -7790,6 +7884,8 @@ class QuestVrActivity : Activity() {
     private fun openGroupRoles(entry: MembershipEntry) {
         rolesGroupId = entry.id
         rolesRoleId = null
+        rolesPowersOpen = false
+        rolesPowersPage = 0
         rolesPage = 0
         rolesStatus = ""
         rolesStatusError = false
@@ -10907,6 +11003,8 @@ class QuestVrActivity : Activity() {
                         groupRolesOpen = false
                         rolesGroupId = null
                         rolesRoleId = null
+                        rolesPowersOpen = false
+                        rolesPowersPage = 0
                         rolesPage = 0
                         rolesStatus = ""
                         rolesStatusError = false
@@ -11793,6 +11891,8 @@ class QuestVrActivity : Activity() {
                                                 groupRolesOpen = false
                                                 rolesGroupId = null
                                                 rolesRoleId = null
+                                                rolesPowersOpen = false
+                                                rolesPowersPage = 0
                                                 rolesStatus = ""
                                             }
                                             groupLeave = GroupLeave.EMPTY

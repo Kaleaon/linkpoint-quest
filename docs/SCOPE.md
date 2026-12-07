@@ -1809,6 +1809,27 @@ section, docs/M2-RIG-PLACEMENT.md.
   `4231f645…` / `9a1c5bf7…` / `aa5dea76…`). Host-verified by
   ProbeHarness section 124 (19 checks, harness 1926
   total). Still owed: first run on a Quest.
+- [x] A role's named powers, read from VR, step 71 (landed
+  Dec 7, 2026 — docs/M6-GROUP-POWERS.md): the pure-Kotlin
+  `VrGroupPowers` table (the 47 single-bit powers from
+  Lumiya's `SLGroupInfo`, verbatim — bits 1..45, 47 and
+  48; the composite `GP_LAND_RETURN` is the three return
+  bits, not a table entry) + the wiki's ability names and
+  sections (Chat / Notices the model's own headings, the
+  proposals under Accounting, `GP_LAND_ADMIN` as "Eject
+  and freeze Residents on parcels" by the cluster-count
+  calibration) + the powers view (the role detail's POWERS
+  button — full width, teal, badged with the named count,
+  the teleport HISTORY button's shape — opening a paged,
+  read-only list: section headers dim, powers bright, an
+  unknown-bits line naming bits 0, 46 and anything above
+  48 instead of inventing names for them) + the activity
+  wiring (the open role from the listed join, the fresh-
+  login clear and the leave close taking the view with
+  them). No new wire — the mask rides the
+  `GroupRoleDataReply` role step 70 already carried.
+  Host-verified by ProbeHarness section 125 (16 checks,
+  harness 1942 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

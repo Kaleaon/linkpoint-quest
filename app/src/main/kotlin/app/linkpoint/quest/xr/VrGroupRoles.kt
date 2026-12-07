@@ -45,11 +45,11 @@ import kotlin.math.max
  *   an unasked reply cannot arrive) — the notices
  *   listener's rule.
  * - The powers bitmask rides the model (the base's field,
- *   field-for-field) but the view does not render it: the
- *   60-odd named powers are a mapping chunk of their own,
- *   and a raw hex is not a permission the wearer can
- *   read — the detail names the role, its title, its
- *   description and its member count instead.
+ *   field-for-field) and the row (step 71): the detail
+ *   names the powers through [VrGroupPowers]
+ *   (docs/M6-GROUP-POWERS.md) instead of printing the raw
+ *   hex — a raw hex is not a permission the wearer can
+ *   read.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -64,7 +64,10 @@ const val GROUP_ROLE_DESCRIPTION_MAX_LINES: Int = 2
  * One role row, as the panel draws it: the role id, its
  * name, its title (the text a member of the role shows
  * after their name), its description, and how many
- * members hold it.
+ * members hold it — plus the role's powers bitmask (M6,
+ * step 71), so the detail can name the powers without a
+ * second lookup: the mask rides the row the list already
+ * holds.
  */
 data class GroupRoleRow(
     val id: UUID,
@@ -72,6 +75,7 @@ data class GroupRoleRow(
     val title: String = "",
     val description: String = "",
     val memberCount: Int = 0,
+    val powers: Long = 0L,
 ) {
     /**
      * One list row: the name, the title when the grid gave
@@ -91,6 +95,7 @@ data class GroupRoleRow(
             title = role.title,
             description = role.description,
             memberCount = role.memberCount,
+            powers = role.powers,
         )
     }
 }

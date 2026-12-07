@@ -25,6 +25,16 @@ import kotlin.math.max
  * view and the notices view — no native change rides this
  * step.
  *
+ * Step 71 (docs/M6-GROUP-POWERS.md) names the powers the
+ * detail used to carry as a raw mask: the detail gains a
+ * POWERS button — full width, teal, badged with the named
+ * count, the teleport HISTORY button's shape — opening a
+ * third mode, POWERS, that lists the role's granted powers
+ * under their section headers, nine lines a page, with
+ * PREV / BACK / NEXT in the footer. The rows are a read,
+ * not hits: a power opens nothing. No native change rides
+ * this step either.
+ *
  * The list view reuses the IM thread list's layout
  * ([ImPanelLayout]: the rows at y 48..300, BACK at y
  * 392..436) and its row shape — one list shape, drawn
@@ -54,10 +64,11 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** Which group-roles view the panel shows — the role list, or one role. */
+/** Which group-roles view the panel shows — the role list, one role, or one role's powers. */
 enum class GroupRolesPanelMode {
     LIST,
     ROLE,
+    POWERS,
 }
 
 /**
@@ -76,6 +87,12 @@ enum class GroupRolesPanelMode {
  * list. [page] / [pageCount] drive the PREV / NEXT dimming.
  * [hover] is the loop thread's live hover. [status] is the
  * one-line confirmation / refusal shown at the bottom.
+ * POWERS draws [powerLines] (the visible slice of the open
+ * role's [groupPowerLines], headers included, paged at
+ * [GROUP_POWERS_PANEL_VISIBLE_ROWS]); [powerLineCount] is
+ * the full line count and [powerPage] / [powerPageCount]
+ * drive the PREV / NEXT dimming, so a role with more
+ * powers than one page still reaches every one.
  */
 data class GroupRolesPanelState(
     val mode: GroupRolesPanelMode,
@@ -87,6 +104,10 @@ data class GroupRolesPanelState(
     val hasList: Boolean = false,
     val page: Int = 0,
     val pageCount: Int = 1,
+    val powerLines: List<GroupPowerLine> = emptyList(),
+    val powerLineCount: Int = 0,
+    val powerPage: Int = 0,
+    val powerPageCount: Int = 1,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -138,8 +159,10 @@ object GroupRolesPanelLayout {
     }
 }
 
-/** One hit of the role detail — BACK only: roles are a read this step. */
+/** One hit of the role detail — POWERS or BACK: roles are a read this step. */
 sealed interface GroupRolesDetailHit {
+    /** POWERS — opens the role's powers list. */
+    object Powers : GroupRolesDetailHit
     /** BACK — returns to the role list. */
     object Back : GroupRolesDetailHit
 }
@@ -151,12 +174,16 @@ sealed interface GroupRolesDetailHit {
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, five lines at 28 px pitch:
  * NAME, TITLE, DESCRIPTION (two wrapped lines), MEMBERS —
- * BACK at y 392..436, the form's button rect, the status line
+ * POWERS at y 340..384, full width in the free band between
+ * the details and BACK, the teleport HISTORY button's shape
+ * — BACK at y 392..436, the form's button rect, the status line
  * at y 478), so the layout survives any panel size.
  */
 object GroupRolesDetailLayout {
     /** The role details' area — five lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /** POWERS — full width, in the free band between the details and BACK. */
+    val powersButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
     /** BACK — centred under the details, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -168,6 +195,7 @@ object GroupRolesDetailLayout {
     fun hitAt(u: Float, v: Float): GroupRolesDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return GroupRolesDetailHit.Back
+        if (powersButton.contains(u, v)) return GroupRolesDetailHit.Powers
         return null
     }
 }
@@ -209,8 +237,16 @@ fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): S
  * way, "NO ROLES YET" when the reply landed empty, so a
  * slow answer never reads as an empty group. ROLE: the
  * role's details — NAME, TITLE, DESCRIPTION (wrapped to
- * two lines, "..." on the cut), MEMBERS — plus BACK, teal,
- * centred under them. A row longer than the list area clips
+ * two lines, "..." on the cut), MEMBERS — plus POWERS,
+ * teal, full width in the free band between the details
+ * and BACK, badged with the named-power count (the
+ * teleport HISTORY button's shape), and BACK, teal,
+ * centred under them. POWERS: the role's granted powers
+ * under their section headers — a header dim, a power
+ * bright, the unknown-bits line dim — or "NO POWERS
+ * GRANTED" when the mask grants nothing, with PREV /
+ * BACK / NEXT in the footer; the rows open nothing, the
+ * view is a read. A row longer than the list area clips
  * to its prefix; a status longer than the panel clips to its
  * centred prefix.
  */
@@ -270,6 +306,27 @@ fun renderGroupRolesPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // POWERS: teal, full width in the free band
+            // between the details and BACK — the teleport
+            // HISTORY button's shape — badged with the
+            // named-power count, so a role with no named
+            // powers still reads as "POWERS (0)" and opens a
+            // view that says so, never a missing button.
+            val namedCount = namedPowerCount(role.powers)
+            val (px, py, pw, ph) = intArrayOf(
+                (GroupRolesDetailLayout.powersButton.x * width).toInt(),
+                (GroupRolesDetailLayout.powersButton.y * height).toInt(),
+                (GroupRolesDetailLayout.powersButton.w * width).toInt(),
+                (GroupRolesDetailLayout.powersButton.h * height).toInt(),
+            )
+            val powersHovered = state.hover?.let { GroupRolesDetailLayout.powersButton.contains(it.u, it.v) } ?: false
+            fillRect(pixels, width, height, px, py, pw, ph, if (powersHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+            if (powersHovered) {
+                drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val powersLabel = "POWERS ($namedCount)"
+            val powersY = py + (ph - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, powersLabel, valueScale, px + pw / 2, powersY, BUTTON_TEXT)
         }
         // BACK: teal, centred under the details.
         val (bx, by, bw, bh) = intArrayOf(
@@ -285,6 +342,82 @@ fun renderGroupRolesPanelPixels(
         }
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+    } else if (state.mode == GroupRolesPanelMode.POWERS) {
+        // Title, centred — with the named count and the
+        // page, so a long list never reads as one page.
+        val title = groupPowersTitle(namedPowerCount(state.role?.powers ?: 0L), state.powerPage, state.powerPageCount)
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The powers: one line each — a section header dim,
+        // a granted power bright, the unknown-bits line dim
+        // — or "NO POWERS GRANTED" when the mask grants
+        // nothing at all. The rows open nothing: the view
+        // is a read, so no row is a hit.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        if (state.powerLines.isEmpty()) {
+            drawTextCentred(
+                pixels, width, height, "NO POWERS GRANTED", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else {
+            val maxChars = max(1, lw / (6 * lineScale))
+            val shown = state.powerLines.take(GROUP_POWERS_PANEL_VISIBLE_ROWS)
+            shown.forEachIndexed { i, line ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                when (line) {
+                    is GroupPowerLine.Section -> drawText(
+                        pixels, width, height, line.name.take(maxChars),
+                        lineScale, lx, y, LABEL_TEXT,
+                    )
+                    is GroupPowerLine.Power -> drawText(
+                        pixels, width, height, line.power.label.take(maxChars),
+                        lineScale, lx, y, VALUE_TEXT,
+                    )
+                    is GroupPowerLine.Unknown -> drawText(
+                        pixels, width, height, unknownPowerBitsLabel(line.bits).take(maxChars),
+                        lineScale, lx, y, LABEL_TEXT,
+                    )
+                }
+            }
+        }
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
+        drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.powerPage <= 0)
+        drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
+        drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.powerPage >= state.powerPageCount - 1)
     } else {
         // Title, centred — with the count and the page, so a
         // partial list never reads as the whole group.

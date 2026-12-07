@@ -55,7 +55,13 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   `GroupMember` (id, contribution, online status, powers, title,
   owner), ported from linkpoint-base — the android trunk carries no
   group-member model — same divergence class as the step-16 port.
-  New blob `bc3438043481af994c09245f3d34bd2b860bf82c`.
+  New blob `bc3438043481af994c09245f3d34bd2b860bf82c`. The blob
+  moved again Dec 7, 2026 (M6 step 70): the file now also
+  carries `GroupRole` (id, name, title, description, powers,
+  memberCount), ported from linkpoint-base — the android trunk
+  carries no group-role model — same divergence class as the
+  step-16 port. New blob
+  `9a1c5bf79019c4395c3a908ea9b26f688067a7f5`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
   — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
   (`Http` interface + `UrlConnectionHttp` over `java.net`)
@@ -415,7 +421,13 @@ Dec 4, 2026 — the remote main head read this run).
   `Msg.EjectGroupMemberReply` (Low 346), ported from
   linkpoint-base — the android trunk carries neither id —
   same divergence class as the step-16 port. New blob
-  `32254f1e0957f66f581774e4a71c1af8b2dbf83c`.
+  `32254f1e0957f66f581774e4a71c1af8b2dbf83c`. The blob moved
+  again Dec 7, 2026 (M6 step 70): the file now also carries
+  `Msg.GroupRoleDataRequest` (Low 371) /
+  `Msg.GroupRoleDataReply` (Low 372), ported from
+  linkpoint-base — the android trunk carries neither id —
+  same divergence class as the step-16 port. New blob
+  `4231f645ca580fbb6880490d92ee1ea0771923bc`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -492,7 +504,15 @@ Dec 4, 2026 — the remote main head read this run).
   carries no builder for it and parses no inbound
   EjectGroupMemberReply — same divergence class as the
   step-16 port. New blob
-  `b2428a2b4b79d0f2e10dab9b421bbd9516f95a64`.
+  `b2428a2b4b79d0f2e10dab9b421bbd9516f95a64`. The blob moved
+  again Dec 7, 2026 (M6 step 70): the file now also carries
+  `groupRoleDataRequest` (Low 371) +
+  `Incoming.GroupRolesData` + its decode arm, ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it and parses no inbound
+  GroupRoleDataReply — same divergence class as the
+  step-16 port. New blob
+  `aa5dea761e35efacda4f7a31cf3ed533a2fd36c0`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

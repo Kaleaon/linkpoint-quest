@@ -11,6 +11,7 @@ import app.linkpoint.core.llsd.LlsdDate
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
+import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
@@ -665,6 +666,20 @@ import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.membersTitle
 import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
+import app.linkpoint.quest.xr.GROUP_ROLES_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GroupRolesDetailHit
+import app.linkpoint.quest.xr.GroupRolesDetailLayout
+import app.linkpoint.quest.xr.GroupRolesPanelHit
+import app.linkpoint.quest.xr.GroupRolesPanelLayout
+import app.linkpoint.quest.xr.GroupRolesPanelMode
+import app.linkpoint.quest.xr.GroupRolesPanelState
+import app.linkpoint.quest.xr.GroupRoleRow
+import app.linkpoint.quest.xr.VrGroupRoles
+import app.linkpoint.quest.xr.roleDescriptionLines
+import app.linkpoint.quest.xr.rolesPageCount
+import app.linkpoint.quest.xr.rolesPageRows
+import app.linkpoint.quest.xr.rolesTitle
+import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -1273,7 +1288,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Models blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==
-            "bc3438043481af994c09245f3d34bd2b860bf82c"
+            "9a1c5bf79019c4395c3a908ea9b26f688067a7f5"
     }
     check("build version in sync") {
         QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
@@ -3217,7 +3232,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "32254f1e0957f66f581774e4a71c1af8b2dbf83c"
+        gitBlobSha(bytes) == "4231f645ca580fbb6880490d92ee1ea0771923bc"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3225,7 +3240,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "b2428a2b4b79d0f2e10dab9b421bbd9516f95a64"
+        gitBlobSha(bytes) == "aa5dea761e35efacda4f7a31cf3ed533a2fd36c0"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -22358,11 +22373,17 @@ fun main(args: Array<String>) {
             MembershipDetailLayout.hitAt(0.6173f, 0.6758f) == MembershipDetailHit.Pay &&
             MembershipDetailLayout.hitAt(0.8517f, 0.6758f) == MembershipDetailHit.Leave &&
             MembershipDetailLayout.hitAt(0.5f, 0.8085f) == MembershipDetailHit.Back &&
-            // The MEMBERS band (M6 step 66) sits at v
-            // 0.5078..0.6094, so the old 0.6055 gap probe is
-            // inside it now — the gap probe moves to the
-            // 8 px band between MEMBERS and the composer row.
-            MembershipDetailLayout.hitAt(0.5f, 0.5586f) == MembershipDetailHit.Members &&
+            // The MEMBERS / ROLES band (M6 step 66, halved by
+            // step 70) sits at v 0.5078..0.6094, so the old
+            // 0.6055 gap probe is inside it now — the gap probe
+            // moves to the 8 px band between the band and the
+            // composer row, and the band's own probe moves to
+            // the left half's centre (0.2656), with ROLES on
+            // the right half's centre (0.7344) and the gap
+            // between the halves (0.5) reading as no hit.
+            MembershipDetailLayout.hitAt(0.2656f, 0.5586f) == MembershipDetailHit.Members &&
+            MembershipDetailLayout.hitAt(0.7344f, 0.5586f) == MembershipDetailHit.Roles &&
+            MembershipDetailLayout.hitAt(0.5f, 0.5586f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.6155f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipDetailLayout.hitAt(Float.NaN, 0.5f) == null
@@ -23852,13 +23873,20 @@ fun main(args: Array<String>) {
             MembershipDetailLayout.hitAt(0.05f, 0.457f) == MembershipDetailHit.ToggleNotices &&
             MembershipDetailLayout.hitAt(0.95f, 0.457f) == MembershipDetailHit.ToggleNotices &&
             MembershipDetailLayout.hitAt(0.5f, 0.35f) == null &&
-            // The MEMBERS band (M6 step 66) sits at v
-            // 0.5078..0.6094, so the old 0.55 / 0.6055 gap
-            // probes are inside it now — the gap probe moves
-            // to the 8 px band between MEMBERS and the
-            // composer row.
-            MembershipDetailLayout.hitAt(0.5f, 0.55f) == MembershipDetailHit.Members &&
-            MembershipDetailLayout.hitAt(0.5f, 0.6055f) == MembershipDetailHit.Members &&
+            // The MEMBERS / ROLES band (M6 step 66, halved by
+            // step 70) sits at v 0.5078..0.6094, so the old
+            // 0.55 / 0.6055 gap probes are inside it now — the
+            // gap probe moves to the 8 px band between the
+            // band and the composer row, and the band's own
+            // probes move to the left half's centre (0.2656),
+            // with ROLES on the right half's centre (0.7344)
+            // and the gap between the halves (0.5) reading as
+            // no hit.
+            MembershipDetailLayout.hitAt(0.2656f, 0.55f) == MembershipDetailHit.Members &&
+            MembershipDetailLayout.hitAt(0.2656f, 0.6055f) == MembershipDetailHit.Members &&
+            MembershipDetailLayout.hitAt(0.7344f, 0.55f) == MembershipDetailHit.Roles &&
+            MembershipDetailLayout.hitAt(0.7344f, 0.6055f) == MembershipDetailHit.Roles &&
+            MembershipDetailLayout.hitAt(0.5f, 0.55f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.6155f) == null &&
             MembershipDetailLayout.hitAt(0.8517f, 0.6758f) == MembershipDetailHit.Leave &&
             MembershipDetailLayout.hitAt(Float.NaN, 0.457f) == null
@@ -24286,8 +24314,14 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         withMembers.size == 1024 * 512 * 4 &&
-            formIs(formPx(withMembers, 1024, 512, 286), 45, 212, 191) &&
-            !formIs(formPx(without, 1024, 512, 286), 45, 212, 191) &&
+            // The MEMBERS button's left half, probed at its
+            // top-left corner (56, 264) — clear of the
+            // centred label, like the toggle check's corner
+            // probe (M6 step 70 halved the band; the old
+            // centre probe at (512, 286) is the gap between
+            // the halves now).
+            formIs(formPx(withMembers, 1024, 56, 264), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 56, 264), 45, 212, 191) &&
             !withMembers.contentEquals(without)
     }
     check("members list render shows LOADING before the reply, NO MEMBERS YET for an empty list, and rows for a full one") {
@@ -24829,6 +24863,279 @@ fun main(args: Array<String>) {
             formIs(formPx(lit, 1024, 560, 346), 94, 234, 212) &&
             formIs(formPx(ejecting, 1024, 560, 346), 24, 90, 84) &&
             !plain.contentEquals(lit) && !plain.contentEquals(ejecting)
+    }
+
+    // --- 124. M6, step 70 — a group's roles, read from VR
+    // (docs/M6-GROUP-ROLES.md): ROLES on the membership
+    // detail's right half opens the group's role list —
+    // the grid's `GroupRoleDataRequest` (Low 371) going out
+    // and `GroupRoleDataReply` (Low 372) answering with the
+    // roles, each role opening its detail (name, title,
+    // description, member count). The vendored trunk carried
+    // neither 371 nor 372 — the numbers follow
+    // SetGroupAcceptNotices (370) in the template's group
+    // run, and Lumiya's SLMessageFactory keys prove them
+    // (-0xfe8d / -0xfe8c, calibrated against
+    // GroupProfileRequest -0xfea1 = 351); the reply's
+    // RoleData fields (RoleID, Name, Title, Description,
+    // Powers, Members) match the base's decode order.
+    val roleA = UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1")
+    val roleB = UUID.fromString("d2d2d2d2-d2d2-d2d2-d2d2-d2d2d2d2d2d2")
+    fun roleList(): List<GroupRole> = listOf(
+        GroupRole(roleB, "Zeta", "Member", "The rank and file.", 9L, 12),
+        GroupRole(roleA, "alpha", "Officer", "Runs things.", 0xFFL, 5),
+    )
+    fun roleReplyBody(request: UUID): ByteArray =
+        WireWriter().uuid(chatOwn).uuid(leaveGroupA).uuid(request).s32(2)
+            .u8(2)
+            .uuid(roleA).str1("Officers").str1("Officer").str1("Runs things").u64(0xFFL).u32(5)
+            .uuid(roleB).str1("Members").str1("").str1("").u64(9L).u32(12)
+            .toByteArray()
+    check("GroupRoleDataRequest is Low 371 and GroupRoleDataReply Low 372, following SetGroupAcceptNotices (370)") {
+        // Msg.low(n) stores the number with 0xFFFF in the
+        // high half — the wire id, not the bare number — so
+        // the check reads the low 16 bits back out.
+        (Msg.GroupRoleDataRequest and 0xFFFF) == 371 && (Msg.GroupRoleDataReply and 0xFFFF) == 372 &&
+            (Msg.SetGroupAcceptNotices and 0xFFFF) == 370 &&
+            (Msg.GroupMembersRequest and 0xFFFF) == 366 && (Msg.GroupMembersReply and 0xFFFF) == 367 &&
+            (Msg.GroupRoleDataRequest and 0xFFFF) == (Msg.SetGroupAcceptNotices and 0xFFFF) + 1
+    }
+    check("groupRoleDataRequest builds a reliable 64-byte GroupRoleDataRequest") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val request = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.groupRoleDataRequest(agent, session, leaveGroupA, request)
+        val r = WireReader(out.body)
+        out.id == Msg.GroupRoleDataRequest && out.reliable && out.body.size == 64 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.uuid() == request && r.remaining == 0
+    }
+    check("GroupRoleDataReply decodes the roles with the grid's count, powers and member counts") {
+        val request = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val m = Messages.parse(Msg.GroupRoleDataReply, roleReplyBody(request)) as Incoming.GroupRolesData
+        val first = m.roles[0]
+        val second = m.roles[1]
+        m.groupId == leaveGroupA && m.requestId == request && m.roleCount == 2 && m.roles.size == 2 &&
+            first.id == roleA && first.name == "Officers" && first.title == "Officer" &&
+            first.description == "Runs things" && first.powers == 0xFFL && first.memberCount == 5 &&
+            second.id == roleB && second.name == "Members" && second.title == "" &&
+            second.description == "" && second.powers == 9L && second.memberCount == 12
+    }
+    check("VrGroupRoles.withRoles is wholesale per group and listedRoles sorts by name then id") {
+        val store = VrGroupRoles.EMPTY
+            .withRoles(leaveGroupA, roleList(), 2)
+            .withRoles(leaveGroupB, listOf(GroupRole(roleA, "Officers", "Officer", "", 1L, 1)), 1)
+        val listed = store.listedRoles(leaveGroupA)
+        val again = store.withRoles(leaveGroupA, listOf(GroupRole(roleB, "Solo", "", "", 0L, 0)), 1)
+        store.hasList(leaveGroupA) && store.roleCount(leaveGroupA) == 2 &&
+            listed.map { it.id } == listOf(roleA, roleB) &&
+            listed[0].name == "alpha" && listed[1].name == "Zeta" &&
+            store.listedRoles(leaveGroupB).map { it.id } == listOf(roleA) &&
+            again.listedRoles(leaveGroupA).map { it.id } == listOf(roleB) && again.roleCount(leaveGroupA) == 1 &&
+            store.role(leaveGroupA, roleA)?.name == "alpha" && store.role(leaveGroupA, memberA) == null
+    }
+    check("VrGroupRoles reads nothing for a group with no list") {
+        val store = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2)
+        !store.hasList(leaveGroupB) && store.roleCount(leaveGroupB) == null &&
+            store.listedRoles(leaveGroupB).isEmpty() && store.role(leaveGroupB, roleA) == null &&
+            VrGroupRoles.EMPTY.listedRoles(leaveGroupA).isEmpty()
+    }
+    check("VrGroupRoles.withoutGroup drops one group's list and count, and a group with nothing returns the same store") {
+        val store = VrGroupRoles.EMPTY
+            .withRoles(leaveGroupA, roleList(), 2)
+            .withRoles(leaveGroupB, listOf(GroupRole(roleA, "Officers", "Officer", "", 1L, 1)), 1)
+        val dropped = store.withoutGroup(leaveGroupA)
+        val kept = store.withoutGroup(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        dropped.listedRoles(leaveGroupA).isEmpty() && dropped.roleCount(leaveGroupA) == null &&
+            dropped.listedRoles(leaveGroupB).size == 1 && dropped.roleCount(leaveGroupB) == 1 &&
+            kept === store && store.clear() == VrGroupRoles.EMPTY
+    }
+    check("GroupRoleRow.rowLine names the role, its title, and its member count") {
+        GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5).rowLine() == "Officers - Officer (5)" &&
+            GroupRoleRow(roleB, "Members", "", "", 12).rowLine() == "Members (12)" &&
+            GroupRoleRow.fromRole(GroupRole(roleA, "Officers", "Officer", "Runs things.", 0xFFL, 5)).rowLine() ==
+                "Officers - Officer (5)"
+    }
+    check("roleDescriptionLines wraps to two lines and cuts with ..., blank wraps to nothing") {
+        roleDescriptionLines("", 20).isEmpty() &&
+            roleDescriptionLines("Runs things.", 20) == listOf("Runs things.") &&
+            roleDescriptionLines("Runs things for the group every day", 20) ==
+                listOf("Runs things for the", "group every day") &&
+            roleDescriptionLines("Runs things for the group every single day", 20).let { lines ->
+                lines.size == 2 && lines[0] == "Runs things for the" &&
+                    lines[1].endsWith("...") && lines.all { it.length <= 20 }
+            }
+    }
+    check("rolesTitle carries the grid's total and the page, never inventing the rest") {
+        rolesTitle(0, null, 0, 1) == "ROLES" &&
+            rolesTitle(12, 12, 0, 1) == "ROLES (12)" &&
+            rolesTitle(12, 300, 0, 1) == "ROLES (12 OF 300)" &&
+            rolesTitle(12, 12, 1, 3) == "ROLES (12) (2/3)" &&
+            rolesTitle(0, 0, 0, 1) == "ROLES (0)" &&
+            GROUP_ROLES_PANEL_VISIBLE_ROWS == 9
+    }
+    check("rolesPageCount and rolesPageRows page at nine rows and clamp a stale page") {
+        val rows = (0 until 20).map { GroupRoleRow(UUID(0, it.toLong() + 100), "Role ${"%02d".format(it)}", "", "", it) }
+        val count = rolesPageCount(rows)
+        val first = rolesPageRows(rows, 0)
+        val second = rolesPageRows(rows, 1)
+        val last = rolesPageRows(rows, 2)
+        val before = rolesPageRows(rows, -1)
+        val past = rolesPageRows(rows, 99)
+        count == 3 && first.size == 9 && second.size == 9 && last.size == 2 &&
+            first == before && last == past &&
+            first[0].name == "Role 00" && last[1].name == "Role 19" &&
+            rolesPageCount(emptyList()) == 1 &&
+            rolesPageRows(emptyList(), 0).isEmpty()
+    }
+    check("requestGroupRoles sends a reliable GroupRoleDataRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestGroupRoles(leaveGroupA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupRoleDataRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 64 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA &&
+            r?.uuid() != UUID(0L, 0L) && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestGroupRoles before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.requestGroupRoles(leaveGroupA) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("region connect delivers GroupRolesData to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.GroupRolesData>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupRoles = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val request = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        created[0].emitReceived(Msg.GroupRoleDataReply, roleReplyBody(request))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].groupId == leaveGroupA && seen[0].roleCount == 2 &&
+            seen[0].roles.size == 2 && seen[0].roles[0].id == roleA
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onGroupRoles drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.GroupRoleDataReply,
+            roleReplyBody(UUID.fromString("33333333-3333-3333-3333-333333333333")),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("GroupRolesPanelLayout hit-tests rows, footer buttons, and nothing else") {
+        GroupRolesPanelLayout.hitAt(0.5f, 0.12f) == GroupRolesPanelHit.Row(0) &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.56f) == GroupRolesPanelHit.Row(8) &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.8085f) == GroupRolesPanelHit.Back &&
+            GroupRolesPanelLayout.hitAt(0.1641f, 0.8085f) == GroupRolesPanelHit.Prev &&
+            GroupRolesPanelLayout.hitAt(0.836f, 0.8085f) == GroupRolesPanelHit.Next &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupRolesPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("GroupRolesDetailLayout hit-tests BACK and nothing else") {
+        GroupRolesDetailLayout.hitAt(0.5f, 0.8085f) == GroupRolesDetailHit.Back &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupRolesDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("roles list render shows LOADING before the reply, NO ROLES YET for an empty list, and rows for a full one") {
+        val loading = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST), 1024, 512,
+        )
+        val empty = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST, hasList = true), 1024, 512,
+        )
+        val listed = VrGroupRoles.EMPTY.withRoles(leaveGroupA, roleList(), 2).listedRoles(leaveGroupA)
+        val full = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = listed,
+                listedCount = 2, totalCount = 2, hasList = true,
+            ), 1024, 512,
+        )
+        val paged = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = listed,
+                listedCount = 2, totalCount = 2, hasList = true,
+                page = 1, pageCount = 3,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(loading, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !loading.contentEquals(empty) && !empty.contentEquals(full) &&
+            !full.contentEquals(paged)
+    }
+    check("role detail render draws the details and wraps a long description to two lines") {
+        val short = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE,
+                role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5),
+                listedCount = 2, totalCount = 2, hasList = true,
+            ), 1024, 512,
+        )
+        val long = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE,
+                role = GroupRoleRow(roleA, "Officers", "Officer", "Runs things for the group every single day.", 5),
+                listedCount = 2, totalCount = 2, hasList = true,
+            ), 1024, 512,
+        )
+        val blank = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE,
+                role = GroupRoleRow(roleB, "Members", "", "", 12),
+                listedCount = 2, totalCount = 2, hasList = true,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(GroupRolesDetailLayout.detailArea, 1024, 512)
+        short.size == 1024 * 512 * 4 && long.size == 1024 * 512 * 4 && blank.size == 1024 * 512 * 4 &&
+            formCount(short, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            !short.contentEquals(long) && !short.contentEquals(blank) && !long.contentEquals(blank)
+    }
+    check("membership detail render draws ROLES teal on the right half beside MEMBERS on the left") {
+        val row = MembershipRow(leaveGroupA, "Furries of the Grid", hasSession = true)
+        val withBoth = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE", membersLabel = "MEMBERS", rolesLabel = "ROLES",
+            ), 1024, 512,
+        )
+        val without = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        withBoth.size == 1024 * 512 * 4 &&
+            formIs(formPx(withBoth, 1024, 56, 264), 45, 212, 191) &&
+            formIs(formPx(withBoth, 1024, 536, 264), 45, 212, 191) &&
+            !formIs(formPx(withBoth, 1024, 512, 286), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 56, 264), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 536, 264), 45, 212, 191) &&
+            !withBoth.contentEquals(without)
     }
 
     println()

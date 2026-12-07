@@ -287,6 +287,23 @@ data class GroupMember(
     val isOwner: Boolean,
 )
 
+/**
+ * One role of a group (GroupRoleDataReply, Low 372) —
+ * ported from linkpoint-base Dec 7, 2026 (M6 step 70,
+ * docs/M6-GROUP-ROLES.md); the android trunk carries no
+ * group-role model, so this file diverges from the trunk
+ * pin by this class until a trunk re-vendor brings it in.
+ */
+data class GroupRole(
+    val id: UUID,
+    val name: String,
+    val title: String,
+    val description: String,
+    /** The role's powers bitmask. */
+    val powers: Long,
+    val memberCount: Int,
+)
+
 data class ParcelInfo(
     val localId: Int, val name: String, val description: String, val areaSqm: Int, val ownerId: UUID?,
     val maxPrims: Int?, val totalPrims: Int?, val musicUrl: String, val mediaUrl: String,

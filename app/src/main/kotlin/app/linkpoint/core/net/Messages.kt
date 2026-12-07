@@ -14,6 +14,7 @@ import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.core.model.GroupProfile
+import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.ObjectInspectInfo
 import app.linkpoint.core.model.ParcelAccessEntry
@@ -244,6 +245,8 @@ sealed class Incoming {
     data class ObjectProperties(val items: List<ObjectInspectInfo>) : Incoming()
     data class GroupProfileReply(val profile: GroupProfile) : Incoming()
     data class GroupMembersData(val groupId: UUID, val requestId: UUID, val memberCount: Int, val members: List<GroupMember>) : Incoming()
+    /** A group's role list (GroupRoleDataReply, Low 372). */
+    data class GroupRolesData(val groupId: UUID, val requestId: UUID, val roleCount: Int, val roles: List<GroupRole>) : Incoming()
     data class GroupNoticesListReply(val groupId: UUID, val notices: List<GroupNoticeSummary>) : Incoming()
     data class LeaveGroupReply(val groupId: UUID, val success: Boolean) : Incoming()
     /** The dataserver's answer to an ejection (EjectGroupMemberReply, Low 346). */
@@ -1885,6 +1888,20 @@ object Messages {
         true,
     )
 
+    /**
+     * Ask for a group's roles (GroupRoleDataRequest, Low
+     * 371) — ported from linkpoint-base Dec 7, 2026 (M6
+     * step 70, docs/M6-GROUP-ROLES.md); the android trunk
+     * carries no builder for it. The request id is the
+     * caller's fresh UUID, so a reply can be matched to its
+     * request — the base sends `Uuid.random()` the same way.
+     */
+    fun groupRoleDataRequest(agentId: UUID, sessionId: UUID, groupId: UUID, requestId: UUID): Outgoing = Outgoing(
+        Msg.GroupRoleDataRequest,
+        agentData(agentId, sessionId).uuid(groupId).uuid(requestId).toByteArray(),
+        true,
+    )
+
     fun groupNoticesListRequest(agentId: UUID, sessionId: UUID, groupId: UUID): Outgoing = Outgoing(
         Msg.GroupNoticesListRequest,
         agentData(agentId, sessionId).uuid(groupId).toByteArray(),
@@ -2383,6 +2400,26 @@ object Messages {
                     GroupMember(r.uuid(), r.s32(), r.str1(), r.u64(), r.str1(), r.bool())
                 }
                 Incoming.GroupMembersData(group, request, count, members)
+            }
+            Msg.GroupRoleDataReply -> {
+                // A group's role list (GroupRoleDataReply, Low
+                // 372) — ported from linkpoint-base Dec 7, 2026
+                // (M6 step 70, docs/M6-GROUP-ROLES.md); the
+                // android trunk parses no inbound
+                // GroupRoleDataReply. The role count is the
+                // grid's total; the block carries at most 255
+                // roles (the count is a u8), so a larger group
+                // reads as a partial list — the store keeps the
+                // total beside the roles, never inventing the
+                // rest.
+                r.uuid() // AgentData
+                val group = r.uuid()
+                val request = r.uuid()
+                val count = r.s32()
+                val roles = List(r.u8()) {
+                    GroupRole(r.uuid(), r.str1(), r.str1(), r.str1(), r.u64(), r.u32().toInt())
+                }
+                Incoming.GroupRolesData(group, request, count, roles)
             }
             Msg.GroupNoticesListReply -> {
                 r.uuid() // AgentID

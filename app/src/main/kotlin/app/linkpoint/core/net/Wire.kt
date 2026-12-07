@@ -219,6 +219,21 @@ object Msg {
      */
     val SetGroupAcceptNotices = low(370)
     /**
+     * GroupRoleDataRequest (Low 371) +
+     * GroupRoleDataReply (Low 372): a group's role list —
+     * ported from linkpoint-base Dec 7, 2026 (M6 step 70,
+     * docs/M6-GROUP-ROLES.md); the android trunk carries
+     * neither id, so this file diverges from the trunk pin
+     * by those two lines until a trunk re-vendor brings
+     * them in. The numbers follow SetGroupAcceptNotices
+     * (370) in the template's group run, and the SL wiki's
+     * GroupRoleDataRequest layout (AgentData + GroupData /
+     * GroupID + RequestData / RequestID) matches the base's
+     * builder field-for-field.
+     */
+    val GroupRoleDataRequest = low(371)
+    val GroupRoleDataReply = low(372)
+    /**
      * EjectGroupMemberRequest (Low 345) +
      * EjectGroupMemberReply (Low 346): ejecting a member
      * from a group — ported from linkpoint-base Dec 7,

@@ -1787,6 +1787,28 @@ section, docs/M2-RIG-PLACEMENT.md.
   `32254f1e…` / `b2428a2b…`). Host-verified by
   ProbeHarness section 123 (10 checks, harness 1907
   total). Still owed: first run on a Quest.
+- [x] A group's roles, read from VR, step 70 (landed Dec 7,
+  2026 — docs/M6-GROUP-ROLES.md): the pure-Kotlin
+  `VrGroupRoles` store (the roles per group from
+  GroupRoleDataReply, wholesale per reply, sorted by name
+  then id, the description wrapped to two lines with "..."
+  on the cut) + the region connect's `requestGroupRoles`
+  (a reliable GroupRoleDataRequest, Low 371, the fresh
+  request id) / the GroupRoleDataReply decode (Low 372) +
+  the ROLES button on the membership detail (the right half
+  of the MEMBERS band, MEMBERS on the left — the step-49
+  halved-row idiom) + the roles view (nine rows a page, a
+  row tap opens the role detail — NAME / TITLE /
+  DESCRIPTION / MEMBERS) + the leave arm and the
+  fresh-login clear closing the view. The vendored trunk
+  carried neither 371 nor 372 — the numbers follow
+  SetGroupAcceptNotices (370) in the template's group run
+  and Lumiya's SLMessageFactory keys prove them (-0xfe8d /
+  -0xfe8c, calibrated against GroupProfileRequest -0xfea1 =
+  351) — ported this step, docs/SEAM.md (new blob SHAs
+  `4231f645…` / `9a1c5bf7…` / `aa5dea76…`). Host-verified by
+  ProbeHarness section 124 (19 checks, harness 1926
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

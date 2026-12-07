@@ -300,6 +300,16 @@ import app.linkpoint.quest.xr.VrGroupMembers
 import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
+import app.linkpoint.quest.xr.GroupRolesDetailHit
+import app.linkpoint.quest.xr.GroupRolesDetailLayout
+import app.linkpoint.quest.xr.GroupRolesPanelHit
+import app.linkpoint.quest.xr.GroupRolesPanelLayout
+import app.linkpoint.quest.xr.GroupRolesPanelMode
+import app.linkpoint.quest.xr.GroupRolesPanelState
+import app.linkpoint.quest.xr.VrGroupRoles
+import app.linkpoint.quest.xr.rolesPageCount
+import app.linkpoint.quest.xr.rolesPageRows
+import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
 import app.linkpoint.quest.xr.GroupNoticesDetailLayout
@@ -1098,6 +1108,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupMembers: VrGroupMembers = VrGroupMembers.EMPTY
+
+    /**
+     * The group roles this login (M6, step 70 —
+     * docs/M6-GROUP-ROLES.md): the role lists per group
+     * from GroupRoleDataReply + the grid's total count per
+     * group, fed by the region connect's onGroupRoles
+     * listener. Volatile, like groupMembers: the region
+     * scope writes it while the UI thread reads it (the
+     * status line) and the loop thread reads it too (the
+     * pixels provider), and the model is an immutable value,
+     * so one volatile write swaps the whole store — no torn
+     * reads. A fresh login starts empty (a new region is a
+     * new role store); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var groupRoles: VrGroupRoles = VrGroupRoles.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -2530,6 +2557,61 @@ class QuestVrActivity : Activity() {
     private var lastGroupMembersState: GroupMembersPanelState? = null
 
     /**
+     * The roles view (M6, step 70): open while the wearer
+     * reads one group's roles (the loop thread, a panel
+     * click) and closed by the fresh-login clear (the UI
+     * thread) — the view's own state (the open role, the
+     * page) is stepped on the loop thread (panel clicks) and
+     * read on the loop thread (the pixels provider) — the
+     * same thread, so no cross-thread write races it. The
+     * store itself ([groupRoles]) is the region scope's
+     * volatile swap.
+     */
+    @Volatile
+    var groupRolesOpen: Boolean = false
+        private set
+
+    /**
+     * The group the roles view shows, or null when it is
+     * closed (M6, step 70) — loop-thread only, like
+     * [groupRolesOpen].
+     */
+    @Volatile
+    var rolesGroupId: UUID? = null
+        private set
+
+    /** The role the roles view shows, or null for the role list (M6, step 70) — loop-thread only. */
+    private var rolesRoleId: UUID? = null
+
+    /** The roles list's page (M6, step 70) — loop-thread only, like the view flags above. */
+    private var rolesPage: Int = 0
+
+    /** The roles view's status line (M6, step 70) — loop-thread only, like the view flags above. */
+    private var rolesStatus: String = ""
+    private var rolesStatusError: Boolean = false
+
+    /**
+     * The groups with a role-list request out (M6, step
+     * 70) — the dedup, so opening the view twice never
+     * re-asks for the same group's list: the list is asked
+     * for once per view-open for a group with no list, and
+     * a request that never went out un-marks the group, so
+     * opening the view again retries it (the group-profile
+     * discipline, docs/M6-GROUP-PROFILE.md). Loop-thread
+     * only, like the view flags above.
+     */
+    private var rolesListsRequested: Set<UUID> = emptySet()
+
+    /**
+     * The last roles pixels rendered for the panel + the
+     * state they were rendered from (M6, step 70) —
+     * loop-thread only, the roles half of the membership's
+     * cache above.
+     */
+    private var lastGroupRolesPixels: ByteArray? = null
+    private var lastGroupRolesState: GroupRolesPanelState? = null
+
+    /**
      * Writes a teleport result (M6 step 21) to the view that
      * is open: the landmark picker's status while it is open,
      * the teleport view's otherwise. The teleport listeners
@@ -3474,6 +3556,67 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (groupRolesOpen) {
+            // The roles view (M6, step 70): the role list
+            // for one group, or one role when one is open —
+            // the list and the open role are read from the
+            // live store each frame, so a reply landing while
+            // the view is open fills the list the same frame.
+            // A detail whose role left the store under it
+            // falls back to the list, never a dead view; a
+            // view whose group left the membership falls back
+            // to the membership list, never a dead view
+            // either.
+            val groupId = rolesGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                groupRolesOpen = false
+                rolesGroupId = null
+                rolesRoleId = null
+                rolesStatus = ""
+            } else {
+                val listed = groupRoles.listedRoles(groupId)
+                val count = rolesPageCount(listed)
+                val page = rolesPage.coerceIn(0, count - 1)
+                // The open role comes from the listed join,
+                // not the store alone: a reply landing while
+                // its detail is open re-sorts it the same
+                // frame.
+                val openRole = rolesRoleId?.let { id -> listed.firstOrNull { it.id == id } }
+                val state = if (openRole != null) {
+                    GroupRolesPanelState(
+                        mode = GroupRolesPanelMode.ROLE,
+                        role = openRole,
+                        groupName = entry.displayName(),
+                        hover = hover,
+                        status = rolesStatus,
+                        statusError = rolesStatusError,
+                    )
+                } else {
+                    GroupRolesPanelState(
+                        mode = GroupRolesPanelMode.LIST,
+                        roles = rolesPageRows(listed, page),
+                        groupName = entry.displayName(),
+                        listedCount = listed.size,
+                        totalCount = groupRoles.roleCount(groupId),
+                        hasList = groupRoles.hasList(groupId),
+                        page = page,
+                        pageCount = count,
+                        hover = hover,
+                        status = rolesStatus,
+                        statusError = rolesStatusError,
+                    )
+                }
+                val cached = lastGroupRolesPixels
+                if (cached != null && lastGroupRolesState == state) return cached
+                val pixels = renderGroupRolesPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastGroupRolesPixels = pixels
+                lastGroupRolesState = state
+                return pixels
+            }
+        }
         if (groupMembershipOpen) {
             // The membership view (M6, step 55): the membership
             // list, or one group's detail when one is open —
@@ -3522,10 +3665,16 @@ class QuestVrActivity : Activity() {
                     // (M6 step 59).
                     noticesLabel = "NOTICES",
                     // MEMBERS (M6 step 66): the detail's
-                    // full-width button between the notices
-                    // toggle and the composer row — the group's
-                    // member list opens from it.
+                    // left-half button between the notices
+                    // toggle and the composer row (halved by
+                    // step 70) — the group's member list opens
+                    // from it.
                     membersLabel = "MEMBERS",
+                    // ROLES (M6 step 70): the detail's
+                    // right-half button between the notices
+                    // toggle and the composer row — the group's
+                    // role list opens from it.
+                    rolesLabel = "ROLES",
                     // NOTICES TOGGLE (M6 step 64): the detail's
                     // full-width button under the four detail
                     // lines — "NOTICES: ON" teal while the
@@ -5466,6 +5615,61 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        if (groupRolesOpen && keyboardField == null) {
+            val groupId = rolesGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                // The group left the membership under the view
+                // — fall back to the membership list, never a
+                // dead view.
+                groupRolesOpen = false
+                rolesGroupId = null
+                rolesRoleId = null
+                rolesStatus = ""
+            } else if (rolesRoleId != null) {
+                when (GroupRolesDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupRolesDetailHit.Back -> {
+                        // BACK to the role list — the open role
+                        // goes with it.
+                        rolesRoleId = null
+                        rolesStatus = ""
+                    }
+                }
+            } else {
+                when (val hit = GroupRolesPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupRolesPanelHit.Back -> {
+                        // BACK to the membership detail — the
+                        // page goes with it, so reopening starts
+                        // at the first page.
+                        groupRolesOpen = false
+                        rolesGroupId = null
+                        rolesPage = 0
+                        rolesStatus = ""
+                    }
+                    GroupRolesPanelHit.Prev -> {
+                        if (rolesPage > 0) rolesPage--
+                    }
+                    GroupRolesPanelHit.Next -> {
+                        val listed = groupRoles.listedRoles(groupId)
+                        val count = rolesPageCount(listed)
+                        if (rolesPage < count - 1) rolesPage++
+                    }
+                    is GroupRolesPanelHit.Row -> {
+                        val listed = groupRoles.listedRoles(groupId)
+                        val rows = rolesPageRows(listed, rolesPage)
+                        val row = rows.getOrNull(hit.index) ?: return
+                        // Opening a role marks nothing — the
+                        // detail reads the row the list already
+                        // holds, so no request goes out here.
+                        rolesRoleId = row.id
+                        rolesStatus = ""
+                    }
+                }
+            }
+            return
+        }
         // The membership view (M6, step 55): the membership
         // list, or one group's detail — the click goes to its
         // hits instead, and never to the keyboard while the
@@ -5540,6 +5744,17 @@ class QuestVrActivity : Activity() {
                             // alone: the two buttons are
                             // independent.
                             openGroupMembers(entry)
+                        }
+                        MembershipDetailHit.Roles -> {
+                            // ROLES (M6 step 70): the group's
+                            // role list opens — the membership
+                            // view stays open underneath, and the
+                            // list is asked for when the group has
+                            // none. A tap while the leave arm is
+                            // live for this group leaves the arm
+                            // alone: the two buttons are
+                            // independent.
+                            openGroupRoles(entry)
                         }
                         MembershipDetailHit.ToggleNotices -> {
                             // TOGGLE NOTICES (M6 step 64): one
@@ -7556,6 +7771,51 @@ class QuestVrActivity : Activity() {
             membersListsRequested = membersListsRequested - groupId
             membersStatus = "COULD NOT LOAD"
             membersStatusError = true
+        }
+    }
+
+    /**
+     * Opens the roles view for one group (M6, step 70 —
+     * docs/M6-GROUP-ROLES.md) — loop thread, from the
+     * membership detail's ROLES button. The membership view
+     * stays open underneath (its detail is what the roles
+     * view backs onto), and the list is asked for when the
+     * group has none: a group with a list opens straight
+     * onto it, so re-opening never re-asks. A send with
+     * nowhere to go (not connected) un-marks the group and
+     * says so on the view's status line, so opening the view
+     * again retries it — a request that never went out never
+     * reads as a list still coming.
+     */
+    private fun openGroupRoles(entry: MembershipEntry) {
+        rolesGroupId = entry.id
+        rolesRoleId = null
+        rolesPage = 0
+        rolesStatus = ""
+        rolesStatusError = false
+        groupRolesOpen = true
+        requestGroupRolesFor(entry.id)
+    }
+
+    /**
+     * Asks for one group's role list (M6, step 70) — loop
+     * thread or region scope. A group with a list, or with a
+     * request already out, is never re-asked: the
+     * [rolesListsRequested] set is the dedup. The UDP
+     * GroupRoleDataRequest goes out and the reply lands
+     * through the listener — there is no capability path
+     * for roles. A failed ask un-marks the group and says so
+     * on the view's status line, so opening the view again
+     * retries it — a request that never went out never reads
+     * as a list still coming.
+     */
+    private fun requestGroupRolesFor(groupId: UUID) {
+        if (groupRoles.hasList(groupId) || groupId in rolesListsRequested) return
+        rolesListsRequested = rolesListsRequested + groupId
+        if (regionConnect?.requestGroupRoles(groupId) != true) {
+            rolesListsRequested = rolesListsRequested - groupId
+            rolesStatus = "COULD NOT LOAD"
+            rolesStatusError = true
         }
     }
 
@@ -10637,6 +10897,20 @@ class QuestVrActivity : Activity() {
                         membersStatus = ""
                         membersStatusError = false
                         membersListsRequested = emptySet()
+                        // The group roles go with it (M6, step
+                        // 70): same fresh-conversation rule — a
+                        // role list from the old region is not
+                        // this region's list. The view closes
+                        // with it, and a list request in flight
+                        // dies with the store.
+                        groupRoles = VrGroupRoles.EMPTY
+                        groupRolesOpen = false
+                        rolesGroupId = null
+                        rolesRoleId = null
+                        rolesPage = 0
+                        rolesStatus = ""
+                        rolesStatusError = false
+                        rolesListsRequested = emptySet()
                         // The composer goes with it too (M6,
                         // step 61): a draft for the old login's
                         // group has nowhere to go on the new one.
@@ -11504,6 +11778,23 @@ class QuestVrActivity : Activity() {
                                                 ejectingMember = null
                                                 membersStatus = ""
                                             }
+                                            // The roles view goes
+                                            // with it too (M6 step
+                                            // 70): a left group has
+                                            // no roles to read, and
+                                            // its view falls back to
+                                            // the membership list
+                                            // with the detail. The
+                                            // store keeps the list,
+                                            // like the members store
+                                            // — the fresh-login
+                                            // clear drops it.
+                                            if (rolesGroupId == leftId) {
+                                                groupRolesOpen = false
+                                                rolesGroupId = null
+                                                rolesRoleId = null
+                                                rolesStatus = ""
+                                            }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"
                                             groupStatus = "LEFT $name"
@@ -11764,6 +12055,21 @@ class QuestVrActivity : Activity() {
                                     if (unresolved.isNotEmpty()) {
                                         regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
                                     }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // A group's roles (M6 group roles,
+                                // step 70 —
+                                // docs/M6-GROUP-ROLES.md): the roles
+                                // replace that group's list
+                                // wholesale — the reply is the grid's
+                                // latest list. No name lookup rides
+                                // here: a role's name comes on the
+                                // wire, never from GetDisplayNames.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to the
+                                // UI thread.
+                                onGroupRoles = { reply ->
+                                    groupRoles = groupRoles.withRoles(reply)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // A group notice as an instant

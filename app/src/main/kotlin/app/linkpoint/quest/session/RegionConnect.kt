@@ -707,6 +707,22 @@ class RegionConnect(
      */
     private val onGroupMembers: ((Incoming.GroupMembersData) -> Unit)? = null,
     /**
+     * Called with a group's role list (M6 group roles,
+     * step 70 — docs/M6-GROUP-ROLES.md): the decoded
+     * `Incoming.GroupRolesData` (GroupRoleDataReply, Low
+     * 372), as the circuit delivers it. The simulator sends
+     * it in answer to the [requestGroupRoles] this connect
+     * makes — the listener's model replaces that group's
+     * list wholesale, and a reply for a group nobody asked
+     * about replaces its list all the same (the grid only
+     * answers a request, so an unasked reply cannot arrive).
+     * Null means nobody listens: the reply is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onGroupRoles: ((Incoming.GroupRolesData) -> Unit)? = null,
+    /**
      * Called with a group notice as an instant message (M6
      * group notices, step 57 — docs/M6-GROUP-NOTICES.md):
      * the decoded `Incoming.InstantMessage` with dialog
@@ -1829,6 +1845,15 @@ class RegionConnect(
                 // without affecting the connection.
                 onGroupMembers?.invoke(m)
             }
+            is Incoming.GroupRolesData -> {
+                // A group's role list (M6 group roles, step
+                // 70 — docs/M6-GROUP-ROLES.md): the reply goes
+                // to the listener (the activity's role store);
+                // the connect itself never answers a list on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onGroupRoles?.invoke(m)
+            }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
                 // docs/M6-BALANCE.md): the reply goes to the
@@ -2654,6 +2679,35 @@ class RegionConnect(
         if (state != RegionConnectState.CONNECTED) return false
         c.send(
             Messages.groupMembersRequest(
+                agentId(), sessionId(), groupId, UUID.randomUUID(),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one group's role list (M6
+     * group roles, step 70 —
+     * docs/M6-GROUP-ROLES.md): a reliable
+     * GroupRoleDataRequest (Low 371) carrying our agent +
+     * session ids, the group id, and a fresh request id
+     * (so the reply can be matched to its request — the
+     * base sends a random UUID the same way). The reply
+     * arrives as `Incoming.GroupRolesData` on the
+     * [onGroupRoles] listener — the caller owns the store
+     * (the activity asks once per view-open for a group
+     * with no list, and re-asks when a leave or a fresh
+     * login drops it). There is no capability path for
+     * roles — the UDP request is the only path. Returns
+     * false — and sends nothing — when not CONNECTED or
+     * with no circuit: a request before the movement
+     * completes, or after a disconnect, has nowhere to go.
+     */
+    fun requestGroupRoles(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupRoleDataRequest(
                 agentId(), sessionId(), groupId, UUID.randomUUID(),
             ),
         )

@@ -1,6 +1,6 @@
 # M6, step 56 — activate a group from VR (Dec 7, 2026)
 
-Remote: <REMOTE_SHA> (tree <TREE>, parent <PARENT>).
+Remote: 373645f6d3b563f45a6dcf2861a9f436c952f9d5 (tree 990a3c0ee3a950b67a94b3ee86649738ff414d4a, parent 9b36dde51f03956aa498ca067fdd4f83f095b7a2).
 
 The group tag, from VR at last: the membership detail's
 composer row gains ACTIVATE beside LEAVE, so any group

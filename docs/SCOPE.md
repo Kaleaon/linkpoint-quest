@@ -1670,6 +1670,23 @@ section, docs/M2-RIG-PLACEMENT.md.
   membership detail (its composer row is quarters-full).
   Host-verified by ProbeHarness section 117 (17 checks,
   harness 1843 total). Still owed: first run on a Quest.
+- [x] Group-notice accept toggle from VR, step 64 (landed Dec 7,
+  2026 — docs/M6-GROUP-NOTICE-TOGGLE.md): the pure-Kotlin
+  `MembershipEntry.acceptNotices` carried from the grid's
+  AgentGroupDataUpdate + `VrMembership.withAcceptNotices` (the
+  record following the send, like the tag, the grid's next
+  update confirming it) + the region connect's
+  `setGroupAcceptNotices` (a reliable SetGroupAcceptNotices,
+  Low 370, ported field-for-field from linkpoint-base — the
+  vendored trunk carried no 370 id, docs/SEAM.md — the
+  listing flag riding as true, the grid default, because the
+  shell holds no per-group listInProfile) + the NOTICES
+  toggle on the membership detail (full width in the free
+  band below the four detail lines, "NOTICES: ON" teal
+  while on, "NOTICES: OFF" dim while off, one tap, the
+  leave arm untouched). Host-verified by ProbeHarness
+  section 118 (9 checks, harness 1852 total). Still owed:
+  first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

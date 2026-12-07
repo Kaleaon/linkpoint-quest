@@ -197,6 +197,16 @@ object Msg {
     val GroupProfileRequest = low(351)
     val GroupProfileReply = low(352)
     val ActivateGroup = low(368)
+    /**
+     * SetGroupAcceptNotices (Low 370): whether a group's
+     * notices reach us, and whether the group lists in our
+     * profile — ported from linkpoint-base Dec 7, 2026 (M6
+     * step 64, docs/M6-GROUP-NOTICE-TOGGLE.md); the android
+     * trunk carries no 370 id, so this file diverges from
+     * the trunk pin by that one line until a trunk
+     * re-vendor brings it in.
+     */
+    val SetGroupAcceptNotices = low(370)
     val AgentWearablesRequest = low(381)
     /** AgentWearablesUpdate: Low 382, Trusted, Zerocoded (message_template.msg). What the dataserver says our own avatar is wearing — the full worn set, serial-guarded. NEVER sent from viewer to sim; the viewer-to-sim twin is AgentIsNowWearing (Low 383). */
     val AgentWearablesUpdate = low(382)

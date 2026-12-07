@@ -3245,6 +3245,7 @@ class QuestVrActivity : Activity() {
                         entry.id, entry.displayName(),
                         groupLog.sessionForGroup(entry.id) != null,
                         isActive = activeGroup.isActive(entry.id),
+                        acceptNotices = entry.acceptNotices,
                     ),
                     hover = hover,
                     status = membershipStatus,
@@ -3272,6 +3273,14 @@ class QuestVrActivity : Activity() {
                     // open from it, and the row is quarters now
                     // (M6 step 59).
                     noticesLabel = "NOTICES",
+                    // NOTICES TOGGLE (M6 step 64): the detail's
+                    // full-width button under the four detail
+                    // lines — "NOTICES: ON" teal while the
+                    // group's notices reach us, "NOTICES: OFF"
+                    // dim while they do not; the label is the
+                    // membership's word, read the same frame.
+                    noticesToggleLabel = if (entry.acceptNotices) "NOTICES: ON" else "NOTICES: OFF",
+                    noticesToggleOn = entry.acceptNotices,
                     // PAY (M6 step 59): the detail's third
                     // composer-row button — the group's gift,
                     // lit while the pay arm is live, its label
@@ -5151,6 +5160,17 @@ class QuestVrActivity : Activity() {
                             // alone: the two buttons are
                             // independent.
                             openGroupNotices(entry)
+                        }
+                        MembershipDetailHit.ToggleNotices -> {
+                            // TOGGLE NOTICES (M6 step 64): one
+                            // tap flips whether this group's
+                            // notices reach us — the record
+                            // following the send, like the tag.
+                            // A tap while the leave arm is live
+                            // for this group leaves the arm
+                            // alone: the two buttons are
+                            // independent.
+                            toggleGroupNotices(entry)
                         }
                         MembershipDetailHit.Pay -> {
                             // PAY (M6 step 59): the group's gift
@@ -8179,6 +8199,29 @@ class QuestVrActivity : Activity() {
         }
         activeGroup = activeGroup.withActivated(entry.id)
         membershipStatus = "ACTIVE $name"
+        membershipStatusError = false
+    }
+
+    /**
+     * Flip whether [entry]'s notices reach us (M6 step 64 —
+     * docs/M6-GROUP-NOTICE-TOGGLE.md): one tap, the record
+     * following the send (the step-38 delete rule) — a
+     * failed send changes nothing and the status says so,
+     * because the grid still holds the old acceptance. The
+     * status lives on the membership view — the toggle
+     * button is only there.
+     */
+    private fun toggleGroupNotices(entry: MembershipEntry) {
+        val name = entry.displayName()
+        val next = !entry.acceptNotices
+        val sent = regionConnect?.setGroupAcceptNotices(entry.id, next) ?: false
+        if (!sent) {
+            membershipStatus = "NOT CONNECTED"
+            membershipStatusError = true
+            return
+        }
+        groupMembership = groupMembership.withAcceptNotices(entry.id, next)
+        membershipStatus = if (next) "NOTICES ON $name" else "NOTICES OFF $name"
         membershipStatusError = false
     }
 

@@ -2169,6 +2169,39 @@ class RegionConnect(
     }
 
     /**
+     * Set whether [groupId]'s notices reach us (M6 step 64
+     * — docs/M6-GROUP-NOTICE-TOGGLE.md): a reliable
+     * SetGroupAcceptNotices (Low 370 — the builder ported
+     * field-for-field from linkpoint-base, so no new SEAM
+     * divergence beyond the port itself) carrying the group
+     * id + the new acceptance + the profile-listing flag.
+     * The base's `ViewerSession.setGroupAcceptNotices`
+     * sends exactly this, and keeps its local copy in step
+     * at send time — the caller records the flip when this
+     * returns true, and the grid's next
+     * AgentGroupDataUpdate confirms it.
+     *
+     * The listing flag rides as true, the grid default: the
+     * shell holds no per-group listInProfile — the
+     * AgentGroupDataUpdate block that carries acceptNotices
+     * carries no listing flag, and the base keeps its copy
+     * from the AvatarGroupsReply the shell never asks for —
+     * so a toggle from VR only means to move the notices
+     * half. A wearer who opted a group out of their
+     * profile listing on the flat viewer would have it
+     * re-listed by toggling notices here; carrying the
+     * real flag waits on the AvatarGroupsReply fetch, a
+     * named later chunk. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     */
+    fun setGroupAcceptNotices(groupId: UUID, acceptNotices: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.setGroupAcceptNotices(agentId(), sessionId(), groupId, acceptNotices, true))
+        return true
+    }
+
+    /**
      * Offer [toId] a teleport to where we are (M6, step 47
      * — docs/M6-TELEPORT-LURE.md): a reliable StartLure
      * (Low 70) carrying [message] — the flat viewer's

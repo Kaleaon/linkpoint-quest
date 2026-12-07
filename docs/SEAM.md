@@ -393,8 +393,12 @@ Dec 4, 2026 — the remote main head read this run).
   linkpoint-base ports it, and Lumiya's SLMessageFactory
   keys prove 347/348 — docs/M6-GROUP-LEAVE.md). The
   builder body and the reply decode were already
-  field-for-field right; only the numbers moved. New blob
-  `8dc4b32fb04fbd7a72b307cb7135e3dcaab3ad51`.
+  field-for-field right; only the numbers moved. The blob
+  moved again Dec 7, 2026 (M6 step 64): the file now also
+  carries `Msg.SetGroupAcceptNotices` (Low 370), ported
+  from linkpoint-base — the android trunk has no 370 id —
+  same divergence class as the step-16 port. New blob
+  `f27a16dcf3438f1d8d441e6b8ef9089f3ab170f4`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -449,8 +453,13 @@ Dec 4, 2026 — the remote main head read this run).
   description`), ported field-for-field from
   linkpoint-base — the android trunk carries no flags
   parameter, so a group gift (DEST_GROUP, 2) had no wire
-  — same divergence class as the step-16 port. New blob
-  `9a89706ba3053a1801196e27758473f3713dfd46`.
+  — same divergence class as the step-16 port. The blob
+  moved again Dec 7, 2026 (M6 step 64): the file now also
+  carries `setGroupAcceptNotices` (Low 370), ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it — same divergence class as
+  the step-16 port. New blob
+  `a105b7ed014a0d2bf10e433c2e6fe25d078a85d3`.
   re-vendor brings it in.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same

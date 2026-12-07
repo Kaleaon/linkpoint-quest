@@ -90,6 +90,14 @@ data class MembershipRow(
     val hasSession: Boolean = false,
     /** True when this group is the wearer's active group — the group tag (M6 step 56). */
     val isActive: Boolean = false,
+    /**
+     * Whether this group's notices reach us (M6 step 64 —
+     * docs/M6-GROUP-NOTICE-TOGGLE.md): the membership's
+     * word, read the same frame — the detail's toggle
+     * reads it, so a flip landing while the view is open
+     * shows at once.
+     */
+    val acceptNotices: Boolean = true,
 )
 
 /** Which membership view the panel shows — the membership list, or one group's detail. */
@@ -118,7 +126,12 @@ enum class MembershipPanelMode {
  * draws nothing. [activateLit] says this group is the tag,
  * so the button draws lit. [noticesLabel] is the detail's
  * NOTICES label — "NOTICES", opening the group's notices
- * (M6 step 57); null draws nothing. [payArmed] says the
+ * (M6 step 57); null draws nothing. [noticesToggleLabel]
+ * is the detail's notices-toggle label (M6 step 64) —
+ * "NOTICES: ON" while the group's notices reach us,
+ * "NOTICES: OFF" while they do not; null draws nothing,
+ * and [noticesToggleOn] says which one it is, so the
+ * button draws teal while on and dim while off. [payArmed] says the
  * group-pay arm is live, so the PAY button draws lit;
  * [payDraft] is the amount draft the button names while
  * armed ("PAY L$ 50" — "PAY" when the draft is blank,
@@ -138,6 +151,8 @@ data class MembershipPanelState(
     val activateLabel: String? = null,
     val activateLit: Boolean = false,
     val noticesLabel: String? = null,
+    val noticesToggleLabel: String? = null,
+    val noticesToggleOn: Boolean = false,
     val payArmed: Boolean = false,
     val payDraft: String = "",
 )
@@ -208,6 +223,14 @@ sealed interface MembershipDetailHit {
     object Notices : MembershipDetailHit
     /** PAY — arms the group pay, or sends it on the confirming second tap (M6 step 59). */
     object Pay : MembershipDetailHit
+    /**
+     * TOGGLE_NOTICES — flips whether this group's
+     * notices reach us (M6 step 64): one tap, the
+     * record following the send — a mute's one-tap
+     * shape, not the leave's two-tap arm, because the
+     * flip is reversible from this same button.
+     */
+    object ToggleNotices : MembershipDetailHit
     /** LEAVE — arms the leave, or sends it on the confirming second tap. */
     object Leave : MembershipDetailHit
     /** BACK — returns to the membership list. */
@@ -227,6 +250,16 @@ sealed interface MembershipDetailHit {
 object MembershipDetailLayout {
     /** The membership details' area — four lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * NOTICES TOGGLE — full width in the free band below
+     * the four detail lines (M6 step 64): the lines end
+     * at y 160 and the composer row starts at y 320, so
+     * the band at y 208..260 holds the button that flips
+     * whether this group's notices reach us — the
+     * teleport view's HISTORY shape, full width, teal
+     * while on, dim while off.
+     */
+    val noticesToggleButton = PanelRect(0.0469f, 0.4063f, 0.9062f, 0.1016f)
     /** ACTIVATE — first quarter of the composer row, the offer detail's answer-row shape. */
     val activateButton = PanelRect(0.0469f, 0.625f, 0.2031f, 0.1016f)
     /** NOTICES — second quarter of the composer row (M6 step 57), the offer detail's answer-row shape. */
@@ -248,6 +281,7 @@ object MembershipDetailLayout {
     fun hitAt(u: Float, v: Float): MembershipDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return MembershipDetailHit.Back
+        if (noticesToggleButton.contains(u, v)) return MembershipDetailHit.ToggleNotices
         if (activateButton.contains(u, v)) return MembershipDetailHit.Activate
         if (noticesButton.contains(u, v)) return MembershipDetailHit.Notices
         if (payButton.contains(u, v)) return MembershipDetailHit.Pay
@@ -342,6 +376,35 @@ fun renderMembershipPanelPixels(
                     pixels, width, height, line.take(maxChars),
                     lineScale, lx, y, VALUE_TEXT,
                 )
+            }
+            // NOTICES TOGGLE: teal while the group's notices
+            // reach us, dim while they do not (M6 step 64) —
+            // the offer detail's answered-button idiom — its
+            // label naming the state it stands in, so the
+            // wearer reads the flip before tapping it. The
+            // band below the four lines is free, so the
+            // button sits there, full width, clear of the
+            // composer row.
+            val noticesToggleLabel = state.noticesToggleLabel
+            if (noticesToggleLabel != null) {
+                val (tx, ty, tw, th) = intArrayOf(
+                    (MembershipDetailLayout.noticesToggleButton.x * width).toInt(),
+                    (MembershipDetailLayout.noticesToggleButton.y * height).toInt(),
+                    (MembershipDetailLayout.noticesToggleButton.w * width).toInt(),
+                    (MembershipDetailLayout.noticesToggleButton.h * height).toInt(),
+                )
+                val toggleHovered = state.hover?.let { MembershipDetailLayout.noticesToggleButton.contains(it.u, it.v) } ?: false
+                val toggleFill = when {
+                    !state.noticesToggleOn -> BUTTON_FILL_BUSY
+                    toggleHovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, tx, ty, tw, th, toggleFill)
+                if (toggleHovered && state.noticesToggleOn) {
+                    drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val toggleY = ty + (th - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, noticesToggleLabel, valueScale, tx + tw / 2, toggleY, BUTTON_TEXT)
             }
             // ACTIVATE: teal, first quarter of the composer row —
             // lit while this group is the tag, its label

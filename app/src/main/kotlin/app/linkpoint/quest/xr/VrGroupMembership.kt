@@ -58,6 +58,15 @@ const val MEMBERSHIP_PANEL_VISIBLE_ROWS: Int = 9
 data class MembershipEntry(
     val id: UUID,
     val name: String = "",
+    /**
+     * Whether this group's notices reach us (M6 step 64 —
+     * docs/M6-GROUP-NOTICE-TOGGLE.md): the grid's
+     * AgentGroupDataUpdate carries it per group, so the
+     * membership holds the grid's word — true until the
+     * grid says otherwise, the grid default for a group
+     * whose update never arrived.
+     */
+    val acceptNotices: Boolean = true,
 ) {
     /** The label the wearer sees: the group's real name, or the "Group chat" fallback while unnamed. */
     fun displayName(): String = name.ifBlank { GROUP_FALLBACK_NAME }
@@ -106,6 +115,24 @@ data class VrMembership(
         return copy(entries = entries - groupId)
     }
 
+    /**
+     * One group's notice acceptance flipped (M6 step 64 —
+     * docs/M6-GROUP-NOTICE-TOGGLE.md): the record follows
+     * the send, like the tag — the grid's next
+     * AgentGroupDataUpdate confirms it, and [fromGroupData]
+     * rebuilds the value from the grid's word. A group the
+     * list never held flips nothing; a flip to the value
+     * already standing returns the same list, so a stale
+     * tap can never invent a change.
+     * Returns this list unchanged when the group is absent
+     * or already holds that value.
+     */
+    fun withAcceptNotices(groupId: UUID, acceptNotices: Boolean): VrMembership {
+        val entry = entries[groupId] ?: return this
+        if (entry.acceptNotices == acceptNotices) return this
+        return copy(entries = entries + (groupId to entry.copy(acceptNotices = acceptNotices)))
+    }
+
     /** The list emptied (a fresh login clears it — a new region is a new membership list). */
     fun clear(): VrMembership = EMPTY
 
@@ -124,7 +151,7 @@ data class VrMembership(
         fun fromGroupData(groups: List<GroupInfo>): VrMembership {
             var entries = emptyMap<UUID, MembershipEntry>()
             for (group in groups) {
-                entries = entries + (group.id to MembershipEntry(group.id, group.name))
+                entries = entries + (group.id to MembershipEntry(group.id, group.name, group.acceptNotices))
             }
             return VrMembership(entries)
         }

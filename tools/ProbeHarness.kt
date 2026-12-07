@@ -3198,7 +3198,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "8dc4b32fb04fbd7a72b307cb7135e3dcaab3ad51"
+        gitBlobSha(bytes) == "f27a16dcf3438f1d8d441e6b8ef9089f3ab170f4"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3206,7 +3206,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "9a89706ba3053a1801196e27758473f3713dfd46"
+        gitBlobSha(bytes) == "a105b7ed014a0d2bf10e433c2e6fe25d078a85d3"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -23727,6 +23727,146 @@ fun main(args: Array<String>) {
             // carries the kind, not just the title.
             formCount(groupDetail, 1024, lx, ly, lw, lh, 235, 240, 245) <
                 formCount(objectDetail, 1024, lx, ly, lw, lh, 235, 240, 245)
+    }
+
+    // --- 118. M6, step 64 — group-notice accept toggle
+    // from VR (docs/M6-GROUP-NOTICE-TOGGLE.md): the
+    // membership detail gains a full-width NOTICES toggle
+    // under its four detail lines — "NOTICES: ON" teal
+    // while the group's notices reach us, "NOTICES: OFF"
+    // dim while they do not — riding a reliable
+    // SetGroupAcceptNotices (Low 370, ported
+    // field-for-field from linkpoint-base), the record
+    // following the send like the tag, the grid's next
+    // AgentGroupDataUpdate confirming it. The listing
+    // flag rides as true, the grid default: the shell
+    // holds no per-group listInProfile — that flag lives
+    // in the AvatarGroupsReply the shell never asks for.
+    check("membership entries default to accepting notices and fromGroupData carries the grid's word") {
+        val open = GroupInfo(leaveGroupA, "Furries of the Grid", true)
+        val shut = GroupInfo(leaveGroupB, "Quiet Builders", false)
+        val listed = VrMembership.fromGroupData(listOf(open, shut))
+        MembershipEntry(leaveGroupA).acceptNotices &&
+            listed.member(leaveGroupA)?.acceptNotices == true &&
+            listed.member(leaveGroupB)?.acceptNotices == false &&
+            listed.member(leaveGroupA)?.name == "Furries of the Grid"
+    }
+    check("withAcceptNotices flips one group, leaves the others, and a flip to the standing value returns the same list") {
+        val listed = VrMembership.fromGroupData(
+            listOf(
+                GroupInfo(leaveGroupA, "Furries of the Grid", true),
+                GroupInfo(leaveGroupB, "Quiet Builders", true),
+            ),
+        )
+        val flipped = listed.withAcceptNotices(leaveGroupA, false)
+        val reflipped = flipped.withAcceptNotices(leaveGroupA, true)
+        flipped.member(leaveGroupA)?.acceptNotices == false &&
+            flipped.member(leaveGroupB)?.acceptNotices == true &&
+            reflipped == listed &&
+            flipped.withAcceptNotices(leaveGroupA, false) === flipped &&
+            listed.withAcceptNotices(
+                UUID.fromString("12121212-1212-1212-1212-121212121212"), false,
+            ) === listed
+    }
+    check("a later AgentGroupDataUpdate re-confirms the flip from the grid's word") {
+        val listed = VrMembership.fromGroupData(
+            listOf(GroupInfo(leaveGroupA, "Furries of the Grid", true)),
+        )
+        val flipped = listed.withAcceptNotices(leaveGroupA, false)
+        val confirmed = VrMembership.fromGroupData(
+            listOf(GroupInfo(leaveGroupA, "Furries of the Grid", false)),
+        )
+        flipped.member(leaveGroupA)?.acceptNotices == false &&
+            confirmed.member(leaveGroupA)?.acceptNotices == false &&
+            confirmed == flipped
+    }
+    check("setGroupAcceptNotices builds a reliable Low 370 with AgentData + group + both bools") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val group = leaveGroupA
+        val on = Messages.setGroupAcceptNotices(agent, session, group, true, true)
+        val rOn = WireReader(on.body)
+        val off = Messages.setGroupAcceptNotices(agent, session, group, false, true)
+        val rOff = WireReader(off.body)
+        (Msg.SetGroupAcceptNotices and 0xFFFF) == 370 &&
+            Msg.SetGroupAcceptNotices != Msg.ActivateGroup &&
+            on.id == Msg.SetGroupAcceptNotices && on.reliable && on.body.size == 50 &&
+            rOn.uuid() == agent && rOn.uuid() == session && rOn.uuid() == group &&
+            rOn.bool() && rOn.bool() && rOn.remaining == 0 &&
+            off.id == Msg.SetGroupAcceptNotices && off.reliable && off.body.size == 50 &&
+            rOff.uuid() == agent && rOff.uuid() == session && rOff.uuid() == group &&
+            !rOff.bool() && rOff.bool() && rOff.remaining == 0
+    }
+    check("setGroupAcceptNotices sends the reliable message with the new acceptance and the listing flag true") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.setGroupAcceptNotices(leaveGroupA, false)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.SetGroupAcceptNotices }
+        val r = msg?.let { WireReader(it.body) }
+        // AgentData (agent, then session), the group id,
+        // the new acceptance, the listing flag.
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.bool() == false && r?.bool() == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("setGroupAcceptNotices before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.setGroupAcceptNotices(leaveGroupA, false) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("membership detail hit maps the toggle band and misses the gaps around it") {
+        MembershipDetailLayout.hitAt(0.5f, 0.457f) == MembershipDetailHit.ToggleNotices &&
+            MembershipDetailLayout.hitAt(0.05f, 0.457f) == MembershipDetailHit.ToggleNotices &&
+            MembershipDetailLayout.hitAt(0.95f, 0.457f) == MembershipDetailHit.ToggleNotices &&
+            MembershipDetailLayout.hitAt(0.5f, 0.35f) == null &&
+            MembershipDetailLayout.hitAt(0.5f, 0.55f) == null &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6055f) == null &&
+            MembershipDetailLayout.hitAt(0.8517f, 0.6758f) == MembershipDetailHit.Leave &&
+            MembershipDetailLayout.hitAt(Float.NaN, 0.457f) == null
+    }
+    check("membership detail render draws the toggle teal while on and dim while off, and nothing without a label") {
+        val row = MembershipRow(leaveGroupA, "Furries of the Grid", acceptNotices = true)
+        val on = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, leaveLabel = "LEAVE",
+                noticesToggleLabel = "NOTICES: ON", noticesToggleOn = true,
+            ), 1024, 512,
+        )
+        val off = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row.copy(acceptNotices = false),
+                leaveLabel = "LEAVE",
+                noticesToggleLabel = "NOTICES: OFF", noticesToggleOn = false,
+            ), 1024, 512,
+        )
+        val none = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        // The toggle's full-width band, probed at its
+        // top-left corner (56, 212) — clear of the centred
+        // label, like the MUTE check's corner probe.
+        on.size == 1024 * 512 * 4 && off.size == 1024 * 512 * 4 &&
+            formIs(formPx(on, 1024, 56, 212), 45, 212, 191) &&
+            formIs(formPx(off, 1024, 56, 212), 24, 90, 84) &&
+            !on.contentEquals(off) && !on.contentEquals(none) &&
+            !formIs(formPx(none, 1024, 56, 212), 45, 212, 191) &&
+            !formIs(formPx(none, 1024, 56, 212), 24, 90, 84)
+    }
+    check("the detail row carries acceptance, defaulting to on") {
+        val row = MembershipRow(leaveGroupA, "Furries of the Grid")
+        val shut = row.copy(acceptNotices = false)
+        row.acceptNotices && !shut.acceptNotices && shut.id == leaveGroupA
     }
 
     println()

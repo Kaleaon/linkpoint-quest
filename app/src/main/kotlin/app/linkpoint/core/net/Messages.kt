@@ -1842,6 +1842,25 @@ object Messages {
         true,
     )
 
+    /**
+     * Set whether a group's notices reach us, and whether
+     * the group lists in our profile (SetGroupAcceptNotices,
+     * Low 370 — ported field-for-field from linkpoint-base,
+     * M6 step 64, docs/M6-GROUP-NOTICE-TOGGLE.md): AgentData
+     * + the group id + the two bools, reliable. The base's
+     * `ViewerSession.setGroupAcceptNotices` sends exactly
+     * this.
+     */
+    fun setGroupAcceptNotices(
+        agentId: UUID, sessionId: UUID, groupId: UUID,
+        acceptNotices: Boolean, listInProfile: Boolean,
+    ): Outgoing = Outgoing(
+        Msg.SetGroupAcceptNotices,
+        agentData(agentId, sessionId).uuid(groupId)
+            .bool(acceptNotices).bool(listInProfile).toByteArray(),
+        true,
+    )
+
     fun groupProfileRequest(agentId: UUID, sessionId: UUID, groupId: UUID): Outgoing = Outgoing(
         Msg.GroupProfileRequest,
         agentData(agentId, sessionId).uuid(groupId).toByteArray(),

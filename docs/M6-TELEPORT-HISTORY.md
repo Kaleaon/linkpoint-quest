@@ -1,6 +1,6 @@
 # M6, step 60 — teleport history from VR (Dec 7, 2026)
 
-Remote: (filled by the landing follow-up).
+Remote: a2891885c7b7d6b4d453922da21d84a2768860d7 (tree 4d6e6cc0276395eb46eb929fc3a49f26801204f5, parent 7ec1b285b6687ee8e5557fe0e3d0bac4bb89c254).
 
 Teleport history, from VR at last: the destinations this
 login arrived at, newest first, one tap refilling the

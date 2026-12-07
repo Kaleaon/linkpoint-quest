@@ -56,6 +56,7 @@ import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
@@ -2991,6 +2992,37 @@ class RegionConnect(
                 entry.flAboutText,
                 allowPublishOf(entry.flags), maturePublishOf(entry.flags),
                 entry.profileUrl,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Rewrite our own profile's URL (M6 own-profile
+     * edit, step 87 — docs/M6-OWN-PROFILE-URL.md): the
+     * about edit's shape, on the URL instead of the about —
+     * a reliable AvatarPropertiesUpdate (Low 174) carrying
+     * the cached entry's whole record back — its image id,
+     * first-life image id, about text and first-life about
+     * text unchanged, the publish flags as the reply's Flags
+     * word read them — with only the profile URL new. The
+     * dataserver sends no reply to an update; the caller
+     * re-requests the profile (the step-85 refresh) so the
+     * panel shows the grid's record once it lands. Returns
+     * false — and sends nothing — when not CONNECTED or with
+     * no circuit.
+     */
+    fun updateOwnProfileUrl(entry: ProfileEntry, profileUrl: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarPropertiesUpdate(
+                agentId(), sessionId(),
+                entry.imageId, entry.flImageId,
+                entry.aboutText,
+                entry.flAboutText,
+                allowPublishOf(entry.flags), maturePublishOf(entry.flags),
+                profileUrl.take(OWN_PROFILE_URL_MAX_LENGTH),
             ),
         )
         return true

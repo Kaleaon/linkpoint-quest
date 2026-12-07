@@ -509,9 +509,11 @@ import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.allowPublishOf
 import app.linkpoint.quest.xr.maturePublishOf
 import app.linkpoint.quest.xr.validateOwnAbout
+import app.linkpoint.quest.xr.validateOwnUrl
 import app.linkpoint.quest.xr.OBJECT_INSPECT_DESCRIPTION_MAX_LINES
 import app.linkpoint.quest.xr.ObjectInspectEntry
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
@@ -27590,7 +27592,7 @@ fun main(args: Array<String>) {
         ok && coldOk
     }
     check("profile layout: EDIT ABOUT hits its band and nothing else hits") {
-        ProfilePanelLayout.hitAt(0.5f, 0.8906f) == ProfilePanelHit.EditAbout &&
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f) == ProfilePanelHit.EditAbout &&
             ProfilePanelLayout.hitAt(0.5f, 0.855f) == null &&
             ProfilePanelLayout.hitAt(0.5f, 0.93f) == null &&
             ProfilePanelLayout.hitAt(0.03f, 0.8906f) == null &&
@@ -27631,6 +27633,114 @@ fun main(args: Array<String>) {
     check("PROFILE_ABOUT has a zero rect and no form field") {
         LoginFormLayout.rect(LoginFormField.PROFILE_ABOUT) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.PROFILE_ABOUT !in LoginFormLayout.formFields
+    }
+
+    // --- 141. M6, step 87 — edit our own profile's URL
+    // from VR (docs/M6-OWN-PROFILE-URL.md): the about
+    // edit's shape, on the URL instead of the about — a
+    // reliable AvatarPropertiesUpdate (Low 174) carrying
+    // the cached entry's whole record back with only the
+    // profile URL new (the URL is a Variable 1 field, 254
+    // in the builder). The edit band went to halves when
+    // EDIT URL landed: EDIT ABOUT the left half, EDIT URL
+    // the right half, the composer's 24 px gap between them.
+    check("validateOwnUrl refuses only an unchanged draft; a blank draft clears") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        validateOwnUrl(entry, "https://example.invalid/pyn") == "URL UNCHANGED" &&
+            validateOwnUrl(entry, "https://example.invalid/pyn/home") == null &&
+            validateOwnUrl(entry, "") == null
+    }
+    check("avatarPropertiesUpdate trims an over-long profile URL to the str1 cap") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val out = Messages.avatarPropertiesUpdate(
+            agentId = agent, sessionId = session,
+            imageId = profileImageId, flImageId = flImage,
+            aboutText = "Hello world.", flAboutText = "",
+            allowPublish = true, maturePublish = false,
+            profileUrl = "https://example.invalid/" + "x".repeat(500),
+        )
+        val r = WireReader(out.body)
+        repeat(4) { r.uuid() }
+        out.id == Msg.AvatarPropertiesUpdate && out.reliable && out.body.size == 339 &&
+            r.str2() == "Hello world." && r.str1() == "" &&
+            r.bool() == true && r.bool() == false &&
+            r.str1().length == OWN_PROFILE_URL_MAX_LENGTH && r.remaining == 0
+    }
+    check("region connect sends our URL edit as a reliable AvatarPropertiesUpdate; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            flImage, "First life.", 3L,
+        )
+        val sent = rc.updateOwnProfileUrl(entry, "https://example.invalid/pyn/home")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 140 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profileImageId && r?.uuid() == flImage &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn/home" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.updateOwnProfileUrl(entry, "https://example.invalid/pyn/home")
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("profile layout: EDIT ABOUT hits the left half, EDIT URL the right half, the gap hits nothing") {
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f) == ProfilePanelHit.EditUrl &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f) == null &&
+            ProfilePanelLayout.hitAt(0.5117f, 0.8906f) == ProfilePanelHit.EditUrl &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.8906f) == null
+    }
+    check("profile render: EDIT URL draws only for our own profile, lit while armed") {
+        val fixture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val base = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = fixture, partnerName = "Sen"),
+            1024, 512,
+        )
+        val own = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        val ownUrlArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                isOwn = true, editUrlArmed = true,
+            ),
+            1024, 512,
+        )
+        val notOwnUrlArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                editUrlArmed = true,
+            ),
+            1024, 512,
+        )
+        !own.contentEquals(base) && !ownUrlArmed.contentEquals(own) &&
+            notOwnUrlArmed.contentEquals(base)
+    }
+    check("PROFILE_URL has a zero rect and no form field") {
+        LoginFormLayout.rect(LoginFormField.PROFILE_URL) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PROFILE_URL !in LoginFormLayout.formFields
     }
 
     println()

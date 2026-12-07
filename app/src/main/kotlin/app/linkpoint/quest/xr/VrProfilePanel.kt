@@ -25,7 +25,10 @@ import kotlin.math.max
  * detail views can never drift — plus OFFER TELEPORT, MUTE,
  * PAY and ADD FRIEND on the composer row (M6, steps 47, 53,
  * 49 and 80), the invitation to the peer, the mute for them,
- * the gift to them, and the friendship offer. A blank field
+ * the gift to them, and the friendship offer — and EDIT ABOUT
+ * / EDIT URL in the band below BACK, drawn only while the open
+ * profile is the wearer's own (M6, steps 86 and 87), the
+ * rewrite of their own about text and profile URL. A blank field
  * reads "-" — never a blank row, and never an invented
  * value: a blank born-on is no date, a zero partner id is
  * no partner (the PARTNER row reads "-" either way — the
@@ -83,7 +86,12 @@ import kotlin.math.max
  * offers to rewrite their about. [editAboutArmed] while the
  * own-about arm is latched (M6 step 86 — the wearer is
  * entering the new about text); [aboutDraft] the draft, so
- * the button reads lit while the arm stands.
+ * the button reads lit while the arm stands. [editUrlArmed]
+ * while the own-URL arm is latched (M6 step 87 — the wearer
+ * is entering the new profile URL); [urlDraft] the draft, so
+ * the button reads lit while the arm stands. The two edit
+ * buttons share the band (M6 step 87): EDIT ABOUT the left
+ * half, EDIT URL the right half.
  */
 data class ProfilePanelState(
     val displayName: String = "",
@@ -103,9 +111,11 @@ data class ProfilePanelState(
     val isOwn: Boolean = false,
     val editAboutArmed: Boolean = false,
     val aboutDraft: String = "",
+    val editUrlArmed: Boolean = false,
+    val urlDraft: String = "",
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, or EDIT ABOUT. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, or EDIT URL. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -157,6 +167,18 @@ sealed interface ProfilePanelHit {
      * an edit.
      */
     object EditAbout : ProfilePanelHit
+    /**
+     * EDIT URL — rewrites our own profile URL (M6, step
+     * 87): the first tap latches the own-URL arm and opens
+     * the VR keyboard prefilled with the current URL; the
+     * second tap, with the draft standing, sends the
+     * AvatarPropertiesUpdate. The button draws only while
+     * the open profile is our own — the hit still lands on
+     * a peer's profile (the rect is geometry, not state),
+     * and the activity answers it with silence, never with
+     * an edit.
+     */
+    object EditUrl : ProfilePanelHit
 }
 
 /**
@@ -169,8 +191,9 @@ sealed interface ProfilePanelHit {
  * — OFFER TELEPORT left, MUTE middle and PAY right at y
  * 320..372, the composer row in thirds (M6, steps 47, 53
  * and 49) — BACK at y 392..436, the form's button rect, EDIT
- * ABOUT full width at y 440..472 in the free band between
- * BACK and the status line (M6, step 86 — drawn only while
+ * ABOUT the left half and EDIT URL the right half at y
+ * 440..472 in the free band between BACK and the status line
+ * (M6, step 86 for ABOUT, step 87 for URL — drawn only while
  * the open profile is our own), the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
@@ -234,16 +257,29 @@ object ProfilePanelLayout {
     val friendButton = PanelRect(0.7441f, 0.625f, 0.2090f, 0.1016f)
 
     /**
-     * EDIT ABOUT — full width in the free band between BACK
-     * and the status line (M6, step 86): the band is 42 px at
-     * the default panel size, so one 32 px row fits with room
-     * on both sides. It draws only while the open profile is
-     * the wearer's own — a peer's profile leaves the band
+     * EDIT ABOUT — the left half of the free band between
+     * BACK and the status line (M6, step 86): the band is 42 px
+     * at the default panel size, so one 32 px row fits with
+     * room on both sides. It draws only while the open profile
+     * is the wearer's own — a peer's profile leaves the band
      * empty, as before — and the hit still lands there
      * (the rect is geometry, not state), so the activity
      * answers a peer's tap with silence, never with an edit.
+     * The right half is EDIT URL (M6, step 87): the two
+     * halves share the composer's 24 px gap, so neither
+     * button covers anything the view already draws.
      */
-    val editAboutButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
+    val editAboutButton = PanelRect(0.0469f, 0.8594f, 0.4414f, 0.0625f)
+
+    /**
+     * EDIT URL — the right half of the free band between BACK
+     * and the status line (M6, step 87): the same 32 px row as
+     * EDIT ABOUT, the same draw-only-while-our-own rule, the
+     * same geometry-not-state hit. "EDIT URL" is 8 chars, so
+     * it fits its half at value type like "EDIT ABOUT" fits
+     * the left half.
+     */
+    val editUrlButton = PanelRect(0.5117f, 0.8594f, 0.4414f, 0.0625f)
 
     /**
      * The profile hit at a click's UV, or null when the click
@@ -260,6 +296,7 @@ object ProfilePanelLayout {
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
         if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
+        if (editUrlButton.contains(u, v)) return ProfilePanelHit.EditUrl
         return null
     }
 }
@@ -539,13 +576,18 @@ fun renderProfilePanelPixels(
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
 
-    // EDIT ABOUT: teal, full width in the free band between
-    // BACK and the status line (M6 step 86) — drawn only
-    // while the open profile is the wearer's own, so a peer's
+    // EDIT ABOUT / EDIT URL: teal, the two halves of the
+    // free band between BACK and the status line (M6 step 86
+    // for ABOUT, step 87 for URL — the band went to halves
+    // when EDIT URL landed, so neither button covers
+    // anything the view already draws) — drawn only while
+    // the open profile is the wearer's own, so a peer's
     // profile leaves the band empty, as before. Lit while
-    // the own-about arm is latched (the inventory buttons'
+    // the arm is latched (the inventory buttons'
     // discipline), so the wearer sees the second tap is the
-    // send.
+    // send. Both labels fit their halves at value type:
+    // "EDIT ABOUT" is 10 chars, "EDIT URL" 8, and a half
+    // rect is 452 px at the default panel size.
     if (state.isOwn) {
         val (ex, ey, ew, eh) = intArrayOf(
             (ProfilePanelLayout.editAboutButton.x * width).toInt(),
@@ -561,6 +603,20 @@ fun renderProfilePanelPixels(
         }
         val editY = ey + (eh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "EDIT ABOUT", valueScale, ex + ew / 2, editY, BUTTON_TEXT)
+        val (ux, uy, uw, uh) = intArrayOf(
+            (ProfilePanelLayout.editUrlButton.x * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.y * height).toInt(),
+            (ProfilePanelLayout.editUrlButton.w * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.h * height).toInt(),
+        )
+        val urlHovered = state.hover?.let { ProfilePanelLayout.editUrlButton.contains(it.u, it.v) } ?: false
+        val urlFill = if (state.editUrlArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, ux, uy, uw, uh, if (urlHovered) BUTTON_FILL_HOVER else urlFill)
+        if (urlHovered) {
+            drawRectOutline(pixels, width, height, ux, uy, uw, uh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val urlY = uy + (uh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT URL", valueScale, ux + uw / 2, urlY, BUTTON_TEXT)
     }
 
     // The status line, centred at the bottom — red when it is an error.

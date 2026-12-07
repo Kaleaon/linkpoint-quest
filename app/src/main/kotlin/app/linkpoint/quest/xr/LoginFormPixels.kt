@@ -229,6 +229,16 @@ enum class LoginFormField {
      * about, not "Join me".
      */
     PROFILE_ABOUT,
+    /**
+     * The own-URL draft (M6 step 87) — the VR keyboard's
+     * field when it types our own profile's new URL. Same
+     * discipline as CHAT: no form rect, opened from the
+     * profile view, never from a form tap. A separate field
+     * from PROFILE_ABOUT so the URL never shares state —
+     * a URL typed after an about starts prefilled with the
+     * current URL, not the about.
+     */
+    PROFILE_URL,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -330,11 +340,12 @@ object LoginFormLayout {
         LoginFormField.LURE_MESSAGE -> "MESSAGE"
         LoginFormField.FRIEND_MESSAGE -> "MESSAGE"
         LoginFormField.PROFILE_ABOUT -> "ABOUT"
+        LoginFormField.PROFILE_URL -> "URL"
     }
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, PROFILE_ABOUT, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, PROFILE_ABOUT, PROFILE_URL, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -352,6 +363,7 @@ object LoginFormLayout {
                 it != LoginFormField.LURE_MESSAGE &&
                 it != LoginFormField.FRIEND_MESSAGE &&
                 it != LoginFormField.PROFILE_ABOUT &&
+                it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
                 it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
@@ -447,6 +459,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 86).
         LoginFormField.PROFILE_ABOUT -> PanelRect(0f, 0f, 0f, 0f)
+        // PROFILE URL has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the profile view, M6 step 87).
+        LoginFormField.PROFILE_URL -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

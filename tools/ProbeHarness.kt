@@ -600,6 +600,22 @@ import app.linkpoint.quest.xr.VrMembership
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.core.model.GroupNoticeSummary
+import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GROUP_NOTICE_BODY_MAX_LINES
+import app.linkpoint.quest.xr.GroupNoticesDetailHit
+import app.linkpoint.quest.xr.GroupNoticesDetailLayout
+import app.linkpoint.quest.xr.GroupNoticesPanelHit
+import app.linkpoint.quest.xr.GroupNoticesPanelLayout
+import app.linkpoint.quest.xr.GroupNoticesPanelMode
+import app.linkpoint.quest.xr.GroupNoticesPanelState
+import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.VrGroupNotices
+import app.linkpoint.quest.xr.noticeDate
+import app.linkpoint.quest.xr.noticeBodyLines
+import app.linkpoint.quest.xr.noticesPageCount
+import app.linkpoint.quest.xr.noticesPageRows
+import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -22283,11 +22299,12 @@ fun main(args: Array<String>) {
             MembershipPanelLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
-    check("MembershipDetailLayout hit-tests ACTIVATE, LEAVE and BACK, and nothing else") {
-        MembershipDetailLayout.hitAt(0.2617f, 0.6758f) == MembershipDetailHit.Activate &&
-            MembershipDetailLayout.hitAt(0.7382f, 0.6758f) == MembershipDetailHit.Leave &&
-            MembershipDetailLayout.hitAt(0.5f, 0.6758f) == null &&
+    check("MembershipDetailLayout hit-tests ACTIVATE, NOTICES, LEAVE and BACK, and nothing else") {
+        MembershipDetailLayout.hitAt(0.1979f, 0.6758f) == MembershipDetailHit.Activate &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6758f) == MembershipDetailHit.Notices &&
+            MembershipDetailLayout.hitAt(0.8021f, 0.6758f) == MembershipDetailHit.Leave &&
             MembershipDetailLayout.hitAt(0.5f, 0.8085f) == MembershipDetailHit.Back &&
+            MembershipDetailLayout.hitAt(0.5f, 0.6055f) == null &&
             MembershipDetailLayout.hitAt(0.5f, 0.02f) == null &&
             MembershipDetailLayout.hitAt(Float.NaN, 0.5f) == null
     }
@@ -22429,7 +22446,8 @@ fun main(args: Array<String>) {
         val none = renderMembershipPanelPixels(
             MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row), 1024, 512,
         )
-        // ACTIVATE's left half (200, 324), LEAVE's right half (700, 324).
+        // ACTIVATE's left third (200, 324), NOTICES' middle
+        // third (512, 324), LEAVE's right third (700, 324).
         plain.size == 1024 * 512 * 4 && active.size == 1024 * 512 * 4 &&
             formIs(formPx(plain, 1024, 200, 324), 45, 212, 191) &&
             formIs(formPx(active, 1024, 200, 324), 94, 234, 212) &&
@@ -22450,6 +22468,280 @@ fun main(args: Array<String>) {
         )
         plain.size == 1024 * 512 * 4 && tagged.size == 1024 * 512 * 4 &&
             !plain.contentEquals(tagged)
+    }
+
+    // --- 111. M6, step 57 — group notices from VR
+    // (docs/M6-GROUP-NOTICES.md): a group's notice list
+    // (GroupNoticesListReply, Low 59) + one notice's body
+    // (GroupNoticeRequest, Low 60, answered by an IM with
+    // dialog 37), read from the membership detail's NOTICES
+    // button — the composer row is thirds now, ACTIVATE /
+    // NOTICES / LEAVE. The list is the grid's order,
+    // wholesale per group; a pushed notice (dialog 32)
+    // joins it at once, and the flat status line names the
+    // latest push.
+    val noticeGroup = memberA
+    val noticeGroup2 = memberB
+    val noticeA = UUID.fromString("e1e1e1e1-e1e1-e1e1-e1e1-e1e1e1e1e1e1")
+    val noticeB = UUID.fromString("e2e2e2e2-e2e2-e2e2-e2e2-e2e2e2e2e2e2")
+    val noticeC = UUID.fromString("e3e3e3e3-e3e3-e3e3-e3e3-e3e3e3e3e3e3")
+    fun noticeSummaryA() = GroupNoticeSummary(noticeGroup, noticeA, 1767225600L, "Pyn", "Dance night", false, 0)
+    fun noticeSummaryB() = GroupNoticeSummary(noticeGroup, noticeB, 1767229200L, "Sen", "Build day", true, 6)
+    fun noticeEntryA(body: String = "Bring your best moves") = GroupNoticeEntry(
+        noticeGroup, noticeA, 1767225600L, "Pyn", "Dance night",
+        body = body, hasAttachment = false,
+    )
+    fun noticeEntryB() = GroupNoticeEntry(
+        noticeGroup, noticeB, 1767229200L, "Sen", "Build day",
+        body = "Hammers out at noon", hasAttachment = true,
+        attachmentAssetType = 6, attachmentName = "Chair",
+    )
+    fun groupNoticesListReplyBody(): ByteArray {
+        return WireWriter()
+            .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+            .uuid(noticeGroup).u8(2)
+            .uuid(noticeA).u32(1767225600L).str2("Pyn").str2("Dance night").bool(false).u8(0)
+            .uuid(noticeB).u32(1767229200L).str2("Sen").str2("Build day").bool(true).u8(6)
+            .toByteArray()
+    }
+    check("noticeDate reads the grid's UTC seconds as a plain date") {
+        noticeDate(0L) == "1970-01-01" &&
+            noticeDate(1767225600L) == "2026-01-01" &&
+            noticeDate(1767225600L + 86399L) == "2026-01-01" &&
+            noticeDate(1798761600L) == "2027-01-01"
+    }
+    check("GroupNoticeEntry dates, rows and attachment lines without inventing a name") {
+        val plain = noticeEntryA()
+        val attached = noticeEntryB()
+        val unnamed = attached.copy(attachmentName = null)
+        val none = noticeEntryA().copy(hasAttachment = false)
+        plain.dateLine() == "2026-01-01" &&
+            plain.rowLine() == "Dance night - Pyn (2026-01-01)" &&
+            plain.attachmentLine() == "ATTACHMENT: NONE" &&
+            attached.attachmentLine() == "ATTACHMENT: Chair (Object)" &&
+            unnamed.attachmentLine() == "ATTACHMENT: Object" &&
+            none.attachmentLine() == "ATTACHMENT: NONE" &&
+            plain.hasBody && !GroupNoticeEntry.fromSummary(noticeGroup, noticeSummaryA()).hasBody
+    }
+    check("VrGroupNotices.withList is wholesale per group and listedNotices joins bodies in reply order") {
+        val store = VrGroupNotices.EMPTY
+            .withList(noticeGroup, listOf(noticeSummaryA(), noticeSummaryB()))
+            .withNotice(noticeEntryA(), pushed = false)
+        val listed = store.listedNotices(noticeGroup)
+        store.hasList(noticeGroup) && !store.hasList(noticeGroup2) &&
+            listed.size == 2 && listed[0].noticeId == noticeA && listed[1].noticeId == noticeB &&
+            listed[0].body == "Bring your best moves" && listed[1].body == null &&
+            store.listedNotices(noticeGroup2).isEmpty() &&
+            VrGroupNotices.EMPTY.listedNotices(noticeGroup).isEmpty()
+    }
+    check("withNotice keeps the first copy, upserts the list row, and only a push becomes the latest") {
+        val listed = VrGroupNotices.EMPTY
+            .withList(noticeGroup, listOf(noticeSummaryA(), noticeSummaryB()))
+        val pushed = listed.withNotice(noticeEntryA(), pushed = true)
+        val reanswered = pushed.withNotice(noticeEntryA("changed body"), pushed = false)
+        val pushedNew = reanswered.withNotice(
+            GroupNoticeEntry(noticeGroup, noticeC, 1767232800L, "Pyn", "Afterparty", body = "Stay late"),
+            pushed = true,
+        )
+        val answeredNew = pushedNew.withNotice(
+            GroupNoticeEntry(noticeGroup2, noticeC, 1767232800L, "Pyn", "Afterparty", body = "Stay late"),
+            pushed = false,
+        )
+        pushed.latest?.noticeId == noticeA &&
+            reanswered.notice(noticeA)?.body == "Bring your best moves" &&
+            reanswered.latest?.noticeId == noticeA &&
+            pushedNew.listedNotices(noticeGroup).firstOrNull()?.noticeId == noticeC &&
+            pushedNew.latest?.noticeId == noticeC &&
+            answeredNew.listedNotices(noticeGroup2).isEmpty() &&
+            answeredNew.notice(noticeC)?.body == "Stay late" &&
+            answeredNew.latest?.noticeId == noticeC &&
+            listed.clear() == VrGroupNotices.EMPTY
+    }
+    check("notices paging slices nine a page and clamps past either end") {
+        val many = (0 until 20).map {
+            GroupNoticeEntry(noticeGroup, UUID(0, it.toLong() + 100), 1767225600L + it, "Pyn", "Notice ${"%02d".format(it)}")
+        }
+        val count = noticesPageCount(many)
+        val first = noticesPageRows(many, 0)
+        val second = noticesPageRows(many, 1)
+        val last = noticesPageRows(many, 2)
+        val before = noticesPageRows(many, -1)
+        val past = noticesPageRows(many, 99)
+        count == 3 && first.size == 9 && second.size == 9 && last.size == 2 &&
+            first == before && last == past &&
+            first[0].subject == "Notice 00" && last[1].subject == "Notice 19" &&
+            GROUP_NOTICES_PANEL_VISIBLE_ROWS == 9 &&
+            noticesPageCount(emptyList()) == 1 &&
+            noticesPageRows(emptyList(), 0).isEmpty()
+    }
+    check("noticeBodyLines wraps to five lines with ... on the cut, and a blank body reads as -") {
+        val long = "word ".repeat(60).trim()
+        val lines = noticeBodyLines(long, 40)
+        val short = noticeBodyLines("Hello", 40)
+        lines.size == GROUP_NOTICE_BODY_MAX_LINES && lines.last().endsWith("...") &&
+            lines.all { it.length <= 40 } &&
+            short == listOf("Hello") &&
+            noticeBodyLines("   ", 40) == listOf("-")
+    }
+    check("groupNoticesListRequest is reliable Low 58 with agent, session, group in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.groupNoticesListRequest(agent, session, noticeGroup)
+        val r = WireReader(out.body)
+        (Msg.GroupNoticesListRequest and 0xFFFF) == 58 &&
+            out.id == Msg.GroupNoticesListRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == noticeGroup && r.remaining == 0
+    }
+    check("groupNoticeRequest is reliable Low 60 with agent, session, notice in order") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.groupNoticeRequest(agent, session, noticeA)
+        val r = WireReader(out.body)
+        (Msg.GroupNoticeRequest and 0xFFFF) == 60 &&
+            out.id == Msg.GroupNoticeRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == noticeA && r.remaining == 0
+    }
+    check("Messages.parse decodes GroupNoticesListReply field-for-field") {
+        val parsed = Messages.parse(Msg.GroupNoticesListReply, groupNoticesListReplyBody())
+        parsed is Incoming.GroupNoticesListReply &&
+            parsed.groupId == noticeGroup &&
+            parsed.notices.size == 2 &&
+            parsed.notices[0].noticeId == noticeA &&
+            parsed.notices[0].timestamp == 1767225600L &&
+            parsed.notices[0].fromName == "Pyn" &&
+            parsed.notices[0].subject == "Dance night" &&
+            !parsed.notices[0].hasAttachment &&
+            parsed.notices[1].noticeId == noticeB &&
+            parsed.notices[1].hasAttachment &&
+            parsed.notices[1].assetType == 6
+    }
+    check("parseGroupNoticePayload splits subject|body and reads the attachment bucket") {
+        val bucket = Messages.encodeGroupNoticeBucket(noticeGroup, true, 6, "Chair")
+        val parsed = Messages.parseGroupNoticePayload(
+            noticeGroup, "Dance night|Bring your best moves", bucket,
+        )
+        val bare = Messages.parseGroupNoticePayload(
+            noticeGroup, "No pipe here", ByteArray(0),
+        )
+        parsed.groupId == noticeGroup && parsed.subject == "Dance night" &&
+            parsed.body == "Bring your best moves" &&
+            parsed.hasAttachment && parsed.attachmentAssetType == 6 &&
+            parsed.attachmentName == "Chair" &&
+            bare.subject == "No pipe here" && bare.body == "No pipe here" &&
+            !bare.hasAttachment && bare.groupId == noticeGroup
+    }
+    check("requestGroupNotices sends a reliable GroupNoticesListRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestGroupNotices(noticeGroup)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupNoticesListRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == noticeGroup && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestGroupNotice sends a reliable GroupNoticeRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestGroupNotice(noticeA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupNoticeRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == noticeA && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestGroupNotices before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.requestGroupNotices(noticeGroup) && !rc.requestGroupNotice(noticeA) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("GroupNoticesPanelLayout hit-tests rows, footer buttons, and nothing else") {
+        GroupNoticesPanelLayout.hitAt(0.5f, 0.12f) == GroupNoticesPanelHit.Row(0) &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.56f) == GroupNoticesPanelHit.Row(8) &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.8085f) == GroupNoticesPanelHit.Back &&
+            GroupNoticesPanelLayout.hitAt(0.1641f, 0.8085f) == GroupNoticesPanelHit.Prev &&
+            GroupNoticesPanelLayout.hitAt(0.836f, 0.8085f) == GroupNoticesPanelHit.Next &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupNoticesPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("GroupNoticesDetailLayout hit-tests BACK and nothing else") {
+        GroupNoticesDetailLayout.hitAt(0.5f, 0.8085f) == GroupNoticesDetailHit.Back &&
+            GroupNoticesDetailLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupNoticesDetailLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupNoticesDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("notices list render shows NO NOTICES YET for an empty list and rows for a full one") {
+        val empty = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.LIST), 1024, 512,
+        )
+        val listed = VrGroupNotices.EMPTY
+            .withList(noticeGroup, listOf(noticeSummaryA(), noticeSummaryB()))
+            .listedNotices(noticeGroup)
+        val full = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.LIST, notices = listed), 1024, 512,
+        )
+        val paged = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.LIST,
+                notices = listed, page = 1, pageCount = 3,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !empty.contentEquals(full) && !full.contentEquals(paged)
+    }
+    check("notice detail render draws the header lines and the body, and LOADING... while the body is out") {
+        val row = MembershipRow(memberA, "alpha", hasSession = true)
+        val withBody = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.NOTICE, notice = noticeEntryB()), 1024, 512,
+        )
+        val loading = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.NOTICE,
+                notice = GroupNoticeEntry.fromSummary(noticeGroup, noticeSummaryB()),
+            ), 1024, 512,
+        )
+        val plain = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.NOTICE, notice = noticeEntryA()), 1024, 512,
+        )
+        withBody.size == 1024 * 512 * 4 && loading.size == 1024 * 512 * 4 &&
+            !withBody.contentEquals(loading) && !withBody.contentEquals(plain) &&
+            !loading.contentEquals(plain)
+    }
+    check("membership detail render draws NOTICES teal in the middle third") {
+        val row = MembershipRow(memberA, "alpha", hasSession = true)
+        val withNotices = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE", activateLabel = "ACTIVATE", noticesLabel = "NOTICES",
+            ), 1024, 512,
+        )
+        val without = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE", activateLabel = "ACTIVATE",
+            ), 1024, 512,
+        )
+        withNotices.size == 1024 * 512 * 4 &&
+            formIs(formPx(withNotices, 1024, 512, 324), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 512, 324), 45, 212, 191) &&
+            !withNotices.contentEquals(without)
     }
 
     println()

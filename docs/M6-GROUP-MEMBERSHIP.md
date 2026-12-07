@@ -121,7 +121,10 @@ first line. Activating a group (the group tag,
 `ActivateGroup`, Low 368) landed as step 56
 (docs/M6-GROUP-ACTIVATE.md): ACTIVATE beside LEAVE on
 the detail's composer row, the zero UUID clearing the
-tag. The group
+tag. Reading a group's notices landed as step 57
+(docs/M6-GROUP-NOTICES.md): NOTICES in the middle of the
+detail's composer row — the row is thirds now — opening
+the notice list for that group. The group
 profile cache keeps the left group's name (a re-invite
 still names it — true, not a leak); the mute list is
 untouched (muting is separate from membership).

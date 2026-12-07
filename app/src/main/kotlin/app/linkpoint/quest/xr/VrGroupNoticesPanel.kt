@@ -1,0 +1,363 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 57 — the group-notices view (docs/M6-GROUP-NOTICES.md).
+ *
+ * Pure Kotlin, no Android imports: the notice store step 57
+ * built ([VrGroupNotices]) becomes something the wearer can
+ * read while in-world. The membership detail (step 55) gains
+ * a NOTICES button — the composer row splits into thirds,
+ * ACTIVATE / NOTICES / LEAVE — that opens the notice list
+ * for that group; a row opens that notice — its subject, its
+ * sender, its date, its attachment line, and its body
+ * wrapped — and the body rides the region connect's
+ * [RegionConnect.requestGroupNotice] path step 57 built (a
+ * reliable `GroupNoticeRequest`, Low 60, answered by an
+ * instant message with dialog 37). The panel is the same
+ * quad swapchain, the same panel geometry, the same laser +
+ * trigger-click pointer as the form, the keyboard, the
+ * capture view, the chat view, the IM view, the group view,
+ * the offer view, the friend view, the inventory view and
+ * the membership view — no native change rides this step.
+ *
+ * The list view reuses the IM thread list's layout
+ * ([ImPanelLayout]: the rows at y 48..300, BACK at y
+ * 392..436) and its row shape — one list shape, drawn
+ * seven times now, so the views can never drift — with
+ * PREV / NEXT flanking BACK in the footer band, the
+ * move-folder picker's paging shape, because a notice list
+ * can hold up to 255 summaries and nine rows a page cannot
+ * hold them all. The detail view is its own layout
+ * ([GroupNoticesDetailLayout]): the details in the log's
+ * area — SUBJECT, FROM, DATE, ATTACHMENT, then the body
+ * wrapped — with BACK on the form's button rect, the
+ * mute-list detail's shape.
+ *
+ * Body state: a notice whose body has not landed reads
+ * "LOADING..." while its request is out — the activity
+ * asks for the body when the detail opens — never a body
+ * from another notice, and a notice whose answer never
+ * arrives keeps its summary row. An attachment is a line
+ * only ([GroupNoticeEntry.attachmentLine]): taking it
+ * into inventory is a later chunk, never a silent
+ * download. The list is the grid's order, newest push
+ * first among pushes — the model owns the order, the
+ * panel only pages it.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** Which group-notices view the panel shows — the notice list, or one notice. */
+enum class GroupNoticesPanelMode {
+    LIST,
+    NOTICE,
+}
+
+/**
+ * One snapshot of the group-notices view, as the panel draws
+ * it. [mode] picks the view: LIST draws [notices] (the
+ * visible slice of the group's list, in the grid's order —
+ * [noticesPageRows] paged at
+ * [GROUP_NOTICES_PANEL_VISIBLE_ROWS]); NOTICE draws
+ * [notice] (the open notice, or null when the store cleared
+ * under it — the activity falls back to the list) with its
+ * body. [groupName] is the membership's display name, so
+ * the detail names its group without a lookup. [page] /
+ * [pageCount] drive the PREV / NEXT dimming. [hover] is the
+ * loop thread's live hover. [status] is the one-line
+ * confirmation / refusal shown at the bottom.
+ */
+data class GroupNoticesPanelState(
+    val mode: GroupNoticesPanelMode,
+    val notices: List<GroupNoticeEntry> = emptyList(),
+    val notice: GroupNoticeEntry? = null,
+    val groupName: String = "",
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/** One hit of the notices list — a notice row (by visible index) or a footer button. */
+sealed interface GroupNoticesPanelHit {
+    /** A tap on the [index]-th visible row — opens that notice. */
+    data class Row(val index: Int) : GroupNoticesPanelHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : GroupNoticesPanelHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : GroupNoticesPanelHit
+    /** BACK — returns to the membership detail. */
+    object Back : GroupNoticesPanelHit
+}
+
+/**
+ * The notices list's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests.
+ * The panel is 1024×512 by default (VrPanelGeometry.DEFAULT);
+ * the fractions are the 1024×512 pixel layout (the rows at y
+ * 48..300 — the IM thread list's area, nine rows at 28 px
+ * pitch — PREV / BACK / NEXT at y 392..436, the form's
+ * button rect, the status line at y 478), so the layout
+ * survives any panel size.
+ */
+object GroupNoticesPanelLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The list hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): GroupNoticesPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return GroupNoticesPanelHit.Back
+        if (prevButton.contains(u, v)) return GroupNoticesPanelHit.Prev
+        if (nextButton.contains(u, v)) return GroupNoticesPanelHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return GroupNoticesPanelHit.Row(row)
+    }
+}
+
+/** One hit of the notice detail — BACK, and nothing else (the detail has no actions yet). */
+sealed interface GroupNoticesDetailHit {
+    /** BACK — returns to the notice list. */
+    object Back : GroupNoticesDetailHit
+}
+
+/**
+ * The notice detail's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests. The
+ * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
+ * fractions are the 1024×512 pixel layout (the details at y
+ * 48..300 — the chat log's area, nine lines at 28 px pitch:
+ * SUBJECT, FROM, DATE, ATTACHMENT, then the body wrapped —
+ * BACK at y 392..436, the form's button rect, the status
+ * line at y 478), so the layout survives any panel size.
+ */
+object GroupNoticesDetailLayout {
+    /** The notice details' area — nine lines at 28 px pitch, 14 px type. */
+    val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /** BACK — centred under the details, the form's button rect. */
+    val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The detail hit at a click's UV, or null when the click
+     * lands on no hit (title, details, gaps, status line).
+     * A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): GroupNoticesDetailHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return GroupNoticesDetailHit.Back
+        return null
+    }
+}
+
+/**
+ * The notice body's lines for the detail view: the body
+ * wrapped to [maxChars] and cut to [GROUP_NOTICE_BODY_MAX_LINES]
+ * lines with "..." on the cut, the profile ABOUT shape — a
+ * long body reads as cut, never as a panel overflow. A blank
+ * body reads as one "-" line, never an empty detail.
+ */
+fun noticeBodyLines(body: String, maxChars: Int): List<String> {
+    if (body.isBlank()) return listOf("-")
+    val wrapped = wrapDialogMessage(body, maxChars)
+    if (wrapped.size <= GROUP_NOTICE_BODY_MAX_LINES) return wrapped
+    val shown = wrapped.take(GROUP_NOTICE_BODY_MAX_LINES).toMutableList()
+    val last = shown.last()
+    shown[shown.lastIndex] = when {
+        last.length + 3 <= maxChars -> "$last..."
+        maxChars > 3 -> last.dropLast(3) + "..."
+        else -> last
+    }
+    return shown
+}
+
+/**
+ * Renders the group-notices view into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view, the inventory view,
+ * the mute-list view and the membership view, so the upload
+ * swizzles R↔B for a BGRA runtime exactly like the copy
+ * does. [width] / [height] must be positive (a programming
+ * error throws); any size works — the layout is fractional,
+ * the font scales with the height.
+ *
+ * LIST: one row per notice — its subject, its sender, its
+ * date ([GroupNoticeEntry.rowLine]) — all bright, because
+ * every row opens a detail; or the empty hint when the
+ * group has sent no notices yet, so an empty list reads as
+ * empty, never as a broken panel. The title carries the
+ * page ("NOTICES (2/3)") when there is more than one.
+ * NOTICE: the notice's details — SUBJECT, FROM, DATE,
+ * ATTACHMENT, then the body wrapped ([noticeBodyLines]) —
+ * or "LOADING..." while the body is still on its way, so a
+ * slow answer never reads as an empty notice. A row longer
+ * than the list area clips to its prefix; a status longer
+ * than the panel clips to its centred prefix.
+ */
+fun renderGroupNoticesPanelPixels(
+    state: GroupNoticesPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    if (state.mode == GroupNoticesPanelMode.NOTICE) {
+        val notice = state.notice
+        // Title, centred — the view, so one notice never
+        // reads as the list.
+        drawTextCentred(
+            pixels, width, height, "NOTICE", titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+        if (notice != null) {
+            // The details: SUBJECT, FROM, DATE, ATTACHMENT —
+            // one line each in the log's area — then the body
+            // wrapped. The subject and sender are the grid's
+            // own text; the date is the grid's UTC timestamp
+            // as a plain date; the attachment line names the
+            // item, never a fetch.
+            val (lx, ly, lw) = intArrayOf(
+                (GroupNoticesDetailLayout.detailArea.x * width).toInt(),
+                (GroupNoticesDetailLayout.detailArea.y * height).toInt(),
+                (GroupNoticesDetailLayout.detailArea.w * width).toInt(),
+            )
+            val linePitch = pxScale(14, height) * 2
+            val maxChars = max(1, lw / (6 * lineScale))
+            val header = listOf(
+                "SUBJECT: ${notice.subject}",
+                "FROM: ${notice.fromName}",
+                "DATE: ${notice.dateLine()}",
+                notice.attachmentLine(),
+            )
+            val body = if (notice.body != null) {
+                noticeBodyLines(notice.body, maxChars)
+            } else {
+                listOf("LOADING...")
+            }
+            (header + body).forEachIndexed { i, line ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                drawText(
+                    pixels, width, height, line.take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+        }
+        // BACK: teal, centred under the details.
+        val (bx, by, bw, bh) = intArrayOf(
+            (GroupNoticesDetailLayout.backButton.x * width).toInt(),
+            (GroupNoticesDetailLayout.backButton.y * height).toInt(),
+            (GroupNoticesDetailLayout.backButton.w * width).toInt(),
+            (GroupNoticesDetailLayout.backButton.h * height).toInt(),
+        )
+        val backHovered = state.hover?.let { GroupNoticesDetailLayout.backButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, bx, by, bw, bh, if (backHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (backHovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val backY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+    } else {
+        // Title, centred — with the page when there is more
+        // than one, because the status line belongs to the
+        // load result, not the paging.
+        val title = if (state.pageCount > 1) {
+            "NOTICES (${state.page + 1}/${state.pageCount})"
+        } else {
+            "NOTICES"
+        }
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The notices: one row each, in the grid's order — or
+        // the empty hint when the group has sent none yet.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        if (state.notices.isEmpty()) {
+            drawTextCentred(
+                pixels, width, height, "NO NOTICES YET", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else {
+            val maxChars = max(1, lw / (6 * lineScale))
+            val shown = state.notices.take(GROUP_NOTICES_PANEL_VISIBLE_ROWS)
+            shown.forEachIndexed { i, notice ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // Every row draws bright: every row opens a
+                // detail, so none of them is inert.
+                drawText(
+                    pixels, width, height, notice.rowLine().take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+        }
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
+        drawFooterButton(GroupNoticesPanelLayout.prevButton, "PREV", state.page <= 0)
+        drawFooterButton(GroupNoticesPanelLayout.backButton, "BACK", false)
+        drawFooterButton(GroupNoticesPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+    }
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

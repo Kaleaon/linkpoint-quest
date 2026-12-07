@@ -1531,6 +1531,31 @@ section, docs/M2-RIG-PLACEMENT.md.
   membership. Host-verified by ProbeHarness section 110
   (4 checks, harness 1752 total). Still owed: first run
   on a Quest.
+- [x] Group notices from VR, step 57 (landed Dec 7,
+  2026 — docs/M6-GROUP-NOTICES.md): the pure-Kotlin
+  `VrGroupNotices` store (the list per group from
+  `GroupNoticesListReply`, Low 59, wholesale — the base's
+  `groupStore` shape — + the full notices by id from the
+  dialog-32 pushes and dialog-37 answers, the first copy
+  kept, the latest push named on the flat status line) +
+  the region connect's `requestGroupNotices` (reliable
+  `GroupNoticesListRequest`, Low 58) /
+  `requestGroupNotice` (reliable `GroupNoticeRequest`,
+  Low 60) + the `onGroupNoticesList` / `onGroupNotice`
+  listeners (the 1:1 log ignores dialogs 32/37) + the
+  notices view on the same quad panel (the list paged at
+  nine rows, one notice's detail with SUBJECT / FROM /
+  DATE / ATTACHMENT + the body wrapped, "LOADING..."
+  while the answer is out) reached from the membership
+  detail's NOTICES button — the composer row is thirds
+  now, ACTIVATE / NOTICES / LEAVE — + the activity's
+  `groupNotices` volatile, the per-group / per-notice
+  request dedup, the fresh-login clear, and the leave
+  reply closing the view with the detail. No SEAM entry
+  is owed — the builders + decode + payload parser were
+  already vendored, byte-identical to linkpoint-base's.
+  Host-verified by ProbeHarness section 111 (18 checks,
+  harness 1770 total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

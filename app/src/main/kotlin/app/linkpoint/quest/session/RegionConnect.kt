@@ -633,6 +633,43 @@ class RegionConnect(
      */
     private val onGroupProfile: ((Incoming.GroupProfileReply) -> Unit)? = null,
     /**
+     * Called with a group's notice list (M6 group notices,
+     * step 57 — docs/M6-GROUP-NOTICES.md): the decoded
+     * `Incoming.GroupNoticesListReply` (GroupNoticesListReply,
+     * Low 59), as the circuit delivers it. The simulator
+     * sends it in answer to the [requestGroupNotices] this
+     * connect makes — the listener's model replaces that
+     * group's list wholesale, and a reply for a group
+     * nobody asked about replaces its list all the same
+     * (the grid only answers a request, so an unasked
+     * reply cannot arrive). Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onGroupNoticesList: ((Incoming.GroupNoticesListReply) -> Unit)? = null,
+    /**
+     * Called with a group notice as an instant message (M6
+     * group notices, step 57 — docs/M6-GROUP-NOTICES.md):
+     * the decoded `Incoming.InstantMessage` with dialog
+     * [ImDialog.GROUP_NOTICE] (32, a fresh push from the
+     * grid) or [ImDialog.GROUP_NOTICE_REQUESTED] (37,
+     * answering our [requestGroupNotice]), as the circuit
+     * delivers it. The 1:1 log ignores both dialogs — a
+     * notice is never a 1:1 message — and the listener's
+     * model parses the subject + body + attachment out of
+     * the message + bucket through the trunk's
+     * `parseGroupNoticePayload`. Dialogs 33/34 (what the
+     * grid sends the wearer when a notice attachment is
+     * accepted / declined) go nowhere: the shell takes no
+     * attachments yet, and the flat viewer answers those
+     * receipts in its own notice flow. Null means nobody
+     * listens: the notice is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope
+     * — the activity posts to the UI thread itself.
+     */
+    private val onGroupNotice: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
      * Called with the wearer's L$ balance (M6 balance, step 48 —
      * docs/M6-BALANCE.md): the decoded `Incoming.MoneyBalance`
      * (MoneyBalanceReply, Low 314), as the circuit delivers it.
@@ -1502,6 +1539,18 @@ class RegionConnect(
                 if (m.dialog == ImDialog.GROUP_INVITATION) {
                     onGroupInvite?.invoke(m)
                 }
+                // Group notices (M6, step 57): dialogs 32/37 go
+                // to the notice listener too — the 1:1 log
+                // ignores them, the notice store ignores
+                // everything else, so each listener is the filter
+                // for its own model. Dialog 32 is a fresh push
+                // from the grid; dialog 37 answers our
+                // GroupNoticeRequest. Dialogs 33/34 (the
+                // attachment receipts) go nowhere: the shell
+                // takes no attachments yet.
+                if (m.dialog == ImDialog.GROUP_NOTICE || m.dialog == ImDialog.GROUP_NOTICE_REQUESTED) {
+                    onGroupNotice?.invoke(m)
+                }
             }
             is Incoming.ScriptDialog -> {
                 // Script dialogs (M6 step 29 —
@@ -1646,6 +1695,15 @@ class RegionConnect(
                 // drops the reply without affecting the
                 // connection.
                 onGroupProfile?.invoke(m)
+            }
+            is Incoming.GroupNoticesListReply -> {
+                // A group's notice list (M6 group notices, step
+                // 57 — docs/M6-GROUP-NOTICES.md): the reply goes
+                // to the listener (the activity's notice store);
+                // the connect itself never answers a list on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onGroupNoticesList?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -2331,6 +2389,55 @@ class RegionConnect(
         c.send(
             Messages.groupProfileRequest(
                 agentId(), sessionId(), groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one group's notice list (M6
+     * group notices, step 57 — docs/M6-GROUP-NOTICES.md):
+     * a reliable GroupNoticesListRequest (Low 58) carrying
+     * our agent + session ids and the group id. The reply
+     * arrives as `Incoming.GroupNoticesListReply` on the
+     * [onGroupNoticesList] listener — the caller owns the
+     * store (the activity asks once per view-open for a
+     * group with no list, and re-asks when a push lands for
+     * a group whose list it never fetched). Returns false —
+     * and sends nothing — when not CONNECTED or with no
+     * circuit: a request before the movement completes, or
+     * after a disconnect, has nowhere to go.
+     */
+    fun requestGroupNotices(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupNoticesListRequest(
+                agentId(), sessionId(), groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the grid for one notice's full text (M6 group
+     * notices, step 57 — docs/M6-GROUP-NOTICES.md): a
+     * reliable GroupNoticeRequest (Low 60) carrying our
+     * agent + session ids and the notice id. The answer
+     * arrives as an instant message with dialog 37 on the
+     * [onGroupNotice] listener — the caller owns the store
+     * (the activity asks once per detail-open for a notice
+     * with no body). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: a request
+     * before the movement completes, or after a
+     * disconnect, has nowhere to go.
+     */
+    fun requestGroupNotice(noticeId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupNoticeRequest(
+                agentId(), sessionId(), noticeId,
             ),
         )
         return true

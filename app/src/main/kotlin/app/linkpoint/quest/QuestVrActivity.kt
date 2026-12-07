@@ -21,6 +21,7 @@ import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.net.ImDialog
+import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.CaptureToggles
@@ -280,6 +281,18 @@ import app.linkpoint.quest.xr.MembershipRow
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GroupNoticesDetailHit
+import app.linkpoint.quest.xr.GroupNoticesDetailLayout
+import app.linkpoint.quest.xr.GroupNoticesPanelHit
+import app.linkpoint.quest.xr.GroupNoticesPanelLayout
+import app.linkpoint.quest.xr.GroupNoticesPanelMode
+import app.linkpoint.quest.xr.GroupNoticesPanelState
+import app.linkpoint.quest.xr.GroupNoticeEntry
+import app.linkpoint.quest.xr.VrGroupNotices
+import app.linkpoint.quest.xr.noticesPageCount
+import app.linkpoint.quest.xr.noticesPageRows
+import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
@@ -994,6 +1007,24 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupProfiles: VrGroupProfiles = VrGroupProfiles.EMPTY
+
+    /**
+     * The group notices this login (M6, step 57 —
+     * docs/M6-GROUP-NOTICES.md): the notice lists per group
+     * from GroupNoticesListReply + the full notices by id
+     * from the dialog-32 pushes and dialog-37 answers, fed
+     * by the region connect's onGroupNoticesList /
+     * onGroupNotice listeners. Volatile, like groupProfiles:
+     * the region scope writes it while the UI thread reads
+     * it (the status line) and the loop thread reads it too
+     * (the pixels provider), and the model is an immutable
+     * value, so one volatile write swaps the whole store —
+     * no torn reads. A fresh login starts empty (a new
+     * region is a new notice store); a disconnect clears it
+     * with the session.
+     */
+    @Volatile
+    private var groupNotices: VrGroupNotices = VrGroupNotices.EMPTY
 
     /**
      * The inventory skeleton (M6, step 12 —
@@ -2159,6 +2190,75 @@ class QuestVrActivity : Activity() {
     private var lastMembershipState: MembershipPanelState? = null
 
     /**
+     * Whether the group-notices view is open (M6, step 57 —
+     * docs/M6-GROUP-NOTICES.md): the notice list for one
+     * group, or one notice when one is open — a sub-view of
+     * the membership detail (the membership view stays open
+     * underneath, like the membership view over the group
+     * view). Volatile, like [groupMembershipOpen]: the view
+     * is opened from the membership detail's NOTICES button
+     * (the loop thread, a panel click) and closed by the
+     * fresh-login clear (the UI thread) — the view's own
+     * state (the open notice, the page) is stepped on the
+     * loop thread (panel clicks) and read on the loop thread
+     * (the pixels provider) — the same thread, so no
+     * cross-thread write races it. The store itself
+     * ([groupNotices]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var groupNoticesOpen: Boolean = false
+        private set
+
+    /**
+     * The group the notices view shows, or null when it is
+     * closed (M6, step 57) — loop-thread only, like
+     * [groupNoticesOpen].
+     */
+    @Volatile
+    var noticesGroupId: UUID? = null
+        private set
+
+    /** The notice the notices view shows, or null for the notice list (M6, step 57) — loop-thread only. */
+    private var noticesNoticeId: UUID? = null
+
+    /** The notices list's page (M6, step 57) — loop-thread only, like the view flags above. */
+    private var noticesPage: Int = 0
+
+    /** The notices view's status line (M6, step 57) — loop-thread only, like the view flags above. */
+    private var noticesStatus: String = ""
+    private var noticesStatusError: Boolean = false
+
+    /**
+     * The groups with a notice-list request out (M6, step
+     * 57) — the dedup, so opening the view twice never
+     * re-asks for the same group's list: the list is asked
+     * for once per view-open for a group with no list, and
+     * a request that never went out un-marks the group, so
+     * opening the view again retries it (the group-profile
+     * discipline, docs/M6-GROUP-PROFILE.md). Loop-thread
+     * only, like the view flags above.
+     */
+    private var noticesListsRequested: Set<UUID> = emptySet()
+
+    /**
+     * The notices with a body request out (M6, step 57) —
+     * the same dedup, per notice: a body is asked for once
+     * per detail-open for a notice with no body, and a
+     * request that never went out un-marks the notice.
+     * Loop-thread only, like the view flags above.
+     */
+    private var noticesBodiesRequested: Set<UUID> = emptySet()
+
+    /**
+     * The last notices pixels rendered for the panel + the
+     * state they were rendered from (M6, step 57) —
+     * loop-thread only, the notices half of the membership's
+     * cache above.
+     */
+    private var lastNoticesPixels: ByteArray? = null
+    private var lastNoticesState: GroupNoticesPanelState? = null
+
+    /**
      * Writes a teleport result (M6 step 21) to the view that
      * is open: the landmark picker's status while it is open,
      * the teleport view's otherwise. The teleport listeners
@@ -2819,6 +2919,66 @@ class QuestVrActivity : Activity() {
             lastGroupInviteState = state
             return pixels
         }
+        if (groupNoticesOpen) {
+            // The notices view (M6, step 57): the notice list
+            // for one group, or one notice when one is open —
+            // the list and the open notice are read from the
+            // live store each frame, so a push landing while
+            // the view is open joins the list at once and a
+            // body arriving while its detail is open fills it
+            // the same frame. A detail whose notice left the
+            // store under it falls back to the list, never a
+            // dead view; a view whose group left the
+            // membership falls back to the membership list,
+            // never a dead view either.
+            val groupId = noticesGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                groupNoticesOpen = false
+                noticesGroupId = null
+                noticesNoticeId = null
+                noticesStatus = ""
+            } else {
+                val listed = groupNotices.listedNotices(groupId)
+                val count = noticesPageCount(listed)
+                val page = noticesPage.coerceIn(0, count - 1)
+                // The open notice comes from the listed join, not
+                // the full store alone: a summary with no body
+                // yet still opens its detail (LOADING... while
+                // the answer is out), and a body that landed
+                // joins the row it belongs to.
+                val openNotice = noticesNoticeId?.let { id -> listed.firstOrNull { it.noticeId == id } }
+                val state = if (openNotice != null) {
+                    GroupNoticesPanelState(
+                        mode = GroupNoticesPanelMode.NOTICE,
+                        notice = openNotice,
+                        groupName = entry.displayName(),
+                        hover = hover,
+                        status = noticesStatus,
+                        statusError = noticesStatusError,
+                    )
+                } else {
+                    GroupNoticesPanelState(
+                        mode = GroupNoticesPanelMode.LIST,
+                        notices = noticesPageRows(listed, page),
+                        groupName = entry.displayName(),
+                        page = page,
+                        pageCount = count,
+                        hover = hover,
+                        status = noticesStatus,
+                        statusError = noticesStatusError,
+                    )
+                }
+                val cached = lastNoticesPixels
+                if (cached != null && lastNoticesState == state) return cached
+                val pixels = renderGroupNoticesPanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastNoticesPixels = pixels
+                lastNoticesState = state
+                return pixels
+            }
+        }
         if (groupMembershipOpen) {
             // The membership view (M6, step 55): the membership
             // list, or one group's detail when one is open —
@@ -2860,6 +3020,10 @@ class QuestVrActivity : Activity() {
                     // otherwise; a tap on the tag clears it.
                     activateLabel = activeGroup.activateLabel(entry.id),
                     activateLit = activeGroup.isActive(entry.id),
+                    // NOTICES (M6 step 57): the detail's middle
+                    // composer-row button — the group's notices
+                    // open from it, and the row is thirds now.
+                    noticesLabel = "NOTICES",
                 )
             } else {
                 val listed = groupMembership.listedMemberships()
@@ -4412,6 +4576,72 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The notices view (M6, step 57): the notice list for
+        // one group, or one notice — the click goes to its
+        // hits instead, and never to the keyboard (the notices
+        // view has no composer, so no keyboard ever opens from
+        // it). A row opens that notice (asking for its body
+        // when it has none); PREV / NEXT walk the pages (a
+        // no-op past either end); BACK returns to the
+        // membership detail from the list or to the list from
+        // a notice.
+        if (groupNoticesOpen && keyboardField == null) {
+            val groupId = noticesGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                // The group left the membership under the view
+                // — fall back to the membership detail, never a
+                // dead view. The click is spent: the wearer taps
+                // again on the detail.
+                groupNoticesOpen = false
+                noticesGroupId = null
+                noticesNoticeId = null
+                noticesStatus = ""
+            } else if (noticesNoticeId != null) {
+                // One notice: BACK.
+                when (GroupNoticesDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupNoticesDetailHit.Back -> {
+                        // BACK to the notice list — the status
+                        // clears with the view.
+                        noticesNoticeId = null
+                        noticesStatus = ""
+                    }
+                }
+            } else {
+                when (val hit = GroupNoticesPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupNoticesPanelHit.Back -> {
+                        // BACK to the membership detail — the
+                        // status clears with the view.
+                        groupNoticesOpen = false
+                        noticesGroupId = null
+                        noticesStatus = ""
+                    }
+                    GroupNoticesPanelHit.Prev -> {
+                        if (noticesPage > 0) noticesPage--
+                    }
+                    GroupNoticesPanelHit.Next -> {
+                        val count = noticesPageCount(groupNotices.listedNotices(groupId))
+                        if (noticesPage < count - 1) noticesPage++
+                    }
+                    is GroupNoticesPanelHit.Row -> {
+                        val listed = groupNotices.listedNotices(groupId)
+                        val rows = noticesPageRows(listed, noticesPage)
+                        val row = rows.getOrNull(hit.index) ?: return
+                        // Opening a notice marks nothing — but it
+                        // asks for the body when the notice has
+                        // none yet: the list carries summaries
+                        // only, and the detail reads "LOADING..."
+                        // until the answer lands.
+                        noticesNoticeId = row.noticeId
+                        noticesStatus = ""
+                        requestGroupNoticeBody(row)
+                    }
+                }
+            }
+            return
+        }
         // The membership view (M6, step 55): the membership
         // list, or one group's detail — the click goes to its
         // hits instead, and never to the keyboard (the
@@ -4456,6 +4686,17 @@ class QuestVrActivity : Activity() {
                             // leaves the arm alone: the two
                             // buttons are independent.
                             activateGroupFromMembership(entry)
+                        }
+                        MembershipDetailHit.Notices -> {
+                            // NOTICES (M6 step 57): the group's
+                            // notices open — the membership view
+                            // stays open underneath, and the list
+                            // is asked for when the group has
+                            // none. A tap while the leave arm is
+                            // live for this group leaves the arm
+                            // alone: the two buttons are
+                            // independent.
+                            openGroupNotices(entry)
                         }
                         MembershipDetailHit.Leave -> {
                             if (leavingGroupId == entry.id) return
@@ -6179,6 +6420,68 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens the notices view for one group (M6, step 57 —
+     * docs/M6-GROUP-NOTICES.md) — loop thread. The
+     * membership view stays open underneath (the view is a
+     * sub-view of the detail, like the membership view over
+     * the group view), and the list is asked for when the
+     * group has none: a group with a list opens straight
+     * onto it, so re-opening never re-asks. A send with
+     * nowhere to go (not connected) un-marks the group and
+     * says so on the view's status line, so opening the view
+     * again retries it — a request that never went out never
+     * reads as a list still coming.
+     */
+    private fun openGroupNotices(entry: MembershipEntry) {
+        noticesGroupId = entry.id
+        noticesNoticeId = null
+        noticesPage = 0
+        noticesStatus = ""
+        noticesStatusError = false
+        groupNoticesOpen = true
+        requestGroupNoticesFor(entry.id)
+    }
+
+    /**
+     * Asks for one group's notice list (M6, step 57) — loop
+     * thread or region scope. A group with a list, or with a
+     * request already out, is never re-asked: the
+     * [noticesListsRequested] set is the dedup. The send
+     * itself rides the circuit's thread-safe `send`, so the
+     * loop thread may call it. A send with nowhere to go
+     * (not connected) un-marks the group and says so on the
+     * view's status line, so opening the view again retries
+     * it.
+     */
+    private fun requestGroupNoticesFor(groupId: UUID) {
+        if (groupNotices.hasList(groupId) || groupId in noticesListsRequested) return
+        noticesListsRequested = noticesListsRequested + groupId
+        if (regionConnect?.requestGroupNotices(groupId) != true) {
+            noticesListsRequested = noticesListsRequested - groupId
+            noticesStatus = "COULD NOT LOAD"
+            noticesStatusError = true
+        }
+    }
+
+    /**
+     * Asks for one notice's full text (M6, step 57) — loop
+     * thread. A notice with a body, or with a request
+     * already out, is never re-asked: the
+     * [noticesBodiesRequested] set is the dedup. A send with
+     * nowhere to go (not connected) un-marks the notice, so
+     * opening it again retries it — the detail reads
+     * "LOADING..." meanwhile, never a body from another
+     * notice.
+     */
+    private fun requestGroupNoticeBody(row: GroupNoticeEntry) {
+        if (row.hasBody || row.noticeId in noticesBodiesRequested) return
+        noticesBodiesRequested = noticesBodiesRequested + row.noticeId
+        if (regionConnect?.requestGroupNotice(row.noticeId) != true) {
+            noticesBodiesRequested = noticesBodiesRequested - row.noticeId
+        }
+    }
+
+    /**
      * Offers the profile's peer a teleport to where we are
      * (M6, step 47 — docs/M6-TELEPORT-LURE.md) — loop thread.
      * The offer rides the region connect's `offerTeleport`
@@ -7724,6 +8027,7 @@ class QuestVrActivity : Activity() {
             friendRemovedLine() +
             lureLine() +
             groupInviteLine() +
+            groupNoticeLine() +
             dialogLine() +
             questionLine() +
             muteLine() +
@@ -8033,6 +8337,22 @@ class QuestVrActivity : Activity() {
         val latest = groupInviteLog.latestEntry ?: return ""
         return " — Group invite: ${latest.describe(groupProfiles.nameFor(latest.groupId))}" +
             if (groupInviteLog.totalUnanswered > 0) " (${groupInviteLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
+     * " — Group notice: Dance night" while any group notice
+     * has been pushed, or "" before the first push arrives —
+     * the latest push only, never an answer to our own
+     * request: a notice we asked for is not news. The group
+     * is named from the membership when it is one, and the
+     * line reads without a group name when the membership
+     * has not named it yet — never a UUID.
+     */
+    private fun groupNoticeLine(): String {
+        val latest = groupNotices.latest ?: return ""
+        val groupName = groupMembership.member(latest.groupId)?.displayName()
+        return " — Group notice: ${latest.subject}" +
+            (groupName?.let { " ($it)" } ?: "")
     }
 
     /**
@@ -8763,6 +9083,21 @@ class QuestVrActivity : Activity() {
                         // for the groups the new region's
                         // invitations name.
                         groupProfiles = VrGroupProfiles.EMPTY
+                        // The group notices go with it (M6, step
+                        // 57): same fresh-conversation rule — a
+                        // notice from the old region is not
+                        // waiting in the new one. The view closes
+                        // with it, and a list / body request in
+                        // flight dies with the store.
+                        groupNotices = VrGroupNotices.EMPTY
+                        groupNoticesOpen = false
+                        noticesGroupId = null
+                        noticesNoticeId = null
+                        noticesPage = 0
+                        noticesStatus = ""
+                        noticesStatusError = false
+                        noticesListsRequested = emptySet()
+                        noticesBodiesRequested = emptySet()
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -9493,6 +9828,19 @@ class QuestVrActivity : Activity() {
                                             // never still the tag.
                                             if (activeGroup.isActive(leftId)) activeGroup = activeGroup.deactivated()
                                             if (membershipGroupId == leftId) membershipGroupId = null
+                                            // The notices view goes
+                                            // with it (M6 step 57):
+                                            // a left group has no
+                                            // notices to read, and
+                                            // its view falls back
+                                            // to the membership
+                                            // list with the detail.
+                                            if (noticesGroupId == leftId) {
+                                                groupNoticesOpen = false
+                                                noticesGroupId = null
+                                                noticesNoticeId = null
+                                                noticesStatus = ""
+                                            }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"
                                             groupStatus = "LEFT $name"
@@ -9662,6 +10010,61 @@ class QuestVrActivity : Activity() {
                                 // thread.
                                 onGroupProfile = { reply ->
                                     groupProfiles = groupProfiles.withProfile(reply.profile)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // A group's notice list (M6 group
+                                // notices, step 57 —
+                                // docs/M6-GROUP-NOTICES.md): the
+                                // summaries replace that group's
+                                // list wholesale — the reply is the
+                                // grid's latest list — and the flat
+                                // status line re-renders with it.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onGroupNoticesList = { reply ->
+                                    groupNotices = groupNotices.withList(reply.groupId, reply.notices)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // A group notice as an instant
+                                // message (M6 group notices, step
+                                // 57): dialog 32 is a fresh push
+                                // from the grid, dialog 37 the
+                                // answer to our GroupNoticeRequest
+                                // — the notice's id is the IM's
+                                // session id, its group the sender
+                                // id, its text `subject|body`. The
+                                // model parses the payload through
+                                // the trunk's parser; a push becomes
+                                // the latest notice (the flat status
+                                // line names it), an answer never
+                                // does. Group notices are never
+                                // filtered by the resident mute (M6
+                                // step 53): a notice comes from a
+                                // group id, never a resident id, so
+                                // there is no resident to match —
+                                // the wearer mutes the group
+                                // itself, not its notices. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onGroupNotice = { im ->
+                                    val parsed = Messages.parseGroupNoticePayload(
+                                        im.fromAgentId, im.message, im.binaryBucket,
+                                    )
+                                    val entry = GroupNoticeEntry(
+                                        groupId = parsed.groupId,
+                                        noticeId = im.sessionId,
+                                        timestampSec = im.timestamp,
+                                        fromName = im.fromName,
+                                        subject = parsed.subject,
+                                        body = parsed.body,
+                                        hasAttachment = parsed.hasAttachment,
+                                        attachmentAssetType = parsed.attachmentAssetType,
+                                        attachmentName = parsed.attachmentName,
+                                    )
+                                    val pushed = im.dialog == ImDialog.GROUP_NOTICE
+                                    groupNotices = groupNotices.withNotice(entry, pushed)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The wearer's L$ balance (M6

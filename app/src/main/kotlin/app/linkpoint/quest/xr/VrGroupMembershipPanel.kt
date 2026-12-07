@@ -13,9 +13,9 @@ import kotlin.math.max
  * — bottom-right of BACK, mirroring INVITES
  * bottom-left — that opens the list; a row opens that
  * group's detail — its name, its id, whether it has a
- * session, and whether it is the tag — with ACTIVATE and
- * LEAVE side by side on the composer row and BACK under
- * them, and the leave rides the region connect's
+ * session, and whether it is the tag — with ACTIVATE,
+ * NOTICES and LEAVE in thirds on the composer row and BACK
+ * under them, and the leave rides the region connect's
  * [RegionConnect.leaveGroup] path (reliable
  * `LeaveGroupRequest`, Low 347) through the same
  * [GroupLeave] arm the session view uses, so a group
@@ -38,7 +38,7 @@ import kotlin.math.max
  * allows up to 70 groups and nine rows a page cannot
  * hold them all. The detail view is its own layout
  * ([MembershipDetailLayout]): the details in the log's
- * area, ACTIVATE and LEAVE side by side on the composer
+ * area, ACTIVATE, NOTICES and LEAVE in thirds on the composer
  * row (the offer detail's answer-row shape), BACK on the
  * form's button rect — the mute-list detail's shape.
  * ACTIVATE rides the region connect's
@@ -108,7 +108,9 @@ enum class MembershipPanelMode {
  * lit. [activateLabel] is the detail's ACTIVATE label —
  * "ACTIVATE", "ACTIVE" while this group is the tag; null
  * draws nothing. [activateLit] says this group is the tag,
- * so the button draws lit.
+ * so the button draws lit. [noticesLabel] is the detail's
+ * NOTICES label — "NOTICES", opening the group's notices
+ * (M6 step 57); null draws nothing.
  */
 data class MembershipPanelState(
     val mode: MembershipPanelMode,
@@ -123,6 +125,7 @@ data class MembershipPanelState(
     val leaveArmed: Boolean = false,
     val activateLabel: String? = null,
     val activateLit: Boolean = false,
+    val noticesLabel: String? = null,
 )
 
 /** One hit of the membership list — a membership row (by visible index) or a footer button. */
@@ -183,10 +186,12 @@ object MembershipPanelLayout {
     }
 }
 
-/** One hit of the membership detail — ACTIVATE, LEAVE, or BACK. */
+/** One hit of the membership detail — ACTIVATE, NOTICES, LEAVE, or BACK. */
 sealed interface MembershipDetailHit {
     /** ACTIVATE — makes this group the tag, or clears the tag when it already is. */
     object Activate : MembershipDetailHit
+    /** NOTICES — opens this group's notices (M6 step 57). */
+    object Notices : MembershipDetailHit
     /** LEAVE — arms the leave, or sends it on the confirming second tap. */
     object Leave : MembershipDetailHit
     /** BACK — returns to the membership list. */
@@ -199,17 +204,19 @@ sealed interface MembershipDetailHit {
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, four lines at 28 px pitch —
- * ACTIVATE / LEAVE at y 320..372, the composer's row, BACK at y
+ * ACTIVATE / NOTICES / LEAVE at y 320..372, the composer's row, BACK at y
  * 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size.
  */
 object MembershipDetailLayout {
     /** The membership details' area — four lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
-    /** ACTIVATE — left half of the composer row, the offer detail's answer-row shape. */
-    val activateButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
-    /** LEAVE — right half of the composer row, the offer detail's answer-row shape. */
-    val leaveButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
+    /** ACTIVATE — left third of the composer row, the offer detail's answer-row shape. */
+    val activateButton = PanelRect(0.0469f, 0.625f, 0.3021f, 0.1016f)
+    /** NOTICES — middle third of the composer row (M6 step 57), the offer detail's answer-row shape. */
+    val noticesButton = PanelRect(0.3490f, 0.625f, 0.3021f, 0.1016f)
+    /** LEAVE — right third of the composer row, the offer detail's answer-row shape. */
+    val leaveButton = PanelRect(0.6511f, 0.625f, 0.3020f, 0.1016f)
     /** BACK — centred under the answer row, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -224,6 +231,7 @@ object MembershipDetailLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return MembershipDetailHit.Back
         if (activateButton.contains(u, v)) return MembershipDetailHit.Activate
+        if (noticesButton.contains(u, v)) return MembershipDetailHit.Notices
         if (leaveButton.contains(u, v)) return MembershipDetailHit.Leave
         return null
     }
@@ -252,13 +260,14 @@ object MembershipDetailLayout {
  * same-named groups apart), SESSION (OPEN while the
  * session log holds a session for it, NONE otherwise) and
  * ACTIVE (YES while it is the tag, NO otherwise) —
- * with ACTIVATE teal on the composer row's left half (lit
+ * with ACTIVATE teal on the composer row's left third (lit
  * while the group is the tag, its label reading ACTIVE
- * then) and LEAVE teal on the right half (lit while the
- * arm is live, dimmed while the grid's answer is in
- * flight) and BACK under them. A row longer than the list area clips
- * to its prefix; a status longer than the panel clips to
- * its centred prefix.
+ * then), NOTICES teal in the middle third, and LEAVE teal
+ * on the right third (lit while the arm is live, dimmed
+ * while the grid's answer is in flight) and BACK under
+ * them. A row longer than the list area clips to its
+ * prefix; a status longer than the panel clips to its
+ * centred prefix.
  */
 fun renderMembershipPanelPixels(
     state: MembershipPanelState,
@@ -313,7 +322,7 @@ fun renderMembershipPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
-            // ACTIVATE: teal, left half of the composer row —
+            // ACTIVATE: teal, left third of the composer row —
             // lit while this group is the tag, its label
             // reading ACTIVE then; a tap on the active group
             // clears the tag instead.
@@ -337,7 +346,32 @@ fun renderMembershipPanelPixels(
                 val activateY = uy + (uh - 7 * valueScale) / 2
                 drawTextCentred(pixels, width, height, activateLabel, valueScale, ux + uw / 2, activateY, BUTTON_TEXT)
             }
-            // LEAVE: teal, right half of the composer row — lit
+            // NOTICES: teal, middle third of the composer row
+            // (M6 step 57) — opening the group's notices never
+            // arms or clears anything: it is a view, not an
+            // answer, so it draws plain teal, lit only on
+            // hover.
+            val noticesLabel = state.noticesLabel
+            if (noticesLabel != null) {
+                val (ux, uy, uw, uh) = intArrayOf(
+                    (MembershipDetailLayout.noticesButton.x * width).toInt(),
+                    (MembershipDetailLayout.noticesButton.y * height).toInt(),
+                    (MembershipDetailLayout.noticesButton.w * width).toInt(),
+                    (MembershipDetailLayout.noticesButton.h * height).toInt(),
+                )
+                val noticesHovered = state.hover?.let { MembershipDetailLayout.noticesButton.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    noticesHovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, ux, uy, uw, uh, fill)
+                if (noticesHovered) {
+                    drawRectOutline(pixels, width, height, ux, uy, uw, uh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val noticesY = uy + (uh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, noticesLabel, valueScale, ux + uw / 2, noticesY, BUTTON_TEXT)
+            }
+            // LEAVE: teal, right third of the composer row — lit
             // while the arm is live for this group, dimmed
             // while the grid's answer is in flight (the
             // label reads LEAVING then, and the tap is inert).

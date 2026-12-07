@@ -56,7 +56,12 @@ import kotlin.math.max
  * title — "MOVE TO" for the move picker (M6 step 40),
  * "COPY TO" for the copy picker (M6 step 44), which reuses
  * this shape: the same layout, the same hit test, the same
- * nine rows a page, only the verb changes.
+ * nine rows a page, only the verb changes. [emptyText] is
+ * what an empty list reads — "NO FOLDERS YET" for the
+ * folder pickers; the notice-attachment picker (M6, step
+ * 62) lists a folder's entries, so it says "EMPTY FOLDER"
+ * instead, and a folder with nothing in it is not a
+ * folder with nowhere to move to.
  */
 data class MoveFolderPanelState(
     val title: String = "MOVE TO",
@@ -66,6 +71,7 @@ data class MoveFolderPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val emptyText: String = "NO FOLDERS YET",
 )
 
 /** One hit of the move-folder picker — a folder row (by visible index) or a footer button. */
@@ -164,9 +170,12 @@ fun renderMoveFolderPanelPixels(
     )
 
     // The folder rows: one row each, all bright — every row
-    // moves when tapped. A picker with no folders reads "NO
-    // FOLDERS YET" — an inventory with nothing to move into
-    // is a state, not a broken panel.
+    // moves when tapped. A picker with no folders reads its
+    // [emptyText] — "NO FOLDERS YET" for the folder
+    // pickers, "EMPTY FOLDER" for the notice-attachment
+    // picker (M6, step 62) — an inventory with nothing to
+    // move into, or a folder with nothing in it, is a
+    // state, not a broken panel.
     val (lx, ly, lw, lh) = intArrayOf(
         (ImPanelLayout.threadArea.x * width).toInt(),
         (ImPanelLayout.threadArea.y * height).toInt(),
@@ -177,7 +186,7 @@ fun renderMoveFolderPanelPixels(
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
-            pixels, width, height, "NO FOLDERS YET", lineScale,
+            pixels, width, height, state.emptyText, lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {

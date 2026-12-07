@@ -383,6 +383,7 @@ import app.linkpoint.quest.xr.MOVE_FOLDER_PICKER_VISIBLE_ROWS
 import app.linkpoint.quest.xr.MoveFolderHit
 import app.linkpoint.quest.xr.MoveFolderPanelLayout
 import app.linkpoint.quest.xr.MoveFolderPanelState
+import app.linkpoint.quest.xr.MoveFolderRow
 import app.linkpoint.quest.xr.moveFolderPageCount
 import app.linkpoint.quest.xr.moveFolderPageRows
 import app.linkpoint.quest.xr.moveFolders
@@ -625,10 +626,16 @@ import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.GroupNoticeSendHit
 import app.linkpoint.quest.xr.GroupNoticeSendLayout
 import app.linkpoint.quest.xr.GroupNoticeSendPanelState
+import app.linkpoint.quest.xr.AttachmentTap
+import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
+import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.VrGroupNotices
+import app.linkpoint.quest.xr.attachmentTap
+import app.linkpoint.quest.xr.noticeAttachmentBucket
 import app.linkpoint.quest.xr.noticeAttachmentDestination
 import app.linkpoint.quest.xr.noticeAttachmentDisplayName
+import app.linkpoint.quest.xr.noticeAttachmentRows
 import app.linkpoint.quest.xr.noticeDate
 import app.linkpoint.quest.xr.noticeBodyLines
 import app.linkpoint.quest.xr.noticeSendRefusal
@@ -23277,14 +23284,15 @@ fun main(args: Array<String>) {
         val (x, y, w, h) = formRectPx(GroupNoticesPanelLayout.composeButton, 1024, 512)
         formCount(listed, 1024, x, y, w, h, 45, 212, 191) > 0
     }
-    check("notice composer hitAt maps SUBJECT, MESSAGE, SEND and BACK, and nothing else") {
+    check("notice composer hitAt maps SUBJECT, MESSAGE, SEND, BACK and ATTACH, and nothing else") {
         GroupNoticeSendLayout.hitAt(0.5f, 0.1758f) == GroupNoticeSendHit.Subject &&
             GroupNoticeSendLayout.hitAt(0.5f, 0.3477f) == GroupNoticeSendHit.Message &&
             GroupNoticeSendLayout.hitAt(0.2618f, 0.6758f) == GroupNoticeSendHit.Send &&
             GroupNoticeSendLayout.hitAt(0.7383f, 0.6758f) == GroupNoticeSendHit.Back &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.8008f) == GroupNoticeSendHit.Attach &&
             GroupNoticeSendLayout.hitAt(0.5f, 0.03f) == null &&
             GroupNoticeSendLayout.hitAt(0.5f, 0.5f) == null &&
-            GroupNoticeSendLayout.hitAt(0.5f, 0.8086f) == null &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.88f) == null &&
             GroupNoticeSendLayout.hitAt(Float.NaN, 0.5f) == null
     }
     check("notice composer render draws SEND dimmed on a blank draft, teal when sendable, and the drafts in their boxes") {
@@ -23340,6 +23348,152 @@ fun main(args: Array<String>) {
             LoginFormLayout.rect(LoginFormField.NOTICE_BODY) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.NOTICE_BODY !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.NOTICE_BODY) == "MESSAGE"
+    }
+
+    // --- 116. M6, step 62 — attach an inventory item to a
+    // group notice (docs/M6-GROUP-NOTICE-ATTACH.md): the
+    // `{item_id, owner_id}` bucket the base's
+    // `sendGroupNotice` carries, the item picker over the
+    // move-folder picker's shape (a folder row opens, an
+    // item row attaches), the composer's ATTACH band, and
+    // the send carrying the picked item's id.
+    check("noticeAttachmentBucket carries exactly item_id and owner_id as UUIDs") {
+        val itemId = invItemZebra
+        val ownerId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val bucket = noticeAttachmentBucket(itemId, ownerId)
+        val map = Llsd.parseXml(String(bucket, Charsets.UTF_8)).asLlsdMap()
+        map?.size == 2 && map["item_id"] == itemId && map["owner_id"] == ownerId
+    }
+    check("notice attachment rows list folders first then items, in name order, with the inventory view's labels") {
+        val rows = noticeAttachmentRows(invMerged(), invRoot)
+        rows.map { it.label } == listOf(
+            "Calling Cards /", "Notecards /", "Objects /", "Textures /", "Trash /",
+            "apple (Texture)", "Zebra (Texture)",
+        ) &&
+            rows[0].folderId == invCards && rows[1].folderId == invNotes &&
+            rows[2].folderId == invObjects && rows[3].folderId == invTextures &&
+            rows[4].folderId == invTrash && rows[5].folderId == invItemApple &&
+            rows[6].folderId == invItemZebra
+    }
+    check("notice attachment rows on an unknown folder, or with no inventory, list nothing") {
+        noticeAttachmentRows(invMerged(), UUID.fromString("12121212-1212-1212-1212-121212121212")).isEmpty() &&
+            noticeAttachmentRows(VrInventory.EMPTY, invRoot).isEmpty()
+    }
+    check("attachmentTap resolves a folder row to Folder, an item row to Item with its name, and a stale id to Unknown") {
+        val inv = invMerged()
+        attachmentTap(inv, invRoot, invTextures) == AttachmentTap.Folder(invTextures) &&
+            attachmentTap(inv, invRoot, invItemZebra) == AttachmentTap.Item(invItemZebra, "Zebra") &&
+            attachmentTap(inv, invRoot, UUID.fromString("12121212-1212-1212-1212-121212121212")) == AttachmentTap.Unknown
+    }
+    check("attachmentTap reads a blank item name as its asset-type label") {
+        val renamed = invMerged().withRenamed(invItemApple, "")
+        attachmentTap(renamed, invRoot, invItemApple) == AttachmentTap.Item(invItemApple, "Texture")
+    }
+    check("notice attachment picker pages at nine rows, the move picker's count and slice") {
+        val rows = (0..9).map { MoveFolderRow(UUID(0, it.toLong()), "Row $it") }
+        moveFolderPageCount(rows) == 2 &&
+            moveFolderPageRows(rows, 0).size == 9 &&
+            moveFolderPageRows(rows, 1).size == 1 &&
+            moveFolderPageCount(noticeAttachmentRows(invMerged(), invRoot)) == 1
+    }
+    check("notice composer hitAt maps ATTACH on the band, and nothing in the gaps around it") {
+        GroupNoticeSendLayout.attachButton ==
+            PanelRect(0.0469f, 0.75f, 0.9062f, 0.1016f) &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.8008f) == GroupNoticeSendHit.Attach &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.74f) == null &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.88f) == null
+    }
+    check("notice composer hitAt with an attachment maps CLEAR on the right third and ATTACH on the left") {
+        GroupNoticeSendLayout.clearAttachButton ==
+            PanelRect(0.6719f, 0.75f, 0.2812f, 0.1016f) &&
+            GroupNoticeSendLayout.hitAt(0.8125f, 0.8008f, true) == GroupNoticeSendHit.ClearAttachment &&
+            GroupNoticeSendLayout.hitAt(0.3477f, 0.8008f, true) == GroupNoticeSendHit.Attach &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.8008f, true) == GroupNoticeSendHit.Attach &&
+            GroupNoticeSendLayout.hitAt(0.8125f, 0.8008f, false) == GroupNoticeSendHit.Attach
+    }
+    check("notice composer render draws ATTACH ITEM with no attachment, and ATTACHED + CLEAR with one") {
+        fun rendered(attachmentName: String?) = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(
+                subject = "Dance night", body = "Friday at 8pm",
+                groupName = "Furries of the Grid", attachmentName = attachmentName,
+            ),
+            1024, 512,
+        )
+        val none = rendered(null)
+        val attached = rendered("Zebra")
+        val (ax, ay, aw, ah) = formRectPx(GroupNoticeSendLayout.attachButton, 1024, 512)
+        val (nx, ny, nw, nh) = formRectPx(GroupNoticeSendLayout.attachButtonAttached, 1024, 512)
+        val (cx, cy, cw, ch) = formRectPx(GroupNoticeSendLayout.clearAttachButton, 1024, 512)
+        formCount(none, 1024, ax, ay, aw, ah, 45, 212, 191) > 0 &&
+            formCount(attached, 1024, nx, ny, nw, nh, 45, 212, 191) > 0 &&
+            formCount(attached, 1024, cx, cy, cw, ch, 45, 212, 191) > 0 &&
+            !none.contentEquals(attached)
+    }
+    check("move folder picker renders its emptyText, and still NO FOLDERS YET by default") {
+        val custom = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "ATTACH ITEM", emptyText = "EMPTY FOLDER"), 1024, 512,
+        )
+        val def = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "ATTACH ITEM"), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(custom, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(def, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            !custom.contentEquals(def)
+    }
+    check("sendGroupNotice with an attachment sends the dialog-32 IM with the item_id/owner_id bucket") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.sendGroupNotice(
+            noticeGroup, "Dance night", "Friday at 8pm", "Test Resident",
+            attachmentItemId = invItemZebra,
+        )
+        val msg = created[0].sent.lastOrNull { it.id == Msg.ImprovedInstantMessage }
+        val r = msg?.let { WireReader(it.body) }
+        val agentOut = r?.uuid()
+        r?.uuid(); r?.bool()
+        val to = r?.uuid()
+        r?.u32(); r?.uuid(); r?.vec3(); r?.u8()
+        val dialog = r?.u8()
+        val imSession = r?.uuid()
+        r?.u32(); r?.str1()
+        val text = r?.str2()
+        val bucket = r?.bin2()
+        val bucketMap = bucket?.let { Llsd.parseXml(String(it, Charsets.UTF_8)).asLlsdMap() }
+        rc.disconnect(); scope.cancel()
+        result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            to == noticeGroup && dialog == 32 && imSession == UUID(0, 0) &&
+            text == "Dance night|Friday at 8pm" &&
+            bucketMap?.get("item_id") == invItemZebra && bucketMap?.get("owner_id") == agentOut
+    }
+    check("sendGroupNotice with an attachment before connect, or with a blank half, sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val before = created[0].sent.count { it.id == Msg.ImprovedInstantMessage }
+        val blankSubject = rc.sendGroupNotice(
+            noticeGroup, "", "Friday at 8pm", "Test Resident", attachmentItemId = invItemZebra,
+        )
+        val blankBody = rc.sendGroupNotice(
+            noticeGroup, "Dance night", "   ", "Test Resident", attachmentItemId = invItemZebra,
+        )
+        val after = created[0].sent.count { it.id == Msg.ImprovedInstantMessage }
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.sendGroupNotice(
+            noticeGroup, "Dance night", "Friday at 8pm", "Test Resident", attachmentItemId = invItemZebra,
+        )
+        cold.disconnect()
+        result is RegionConnectResult.Connected &&
+            !blankSubject && !blankBody && before == after && coldOk
+    }
+    check("notice attachment picker title and empty text are the documented constants") {
+        NOTICE_ATTACH_PICKER_TITLE == "ATTACH ITEM" &&
+            NOTICE_ATTACH_PICKER_EMPTY_TEXT == "EMPTY FOLDER"
     }
 
     println()

@@ -189,9 +189,15 @@ import app.linkpoint.core.scene.Vec3
 import app.linkpoint.quest.xr.AttachmentPickerHit
 import app.linkpoint.quest.xr.AttachmentPickerLayout
 import app.linkpoint.quest.xr.AttachmentPickerPanelState
+import app.linkpoint.quest.xr.AttachmentTap
+import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
+import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
+import app.linkpoint.quest.xr.NoticeAttachment
 import app.linkpoint.quest.xr.attachmentPointDisplayName
 import app.linkpoint.quest.xr.attachmentPointPageCount
 import app.linkpoint.quest.xr.attachmentPointPageRows
+import app.linkpoint.quest.xr.attachmentTap
+import app.linkpoint.quest.xr.noticeAttachmentRows
 import app.linkpoint.quest.xr.renderAttachmentPickerPixels
 import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
 import app.linkpoint.quest.xr.InventoryEntry
@@ -2326,6 +2332,38 @@ class QuestVrActivity : Activity() {
     private var lastNoticeComposeState: GroupNoticeSendPanelState? = null
 
     /**
+     * The composer's picked attachment (M6, step 62) — the
+     * item the next send carries in its bucket, by id and
+     * display name, or null when none is picked. Loop-thread
+     * only, like the drafts: it stands across close and
+     * across Exit VR with them, and clears on a fresh login,
+     * when the group leaves, and on a successful send.
+     */
+    private var noticeAttachment: NoticeAttachment? = null
+
+    /**
+     * The attachment picker, open over the composer (M6,
+     * step 62) — the move-folder picker's shape over the
+     * open inventory folder, nine rows a page. Loop-thread
+     * only, like the composer flags above; the picker stands
+     * across Exit VR with the composer, and closes on a
+     * fresh login, when the group leaves, and when its item
+     * is picked.
+     */
+    private var noticeAttachOpen: Boolean = false
+    private var noticeAttachFolderId: UUID? = null
+    private var noticeAttachPage: Int = 0
+    private var noticeAttachStatus: String = ""
+    private var noticeAttachStatusError: Boolean = false
+
+    /** The folder a picker fetch is in flight for (M6, step 62) — the inventory view's `inventoryLoadingFolder` shape. */
+    private var noticeAttachLoadingFolder: UUID? = null
+
+    /** The picker's last pixels + the state they were rendered from (M6, step 62) — loop-thread only. */
+    private var lastNoticeAttachPixels: ByteArray? = null
+    private var lastNoticeAttachState: MoveFolderPanelState? = null
+
+    /**
      * The groups with a notice-list request out (M6, step
      * 57) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -3052,7 +3090,63 @@ class QuestVrActivity : Activity() {
                 noticeBodyCursor = 0
                 noticeComposeStatus = ""
                 noticeComposeStatusError = false
+                // The picked attachment goes with it too (M6,
+                // step 62): it was for this group's notice,
+                // and the picker with it.
+                noticeAttachment = null
+                noticeAttachOpen = false
+                noticeAttachFolderId = null
+                noticeAttachPage = 0
+                noticeAttachStatus = ""
+                noticeAttachStatusError = false
+                noticeAttachLoadingFolder = null
             } else if (noticeComposeOpen) {
+                if (noticeAttachOpen) {
+                    // The attachment picker (M6, step 62): the
+                    // move-folder picker's shape over the open
+                    // inventory folder — subfolders first, then
+                    // items, nine rows a page, read from the
+                    // live inventory each frame, so a fetch
+                    // landing while it is open fills its rows
+                    // at once. The title never names the folder
+                    // — the move picker's rule — and the status
+                    // reads "LOADING..." while the folder's
+                    // fetch is in flight, "NO INVENTORY" when
+                    // login carried none at all.
+                    val folderId = noticeAttachFolderId ?: inventory.rootId
+                    val allRows = if (folderId != null) {
+                        noticeAttachmentRows(inventory, folderId)
+                    } else {
+                        emptyList()
+                    }
+                    val pageCount = moveFolderPageCount(allRows)
+                    val page = noticeAttachPage.coerceIn(0, pageCount - 1)
+                    val loading = noticeAttachLoadingFolder != null &&
+                        noticeAttachLoadingFolder == folderId
+                    val status = when {
+                        folderId == null -> "NO INVENTORY"
+                        loading -> "LOADING..."
+                        else -> noticeAttachStatus
+                    }
+                    val state = MoveFolderPanelState(
+                        title = NOTICE_ATTACH_PICKER_TITLE,
+                        rows = moveFolderPageRows(allRows, page),
+                        page = page,
+                        pageCount = pageCount,
+                        hover = hover,
+                        status = status,
+                        statusError = noticeAttachStatusError,
+                        emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT,
+                    )
+                    val cached = lastNoticeAttachPixels
+                    if (cached != null && lastNoticeAttachState == state) return cached
+                    val pixels = renderMoveFolderPanelPixels(
+                        state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                    )
+                    lastNoticeAttachPixels = pixels
+                    lastNoticeAttachState = state
+                    return pixels
+                }
                 // The notice composer (M6, step 61): the
                 // drafts read from the live state each frame,
                 // so a key press shows the next frame — and
@@ -3065,6 +3159,7 @@ class QuestVrActivity : Activity() {
                     body = noticeBodyDraft,
                     bodyCursor = noticeBodyCursor,
                     groupName = entry.displayName(),
+                    attachmentName = noticeAttachment?.itemName,
                     hover = hover,
                     status = noticeComposeStatus,
                     statusError = noticeComposeStatusError,
@@ -4784,33 +4879,120 @@ class QuestVrActivity : Activity() {
                 noticeBodyCursor = 0
                 noticeComposeStatus = ""
                 noticeComposeStatusError = false
+                // The picked attachment goes with it too (M6,
+                // step 62): it was for this group's notice,
+                // and the picker with it.
+                noticeAttachment = null
+                noticeAttachOpen = false
+                noticeAttachFolderId = null
+                noticeAttachPage = 0
+                noticeAttachStatus = ""
+                noticeAttachStatusError = false
+                noticeAttachLoadingFolder = null
             } else if (noticeComposeOpen) {
-                // The notice composer (M6, step 61): SUBJECT /
-                // MESSAGE open the VR keyboard on their fields
-                // (DONE returns here, the draft standing);
-                // SEND posts the notice; BACK returns to the
-                // notice list with the draft standing.
-                when (GroupNoticeSendLayout.hitAt(click.u, click.v)) {
-                    null -> return
-                    GroupNoticeSendHit.Subject -> {
-                        this.keyboardField = LoginFormField.NOTICE_SUBJECT
-                        keyboard.reset()
+                if (noticeAttachOpen) {
+                    // The attachment picker (M6, step 62): a
+                    // folder row opens that folder (fetching
+                    // on demand, the inventory view's rule);
+                    // an item row attaches that item and closes
+                    // the picker back to the composer; PREV /
+                    // NEXT walk the pages; BACK closes it with
+                    // the attachment standing.
+                    when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                        null -> return
+                        MoveFolderHit.Back -> {
+                            noticeAttachOpen = false
+                            noticeAttachStatus = ""
+                            noticeAttachStatusError = false
+                        }
+                        MoveFolderHit.Prev -> {
+                            noticeAttachPage = (noticeAttachPage - 1).coerceAtLeast(0)
+                        }
+                        MoveFolderHit.Next -> {
+                            val folderId = noticeAttachFolderId ?: inventory.rootId
+                            val rows = if (folderId != null) {
+                                noticeAttachmentRows(inventory, folderId)
+                            } else {
+                                emptyList()
+                            }
+                            noticeAttachPage = (noticeAttachPage + 1)
+                                .coerceAtMost(moveFolderPageCount(rows) - 1)
+                        }
+                        is MoveFolderHit.FolderRow -> {
+                            val folderId = noticeAttachFolderId ?: inventory.rootId ?: return
+                            val rows = noticeAttachmentRows(inventory, folderId)
+                            val page = noticeAttachPage.coerceIn(
+                                0, moveFolderPageCount(rows) - 1,
+                            )
+                            val row = moveFolderPageRows(rows, page)
+                                .getOrNull(hit.index) ?: return
+                            when (val tap = attachmentTap(inventory, folderId, row.folderId)) {
+                                is AttachmentTap.Folder -> openNoticeAttachFolder(tap.folderId)
+                                is AttachmentTap.Item -> {
+                                    noticeAttachment = NoticeAttachment(tap.itemId, tap.itemName)
+                                    noticeAttachOpen = false
+                                    noticeAttachStatus = ""
+                                    noticeAttachStatusError = false
+                                    noticeComposeStatus = ""
+                                    noticeComposeStatusError = false
+                                }
+                                AttachmentTap.Unknown -> return
+                            }
+                        }
                     }
-                    GroupNoticeSendHit.Message -> {
-                        this.keyboardField = LoginFormField.NOTICE_BODY
-                        keyboard.reset()
-                    }
-                    GroupNoticeSendHit.Send -> {
-                        sendGroupNoticeFromComposer()
-                    }
-                    GroupNoticeSendHit.Back -> {
-                        // BACK to the notice list — the draft
-                        // stands (the chat draft's rule), and
-                        // the composer's status clears with the
-                        // view.
-                        noticeComposeOpen = false
-                        noticeComposeStatus = ""
-                        noticeComposeStatusError = false
+                } else {
+                    // The notice composer (M6, step 61): SUBJECT /
+                    // MESSAGE open the VR keyboard on their fields
+                    // (DONE returns here, the draft standing);
+                    // SEND posts the notice; BACK returns to the
+                    // notice list with the draft standing. ATTACH
+                    // (M6, step 62) opens the item picker; CLEAR
+                    // drops the picked attachment, the draft
+                    // standing.
+                    when (GroupNoticeSendLayout.hitAt(click.u, click.v, noticeAttachment != null)) {
+                        null -> return
+                        GroupNoticeSendHit.Subject -> {
+                            this.keyboardField = LoginFormField.NOTICE_SUBJECT
+                            keyboard.reset()
+                        }
+                        GroupNoticeSendHit.Message -> {
+                            this.keyboardField = LoginFormField.NOTICE_BODY
+                            keyboard.reset()
+                        }
+                        GroupNoticeSendHit.Send -> {
+                            sendGroupNoticeFromComposer()
+                        }
+                        GroupNoticeSendHit.Back -> {
+                            // BACK to the notice list — the draft
+                            // stands (the chat draft's rule), and
+                            // the composer's status clears with the
+                            // view.
+                            noticeComposeOpen = false
+                            noticeComposeStatus = ""
+                            noticeComposeStatusError = false
+                        }
+                        GroupNoticeSendHit.Attach -> {
+                            // ATTACH (M6, step 62): the picker
+                            // opens over the composer at the root
+                            // folder — with no inventory, or no
+                            // root to open, the composer says so
+                            // instead of opening an empty picker.
+                            val rootId = inventory.rootId
+                            if (rootId == null) {
+                                noticeComposeStatus = "NO INVENTORY"
+                                noticeComposeStatusError = true
+                            } else {
+                                noticeAttachOpen = true
+                                noticeAttachStatus = ""
+                                noticeAttachStatusError = false
+                                openNoticeAttachFolder(rootId)
+                            }
+                        }
+                        GroupNoticeSendHit.ClearAttachment -> {
+                            noticeAttachment = null
+                            noticeComposeStatus = "ATTACHMENT REMOVED"
+                            noticeComposeStatusError = false
+                        }
                     }
                 }
             } else if (noticesNoticeId != null) {
@@ -7311,6 +7493,46 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one folder in the notice-attachment picker (M6,
+     * step 62) — `openInventoryFolder`'s shape for the
+     * picker's own folder: the page resets, the picker's
+     * status clears, and an unloaded folder fetches on
+     * demand (the inventory view's rule — the fetch is
+     * best-effort, a failure reads "COULD NOT LOAD" on the
+     * picker's status line, and the folder's skeleton rows
+     * still list meanwhile). A loaded folder opens at once
+     * with no fetch; a null folder opens nothing. The
+     * inventory view's open folder never moves: the picker
+     * keeps its own.
+     */
+    private fun openNoticeAttachFolder(folderId: UUID?) {
+        noticeAttachFolderId = folderId
+        noticeAttachPage = 0
+        noticeAttachStatus = ""
+        noticeAttachStatusError = false
+        if (folderId == null) return
+        if (folderId in inventory.state.loaded) return
+        val rc = regionConnect ?: return
+        noticeAttachLoadingFolder = folderId
+        regionScope.launch {
+            val contents = try {
+                rc.fetchInventoryFolder(folderId)
+            } catch (_: Exception) {
+                if (noticeAttachLoadingFolder == folderId) noticeAttachLoadingFolder = null
+                if (noticeAttachFolderId == folderId) {
+                    noticeAttachStatus = "COULD NOT LOAD"
+                    noticeAttachStatusError = true
+                }
+                return@launch
+            }
+            if (noticeAttachLoadingFolder == folderId) noticeAttachLoadingFolder = null
+            if (contents != null) {
+                inventory = inventory.withContents(contents)
+            }
+        }
+    }
+
+    /**
      * Answers one inventory offer (M6 step 9) — loop thread.
      * The answer rides the region connect's
      * `answerInventoryOffer` (dialog 5 / 6, or 10 / 11 for a
@@ -7358,10 +7580,13 @@ class QuestVrActivity : Activity() {
      * notice joins it from the grid's reply (the inventory
      * give's rule: only the grid knows the new id). The
      * grid's dialog-32 push of our own notice joins the list
-     * the same way, when it comes. The send itself rides
-     * the circuit's thread-safe `send`, so the loop thread
-     * may call it; the store write is one volatile swap,
-     * like the region scope's own appends.
+     * the same way, when it comes. The picked attachment
+     * (M6, step 62) rides the send's bucket and clears with
+     * it — a failed send keeps it, so the wearer retries
+     * with the same attachment instead of picking it again.
+     * The send itself rides the circuit's thread-safe `send`,
+     * so the loop thread may call it; the store write is one
+     * volatile swap, like the region scope's own appends.
      */
     private fun sendGroupNoticeFromComposer() {
         val groupId = noticesGroupId
@@ -7378,6 +7603,7 @@ class QuestVrActivity : Activity() {
         }
         val sent = regionConnect?.sendGroupNotice(
             groupId, noticeSubjectDraft, noticeBodyDraft, viewerSession?.avatarName ?: "",
+            attachmentItemId = noticeAttachment?.itemId,
         ) ?: false
         if (!sent) {
             noticeComposeStatus = "NOT CONNECTED"
@@ -7392,6 +7618,15 @@ class QuestVrActivity : Activity() {
         noticeBodyCursor = 0
         noticeComposeStatus = ""
         noticeComposeStatusError = false
+        // The attachment goes with the send (M6, step 62):
+        // it rode this notice's bucket, and the picker with it.
+        noticeAttachment = null
+        noticeAttachOpen = false
+        noticeAttachFolderId = null
+        noticeAttachPage = 0
+        noticeAttachStatus = ""
+        noticeAttachStatusError = false
+        noticeAttachLoadingFolder = null
         noticesStatus = "SENT — $subject"
         noticesStatusError = false
         noticesListsRequested = noticesListsRequested - groupId
@@ -9758,6 +9993,16 @@ class QuestVrActivity : Activity() {
                         noticeBodyCursor = 0
                         noticeComposeStatus = ""
                         noticeComposeStatusError = false
+                        // The picked attachment goes with it too
+                        // (M6, step 62): it was for the old
+                        // login's notice, and the picker with it.
+                        noticeAttachment = null
+                        noticeAttachOpen = false
+                        noticeAttachFolderId = null
+                        noticeAttachPage = 0
+                        noticeAttachStatus = ""
+                        noticeAttachStatusError = false
+                        noticeAttachLoadingFolder = null
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -10515,6 +10760,17 @@ class QuestVrActivity : Activity() {
                                                 noticeBodyCursor = 0
                                                 noticeComposeStatus = ""
                                                 noticeComposeStatusError = false
+                                                // The picked attachment goes with
+                                                // it too (M6, step 62): it was
+                                                // for this group's notice, and
+                                                // the picker with it.
+                                                noticeAttachment = null
+                                                noticeAttachOpen = false
+                                                noticeAttachFolderId = null
+                                                noticeAttachPage = 0
+                                                noticeAttachStatus = ""
+                                                noticeAttachStatusError = false
+                                                noticeAttachLoadingFolder = null
                                             }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"

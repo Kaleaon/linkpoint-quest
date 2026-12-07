@@ -1640,6 +1640,20 @@ section, docs/M2-RIG-PLACEMENT.md.
   step — text only, the picker is a named later chunk.
   Host-verified by ProbeHarness section 115 (12 checks,
   harness 1813 total). Still owed: first run on a Quest.
+- [x] Attach an inventory item to a group notice from VR,
+  step 62 (landed Dec 7, 2026 —
+  docs/M6-GROUP-NOTICE-ATTACH.md): the pure-Kotlin
+  `NoticeAttachment` pick (the item's id by tap, never by
+  name) + the item picker over the move-folder picker's
+  shape (a folder row opens it, fetching on demand, an
+  item row attaches it) + the composer's ATTACH band
+  ("ATTACH ITEM", or "ATTACHED: <name>" + CLEAR while one
+  stands) + the region connect's `sendGroupNotice`
+  carrying the base's `{item_id, owner_id}` bucket — the
+  same dialog-32 send, only the bucket changes, so no SEAM
+  entry is owed. Host-verified by ProbeHarness section 116
+  (13 checks, harness 1826 total). Still owed: first run
+  on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

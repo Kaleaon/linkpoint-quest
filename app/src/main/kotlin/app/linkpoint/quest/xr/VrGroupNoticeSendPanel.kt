@@ -41,9 +41,11 @@ import kotlin.math.min
  * a successful send — the wearer sees the notice in the
  * list when the grid's push, or the re-fetch after the
  * send, brings it back, which is the confirmation. An
- * attachment is not here: the composer sends text only,
- * the bucket stays empty — picking an inventory item to
- * attach is a named later chunk.
+ * attachment rides the bucket when one is picked (M6,
+ * step 62 — docs/M6-GROUP-NOTICE-ATTACH.md): the ATTACH
+ * band under the answer row opens the item picker, and
+ * the picked item's name reads on the button until it is
+ * cleared or sent.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -56,9 +58,13 @@ const val GROUP_NOTICE_SEND_PREVIEW_MAX_LINES: Int = 3
  * draws it. [subject] / [body] are the drafts with their
  * cursors ([subjectCursor] / [bodyCursor]); [groupName]
  * is the membership's display name, so the title names
- * the group the notice goes to. [hover] is the loop
- * thread's live hover. [status] is the one-line
- * confirmation / refusal shown at the bottom.
+ * the group the notice goes to. [attachmentName] is the
+ * picked attachment's name, or null when none is picked
+ * (M6, step 62) — it reads on the ATTACH band, and the
+ * band splits into ATTACH + CLEAR while one stands.
+ * [hover] is the loop thread's live hover. [status] is
+ * the one-line confirmation / refusal shown at the
+ * bottom.
  */
 data class GroupNoticeSendPanelState(
     val subject: String = "",
@@ -66,12 +72,13 @@ data class GroupNoticeSendPanelState(
     val body: String = "",
     val bodyCursor: Int = 0,
     val groupName: String = "",
+    val attachmentName: String? = null,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
 )
 
-/** One hit of the notice composer — a field box, SEND, or BACK. */
+/** One hit of the notice composer — a field box, SEND, BACK, or the ATTACH band. */
 sealed interface GroupNoticeSendHit {
     /** SUBJECT — opens the VR keyboard on NOTICE_SUBJECT. */
     object Subject : GroupNoticeSendHit
@@ -81,6 +88,10 @@ sealed interface GroupNoticeSendHit {
     object Send : GroupNoticeSendHit
     /** BACK — returns to the notice list, the draft standing. */
     object Back : GroupNoticeSendHit
+    /** ATTACH — opens the item picker (M6, step 62). */
+    object Attach : GroupNoticeSendHit
+    /** CLEAR — drops the picked attachment, the draft standing (M6, step 62). */
+    object ClearAttachment : GroupNoticeSendHit
 }
 
 /**
@@ -90,8 +101,8 @@ sealed interface GroupNoticeSendHit {
  * the fractions are the 1024×512 pixel layout (the subject
  * box at y 64..116, the message box at y 152..204, the
  * preview at y 224..308, SEND / BACK at y 320..372, the
- * offer detail's answer row, the status line at y 478), so
- * the layout survives any panel size.
+ * offer detail's answer row, the ATTACH band at y 384..436,
+ * the status line at y 478), so the layout survives any panel size.
  */
 object GroupNoticeSendLayout {
     /** SUBJECT — the full-width value box, the chat composer's shape. */
@@ -104,18 +115,33 @@ object GroupNoticeSendLayout {
     val sendButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
     /** BACK — right half of the answer row, the offer detail's shape. */
     val backButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
+    /** ATTACH — full width in the free band under the answer row, while no attachment is picked. */
+    val attachButton = PanelRect(0.0469f, 0.75f, 0.9062f, 0.1016f)
+    /** ATTACH — left two-thirds of the band while an attachment stands (tap to change it). */
+    val attachButtonAttached = PanelRect(0.0469f, 0.75f, 0.6016f, 0.1016f)
+    /** CLEAR — right third of the band while an attachment stands. */
+    val clearAttachButton = PanelRect(0.6719f, 0.75f, 0.2812f, 0.1016f)
 
     /**
      * The composer hit at a click's UV, or null when the click
      * lands on no hit (title, preview, gaps, status line).
      * SEND wins over BACK — the rects do not overlap, so the
-     * order is only a guard. A non-finite UV is no hit, never
-     * a crash.
+     * order is only a guard. [hasAttachment] splits the ATTACH
+     * band: without one the whole band opens the picker, with
+     * one the right third clears it and the left two-thirds
+     * re-open the picker to change it. A non-finite UV is no
+     * hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float): GroupNoticeSendHit? {
+    fun hitAt(u: Float, v: Float, hasAttachment: Boolean = false): GroupNoticeSendHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (sendButton.contains(u, v)) return GroupNoticeSendHit.Send
         if (backButton.contains(u, v)) return GroupNoticeSendHit.Back
+        if (hasAttachment) {
+            if (clearAttachButton.contains(u, v)) return GroupNoticeSendHit.ClearAttachment
+            if (attachButtonAttached.contains(u, v)) return GroupNoticeSendHit.Attach
+        } else if (attachButton.contains(u, v)) {
+            return GroupNoticeSendHit.Attach
+        }
         if (subjectBox.contains(u, v)) return GroupNoticeSendHit.Subject
         if (messageBox.contains(u, v)) return GroupNoticeSendHit.Message
         return null
@@ -144,7 +170,14 @@ object GroupNoticeSendLayout {
  * composer reads as empty, never as a notice that says
  * "|". SEND draws teal while the draft can send, dimmed
  * while the subject or the body is blank; BACK draws teal.
- * A status longer than the panel clips to its centred prefix.
+ * The ATTACH band under the answer row reads "ATTACH ITEM"
+ * while no attachment is picked; with one it reads
+ * "ATTACHED: <name>" on its left two-thirds (tap to change
+ * it) and "CLEAR" on its right third — the name clips to
+ * the button, never off the panel. The preview is text
+ * only: the attachment rides the bucket, not the text, so
+ * the button is the only place it shows. A status longer
+ * than the panel clips to its centred prefix.
  */
 fun renderGroupNoticeSendPanelPixels(
     state: GroupNoticeSendPanelState,
@@ -268,6 +301,26 @@ fun renderGroupNoticeSendPanelPixels(
     }
     drawAnswerButton(GroupNoticeSendLayout.sendButton, "SEND", !sendable)
     drawAnswerButton(GroupNoticeSendLayout.backButton, "BACK", false)
+
+    // The ATTACH band — the free band under the answer row.
+    // No attachment: one full-width "ATTACH ITEM". With one:
+    // "ATTACHED: <name>" on the left two-thirds (tap to
+    // change it) and "CLEAR" on the right third — the name
+    // clips to the button, never off the panel.
+    if (state.attachmentName == null) {
+        drawAnswerButton(GroupNoticeSendLayout.attachButton, "ATTACH ITEM", false)
+    } else {
+        val (_, _, aw, _) = intArrayOf(
+            (GroupNoticeSendLayout.attachButtonAttached.x * width).toInt(),
+            (GroupNoticeSendLayout.attachButtonAttached.y * height).toInt(),
+            (GroupNoticeSendLayout.attachButtonAttached.w * width).toInt(),
+            (GroupNoticeSendLayout.attachButtonAttached.h * height).toInt(),
+        )
+        val maxAttachChars = max(1, aw / (6 * valueScale))
+        val label = "ATTACHED: ${state.attachmentName}".uppercase().take(maxAttachChars)
+        drawAnswerButton(GroupNoticeSendLayout.attachButtonAttached, label, false)
+        drawAnswerButton(GroupNoticeSendLayout.clearAttachButton, "CLEAR", false)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

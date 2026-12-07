@@ -42,6 +42,7 @@ import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.MuteListFetchResult
 import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.NoticeAttachmentSend
+import app.linkpoint.quest.xr.noticeAttachmentBucket
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
@@ -2454,30 +2455,45 @@ class RegionConnect(
      * — a reliable ImprovedInstantMessage to the group with
      * dialog 32, the text packed as `subject + "|" + body`
      * (both halves trimmed), the session id the zero UUID,
-     * and an empty bucket: this step sends text only, so no
-     * attachment rides the bucket. The trunk's
-     * `instantMessage` builder already carries the shape
-     * byte-identically (step 58 rides it for dialogs 33/34),
-     * so no SEAM entry is owed. The caller owns the draft
-     * and the confirmation (the grid's dialog-32 push — or
-     * the list re-fetch after the send — is what proves the
-     * notice landed; a send with nowhere to go proves
-     * nothing). Returns false — and sends nothing — when
-     * not CONNECTED, with no circuit, or when the subject
-     * or the body is blank: a blank half would pack a
-     * notice that reads as empty, and the base trims both
-     * halves before packing, so whitespace-only is blank.
+     * and an empty bucket when no attachment rides it. With
+     * one (M6, step 62 — docs/M6-GROUP-NOTICE-ATTACH.md),
+     * the bucket is the base's `{item_id, owner_id}` LLSD
+     * ([noticeAttachmentBucket], our agent id as the owner)
+     * — the same message, the same dialog, only the bucket
+     * changes. The trunk's `instantMessage` builder already
+     * carries the shape byte-identically (step 58 rides it
+     * for dialogs 33/34), so no SEAM entry is owed. The
+     * caller owns the draft and the confirmation (the grid's
+     * dialog-32 push — or the list re-fetch after the send —
+     * is what proves the notice landed; a send with nowhere
+     * to go proves nothing). Returns false — and sends
+     * nothing — when not CONNECTED, with no circuit, or when
+     * the subject or the body is blank: a blank half would
+     * pack a notice that reads as empty, and the base trims
+     * both halves before packing, so whitespace-only is blank.
      */
-    fun sendGroupNotice(groupId: UUID, subject: String, body: String, fromName: String): Boolean {
+    fun sendGroupNotice(
+        groupId: UUID,
+        subject: String,
+        body: String,
+        fromName: String,
+        attachmentItemId: UUID? = null,
+    ): Boolean {
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         if (subject.isBlank() || body.isBlank()) return false
+        val bucket = if (attachmentItemId != null) {
+            noticeAttachmentBucket(attachmentItemId, agentId())
+        } else {
+            ByteArray(0)
+        }
         c.send(
             Messages.instantMessage(
                 agentId(), sessionId(), fromName, groupId,
                 noticeSendText(subject, body),
                 dialog = ImDialog.GROUP_NOTICE,
                 sessionIdForIm = UUID(0, 0),
+                binaryBucket = bucket,
             ),
         )
         return true

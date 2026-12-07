@@ -1730,6 +1730,22 @@ section, docs/M2-RIG-PLACEMENT.md.
   chunks. Host-verified by ProbeHarness section 120
   (18 checks, harness 1880 total). Still owed: first
   run on a Quest.
+- [x] The member-to-profile jump from VR, step 67 (landed Dec 7,
+  2026 — docs/M6-MEMBER-PROFILE.md): the PROFILE button
+  on the member detail (full width in the composer band
+  between the details and BACK) opening the step-46
+  profile view for that member's id — OFFER TELEPORT,
+  MUTE and PAY for the member from their detail, BACK
+  returning to the member — + the profile branch moved
+  above the members branch in the pixel provider and
+  the click dispatch, so the profile sits over the
+  members view like over the IM thread, and the detail
+  dispatch resolving the open member from the listed
+  join so a member who left the store falls back to the
+  list instead of opening a stale profile. No new wire,
+  no new model, no SEAM entry owed. Host-verified by
+  ProbeHarness section 121 (3 checks, harness 1883
+  total). Still owed: first run on a Quest.
 - [ ] First run on a Quest.
 
 ## Explicitly NOT in this repo

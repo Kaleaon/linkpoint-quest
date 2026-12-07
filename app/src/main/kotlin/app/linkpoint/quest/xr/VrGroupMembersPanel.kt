@@ -34,10 +34,14 @@ import kotlin.math.max
  * hold them all. The detail view is its own layout
  * ([GroupMembersDetailLayout]): the details in the log's
  * area — NAME, TITLE, CONTRIBUTION, OWNER, STATUS — with
- * BACK on the form's button rect, the mute-list detail's
- * shape. The detail carries no buttons: a member is read
- * here, not answered — opening their profile from the row
- * is a named later chunk.
+ * PROFILE full width in the composer band between the
+ * details and BACK, and BACK on the form's button rect,
+ * the mute-list detail's shape. PROFILE opens the
+ * member's profile (M6, step 67 — docs/M6-MEMBER-
+ * PROFILE.md): the step-46 profile view, so the wearer
+ * gets OFFER TELEPORT, MUTE and PAY for the member from
+ * their detail, and BACK on the profile returns to the
+ * member.
  *
  * List state: a group whose reply has not landed reads
  * "LOADING..." while its request is out — the activity
@@ -138,8 +142,15 @@ object GroupMembersPanelLayout {
     }
 }
 
-/** One hit of the member detail — BACK only: a member is read here, not answered. */
+/** One hit of the member detail — PROFILE or BACK. */
 sealed interface GroupMembersDetailHit {
+    /**
+     * PROFILE — opens the member's profile (M6, step 67):
+     * the step-46 profile view for this member's id, so the
+     * wearer can offer them a teleport, mute them, or pay
+     * them from the detail.
+     */
+    object Profile : GroupMembersDetailHit
     /** BACK — returns to the member list. */
     object Back : GroupMembersDetailHit
 }
@@ -150,23 +161,33 @@ sealed interface GroupMembersDetailHit {
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, five lines at 28 px pitch:
- * NAME, TITLE, CONTRIBUTION, OWNER, STATUS — BACK at y
+ * NAME, TITLE, CONTRIBUTION, OWNER, STATUS — PROFILE at y
+ * 320..372, the composer row's band, full width — BACK at y
  * 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size.
  */
 object GroupMembersDetailLayout {
     /** The member details' area — five lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * PROFILE — full width in the composer band between the
+     * details and BACK (M6, step 67): the MEMBERS button's
+     * shape on the membership detail, opening the member's
+     * profile.
+     */
+    val profileButton = PanelRect(0.0469f, 0.625f, 0.9062f, 0.1016f)
     /** BACK — centred under the details, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The detail hit at a click's UV, or null when the click
      * lands on no hit (title, details, gaps, status line).
-     * A non-finite UV is no hit, never a crash.
+     * PROFILE wins over BACK — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): GroupMembersDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (profileButton.contains(u, v)) return GroupMembersDetailHit.Profile
         if (backButton.contains(u, v)) return GroupMembersDetailHit.Back
         return null
     }
@@ -209,10 +230,12 @@ fun membersTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int):
  * still on its way, "NO MEMBERS YET" when the reply landed
  * empty, so a slow answer never reads as an empty group.
  * MEMBER: the member's details — NAME, TITLE,
- * CONTRIBUTION, OWNER, STATUS — or nothing when the store
- * cleared under it. A row longer than the list area clips
- * to its prefix; a status longer than the panel clips to
- * its centred prefix.
+ * CONTRIBUTION, OWNER, STATUS — plus the PROFILE button,
+ * teal in the composer band, when a member stands (never
+ * without one — a button for nobody opens nothing) — or
+ * nothing when the store cleared under it. A row longer
+ * than the list area clips to its prefix; a status longer
+ * than the panel clips to its centred prefix.
  */
 fun renderGroupMembersPanelPixels(
     state: GroupMembersPanelState,
@@ -268,6 +291,27 @@ fun renderGroupMembersPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+        }
+        // PROFILE: teal, full width in the composer band
+        // between the details and BACK (M6, step 67) — only
+        // while a member stands: a button for nobody opens
+        // nothing, and the provider falls back to the list
+        // when the member leaves the store under the view
+        // anyway.
+        if (member != null) {
+            val (px, py, pw, ph) = intArrayOf(
+                (GroupMembersDetailLayout.profileButton.x * width).toInt(),
+                (GroupMembersDetailLayout.profileButton.y * height).toInt(),
+                (GroupMembersDetailLayout.profileButton.w * width).toInt(),
+                (GroupMembersDetailLayout.profileButton.h * height).toInt(),
+            )
+            val profileHovered = state.hover?.let { GroupMembersDetailLayout.profileButton.contains(it.u, it.v) } ?: false
+            fillRect(pixels, width, height, px, py, pw, ph, if (profileHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+            if (profileHovered) {
+                drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val profileY = py + (ph - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, "PROFILE", valueScale, px + pw / 2, profileY, BUTTON_TEXT)
         }
         // BACK: teal, centred under the details.
         val (bx, by, bw, bh) = intArrayOf(

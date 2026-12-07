@@ -24336,6 +24336,71 @@ fun main(args: Array<String>) {
             !owner.contentEquals(plain) && !owner.contentEquals(noMember)
     }
 
+    // --- 121. M6, step 67 — the member-to-profile jump
+    // (docs/M6-MEMBER-PROFILE.md): the member detail's
+    // PROFILE button opens the step-46 profile view for
+    // that member's id — the profile branch sits over the
+    // members view in the activity, so BACK on the profile
+    // returns to the member underneath it.
+    check("GroupMembersDetailLayout hit-tests PROFILE in the composer band, BACK below it, and nothing else") {
+        GroupMembersDetailLayout.hitAt(0.5f, 0.6758f) == GroupMembersDetailHit.Profile &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.8085f) == GroupMembersDetailHit.Back &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.6055f) == null &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.7461f) == null &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.5f) == null &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupMembersDetailLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("member detail render draws PROFILE teal in the composer band while a member stands, and never without one") {
+        val member = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val noMember = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.MEMBER), 1024, 512,
+        )
+        val list = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = memberRowsForMembers(),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        // The probe sits left of the centred PROFILE label —
+        // the label's own glyphs are BUTTON_TEXT, the fill
+        // around them is the button teal.
+        formIs(formPx(member, 1024, 100, 346), 45, 212, 191) &&
+            !formIs(formPx(noMember, 1024, 100, 346), 45, 212, 191) &&
+            !formIs(formPx(list, 1024, 100, 346), 45, 212, 191) &&
+            !member.contentEquals(noMember) && !member.contentEquals(list)
+    }
+    check("member detail render draws PROFILE on hover and BACK below it") {
+        val hovered = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+                hover = LoginFormHover(0.5f, 0.6758f),
+            ), 1024, 512,
+        )
+        val plain = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        // The hover fill is the lighter hover teal at the
+        // button's edge, and BACK still draws its own teal
+        // below it — the BACK probe sits left of its centred
+        // label, like the PROFILE probe.
+        !hovered.contentEquals(plain) &&
+            formIs(formPx(hovered, 1024, 100, 346), 94, 234, 212) &&
+            formIs(formPx(plain, 1024, 420, 414), 45, 212, 191)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

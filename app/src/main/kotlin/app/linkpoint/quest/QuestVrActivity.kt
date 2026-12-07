@@ -3313,6 +3313,57 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (profileOpen) {
+            // The resident profile (M6 step 46): the peer's
+            // cached profile, or the loading / failed state
+            // while the request is in flight — the names come
+            // from the region connect's display-name cache,
+            // read live each frame, so a name resolving while
+            // the view is open renames the panel at once. An
+            // unresolved peer reads "Resident", never a UUID;
+            // a partner with no resolved name reads "Resident"
+            // the same way, and a zero partner id reads as no
+            // partner (the panel's "-" — the state carries a
+            // blank partner name for it, never "Resident").
+            // The branch sits over the members view too (M6,
+            // step 67): a member detail's PROFILE button opens
+            // the profile on top of the members view, like
+            // over the IM thread, and BACK returns to the
+            // member underneath it.
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val peer = profilePeer
+            val entry = peer?.let { profiles.entryFor(it) }
+            val partnerId = entry?.partnerId
+            val state = ProfilePanelState(
+                displayName = peer?.let { names[it] } ?: "Resident",
+                entry = entry,
+                partnerName = if (partnerId == null || partnerId == UUID(0, 0)) {
+                    ""
+                } else {
+                    names[partnerId] ?: "Resident"
+                },
+                loading = peer != null && profiles.isLoading(peer),
+                failed = peer != null && profiles.hasFailed(peer),
+                hover = hover,
+                status = profileStatus,
+                statusError = profileStatusError,
+                payArmed = payArmed,
+                payDraft = payDraft,
+                // MUTE reads the live set each frame (M6 step
+                // 53), so a mute landing while the view is open
+                // dims its button the same frame — the same
+                // live-read discipline as the offer view.
+                muted = peer?.let { mutedObjects.isResidentMuted(it) } ?: false,
+            )
+            val cached = lastProfilePixels
+            if (cached != null && lastProfileState == state) return cached
+            val pixels = renderProfilePanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastProfilePixels = pixels
+            lastProfileState = state
+            return pixels
+        }
         if (groupMembersOpen) {
             // The members view (M6, step 66): the member list
             // for one group, or one member when one is open —
@@ -3552,52 +3603,6 @@ class QuestVrActivity : Activity() {
             )
             lastFriendListPixels = pixels
             lastFriendListState = state
-            return pixels
-        }
-        if (profileOpen) {
-            // The resident profile (M6 step 46): the peer's
-            // cached profile, or the loading / failed state
-            // while the request is in flight — the names come
-            // from the region connect's display-name cache,
-            // read live each frame, so a name resolving while
-            // the view is open renames the panel at once. An
-            // unresolved peer reads "Resident", never a UUID;
-            // a partner with no resolved name reads "Resident"
-            // the same way, and a zero partner id reads as no
-            // partner (the panel's "-" — the state carries a
-            // blank partner name for it, never "Resident").
-            val names = regionConnect?.displayNames?.names ?: emptyMap()
-            val peer = profilePeer
-            val entry = peer?.let { profiles.entryFor(it) }
-            val partnerId = entry?.partnerId
-            val state = ProfilePanelState(
-                displayName = peer?.let { names[it] } ?: "Resident",
-                entry = entry,
-                partnerName = if (partnerId == null || partnerId == UUID(0, 0)) {
-                    ""
-                } else {
-                    names[partnerId] ?: "Resident"
-                },
-                loading = peer != null && profiles.isLoading(peer),
-                failed = peer != null && profiles.hasFailed(peer),
-                hover = hover,
-                status = profileStatus,
-                statusError = profileStatusError,
-                payArmed = payArmed,
-                payDraft = payDraft,
-                // MUTE reads the live set each frame (M6 step
-                // 53), so a mute landing while the view is open
-                // dims its button the same frame — the same
-                // live-read discipline as the offer view.
-                muted = peer?.let { mutedObjects.isResidentMuted(it) } ?: false,
-            )
-            val cached = lastProfilePixels
-            if (cached != null && lastProfileState == state) return cached
-            val pixels = renderProfilePanelPixels(
-                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
-            )
-            lastProfilePixels = pixels
-            lastProfileState = state
             return pixels
         }
         if (imOpen) {
@@ -5254,9 +5259,40 @@ class QuestVrActivity : Activity() {
         // hits instead. A row opens that member's detail; PREV
         // / NEXT walk the pages (a no-op past either end); BACK
         // returns to the membership detail from the list or to
-        // the list from a detail. A detail whose member left
-        // the store under it falls back to the list, never a
-        // dead view.
+        // the list from a detail. PROFILE on the detail (M6,
+        // step 67) opens the member's profile over the view.
+        // A detail whose member left the store under it falls
+        // back to the list, never a dead view.
+        // The resident profile (M6 step 46): BACK returns to
+        // the view that opened it — the IM thread, or the
+        // member detail (M6, step 67) — the profile is a
+        // sub-view of either, so the opener stands
+        // underneath. The branch runs before the members
+        // view's and the IM view's: while the profile is up,
+        // no click reaches the view underneath it.
+        if (profileOpen && keyboardField == null) {
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                ProfilePanelHit.Back -> {
+                    profileOpen = false
+                    profilePeer = null
+                    profileStatus = ""
+                    // The pay arm goes with the profile (M6
+                    // step 49): a standing draft can never
+                    // fire later by surprise — a payment in
+                    // flight, already sent, is untouched (its
+                    // confirmation still lands on the flat
+                    // status line).
+                    payArmed = false
+                    payDraft = ""
+                    payCursor = 0
+                }
+                ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
+                ProfilePanelHit.Mute -> muteResidentFromProfile()
+                ProfilePanelHit.Pay -> payFromProfile()
+            }
+            return
+        }
         if (groupMembersOpen && keyboardField == null) {
             val groupId = membersGroupId
             val entry = groupId?.let { groupMembership.member(it) }
@@ -5276,6 +5312,26 @@ class QuestVrActivity : Activity() {
                         // member goes with it.
                         membersMemberId = null
                         membersStatus = ""
+                    }
+                    GroupMembersDetailHit.Profile -> {
+                        // PROFILE (M6 step 67): the open
+                        // member's profile — the id comes from
+                        // the listed join, not the stored id
+                        // alone, so a member who left the store
+                        // under the view falls back to the list
+                        // instead of opening a stale profile.
+                        // The profile opens over the members
+                        // view (its branch sits above this one),
+                        // and BACK on it returns to the member.
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val listed = groupMembers.listedMembers(groupId, names)
+                        val openMember = listed.firstOrNull { it.id == membersMemberId }
+                        if (openMember == null) {
+                            membersMemberId = null
+                            membersStatus = ""
+                        } else {
+                            openProfile(openMember.id)
+                        }
                     }
                 }
             } else {
@@ -5661,34 +5717,6 @@ class QuestVrActivity : Activity() {
                         is FriendRemoveTap.Confirm -> removeFriend(row.id, row.name)
                     }
                 }
-            }
-            return
-        }
-        // The resident profile (M6 step 46): BACK returns to
-        // the IM thread — the profile is a sub-view of it, so
-        // the thread stands underneath. The branch runs before
-        // the IM view's: while the profile is up, no click
-        // reaches the thread underneath it.
-        if (profileOpen && keyboardField == null) {
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v)) {
-                null -> return
-                ProfilePanelHit.Back -> {
-                    profileOpen = false
-                    profilePeer = null
-                    profileStatus = ""
-                    // The pay arm goes with the profile (M6
-                    // step 49): a standing draft can never
-                    // fire later by surprise — a payment in
-                    // flight, already sent, is untouched (its
-                    // confirmation still lands on the flat
-                    // status line).
-                    payArmed = false
-                    payDraft = ""
-                    payCursor = 0
-                }
-                ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
-                ProfilePanelHit.Mute -> muteResidentFromProfile()
-                ProfilePanelHit.Pay -> payFromProfile()
             }
             return
         }

@@ -1,6 +1,6 @@
 # M6, step 69 — eject a group member from VR
 
-Landed Dec 7, 2026 — UNVERIFIED-ON-DEVICE until a real Quest runs it.
+Landed Dec 7, 2026 — remote `0d008db56eaf72883caa037ba121c0933e31f5a3` — UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 ## What it is
 

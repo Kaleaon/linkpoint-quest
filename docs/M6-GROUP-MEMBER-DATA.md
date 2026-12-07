@@ -1,6 +1,6 @@
 # M6, step 68 — the GroupMemberData capability path, from VR (Dec 7, 2026)
 
-Remote: <filled after landing>.
+Remote: 416187b44ceef2ac4e93e295a634a90a675e6f32 (tree 11461e1ad6de81a199c25d06152263b4be39c14b, parent c069157b21fe3acfd58e18ead46cfafd09cac018).
 
 The member list (M6, step 66 — docs/M6-GROUP-MEMBERS.md)
 came over UDP only: a reliable GroupMembersRequest (Low 366)

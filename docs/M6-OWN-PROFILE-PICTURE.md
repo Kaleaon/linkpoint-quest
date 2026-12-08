@@ -1,6 +1,6 @@
 # M6, step 101 — edit our own profile picture from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote PENDING). Still
+Landed Dec 7, 2026 (remote 171e0d7e160efffb82f63ce0f03e1b2a2fbed13e). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The profile tab (step 96,

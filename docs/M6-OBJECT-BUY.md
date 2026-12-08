@@ -159,5 +159,5 @@ REFRESH and BUY — to the left half's centre. The Android
 compile + NDK compile + host probes + M2 verify ride
 `verify.sh`, as usual. First run on a Quest is still owed.
 
-Landed Dec 7, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `8b7b9b7bc74f6714bb3cc88fd76f6c7e76718058`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.

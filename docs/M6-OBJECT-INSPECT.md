@@ -140,6 +140,15 @@ sale state answer it.
   against Lumiya's PackPayload in that step) on a two-tap
   arm and confirming it the pay flow's way on the
   MoneyBalanceReply.
+- Paying the object from the inspector: LANDED as step 109
+  (docs/M6-OBJECT-PAY.md) — a PAY button in the band
+  (thirding it with REFRESH / BUY while both show, halving
+  it while PAY shows alone) opening a pay view with the
+  grid's quick-pay buttons and a custom amount, sending
+  the grid's MoneyTransferRequest TRANS_PAY_OBJECT 5008
+  (verified field-for-field against the official viewer's
+  `llfloaterpay.cpp` in that step) on a two-tap arm and
+  confirming it the pay flow's way on the MoneyBalanceReply.
 
 ## Verification
 

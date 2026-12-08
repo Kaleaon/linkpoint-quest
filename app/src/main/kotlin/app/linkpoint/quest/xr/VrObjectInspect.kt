@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.net.Incoming
 import java.util.UUID
 
@@ -269,12 +270,16 @@ fun objectInspectDescriptionLines(description: String, maxChars: Int): List<Stri
  * ids whose last request failed (a failed id retries when the
  * wearer reopens the view — [markLoading] clears the failure,
  * so a retry is never stuck on a stale error). A fresh login
- * starts empty.
+ * starts empty. The pay prices ride the same cache (M6 step
+ * 109): a PayPriceReply is cached per object id alongside its
+ * properties entry, so the inspector's PAY band button can
+ * show without a second round trip.
  */
 data class VrObjectInspect(
     val entries: Map<UUID, ObjectInspectEntry> = emptyMap(),
     val loading: Set<UUID> = emptySet(),
     val failed: Set<UUID> = emptySet(),
+    val payPrices: Map<UUID, ObjectPayPrice> = emptyMap(),
 ) {
     companion object {
         val EMPTY = VrObjectInspect()
@@ -288,6 +293,9 @@ data class VrObjectInspect(
 
     /** True when [id]'s last request failed (and no retry is in flight). */
     fun hasFailed(id: UUID): Boolean = id in failed
+
+    /** The cached pay price for [id], or null when none arrived yet. */
+    fun payPriceFor(id: UUID): ObjectPayPrice? = payPrices[id]
 
     /**
      * Mark [id] loading — a fresh request, or a retry after a
@@ -315,4 +323,8 @@ data class VrObjectInspect(
             loading = loading - entry.objectId,
             failed = failed - entry.objectId,
         )
+
+    /** Cache [payPrice] for its object; a later reply replaces it. */
+    fun withPayPrice(payPrice: ObjectPayPrice): VrObjectInspect =
+        copy(payPrices = payPrices + (payPrice.objectId to payPrice))
 }

@@ -113,6 +113,10 @@ data class ObjectInspectPanelState(
     val statusError: Boolean = false,
     val buyPendingPrice: Int? = null,
     val buyInFlight: Boolean = false,
+    /** While the grid sent a pay price that can pay for this object (M6 step 109 — the PAY button shows then). */
+    val payVisible: Boolean = false,
+    /** While a payment to this object is in flight (M6 step 109 — PAY dimmed then). */
+    val payInFlight: Boolean = false,
 )
 
 /** One hit of the inspector view — BACK, REFRESH (M6 step 89), or BUY (M6 step 95). */
@@ -137,6 +141,14 @@ sealed interface ObjectInspectPanelHit {
      * inert while a purchase of this object is in flight.
      */
     object Buy : ObjectInspectPanelHit
+    /**
+     * PAY — opens the pay view for this object (M6 step
+     * 109): the quick-pay presets and the custom amount,
+     * on the pay price the grid sent. Drawn only while a
+     * pay price that can pay is cached ([payVisible]);
+     * dimmed while a payment to this object is in flight.
+     */
+    object Pay : ObjectInspectPanelHit
 }
 
 /**
@@ -212,6 +224,39 @@ object ObjectInspectPanelLayout {
     val buyButton = PanelRect(0.5117f, 0.8594f, 0.4414f, 0.0625f)
 
     /**
+     * REFRESH, thirded — the left third of the free band
+     * while BUY and PAY both show (M6 step 109): the band
+     * thirds instead of halving, the two 24 px gaps shared
+     * between the three buttons, so none covers anything
+     * the view already draws. The same row as
+     * [refreshButton], the same draw and dim rules — only
+     * the width changes.
+     */
+    val refreshButtonThird = PanelRect(0.0469f, 0.8594f, 0.2864f, 0.0625f)
+
+    /**
+     * BUY, thirded — the middle third of the free band
+     * while BUY and PAY both show (M6 step 109): the same
+     * 32 px row as REFRESH, the same band, the 24 px gaps
+     * on both sides. "BUY L$ 250" fits its third at value
+     * type with room for the largest price the wire
+     * carries; the label gains "?" while the arm is
+     * pending. Drawn only while [buyVisible] holds.
+     */
+    val buyButtonThird = PanelRect(0.3567f, 0.8594f, 0.2864f, 0.0625f)
+
+    /**
+     * PAY — the right third of the free band while BUY
+     * and PAY both show (M6 step 109), or the right half
+     * — [buyButton]'s rect — while PAY shows alone: the
+     * same 32 px row as REFRESH, the same band, the 24 px
+     * gap on its left. Drawn only while [payVisible]
+     * holds — an object with no pay price leaves the band
+     * to REFRESH (and BUY, when listed).
+     */
+    val payButtonThird = PanelRect(0.6665f, 0.8594f, 0.2864f, 0.0625f)
+
+    /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK is checked first — the rects do not overlap, so
@@ -220,12 +265,28 @@ object ObjectInspectPanelLayout {
      * its right-half rect is checked before REFRESH's left
      * half, so a tap on BUY buys instead of reaching a
      * REFRESH that is not drawn there; while it hides,
-     * REFRESH keeps its full-width rect, as before. A
-     * non-finite UV is no hit, never a crash.
+     * REFRESH keeps its full-width rect, as before. [payVisible]
+     * is the [payObjectVisible] rule for the open entry:
+     * while PAY and BUY both show, the band thirds — PAY
+     * takes the right third, BUY the middle, REFRESH the
+     * left; while PAY shows alone, it takes BUY's right
+     * half and REFRESH the left; while it hides, the band
+     * is as before. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
+        if (buyVisible && payVisible) {
+            if (payButtonThird.contains(u, v)) return ObjectInspectPanelHit.Pay
+            if (buyButtonThird.contains(u, v)) return ObjectInspectPanelHit.Buy
+            if (refreshButtonThird.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
+        if (payVisible) {
+            if (buyButton.contains(u, v)) return ObjectInspectPanelHit.Pay
+            if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
         if (buyVisible) {
             if (buyButton.contains(u, v)) return ObjectInspectPanelHit.Buy
             if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
@@ -392,12 +453,25 @@ fun renderObjectInspectPanelPixels(
     // half of the band and BUY the right — the profile
     // view's edit-band halving — so the two never overlap;
     // while BUY hides, REFRESH keeps its full width, as
-    // before.
+    // before. While PAY shows too (M6 step 109) the band
+    // thirds — REFRESH left, BUY middle, PAY right — and
+    // while PAY shows alone it takes BUY's right half.
     val buyShows = buyVisible(state.entry)
-    val refreshRect = if (buyShows) {
-        ObjectInspectPanelLayout.refreshButtonHalf
+    val payShows = state.payVisible
+    val refreshRect = when {
+        buyShows && payShows -> ObjectInspectPanelLayout.refreshButtonThird
+        buyShows || payShows -> ObjectInspectPanelLayout.refreshButtonHalf
+        else -> ObjectInspectPanelLayout.refreshButton
+    }
+    val buyRect = if (buyShows && payShows) {
+        ObjectInspectPanelLayout.buyButtonThird
     } else {
-        ObjectInspectPanelLayout.refreshButton
+        ObjectInspectPanelLayout.buyButton
+    }
+    val payRect = if (buyShows && payShows) {
+        ObjectInspectPanelLayout.payButtonThird
+    } else {
+        ObjectInspectPanelLayout.buyButton
     }
     val (rx, ry, rw, rh) = intArrayOf(
         (refreshRect.x * width).toInt(),
@@ -431,12 +505,12 @@ fun renderObjectInspectPanelPixels(
     if (buyShows) {
         val label = buyLabel(state.entry, state.buyPendingPrice) ?: ""
         val (bx2, by2, bw2, bh2) = intArrayOf(
-            (ObjectInspectPanelLayout.buyButton.x * width).toInt(),
-            (ObjectInspectPanelLayout.buyButton.y * height).toInt(),
-            (ObjectInspectPanelLayout.buyButton.w * width).toInt(),
-            (ObjectInspectPanelLayout.buyButton.h * height).toInt(),
+            (buyRect.x * width).toInt(),
+            (buyRect.y * height).toInt(),
+            (buyRect.w * width).toInt(),
+            (buyRect.h * height).toInt(),
         )
-        val buyHovered = state.hover?.let { ObjectInspectPanelLayout.buyButton.contains(it.u, it.v) } ?: false
+        val buyHovered = state.hover?.let { buyRect.contains(it.u, it.v) } ?: false
         val buyFill = when {
             state.buyInFlight -> BUTTON_FILL_BUSY
             state.buyPendingPrice != null || buyHovered -> BUTTON_FILL_HOVER
@@ -448,6 +522,36 @@ fun renderObjectInspectPanelPixels(
         }
         val buyY = by2 + (bh2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, bx2 + bw2 / 2, buyY, BUTTON_TEXT)
+    }
+
+    // PAY (M6 step 109): the right third of the band while
+    // BUY shows too, BUY's right half while PAY shows
+    // alone — drawn only while a pay price that can pay is
+    // cached. Teal while idle, dimmed while a payment to
+    // this object is in flight — the tap still opens the
+    // pay view (the activity's dispatch guards the send,
+    // not the view), so the button never promises a send it
+    // will not make. The label is plain "PAY": the amounts
+    // live on the pay view's presets.
+    if (payShows) {
+        val (px2, py2, pw2, ph2) = intArrayOf(
+            (payRect.x * width).toInt(),
+            (payRect.y * height).toInt(),
+            (payRect.w * width).toInt(),
+            (payRect.h * height).toInt(),
+        )
+        val payHovered = state.hover?.let { payRect.contains(it.u, it.v) } ?: false
+        val payFill = when {
+            state.payInFlight -> BUTTON_FILL_BUSY
+            payHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, px2, py2, pw2, ph2, payFill)
+        if (payHovered && !state.payInFlight) {
+            drawRectOutline(pixels, width, height, px2, py2, pw2, ph2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val payY = py2 + (ph2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "PAY", valueScale, px2 + pw2 / 2, payY, BUTTON_TEXT)
     }
 
     // The status line, centred at the bottom — red when it is an error.

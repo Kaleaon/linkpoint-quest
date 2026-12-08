@@ -21,6 +21,7 @@ import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
+import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.UrlConnectionHttp
@@ -198,6 +199,20 @@ import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
+import app.linkpoint.quest.xr.ObjectPayNotice
+import app.linkpoint.quest.xr.ObjectPayPanelHit
+import app.linkpoint.quest.xr.ObjectPayPanelLayout
+import app.linkpoint.quest.xr.ObjectPayPanelState
+import app.linkpoint.quest.xr.PendingObjectPayment
+import app.linkpoint.quest.xr.classifyObjectPayNotice
+import app.linkpoint.quest.xr.objectPayAmountToSend
+import app.linkpoint.quest.xr.objectPayApplyLine
+import app.linkpoint.quest.xr.objectPayNoticeLine
+import app.linkpoint.quest.xr.objectPayPriceOf
+import app.linkpoint.quest.xr.objectPayRefusal
+import app.linkpoint.quest.xr.payObjectVisible
+import app.linkpoint.quest.xr.renderObjectPayPanelPixels
+import app.linkpoint.quest.xr.validateObjectPay
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
@@ -1144,6 +1159,41 @@ class QuestVrActivity : Activity() {
     private var buyNotice: BuyNotice = BuyNotice.Other
 
     /**
+     * The one object payment in flight (M6 object pay, step 109 —
+     * docs/M6-OBJECT-PAY.md): the object + amount + name the
+     * MoneyBalanceReply's TransactionInfo block must match
+     * (type TRANS_PAY_OBJECT 5008, source ourselves,
+     * destination the object id) before the wearer is told
+     * the payment landed. Volatile, like the pending buy:
+     * the loop thread writes it (the SEND tap that sends)
+     * and the region scope reads it (the onMoneyBalance
+     * listener that classifies the reply), one volatile
+     * write swapping the whole record. A fresh login clears
+     * it — a new account never confirms the old one's
+     * payment. An object payment in flight does not block
+     * a gift or a buy (and neither blocks it): the three
+     * matches key on different types (5008 vs 5001 vs
+     * 5000), so they cannot confuse each other.
+     */
+    @Volatile
+    private var pendingObjectPayment: PendingObjectPayment? = null
+
+    /**
+     * The last classified object-pay notice (M6 object pay,
+     * step 109): the confirmation of our own object payment,
+     * or a failed one — the flat status line composes its
+     * text from this at render time (the pay notice's
+     * discipline). Volatile, like the pending object
+     * payment: the region scope writes it (the
+     * onMoneyBalance listener), the loop thread reads it
+     * (the status line). Other (no notice) is the empty
+     * state — the line reads "" and the pay line stands
+     * alone. A fresh login clears it.
+     */
+    @Volatile
+    private var objectPayNotice: ObjectPayNotice = ObjectPayNotice.Other
+
+    /**
      * The buy arm on the object inspector (M6 object buy,
      * step 95): whether BUY is latched and which object id
      * + price is waiting for its confirming second tap.
@@ -1956,6 +2006,39 @@ class QuestVrActivity : Activity() {
      */
     private var lastInspectPixels: ByteArray? = null
     private var lastInspectState: ObjectInspectPanelState? = null
+
+    /**
+     * Whether the panel shows the object pay view instead of
+     * the inspector (M6 object pay, step 109 —
+     * docs/M6-OBJECT-PAY.md) — the quick-pay presets and
+     * the custom amount for the inspected object. A sub-view
+     * of the inspector, like the sit view is of the teleport
+     * view: it sits over the inspector in the pixels
+     * provider and the click dispatch, and closing it
+     * returns to the inspector. Loop-thread only, like
+     * [inspectOpen].
+     */
+    private var payObjectOpen: Boolean = false
+
+    /** The selected quick-pay preset amount, or null when none is selected (M6 step 109) — loop-thread only. */
+    private var payObjectSelected: Int? = null
+
+    /** The custom-amount draft the keyboard types (M6 step 109) — loop-thread only, like the pay drafts. */
+    private var payObjectDraft: String = ""
+    private var payObjectCursor: Int = 0
+
+    /** The pay view's status line (M6 step 109) — loop-thread only, like the inspector's status. */
+    private var payObjectStatus: String = ""
+    private var payObjectStatusError: Boolean = false
+
+    /**
+     * The last pay-view pixels rendered for the panel + the
+     * state they were rendered from (M6 step 109) —
+     * loop-thread only, the pay view's half of the inspector
+     * cache above.
+     */
+    private var lastPayObjectPixels: ByteArray? = null
+    private var lastPayObjectState: ObjectPayPanelState? = null
 
     /**
      * Whether the panel shows the group view instead of the
@@ -3757,6 +3840,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PAY_MEMO -> payMemoDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.GROUP_PAY_MEMO -> groupPayMemoDraft
+                    LoginFormField.PAY_OBJECT_AMOUNT -> payObjectDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
@@ -3787,6 +3871,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PAY_MEMO -> payMemoCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.GROUP_PAY_MEMO -> groupPayMemoCursor
+                    LoginFormField.PAY_OBJECT_AMOUNT -> payObjectCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
@@ -3877,6 +3962,47 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (payObjectOpen) {
+            // The object pay view (M6 object pay, step 109):
+            // the quick-pay presets and the custom amount for
+            // the inspected object, on the pay price the grid
+            // sent. A sub-view of the inspector, so this
+            // branch sits before the inspector's — while the
+            // pay view is open it takes the panel, and BACK
+            // returns to the inspector. A pay view whose
+            // entry or price went away closes itself instead
+            // of drawing a dead view — the entry and the price
+            // are both required to open it, so this is a guard,
+            // not a path.
+            val id = inspectObjectId
+            if (id == null) {
+                closePayObjectView()
+            } else {
+                val entry = objectInspect.entryFor(id)
+                val payPrice = objectInspect.payPriceFor(id)
+                if (entry == null || payPrice == null) {
+                    closePayObjectView()
+                } else {
+                    val state = ObjectPayPanelState(
+                        payPrice = payPrice,
+                        objectName = entry.name,
+                        selected = payObjectSelected,
+                        customDraft = payObjectDraft,
+                        hover = hover,
+                        status = payObjectStatus,
+                        statusError = payObjectStatusError,
+                    )
+                    val cached = lastPayObjectPixels
+                    if (cached != null && lastPayObjectState == state) return cached
+                    val pixels = renderObjectPayPanelPixels(
+                        state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                    )
+                    lastPayObjectPixels = pixels
+                    lastPayObjectState = state
+                    return pixels
+                }
+            }
+        }
         if (inspectOpen) {
             // The object inspector (M6 step 81): the tapped
             // object's cached properties, or the loading /
@@ -3924,6 +4050,13 @@ class QuestVrActivity : Activity() {
                     // (BUY dimmed and inert then).
                     buyPendingPrice = if (buyArm.pendingId == id) buyArm.pendingPrice else null,
                     buyInFlight = pendingBuy?.objectId == id,
+                    // M6 step 109 — whether the grid sent a
+                    // pay price that can pay for this object
+                    // (the PAY button shows then), and whether
+                    // a payment to this object is in flight
+                    // (PAY dimmed then).
+                    payVisible = payObjectVisible(objectInspect.payPriceFor(id)),
+                    payInFlight = pendingObjectPayment?.objectId == id,
                 )
                 val cached = lastInspectPixels
                 if (cached != null && lastInspectState == state) return cached
@@ -5628,9 +5761,47 @@ class QuestVrActivity : Activity() {
         // tap while a request is already in flight is inert —
         // the button is dimmed then, so the tap promises
         // nothing (the invite view's in-flight guard).
+        if (payObjectOpen && keyboardField == null) {
+            // The object pay view (M6 object pay, step 109):
+            // a sub-view of the inspector, so this branch sits
+            // before the inspector's — while the pay view is
+            // open its hits take the panel. A preset tap
+            // selects (tapping the selected one again
+            // deselects); CUSTOM opens the keyboard on the
+            // amount field when the price allows custom
+            // amounts, and does nothing when it hides them
+            // (the row draws dimmed then); SEND confirms the
+            // payment; BACK returns to the inspector.
+            val id = inspectObjectId
+            val entry = id?.let { objectInspect.entryFor(it) }
+            val payPrice = id?.let { objectInspect.payPriceFor(it) }
+            if (id == null || entry == null || payPrice == null) {
+                closePayObjectView()
+                return
+            }
+            when (val hit = ObjectPayPanelLayout.hitAt(click.u, click.v, payPrice.visiblePresetButtons)) {
+                null -> return
+                ObjectPayPanelHit.Back -> closePayObjectView()
+                is ObjectPayPanelHit.Preset -> {
+                    payObjectSelected = if (payObjectSelected == hit.amount) null else hit.amount
+                    val amount = objectPayAmountToSend(payObjectSelected, payObjectDraft)
+                    payObjectStatus = amount?.let { objectPayApplyLine(it, entry.name) } ?: ""
+                    payObjectStatusError = false
+                }
+                ObjectPayPanelHit.Custom -> {
+                    if (payPrice.allowCustomAmount) {
+                        keyboardField = LoginFormField.PAY_OBJECT_AMOUNT
+                        keyboard.reset()
+                    }
+                }
+                ObjectPayPanelHit.Send -> payFromInspectObject()
+            }
+            return
+        }
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry))) {
+            val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice))) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
                 ObjectInspectPanelHit.Refresh -> {
@@ -5648,6 +5819,14 @@ class QuestVrActivity : Activity() {
                     val id = inspectObjectId
                     val entry = id?.let { objectInspect.entryFor(it) }
                     if (id != null && entry != null && buyVisible(entry)) buyFromInspect(id, entry)
+                }
+                ObjectInspectPanelHit.Pay -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    val payPrice = id?.let { objectInspect.payPriceFor(it) }
+                    if (id != null && entry != null && payPrice != null && payObjectVisible(payPrice)) {
+                        openPayObjectView(entry, payPrice)
+                    }
                 }
             }
             return
@@ -9103,6 +9282,53 @@ class QuestVrActivity : Activity() {
                         }
                         membershipStatusError = entry == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.PAY_OBJECT_AMOUNT) {
+                        // DONE on the object-pay amount keyboard
+                        // returns to the pay view with the draft
+                        // standing (M6 step 109): the status
+                        // names the payment to apply — or the
+                        // refusal, when the draft cannot be sent.
+                        // The amount is validated here against
+                        // the pay price (custom input, so a
+                        // hidden custom amount refuses) and the
+                        // balance (which may have moved under
+                        // the keyboard); a valid draft clears
+                        // the preset selection, so the typed
+                        // amount is the amount to send. There is
+                        // no memo chain — the description is the
+                        // object's name — so the keyboard closes
+                        // with the field, like every other field.
+                        val id = inspectObjectId
+                        val entry = id?.let { objectInspect.entryFor(it) }
+                        val payPrice = id?.let { objectInspect.payPriceFor(it) }
+                        val amount = objectPayAmountToSend(null, payObjectDraft)
+                        val result = if (entry == null || payPrice == null || id == null) {
+                            null
+                        } else {
+                            validateObjectPay(
+                                amount = amount,
+                                rawInputEmpty = payObjectDraft.isBlank(),
+                                balance = balance.balance,
+                                objectId = id,
+                                selfId = viewerSession?.agentUuid,
+                                payPrice = payPrice,
+                                usingCustomInput = true,
+                            )
+                        }
+                        val refusal = result?.let { objectPayRefusal(it) }
+                        if (result is PaymentValidationResult.Valid) {
+                            payObjectSelected = null
+                            payObjectStatus = objectPayApplyLine(result.amount, entry?.name ?: "")
+                            payObjectStatusError = false
+                        } else {
+                            payObjectStatus = when {
+                                entry == null || payPrice == null -> "NO OBJECT OPEN"
+                                refusal != null -> refusal
+                                else -> "INVALID AMOUNT"
+                            }
+                            payObjectStatusError = entry == null || payPrice == null || refusal != null
+                        }
+                    }
                     // DONE closes the keyboard — and our typing
                     // ends with it (M6 step 78): the stop goes
                     // out before the field clears, so the peer
@@ -9428,6 +9654,28 @@ class QuestVrActivity : Activity() {
                         groupPayMemoCursor = result.cursor.coerceAtMost(groupPayMemoDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PAY_OBJECT_AMOUNT) {
+                        // The object-pay draft is the same, on
+                        // the PAY_OBJECT_AMOUNT field (M6 step
+                        // 109): the edit applies here, on the
+                        // loop thread, and the next frame's
+                        // pixels show it. DONE returns to the pay
+                        // view, not the form. The draft is
+                        // trimmed to the 9-digit amount cap as it
+                        // is typed, so the amount the wearer sees
+                        // is the amount the grid gets — and a
+                        // non-digit draft is refused on DONE,
+                        // never trimmed here (the wearer sees
+                        // what they typed). The object draft is
+                        // separate state from the resident and
+                        // group ones, so an object payment typed
+                        // after a resident one starts from the
+                        // object's default price.
+                        val result = applyKeyboardEdit(payObjectDraft, payObjectCursor, edit) ?: return
+                        payObjectDraft = result.text.take(PAY_AMOUNT_MAX_LENGTH)
+                        payObjectCursor = result.cursor.coerceAtMost(payObjectDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.NOTICE_SUBJECT) {
                         // The notice subject draft is the same,
                         // on the NOTICE_SUBJECT field (M6 step
@@ -9568,6 +9816,11 @@ class QuestVrActivity : Activity() {
                 // membership detail, never from a form tap —
                 // DONE on the amount chains to it.
                 LoginFormField.GROUP_PAY_MEMO -> {}
+                // PAY OBJECT AMOUNT is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6
+                // step 109): the keyboard opens on it from the
+                // pay view, never from a form tap.
+                LoginFormField.PAY_OBJECT_AMOUNT -> {}
                 // LURE MESSAGE is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 79):
                 // the keyboard opens on it from the profile
@@ -10583,6 +10836,10 @@ class QuestVrActivity : Activity() {
         // arm never carries a pending confirm into another
         // object's inspector.
         buyArm = buyArm.disarm()
+        // M6 step 109 — a new object is a new pay view: the
+        // pay view never carries a selection or a draft into
+        // another object's inspector.
+        closePayObjectView()
         if (panelController?.visible != true) {
             inspectOpenedPanel = true
             panelController?.show()
@@ -10611,7 +10868,10 @@ class QuestVrActivity : Activity() {
      * entry failed and says "NOT CONNECTED" on the status
      * line, as before — a failed refresh keeps the cached
      * record on the panel, with the status line naming the
-     * miss. The send itself rides the circuit's thread-safe
+     * miss. The pay price rides the same request (M6 step
+     * 109 — docs/M6-OBJECT-PAY.md): a refresh re-asks it
+     * alongside the properties, so the PAY band button shows
+     * (or hides) with the record. The send itself rides the circuit's thread-safe
      * `send`, so the loop thread may call it; the cache write
      * is one volatile swap, like the region scope's own
      * merges. Nothing here guards on an in-flight request:
@@ -10638,6 +10898,14 @@ class QuestVrActivity : Activity() {
             // request went out, so the frame loop's tick can
             // age it out when the reply never comes.
             inspectRequestedAtMs = System.currentTimeMillis()
+            // M6 step 109 — the pay price rides the refresh:
+            // the same request the first inspect sends, so a
+            // re-inspect re-asks the price too and the PAY
+            // band button shows (or hides) with the record.
+            // A pay-price request that goes nowhere is
+            // harmless — the price simply stays uncached and
+            // PAY stays hidden.
+            regionConnect?.requestObjectPayPrice(objectId)
         }
     }
 
@@ -10762,6 +11030,11 @@ class QuestVrActivity : Activity() {
         inspectStatus = ""
         // M6 step 95 — the buy arm goes with the view.
         buyArm = buyArm.disarm()
+        // M6 step 109 — the pay view goes with the view: it
+        // is the inspector's sub-view, so closing the
+        // inspector closes it and clears its selection and
+        // draft.
+        closePayObjectView()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         if (inspectOpenedPanel) {
@@ -10843,6 +11116,99 @@ class QuestVrActivity : Activity() {
                 inspectStatusError = false
             }
         }
+    }
+
+    /**
+     * Opens the pay view for the open inspector's object (M6
+     * object pay, step 109 — docs/M6-OBJECT-PAY.md) — loop
+     * thread. The inspector stays open underneath (the view
+     * is a sub-view of the inspector, like the notices view
+     * is of the membership detail): BACK on the pay view
+     * returns to the inspector. The custom draft is prefilled
+     * with the price's suggested custom amount — the default
+     * price, when positive, the official viewer's rule — so
+     * the wearer sees the amount the object's owner set
+     * before typing over it.
+     */
+    private fun openPayObjectView(entry: ObjectInspectEntry, payPrice: ObjectPayPrice) {
+        payObjectSelected = null
+        payObjectDraft = payPrice.suggestedCustomAmount?.toString() ?: ""
+        payObjectCursor = payObjectDraft.length
+        payObjectStatus = ""
+        payObjectStatusError = false
+        payObjectOpen = true
+    }
+
+    /**
+     * Closes the pay view (M6 object pay, step 109) — loop
+     * thread. The inspector stays open underneath; the
+     * selection, the draft and the status clear with the
+     * view, so reopening starts from the price's suggestion
+     * again.
+     */
+    private fun closePayObjectView() {
+        payObjectOpen = false
+        payObjectSelected = null
+        payObjectDraft = ""
+        payObjectCursor = 0
+        payObjectStatus = ""
+        payObjectStatusError = false
+    }
+
+    /**
+     * Pays the open inspector's object (M6 object pay, step
+     * 109 — docs/M6-OBJECT-PAY.md) — loop thread. The SEND
+     * tap of the pay view: the amount is the selected preset,
+     * or the typed custom draft. A payment already in flight
+     * refuses with "PAYMENT IN FLIGHT" (one object payment
+     * at a time — the confirmation match needs it; a gift or
+     * a buy in flight does not block an object payment —
+     * the matches key on different types). The validation is
+     * the trunk's PaymentValidator on the amount, with the
+     * pay price's rules: a refused payment stays open, so
+     * the wearer re-taps after the balance lands instead of
+     * starting over. A sent payment records the pending
+     * object payment and closes the pay view back to the
+     * inspector — the confirmation lands on the inspector's
+     * status line (the buy's idiom), so the wearer sees it
+     * beside the object.
+     */
+    private fun payFromInspectObject() {
+        val objectId = inspectObjectId ?: return
+        val entry = objectInspect.entryFor(objectId) ?: return
+        val payPrice = objectInspect.payPriceFor(objectId) ?: return
+        if (pendingObjectPayment != null) {
+            payObjectStatus = "PAYMENT IN FLIGHT"
+            payObjectStatusError = true
+            return
+        }
+        val amount = objectPayAmountToSend(payObjectSelected, payObjectDraft)
+        val result = validateObjectPay(
+            amount = amount,
+            rawInputEmpty = payObjectSelected == null && payObjectDraft.isBlank(),
+            balance = balance.balance,
+            objectId = objectId,
+            selfId = viewerSession?.agentUuid,
+            payPrice = payPrice,
+            usingCustomInput = payObjectSelected == null,
+        )
+        val refusal = objectPayRefusal(result)
+        if (refusal != null) {
+            payObjectStatus = refusal
+            payObjectStatusError = true
+            return
+        }
+        val valid = (result as PaymentValidationResult.Valid).amount
+        val sent = regionConnect?.payObject(objectId, valid, entry.name) ?: false
+        if (!sent) {
+            payObjectStatus = "NOT CONNECTED"
+            payObjectStatusError = true
+            return
+        }
+        pendingObjectPayment = PendingObjectPayment(objectId, valid, entry.name)
+        closePayObjectView()
+        inspectStatus = "PAYING L$ $valid..."
+        inspectStatusError = false
     }
 
     /**
@@ -11903,6 +12269,23 @@ class QuestVrActivity : Activity() {
         if (!inspectOpen || inspectObjectId != objectId) return
         inspectStatus = buyNoticeLine(notice) ?: ""
         inspectStatusError = notice is BuyNotice.Failed
+    }
+
+    /**
+     * Writes a classified object-pay notice onto the object
+     * inspector's status line (M6, step 109) — UI thread
+     * only. Only when the inspector is open on the object
+     * the notice names: a confirmation landing while
+     * another object's inspector is up (or none is) stays
+     * on the flat status line only, never on the wrong
+     * object's view. The amount and the name ride the
+     * pending object payment (the name as the wearer saw
+     * it when they confirmed), so no lookup is needed.
+     */
+    private fun showObjectPayOnInspect(notice: ObjectPayNotice, objectId: UUID) {
+        if (!inspectOpen || inspectObjectId != objectId) return
+        inspectStatus = objectPayNoticeLine(notice) ?: ""
+        inspectStatusError = notice is ObjectPayNotice.Failed
     }
 
     /**
@@ -14461,6 +14844,7 @@ class QuestVrActivity : Activity() {
             balanceLine() +
             payLine() +
             buyLine() +
+            objectPayLine() +
             chatLine() +
             imLine() +
             groupLine() +
@@ -14674,6 +15058,20 @@ class QuestVrActivity : Activity() {
      */
     private fun buyLine(): String {
         val line = buyNoticeLine(buyNotice) ?: return ""
+        return " — $line"
+    }
+
+    /**
+     * " — PAID L$ 50 TO Vendor" after an object payment
+     * confirms, " — PAYMENT FAILED" after one is refused
+     * (M6 object pay, step 109 — docs/M6-OBJECT-PAY.md), or
+     * "" with no object-pay notice — the pay line's
+     * discipline: the line stands until the next notice or
+     * a fresh login — a payment is account history, not a
+     * momentary event.
+     */
+    private fun objectPayLine(): String {
+        val line = objectPayNoticeLine(objectPayNotice) ?: return ""
         return " — $line"
     }
 
@@ -16059,6 +16457,16 @@ class QuestVrActivity : Activity() {
                         pendingBuy = null
                         buyNotice = BuyNotice.Other
                         buyArm = buyArm.disarm()
+                        // An object payment in flight and its
+                        // notice go with it too (M6 step 109):
+                        // a new account never confirms the old
+                        // one's object payment, and the pay view
+                        // closes with the inspector — the
+                        // inspector itself closes with the panel
+                        // above.
+                        pendingObjectPayment = null
+                        objectPayNotice = ObjectPayNotice.Other
+                        closePayObjectView()
                         // The lure arm disarms with its draft
                         // too (M6 step 79) — the profile itself
                         // closes with the panel above.
@@ -17097,6 +17505,20 @@ class QuestVrActivity : Activity() {
                                         renderStatus()
                                     }
                                 },
+                                // An object's pay price (M6 object
+                                // pay, step 109 —
+                                // docs/M6-OBJECT-PAY.md): the price
+                                // joins the inspect cache by object
+                                // id — the inspector's PAY band button
+                                // shows at once when it lands, and the
+                                // flat status line re-renders with it.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to the
+                                // UI thread.
+                                onPayPrice = { reply ->
+                                    objectInspect = objectInspect.withPayPrice(objectPayPriceOf(reply))
+                                    runOnUiThread { renderStatus() }
+                                },
                                 // A group's profile (M6 group-profile
                                 // lookup, step 52 —
                                 // docs/M6-GROUP-PROFILE.md): the name
@@ -17311,6 +17733,34 @@ class QuestVrActivity : Activity() {
                                             renderStatus()
                                         }
                                     } else {
+                                        // An object payment is
+                                        // classified next (M6 object
+                                        // pay, step 109 —
+                                        // docs/M6-OBJECT-PAY.md): the
+                                        // reply is classified against
+                                        // the one pending object
+                                        // payment here, on the region
+                                        // scope, and the UI-thread
+                                        // rewrite below carries the
+                                        // notice onto the flat status
+                                        // line (and the inspector's,
+                                        // when the object it names is
+                                        // showing). A reply that is no
+                                        // object payment of ours falls
+                                        // through to the pay
+                                        // classification below.
+                                        val objPay = classifyObjectPayNotice(
+                                            reply, viewerSession?.agentUuid, pendingObjectPayment,
+                                        )
+                                        if (objPay is ObjectPayNotice.Confirmed || objPay is ObjectPayNotice.Failed) {
+                                            val paid = pendingObjectPayment
+                                            pendingObjectPayment = null
+                                            objectPayNotice = objPay
+                                            runOnUiThread {
+                                                if (paid != null) showObjectPayOnInspect(objPay, paid.objectId)
+                                                renderStatus()
+                                            }
+                                        } else {
                                         val notice = classifyPayNotice(
                                             reply, viewerSession?.agentUuid, pendingPayment,
                                         )
@@ -17358,6 +17808,7 @@ class QuestVrActivity : Activity() {
                                             PayNotice.Other -> {}
                                         }
                                         renderStatus()
+                                    }
                                     }
                                     }
                                 },

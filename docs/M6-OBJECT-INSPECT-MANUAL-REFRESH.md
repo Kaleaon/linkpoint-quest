@@ -74,6 +74,15 @@ were, so no SEAM entry is owed.
   verified field-for-field against Lumiya's PackPayload in
   that step) on a two-tap arm and confirming it the pay
   flow's way on the MoneyBalanceReply.
+- Paying the object from the inspector: LANDED as step 109
+  (docs/M6-OBJECT-PAY.md) — a PAY button in the band
+  (thirding it with REFRESH / BUY while both show) opening
+  a pay view with the grid's quick-pay buttons and a custom
+  amount, sending the grid's MoneyTransferRequest
+  TRANS_PAY_OBJECT 5008 on a two-tap arm and confirming it
+  the pay flow's way on the MoneyBalanceReply. The refresh
+  re-asks the pay price alongside the properties, so a
+  changed price lands on the panel.
 
 ## Verification
 

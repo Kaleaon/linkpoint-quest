@@ -741,6 +741,21 @@ class RegionConnect(
      */
     private val onObjectPropertiesFamily: ((Incoming.ObjectPropertiesFamily) -> Unit)? = null,
     /**
+     * Called with an object's pay price (M6 object pay,
+     * step 109 — docs/M6-OBJECT-PAY.md): the decoded
+     * `Incoming.PayPriceReply` (PayPriceReply, Low 162), as
+     * the circuit delivers it. The simulator sends it in
+     * answer to the [requestObjectPayPrice] this connect
+     * makes — the listener's model caches it by object id,
+     * and a reply for an object nobody asked about is
+     * cached all the same (the grid only answers a request,
+     * so an unasked reply cannot arrive). Null means nobody
+     * listens: the reply is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope
+     * — the activity posts to the UI thread itself.
+     */
+    private val onPayPrice: ((Incoming.PayPriceReply) -> Unit)? = null,
+    /**
      * Called with a group's profile (M6 group-profile
      * lookup, step 52 — docs/M6-GROUP-PROFILE.md): the
      * decoded `Incoming.GroupProfileReply`
@@ -1931,6 +1946,16 @@ class RegionConnect(
                 // listener drops the reply without affecting
                 // the connection.
                 onObjectPropertiesFamily?.invoke(m)
+            }
+            is Incoming.PayPriceReply -> {
+                // An object's pay price (M6 object pay, step
+                // 109 — docs/M6-OBJECT-PAY.md): the reply goes
+                // to the listener (the activity's inspect
+                // cache); the connect itself never answers a
+                // pay price on its own, and a missing listener
+                // drops the reply without affecting the
+                // connection.
+                onPayPrice?.invoke(m)
             }
             is Incoming.GroupProfileReply -> {
                 // A group's profile (M6 group-profile lookup,
@@ -3319,6 +3344,30 @@ class RegionConnect(
     }
 
     /**
+     * Ask the simulator for one object's pay price (M6
+     * object pay, step 109 — docs/M6-OBJECT-PAY.md): a
+     * reliable RequestPayPrice (Low 161) carrying the
+     * object's id — one ObjectData block, the trunk's
+     * builder, verified against the official viewer's
+     * llfloaterpay.cpp. The reply arrives as
+     * `Incoming.PayPriceReply` on the [onPayPrice]
+     * listener — the caller owns the cache (the activity
+     * caches it by object id). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: a
+     * request before the movement completes, or after a
+     * disconnect, has nowhere to go. The inspector's
+     * refresh sends it alongside the properties request
+     * (the trunk's `requestObjectPayPrice` sends both),
+     * so a re-inspect re-asks the price too.
+     */
+    fun requestObjectPayPrice(objectId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.requestPayPrice(objectId))
+        return true
+    }
+
+    /**
      * Ask the dataserver for one group's profile (M6
      * group-profile lookup, step 52 —
      * docs/M6-GROUP-PROFILE.md): a reliable
@@ -3673,6 +3722,42 @@ class RegionConnect(
             Messages.moneyTransferRequest(
                 agentId(), sessionId(), groupId, amount,
                 PaymentValidator.TRANS_GIFT, TRANSACTION_FLAGS_DEST_GROUP, description,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Pay [amount] L$ to the object [objectId] (M6 object
+     * pay, step 109 — docs/M6-OBJECT-PAY.md): a reliable
+     * MoneyTransferRequest (Low 311) carrying
+     * TRANS_PAY_OBJECT (5008) with flags 0 and the
+     * description the root object's name — the base's
+     * `ViewerSession.payObject`, verified against the
+     * official viewer's llfloaterpay.cpp `give()`
+     * (destination the object's UUID, type
+     * TRANS_PAY_OBJECT, description the root object's
+     * name). The same guards as [payResident] (not
+     * CONNECTED, no circuit, non-positive amount, zero
+     * destination — false, sending nothing) and the same
+     * send-once rule: the confirmation arrives
+     * asynchronously as a MoneyBalanceReply carrying a
+     * TransactionInfo block, on the [onMoneyBalance]
+     * listener (the activity's pending-object-payment
+     * match — type 5008, source ourselves, destination
+     * the object id, amount the sent amount). The caller
+     * owns the payment state (the activity records the
+     * pending object payment only after this returns true,
+     * so a failed send never reads as paid).
+     */
+    fun payObject(objectId: UUID, amount: Int, objectName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (amount <= 0 || objectId == UUID(0, 0)) return false
+        c.send(
+            Messages.moneyTransferRequest(
+                agentId(), sessionId(), objectId, amount,
+                PaymentValidator.TRANS_PAY_OBJECT, 0, objectName,
             ),
         )
         return true

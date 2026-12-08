@@ -133,10 +133,12 @@ our own payment, its failure, or a payment someone sent us.
   107 (docs/M6-PAY-MEMO.md): DONE on the amount chains to
   the memo keyboard, and the second PAY tap sends amount +
   memo.
-- Paying an object (its pay buttons / default price —
-  the trunk already has `requestPayPrice` / `PayPriceReply`;
-  the UI is a later chunk). Paying a group landed as step
-  59 (docs/M6-PAY-GROUP.md).
+- Paying an object landed as step 109
+  (docs/M6-OBJECT-PAY.md): the inspector's PAY button
+  opens a pay view with the grid's quick-pay buttons /
+  default price, and the second tap sends the
+  MoneyTransferRequest TRANS_PAY_OBJECT 5008. Paying a
+  group landed as step 59 (docs/M6-PAY-GROUP.md).
 - A manual balance refresh from VR landed as step 106
   (docs/M6-BALANCE-REFRESH.md): the chat view's BALANCE
   button re-asks the balance on demand.

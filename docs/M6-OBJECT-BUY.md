@@ -126,10 +126,13 @@ the balance already carries, so no SEAM entry is owed.
 - A purchase history view: the confirmation stands on the
   flat status line until the next notice, the pay line's
   discipline — no ledger of past purchases is kept.
-- Paying an object (the MoneyTransferRequest to an object,
-  TRANS_PAY_OBJECT 5008 — docs/M6-PAY.md's still-owed
-  item): buying is the ObjectBuy wire, not a payment to
-  the object — a different message, a different match.
+- Paying an object: LANDED as step 109
+  (docs/M6-OBJECT-PAY.md) — the MoneyTransferRequest to an
+  object, TRANS_PAY_OBJECT 5008, on a PAY button in the
+  inspector band with its own pay view (quick-pay presets
+  + custom amount, two-tap arm, confirmation the pay
+  flow's way). Buying is the ObjectBuy wire, not a payment
+  to the object — a different message, a different match.
 
 ## Verification
 

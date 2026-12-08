@@ -19,6 +19,7 @@ import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteListCodec
+import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.model.PaymentValidationResult
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.scene.AnimConstraints
@@ -588,6 +589,20 @@ import app.linkpoint.quest.xr.buyRefusal
 import app.linkpoint.quest.xr.buyVisible
 import app.linkpoint.quest.xr.classifyBuyNotice
 import app.linkpoint.quest.xr.validateBuy
+import app.linkpoint.quest.xr.ObjectPayNotice
+import app.linkpoint.quest.xr.ObjectPayPanelHit
+import app.linkpoint.quest.xr.ObjectPayPanelLayout
+import app.linkpoint.quest.xr.ObjectPayPanelState
+import app.linkpoint.quest.xr.PendingObjectPayment
+import app.linkpoint.quest.xr.classifyObjectPayNotice
+import app.linkpoint.quest.xr.objectPayAmountToSend
+import app.linkpoint.quest.xr.objectPayApplyLine
+import app.linkpoint.quest.xr.objectPayNoticeLine
+import app.linkpoint.quest.xr.objectPayPriceOf
+import app.linkpoint.quest.xr.objectPayRefusal
+import app.linkpoint.quest.xr.payObjectVisible
+import app.linkpoint.quest.xr.renderObjectPayPanelPixels
+import app.linkpoint.quest.xr.validateObjectPay
 import app.linkpoint.quest.xr.LURE_MAX_ENTRIES
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
@@ -30516,6 +30531,406 @@ fun main(args: Array<String>) {
         )
         val (x, y, w, h) = kbValueBoxPx()
         formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+
+    // --- 163. M6, step 109 — pay an object from the inspector
+    // (docs/M6-OBJECT-PAY.md): the pay-price handshake the
+    // official viewer's llfloaterpay.cpp runs — a
+    // RequestPayPrice (Low 161) on the object, a PayPriceReply
+    // (Low 162) with the default price and the quick-pay
+    // buttons, then a MoneyTransferRequest (Low 311) of type
+    // TRANS_PAY_OBJECT (5008) to the object itself, the
+    // description the root object's name. The wire shapes are
+    // the vendored trunk's, verified against the official
+    // viewer this step; the shell's rules on top are the
+    // two-tap money discipline (a preset tap selects, CUSTOM
+    // opens the keyboard, SEND confirms), the pay view as a
+    // sub-view of the inspector, and the inspector band
+    // thirding while a pay price that can pay is cached. The
+    // confirmation match is the buy's shape (type + source
+    // ourselves + dest the object id + amount), and a pay-price
+    // reply that never lands simply leaves PAY hidden — no
+    // timeout is invented for it.
+    fun payPriceBody(
+        defaultPrice: Int = 50,
+        buttons: List<Int> = listOf(10, 25),
+    ): ByteArray {
+        val w = WireWriter().uuid(inspectObjectId).s32(defaultPrice).u8(buttons.size)
+        buttons.forEach { w.s32(it) }
+        return w.toByteArray()
+    }
+    fun payPriceIncoming(
+        defaultPrice: Int = 50,
+        buttons: List<Int> = listOf(10, 25),
+    ) = Incoming.PayPriceReply(inspectObjectId, defaultPrice, buttons)
+    fun payPrice(
+        defaultPrice: Int = 50,
+        buttons: List<Int> = listOf(10, 25),
+    ) = ObjectPayPrice(inspectObjectId, defaultPrice, buttons)
+    fun objPayReply(
+        type: Int = PaymentValidator.TRANS_PAY_OBJECT,
+        source: UUID = paySelfId,
+        dest: UUID = inspectObjectId,
+        amount: Int = 50,
+        success: Boolean = true,
+        balance: Int = 934,
+    ) = Incoming.MoneyBalance(
+        balance, success, "", moneyTxId, type, source, dest, amount, "",
+    )
+    check("requestPayPrice sends a reliable Low 161 with the object id, 16 body bytes") {
+        val out = Messages.requestPayPrice(inspectObjectId)
+        val r = WireReader(out.body)
+        out.id == Msg.RequestPayPrice && out.reliable && out.body.size == 16 &&
+            r.uuid() == inspectObjectId && r.remaining == 0
+    }
+    check("Messages.parse decodes PayPriceReply field-for-field") {
+        val parsed = Messages.parse(Msg.PayPriceReply, payPriceBody(50, listOf(10, -2, 25)))
+        parsed is Incoming.PayPriceReply &&
+            parsed.objectId == inspectObjectId && parsed.defaultPayPrice == 50 &&
+            parsed.buttons == listOf(10, -2, 25)
+    }
+    check("Messages.parse decodes PayPriceReply with no buttons, and the short form with no count") {
+        val empty = Messages.parse(Msg.PayPriceReply, payPriceBody(0, emptyList()))
+        val short = Messages.parse(
+            Msg.PayPriceReply,
+            WireWriter().uuid(inspectObjectId).s32(-1).toByteArray(),
+        )
+        empty is Incoming.PayPriceReply && empty.buttons.isEmpty() &&
+            empty.defaultPayPrice == 0 &&
+            short is Incoming.PayPriceReply && short.buttons.isEmpty() &&
+            short.defaultPayPrice == -1
+    }
+    check("objectPayPriceOf converts the reply") {
+        objectPayPriceOf(payPriceIncoming(50, listOf(10, -2, 25))) ==
+            ObjectPayPrice(inspectObjectId, 50, listOf(10, -2, 25))
+    }
+    check("ObjectPayPrice resolves presets: hide dropped, default to 1/5/10/20, positive kept, zero dropped, capped at four") {
+        payPrice(0, listOf(-1, -2, 25, 0)).visiblePresetButtons == listOf(5, 25) &&
+            payPrice(0, listOf(-2, -1, -1, -1)).visiblePresetButtons == listOf(1) &&
+            payPrice(0, listOf(-1, -1, -1, -2)).visiblePresetButtons == listOf(20) &&
+            payPrice(0, listOf(1, 2, 3, 4, 5)).visiblePresetButtons == listOf(1, 2, 3, 4) &&
+            payPrice(0, listOf(-1, -1, -1, -1)).visiblePresetButtons.isEmpty()
+    }
+    check("ObjectPayPrice allowCustomAmount, suggestedCustomAmount and isPayable follow the default price") {
+        payPrice(-1, listOf(10)).allowCustomAmount == false &&
+            payPrice(-1, listOf(10)).suggestedCustomAmount == null &&
+            payPrice(-1, listOf(10)).isPayable &&
+            payPrice(-1, listOf(-1)).isPayable == false &&
+            payPrice(0, emptyList()).allowCustomAmount &&
+            payPrice(0, emptyList()).suggestedCustomAmount == null &&
+            payPrice(0, emptyList()).isPayable &&
+            payPrice(50, emptyList()).suggestedCustomAmount == 50 &&
+            payPrice(-2, emptyList()).allowCustomAmount &&
+            payPrice(-2, emptyList()).suggestedCustomAmount == null
+    }
+    check("payObjectVisible shows PAY exactly while a price can pay") {
+        !payObjectVisible(null) &&
+            !payObjectVisible(payPrice(-1, listOf(-1))) &&
+            payObjectVisible(payPrice(-1, listOf(10))) &&
+            payObjectVisible(payPrice(0, emptyList())) &&
+            payObjectVisible(payPrice(50, listOf(10, 25)))
+    }
+    check("validateObjectPay accepts within the balance and refuses the short, unknown, not-payable and custom-hidden cases") {
+        val price = payPrice(0, listOf(10, 25))
+        validateObjectPay(50, false, 100, inspectObjectId, paySelfId, price, false) ==
+            PaymentValidationResult.Valid(50) &&
+            validateObjectPay(150, false, 100, inspectObjectId, paySelfId, price, false) ==
+            PaymentValidationResult.InsufficientBalance(100, 150) &&
+            validateObjectPay(50, false, null, inspectObjectId, paySelfId, price, false) ==
+            PaymentValidationResult.BalanceUnavailable &&
+            validateObjectPay(50, false, 100, inspectObjectId, paySelfId, payPrice(-1, listOf(-1)), false) ==
+            PaymentValidationResult.ObjectNotPayable &&
+            validateObjectPay(50, false, 100, inspectObjectId, paySelfId, payPrice(-1, listOf(10)), true) ==
+            PaymentValidationResult.CustomAmountHidden &&
+            validateObjectPay(10, false, 100, inspectObjectId, paySelfId, payPrice(-1, listOf(10)), false) ==
+            PaymentValidationResult.Valid(10) &&
+            validateObjectPay(50, false, 100, paySelfId, paySelfId, price, false) ==
+            PaymentValidationResult.Valid(50)
+    }
+    check("validateObjectPay reads a blank draft as empty and a non-digit draft as invalid") {
+        val price = payPrice(0, listOf(10, 25))
+        validateObjectPay(null, true, 100, inspectObjectId, paySelfId, price, true) ==
+            PaymentValidationResult.EmptyAmount &&
+            validateObjectPay(null, false, 100, inspectObjectId, paySelfId, price, true) ==
+            PaymentValidationResult.InvalidAmount
+    }
+    check("objectPayRefusal names each refusal and null for a valid payment") {
+        objectPayRefusal(PaymentValidationResult.EmptyAmount) == "ENTER AN AMOUNT" &&
+            objectPayRefusal(PaymentValidationResult.InvalidAmount) == "INVALID AMOUNT" &&
+            objectPayRefusal(PaymentValidationResult.BalanceUnavailable) == "BALANCE UNKNOWN" &&
+            objectPayRefusal(PaymentValidationResult.InsufficientBalance(100, 150)) ==
+            "NOT ENOUGH L$ — HAVE 100" &&
+            objectPayRefusal(PaymentValidationResult.ObjectNotPayable) == "NOT PAYABLE" &&
+            objectPayRefusal(PaymentValidationResult.CustomAmountHidden) == "CUSTOM HIDDEN" &&
+            objectPayRefusal(PaymentValidationResult.SelfTransferNotAllowed) == "NOT PAYABLE" &&
+            objectPayRefusal(PaymentValidationResult.Valid(50)) == null
+    }
+    check("objectPayAmountToSend takes the preset over the draft and parses the draft") {
+        objectPayAmountToSend(10, "25") == 10 &&
+            objectPayAmountToSend(null, "25") == 25 &&
+            objectPayAmountToSend(null, "") == null &&
+            objectPayAmountToSend(null, "0") == null &&
+            objectPayAmountToSend(null, "abc") == null &&
+            objectPayAmountToSend(null, " 25 ") == 25
+    }
+    check("objectPayApplyLine names the amount and the object, OBJECT for a blank name") {
+        objectPayApplyLine(50, "Vendor") == "PAY L$ 50 TO Vendor" &&
+            objectPayApplyLine(50, "") == "PAY L$ 50 TO OBJECT"
+    }
+    check("moneyTransferRequest writes an object payment as type 5008, flags 0, description the object name") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(
+            agent, session, inspectObjectId, 50, PaymentValidator.TRANS_PAY_OBJECT, 0, "Vendor",
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.MoneyTransferRequest && out.reliable && out.body.size == 83 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == agent &&
+            r.uuid() == inspectObjectId && r.u8() == 0 && r.s32() == 50 &&
+            r.u8() == 0 && r.u8() == 0 && r.s32() == PaymentValidator.TRANS_PAY_OBJECT &&
+            r.str1() == "Vendor" && r.remaining == 0
+    }
+    check("payObject sends a reliable Low 311 and returns true; before connect, zero amount, zero id false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.payObject(inspectObjectId, 50, "Vendor")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyTransferRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val before = created[0].sent.count { it.id == Msg.MoneyTransferRequest }
+        val zeroAmount = rc.payObject(inspectObjectId, 0, "Vendor")
+        val zeroId = rc.payObject(UUID(0, 0), 50, "Vendor")
+        val after = created[0].sent.count { it.id == Msg.MoneyTransferRequest }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 83 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == inspectObjectId &&
+            r?.u8() == 0 && r?.s32() == 50 &&
+            r?.u8() == 0 && r?.u8() == 0 &&
+            r?.s32() == PaymentValidator.TRANS_PAY_OBJECT && r?.str1() == "Vendor" &&
+            r?.remaining == 0 && !zeroAmount && !zeroId && before == after
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.payObject(inspectObjectId, 50, "Vendor")
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("requestObjectPayPrice returns false before connect") {
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val ok = !cold.requestObjectPayPrice(inspectObjectId)
+        cold.disconnect()
+        ok
+    }
+    check("connect delivers PayPriceReply to onPayPrice") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Incoming.PayPriceReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onPayPrice = { heard += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.PayPriceReply, payPriceBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heard.size == 1 && heard[0].objectId == inspectObjectId &&
+            heard[0].defaultPayPrice == 50 && heard[0].buttons == listOf(10, 25)
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onPayPrice drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.PayPriceReply, payPriceBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("classifyObjectPayNotice confirms the pending payment and reports a failed one") {
+        val pending = PendingObjectPayment(inspectObjectId, 50, "Vendor")
+        classifyObjectPayNotice(objPayReply(), paySelfId, pending) ==
+            ObjectPayNotice.Confirmed(inspectObjectId, 50, "Vendor") &&
+            classifyObjectPayNotice(objPayReply(success = false), paySelfId, pending) ==
+            ObjectPayNotice.Failed(inspectObjectId, 50, "Vendor")
+    }
+    check("classifyObjectPayNotice ignores a mismatch, a gift, a plain balance answer, and a missing pending or self") {
+        val pending = PendingObjectPayment(inspectObjectId, 50, "Vendor")
+        classifyObjectPayNotice(objPayReply(dest = payOtherId), paySelfId, pending) ==
+            ObjectPayNotice.Other &&
+            classifyObjectPayNotice(objPayReply(amount = 51), paySelfId, pending) ==
+            ObjectPayNotice.Other &&
+            classifyObjectPayNotice(objPayReply(source = payOtherId), paySelfId, pending) ==
+            ObjectPayNotice.Other &&
+            classifyObjectPayNotice(objPayReply(type = PaymentValidator.TRANS_GIFT), paySelfId, pending) ==
+            ObjectPayNotice.Other &&
+            classifyObjectPayNotice(objPayReply(type = 0), paySelfId, pending) ==
+            ObjectPayNotice.Other &&
+            classifyObjectPayNotice(objPayReply(), paySelfId, null) == ObjectPayNotice.Other &&
+            classifyObjectPayNotice(objPayReply(), null, pending) == ObjectPayNotice.Other
+    }
+    check("objectPayNoticeLine names the paid object and the failure") {
+        objectPayNoticeLine(ObjectPayNotice.Confirmed(inspectObjectId, 50, "Vendor")) ==
+            "PAID L$ 50 TO Vendor" &&
+            objectPayNoticeLine(ObjectPayNotice.Confirmed(inspectObjectId, 50, "")) ==
+            "PAID L$ 50 TO OBJECT" &&
+            objectPayNoticeLine(ObjectPayNotice.Failed(inspectObjectId, 50, "Vendor")) ==
+            "PAYMENT FAILED" &&
+            objectPayNoticeLine(ObjectPayNotice.Other) == null
+    }
+    check("PAY_OBJECT_AMOUNT is a keyboard-only field: label L$ AMOUNT, zero rect, never a form hit") {
+        LoginFormLayout.label(LoginFormField.PAY_OBJECT_AMOUNT) == "L$ AMOUNT" &&
+            LoginFormLayout.rect(LoginFormField.PAY_OBJECT_AMOUNT) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.PAY_OBJECT_AMOUNT &&
+            LoginFormField.PAY_OBJECT_AMOUNT !in LoginFormLayout.formFields
+    }
+    check("keyboard render draws the amount value on the PAY_OBJECT_AMOUNT field") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.PAY_OBJECT_AMOUNT, "50"), 1024, 512,
+        )
+        val (x, y, w, h) = kbValueBoxPx()
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+    check("pay view layout: presets hit their quarters, CUSTOM its row, SEND its band, BACK its button; undrawn slots and gaps miss") {
+        val presets = listOf(10, 25)
+        val first = ObjectPayPanelLayout.presetButton(0)
+        val second = ObjectPayPanelLayout.presetButton(1)
+        val third = ObjectPayPanelLayout.presetButton(2)
+        val custom = ObjectPayPanelLayout.customRow
+        val send = ObjectPayPanelLayout.sendButton
+        val back = ImPanelLayout.backButton
+        ObjectPayPanelLayout.hitAt(first.x + first.w / 2, first.y + first.h / 2, presets) ==
+            ObjectPayPanelHit.Preset(0, 10) &&
+            ObjectPayPanelLayout.hitAt(second.x + second.w / 2, second.y + second.h / 2, presets) ==
+            ObjectPayPanelHit.Preset(1, 25) &&
+            ObjectPayPanelLayout.hitAt(third.x + third.w / 2, third.y + third.h / 2, presets) == null &&
+            ObjectPayPanelLayout.hitAt(custom.x + custom.w / 2, custom.y + custom.h / 2, presets) ==
+            ObjectPayPanelHit.Custom &&
+            ObjectPayPanelLayout.hitAt(send.x + send.w / 2, send.y + send.h / 2, presets) ==
+            ObjectPayPanelHit.Send &&
+            ObjectPayPanelLayout.hitAt(back.x + back.w / 2, back.y + back.h / 2, presets) ==
+            ObjectPayPanelHit.Back &&
+            ObjectPayPanelLayout.hitAt(0.2676f, first.y + first.h / 2, presets) == null &&
+            ObjectPayPanelLayout.hitAt(0.5f, 0.5f, presets) == null
+    }
+    check("pay view render: presets teal with amounts, selected lit, CUSTOM shows the draft, SEND dimmed PAY when nothing is sendable") {
+        val blank = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "Vendor"),
+            1024, 512,
+        )
+        val drafted = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "Vendor", customDraft = "50"),
+            1024, 512,
+        )
+        val selected = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "Vendor", selected = 10),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ObjectPayPanelLayout.presetButton(0), 1024, 512)
+        val (cx, cy, _, _) = formRectPx(ObjectPayPanelLayout.customRow, 1024, 512)
+        val (sx, sy, _, _) = formRectPx(ObjectPayPanelLayout.sendButton, 1024, 512)
+        formIs(formPx(blank, 1024, px + 3, py + 2), 45, 212, 191) &&
+            formIs(formPx(selected, 1024, px + 3, py + 2), 94, 234, 212) &&
+            formIs(formPx(blank, 1024, cx + 3, cy + 2), 45, 212, 191) &&
+            formIs(formPx(blank, 1024, sx + 3, sy + 2), 24, 90, 84) &&
+            !blank.contentEquals(drafted) &&
+            !blank.contentEquals(selected)
+    }
+    check("pay view render: SEND names the amount when sendable, CUSTOM dimmed when custom is hidden") {
+        val sendable = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "Vendor", selected = 25),
+            1024, 512,
+        )
+        val hidden = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(-1, listOf(10)), "Vendor"),
+            1024, 512,
+        )
+        val (sx, sy, _, _) = formRectPx(ObjectPayPanelLayout.sendButton, 1024, 512)
+        val (cx, cy, _, _) = formRectPx(ObjectPayPanelLayout.customRow, 1024, 512)
+        formIs(formPx(sendable, 1024, sx + 3, sy + 2), 45, 212, 191) &&
+            formIs(formPx(hidden, 1024, cx + 3, cy + 2), 24, 90, 84) &&
+            !sendable.contentEquals(hidden)
+    }
+    check("inspector layout: the band thirds while PAY and BUY show, PAY takes the right half while it shows alone; the gaps are misses") {
+        val refresh = ObjectInspectPanelLayout.refreshButtonThird
+        val buy = ObjectInspectPanelLayout.buyButtonThird
+        val pay = ObjectInspectPanelLayout.payButtonThird
+        val half = ObjectInspectPanelLayout.refreshButtonHalf
+        ObjectInspectPanelLayout.hitAt(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2, true, true) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(buy.x + buy.w / 2, buy.y + buy.h / 2, true, true) ==
+            ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(pay.x + pay.w / 2, pay.y + pay.h / 2, true, true) ==
+            ObjectInspectPanelHit.Pay &&
+            ObjectInspectPanelLayout.hitAt(0.345f, refresh.y + refresh.h / 2, true, true) == null &&
+            ObjectInspectPanelLayout.hitAt(0.655f, refresh.y + refresh.h / 2, true, true) == null &&
+            ObjectInspectPanelLayout.hitAt(
+                ObjectInspectPanelLayout.buyButton.x + ObjectInspectPanelLayout.buyButton.w / 2,
+                ObjectInspectPanelLayout.buyButton.y + ObjectInspectPanelLayout.buyButton.h / 2,
+                false, true,
+            ) == ObjectInspectPanelHit.Pay &&
+            ObjectInspectPanelLayout.hitAt(half.x + half.w / 2, half.y + half.h / 2, false, true) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(pay.x + pay.w / 2, pay.y + pay.h / 2, true, false) ==
+            ObjectInspectPanelHit.Buy
+    }
+    check("inspector render: the band thirds into REFRESH / BUY / PAY while both show, halves while PAY shows alone") {
+        val both = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming()), payVisible = true),
+            1024, 512,
+        )
+        val payOnly = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()).copy(saleType = 0),
+                payVisible = true,
+            ),
+            1024, 512,
+        )
+        val (rx, ry, _, _) = formRectPx(ObjectInspectPanelLayout.refreshButtonThird, 1024, 512)
+        val (bx, by, _, _) = formRectPx(ObjectInspectPanelLayout.buyButtonThird, 1024, 512)
+        val (px, py, _, _) = formRectPx(ObjectInspectPanelLayout.payButtonThird, 1024, 512)
+        val (hx, hy, _, _) = formRectPx(ObjectInspectPanelLayout.refreshButtonHalf, 1024, 512)
+        formIs(formPx(both, 1024, rx + 3, ry + 2), 45, 212, 191) &&
+            formIs(formPx(both, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formIs(formPx(both, 1024, px + 3, py + 2), 45, 212, 191) &&
+            !formIs(formPx(both, 1024, 353, 442), 45, 212, 191) &&
+            !formIs(formPx(both, 1024, 670, 442), 45, 212, 191) &&
+            formIs(formPx(payOnly, 1024, hx + 3, hy + 2), 45, 212, 191) &&
+            formIs(formPx(payOnly, 1024, 526, 442), 45, 212, 191) &&
+            !both.contentEquals(payOnly)
+    }
+    check("inspector render: PAY is dimmed while a payment to this object is in flight") {
+        val inFlight = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()), payVisible = true, payInFlight = true,
+            ),
+            1024, 512,
+        )
+        val idle = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()), payVisible = true,
+            ),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ObjectInspectPanelLayout.payButtonThird, 1024, 512)
+        formIs(formPx(inFlight, 1024, px + 3, py + 2), 24, 90, 84) &&
+            formIs(formPx(idle, 1024, px + 3, py + 2), 45, 212, 191) &&
+            !inFlight.contentEquals(idle)
+    }
+    check("VrObjectInspect cache caches pay prices by object and replaces them") {
+        val priced = VrObjectInspect.EMPTY.withPayPrice(payPrice(50, listOf(10, 25)))
+        priced.payPriceFor(inspectObjectId)?.defaultPayPrice == 50 &&
+            priced.payPriceFor(inspectObjectId)?.visiblePresetButtons == listOf(10, 25) &&
+            VrObjectInspect.EMPTY.payPriceFor(inspectObjectId) == null &&
+            priced.withPayPrice(payPrice(0, listOf(5)))
+                .payPriceFor(inspectObjectId)?.defaultPayPrice == 0 &&
+            priced.payPriceFor(payOtherId) == null
     }
 
     println()

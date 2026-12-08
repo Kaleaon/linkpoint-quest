@@ -651,7 +651,17 @@ Dec 4, 2026 — the remote main head read this run).
   decode drops the block, so this file diverges from the
   trunk pin by that read until a trunk re-vendor brings it
   in. New blob
-  `241592d1b40a12d813f6c8b051794f8bbbde3183`.
+  `241592d1b40a12d813f6c8b051794f8bbbde3183`. The blob moved
+  again Dec 8, 2026 (M6 step 127): `Incoming.DirPlacesReply`
+  now also carries the reply's `status` — the first
+  StatusData block's value, 0 when the reply carries none —
+  ported field-for-field from linkpoint-base (the base's
+  `PlacesSearchResults.status`, read the base's way: block
+  0 only, absent on a truncated packet) — the android trunk's
+  decode drops the block, so this file diverges from the
+  trunk pin by that read until a trunk re-vendor brings it
+  in. New blob
+  `555faf397e6d527d8b8a2d576c5e08254e48b77a`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

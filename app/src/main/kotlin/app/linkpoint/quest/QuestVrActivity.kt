@@ -473,6 +473,8 @@ import app.linkpoint.quest.xr.placeSearchDetailLines
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
+import app.linkpoint.quest.xr.placeSearchStatusIsError
+import app.linkpoint.quest.xr.placeSearchStatusLine
 import app.linkpoint.quest.xr.placeSearchTextValid
 import app.linkpoint.quest.xr.placeSearchTimedOut
 import app.linkpoint.quest.xr.placeTeleportTarget
@@ -12396,8 +12398,13 @@ class QuestVrActivity : Activity() {
                 if (detailId != null && reply.results.none { it.parcelId == detailId }) {
                     placeSearchDetailId = null
                 }
-                placeSearchStatus = if (reply.results.isEmpty()) "NO PLACES FOUND" else ""
-                placeSearchStatusError = false
+                // The grid's status note names the line when the
+                // reply carried one (M6 step 127); a bare
+                // FOUND_NONE falls back to the empty answer, and
+                // hits with no note go quiet, as before.
+                placeSearchStatus = placeSearchStatusLine(reply.status)
+                    ?: if (reply.results.isEmpty()) "NO PLACES FOUND" else ""
+                placeSearchStatusError = placeSearchStatusIsError(reply.status)
             }
             return
         }
@@ -19466,7 +19473,7 @@ class QuestVrActivity : Activity() {
                                     if (pending != null && reply.queryId == pending.queryId) {
                                         placeSearchSearch = null
                                         placeSearchReply = PlaceSearchReply(
-                                            pending.queryId, reply.results,
+                                            pending.queryId, reply.results, reply.status,
                                         )
                                     }
                                 },

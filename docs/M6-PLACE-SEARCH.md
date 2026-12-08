@@ -157,8 +157,9 @@ or an open detail can never fire later by surprise.
   searches; the base allows an empty text, and the grid's PLACES_ESTATE_EMPTY
   status bit is the empty-estate note. A deliberate empty-query browse is a later
   chunk.
-- The reply's StatusData (BANNED_WORD and the rest) — the vendored decode drops
-  it; carrying it is a later chunk.
+- The reply's StatusData (BANNED_WORD and the rest) — landed as step 127
+  (docs/M6-PLACE-STATUS.md): the vendored decode now reads the block the
+  base's way, and the view names a refusal on its status line in red.
 - First run on a Quest.
 
 ## Verification

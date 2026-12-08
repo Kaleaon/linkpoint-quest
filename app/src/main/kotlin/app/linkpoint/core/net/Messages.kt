@@ -265,7 +265,7 @@ sealed class Incoming {
      * LLSD Notation); anything else gets a once-only warning at the dispatch site.
      */
     data class GenericStreaming(val method: Int, val data: ByteArray) : Incoming()
-    data class DirPlacesReply(val queryId: UUID, val results: List<DirPlaceResult>) : Incoming()
+    data class DirPlacesReply(val queryId: UUID, val results: List<DirPlaceResult>, val status: Int) : Incoming()
     /**
      * A ParcelInfoReply (Low 55): the dataserver's answer to a
      * [parcelInfoRequest] for one parcel — its id, owner, name
@@ -2518,7 +2518,14 @@ object Messages {
                         out += DirPlaceResult(pid, name, forSale, auction, dwell)
                     }
                 }
-                Incoming.DirPlacesReply(qid, out)
+                // StatusData is Variable too; the status is block
+                // 0's (the viewer reads only it — grids that send
+                // one block per hit repeat the value). Absent on a
+                // truncated packet — then the status is 0. The
+                // base's read, ported field-for-field (M6 step
+                // 127, docs/M6-PLACE-STATUS.md).
+                val status = if (r.remaining >= 1 && r.u8() > 0) r.s32() else 0
+                Incoming.DirPlacesReply(qid, out, status)
             }
             Msg.ParcelInfoReply -> {
                 r.uuid() // AgentID

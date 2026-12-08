@@ -847,12 +847,16 @@ import app.linkpoint.quest.xr.PlaceSearchPanelLayout
 import app.linkpoint.quest.xr.PlaceSearchPanelState
 import app.linkpoint.quest.xr.PlaceSearchRow
 import app.linkpoint.quest.xr.PlaceSearchSearch
+import app.linkpoint.quest.xr.PlaceSearchStatus
 import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.formatDwell
 import app.linkpoint.quest.xr.placeSearchDetailLines
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
+import app.linkpoint.quest.xr.placeSearchStatusIsError
+import app.linkpoint.quest.xr.placeSearchStatusLine
+import app.linkpoint.quest.xr.placeSearchStatusWords
 import app.linkpoint.quest.xr.placeSearchTextValid
 import app.linkpoint.quest.xr.placeSearchTimedOut
 import app.linkpoint.quest.xr.placeTeleportTarget
@@ -3540,7 +3544,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "241592d1b40a12d813f6c8b051794f8bbbde3183"
+        gitBlobSha(bytes) == "555faf397e6d527d8b8a2d576c5e08254e48b77a"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -32410,7 +32414,8 @@ fun main(args: Array<String>) {
             !parsed.results[0].auction && parsed.results[0].dwell == 12.5f &&
             parsed.results[1].parcelId == dialogId(9) &&
             parsed.results[1].name == "Old Mall" && !parsed.results[1].forSale &&
-            parsed.results[1].auction && parsed.results[1].dwell == 3.0f
+            parsed.results[1].auction && parsed.results[1].dwell == 3.0f &&
+            parsed.status == 0
     }
     check("searchPlacesByName sends a reliable DirPlacesQuery with the base's shape and returns its query id") {
         val created = mutableListOf<FakeRegionCircuit>()
@@ -33847,6 +33852,131 @@ fun main(args: Array<String>) {
         )
         val empty = renderEventSearchPanelPixels(
             EventSearchPanelState(), 1024, 512,
+        )
+        !refused.contentEquals(empty) && !refused.contentEquals(plain)
+    }
+
+    // --- 181. M6, step 127 — the DirPlacesReply StatusData
+    // (docs/M6-PLACE-STATUS.md): the step-119 doc's named
+    // later chunk — the vendored decode now reads the
+    // reply's StatusData block the way linkpoint-base does
+    // (block 0's value, 0 when the reply carries none), and
+    // the search view names the grid's note on its status
+    // line: a refusal in red, the empty answer still
+    // "NO PLACES FOUND" in the plain colour.
+    check("place search status bits are the base's DirSearchStatus values") {
+        PlaceSearchStatus.BANNED_WORD == 1 &&
+            PlaceSearchStatus.SHORT_STRING == 2 &&
+            PlaceSearchStatus.FOUND_NONE == 4 &&
+            PlaceSearchStatus.SEARCH_DISABLED == 8 &&
+            PlaceSearchStatus.PLACES_ESTATE_EMPTY == 16
+    }
+    check("placeSearchStatusWords names each refusal bit, and FOUND_NONE alone names nothing") {
+        placeSearchStatusWords(PlaceSearchStatus.BANNED_WORD) == listOf("BANNED WORD") &&
+            placeSearchStatusWords(PlaceSearchStatus.SHORT_STRING) == listOf("QUERY TOO SHORT") &&
+            placeSearchStatusWords(PlaceSearchStatus.SEARCH_DISABLED) == listOf("SEARCH DISABLED") &&
+            placeSearchStatusWords(PlaceSearchStatus.PLACES_ESTATE_EMPTY) == listOf("ESTATE EMPTY") &&
+            placeSearchStatusWords(PlaceSearchStatus.FOUND_NONE).isEmpty() &&
+            placeSearchStatusWords(0).isEmpty()
+    }
+    check("placeSearchStatusWords joins set bits in bit order and collapses unknown bits to their mask") {
+        placeSearchStatusWords(
+            PlaceSearchStatus.BANNED_WORD or PlaceSearchStatus.PLACES_ESTATE_EMPTY,
+        ) == listOf("BANNED WORD", "ESTATE EMPTY") &&
+            placeSearchStatusWords(128) == listOf("STATUS 128") &&
+            placeSearchStatusWords(
+                PlaceSearchStatus.BANNED_WORD or 128,
+            ) == listOf("BANNED WORD", "STATUS 128") &&
+            placeSearchStatusWords(
+                PlaceSearchStatus.FOUND_NONE or 128,
+            ) == listOf("STATUS 128") &&
+            placeSearchStatusWords(
+                PlaceSearchStatus.BANNED_WORD or PlaceSearchStatus.SHORT_STRING or
+                    PlaceSearchStatus.SEARCH_DISABLED or PlaceSearchStatus.PLACES_ESTATE_EMPTY,
+            ) == listOf("BANNED WORD", "QUERY TOO SHORT", "SEARCH DISABLED", "ESTATE EMPTY")
+    }
+    check("placeSearchStatusLine is null with no note and names a refusal otherwise") {
+        placeSearchStatusLine(0) == null &&
+            placeSearchStatusLine(PlaceSearchStatus.FOUND_NONE) == null &&
+            placeSearchStatusLine(PlaceSearchStatus.BANNED_WORD) == "BANNED WORD" &&
+            placeSearchStatusLine(
+                PlaceSearchStatus.BANNED_WORD or PlaceSearchStatus.PLACES_ESTATE_EMPTY,
+            ) == "BANNED WORD ESTATE EMPTY" &&
+            placeSearchStatusLine(128) == "STATUS 128"
+    }
+    check("placeSearchStatusIsError refuses everything but FOUND_NONE alone") {
+        !placeSearchStatusIsError(0) &&
+            !placeSearchStatusIsError(PlaceSearchStatus.FOUND_NONE) &&
+            placeSearchStatusIsError(PlaceSearchStatus.BANNED_WORD) &&
+            placeSearchStatusIsError(PlaceSearchStatus.SHORT_STRING) &&
+            placeSearchStatusIsError(PlaceSearchStatus.SEARCH_DISABLED) &&
+            placeSearchStatusIsError(PlaceSearchStatus.PLACES_ESTATE_EMPTY) &&
+            placeSearchStatusIsError(PlaceSearchStatus.FOUND_NONE or PlaceSearchStatus.BANNED_WORD) &&
+            placeSearchStatusIsError(128)
+    }
+    check("Messages.parse reads the DirPlacesReply status: FOUND_NONE on an empty answer") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(0)
+            .u8(1).s32(PlaceSearchStatus.FOUND_NONE)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirPlacesReply, body)
+        parsed is Incoming.DirPlacesReply && parsed.queryId == queryId &&
+            parsed.results.isEmpty() && parsed.status == PlaceSearchStatus.FOUND_NONE
+    }
+    check("Messages.parse reads block 0 when the grid sends two StatusData blocks") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(1)
+            .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
+            .u8(2).s32(PlaceSearchStatus.BANNED_WORD).s32(PlaceSearchStatus.BANNED_WORD)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirPlacesReply, body)
+        parsed is Incoming.DirPlacesReply && parsed.queryId == queryId &&
+            parsed.results.size == 1 && parsed.results[0].name == "Sunny Park" &&
+            parsed.status == PlaceSearchStatus.BANNED_WORD
+    }
+    check("Messages.parse reads status 0 when the StatusData count is zero") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(1)
+            .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
+            .u8(0)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirPlacesReply, body)
+        parsed is Incoming.DirPlacesReply && parsed.queryId == queryId &&
+            parsed.results.size == 1 && parsed.status == 0
+    }
+    check("region connect delivers the DirPlacesReply status to its listener") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        fun placesReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(1)
+                .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
+                .u8(1).s32(PlaceSearchStatus.BANNED_WORD)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.DirPlacesReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onPlaceSearchResults = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.DirPlacesReply, placesReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].queryId == queryId &&
+            seen[0].results.map { it.name } == listOf("Sunny Park") &&
+            seen[0].status == PlaceSearchStatus.BANNED_WORD
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("place search render draws a refused status on the status line, red where the plain line is not") {
+        val refused = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(status = "BANNED WORD", statusError = true), 1024, 512,
+        )
+        val plain = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(status = "BANNED WORD", statusError = false), 1024, 512,
+        )
+        val empty = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(), 1024, 512,
         )
         !refused.contentEquals(empty) && !refused.contentEquals(plain)
     }

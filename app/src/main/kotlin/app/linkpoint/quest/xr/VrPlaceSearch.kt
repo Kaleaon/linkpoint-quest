@@ -71,11 +71,12 @@ import java.util.UUID
  *   rows at once, and a detail whose place left the answer
  *   falls back to the list, never a dead detail — the same
  *   fallback the member detail rides.
- * - The vendored `DirPlacesReply` decode drops the reply's
+ * - The vendored `DirPlacesReply` decode carried the reply's
  *   StatusData block (the base reads it for BANNED_WORD and
- *   the rest) and skips null-id / blank-name hits the base
- *   keeps — the shell never sees the grid's status notes,
- *   only its hits. Carrying the status is a later chunk.
+ *   the rest) since M6 step 127 (docs/M6-PLACE-STATUS.md) —
+ *   the shell reads the grid's status notes, not only its
+ *   hits, and names a refusal on the view's status line. It
+ *   still skips null-id / blank-name hits the base keeps.
  *   The trunk's `dirPlacesQuery` default flags (0x401) are
  *   NOT the base's `searchPlaces` default (117441536) —
  *   the shell passes the base's flags explicitly, so the
@@ -103,6 +104,80 @@ const val DIR_FIND_FLAGS_PLACES: Int = DIR_FIND_FLAGS_DWELL_SORT or DIR_FIND_FLA
 
 /** The places category the search asks about — linkpoint-base's `ParcelCategory.ANY`, parcels of every category. */
 const val PLACE_SEARCH_CATEGORY_ANY: Int = -1
+
+/**
+ * The reply's status bits — linkpoint-base's
+ * `DirSearchStatus`, the places meanings (the base's
+ * PLACES_ESTATE_EMPTY shares bit 16 with
+ * EVENTS_NO_DATE_OFFSET; the two never meet, one reply
+ * kind each). Bit 16 is places-only; the rest are shared
+ * across the directory replies.
+ */
+object PlaceSearchStatus {
+    /** The search text contained a banned word. */
+    const val BANNED_WORD: Int = 1
+    /** The search text was too short for the grid. */
+    const val SHORT_STRING: Int = 2
+    /** The grid answered with no hits. */
+    const val FOUND_NONE: Int = 4
+    /** The grid has directory search disabled. */
+    const val SEARCH_DISABLED: Int = 8
+    /** The estate part of the query came back empty. */
+    const val PLACES_ESTATE_EMPTY: Int = 16
+}
+
+/** Every status bit this shell names, so an unknown bit is visible as one. */
+const val PLACE_SEARCH_STATUS_KNOWN_BITS: Int =
+    PlaceSearchStatus.BANNED_WORD or
+        PlaceSearchStatus.SHORT_STRING or
+        PlaceSearchStatus.FOUND_NONE or
+        PlaceSearchStatus.SEARCH_DISABLED or
+        PlaceSearchStatus.PLACES_ESTATE_EMPTY
+
+/**
+ * The status line's words for a reply's [status], in bit
+ * order — the grid's notes about the search, not its
+ * hits. FOUND_NONE contributes no word: the empty answer
+ * is already named by "NO PLACES FOUND" where the line
+ * falls back to it, so a bare FOUND_NONE reads as no
+ * note at all. Bits the shell does not name collapse to
+ * one "STATUS <bits>" word, so a grid note is never
+ * silently dropped — the unknown bits ride as their raw
+ * mask, the powers view's unknown-bits idiom.
+ */
+fun placeSearchStatusWords(status: Int): List<String> {
+    val words = ArrayList<String>()
+    if (status and PlaceSearchStatus.BANNED_WORD != 0) words += "BANNED WORD"
+    if (status and PlaceSearchStatus.SHORT_STRING != 0) words += "QUERY TOO SHORT"
+    if (status and PlaceSearchStatus.SEARCH_DISABLED != 0) words += "SEARCH DISABLED"
+    if (status and PlaceSearchStatus.PLACES_ESTATE_EMPTY != 0) words += "ESTATE EMPTY"
+    val unknown = status and PLACE_SEARCH_STATUS_KNOWN_BITS.inv()
+    if (unknown != 0) words += "STATUS $unknown"
+    return words
+}
+
+/**
+ * The status line for a reply's [status] — the words
+ * joined, or null when the reply carries no note (0, or
+ * FOUND_NONE alone, which the empty answer already
+ * names). The tick falls back to "NO PLACES FOUND" for
+ * an empty answer and to blank for hits.
+ */
+fun placeSearchStatusLine(status: Int): String? {
+    val words = placeSearchStatusWords(status)
+    return if (words.isEmpty()) null else words.joinToString(" ")
+}
+
+/**
+ * True when a reply's [status] names a refusal — an
+ * error, drawn red on the status line. FOUND_NONE alone
+ * is not one: the empty answer is an answer, not a
+ * failure, and it already reads "NO PLACES FOUND" in
+ * the plain colour. Any other non-zero status — a
+ * refusal bit, or a bit the shell does not name — is.
+ */
+fun placeSearchStatusIsError(status: Int): Boolean =
+    status != 0 && status != PlaceSearchStatus.FOUND_NONE
 
 /** The status line while a place search is in flight. */
 const val PLACE_SEARCH_STATUS_SEARCHING: String = "SEARCHING..."
@@ -136,18 +211,21 @@ data class PlaceSearchSearch(
 
 /**
  * One place-search reply, as the grid sent it: the query
- * id it answers under and the result rows, in the grid's
- * order. The region scope stashes it in one @Volatile var
- * when the reply lands, and the loop thread's frame tick
- * applies it — the results and the status line stay
- * loop-thread work, the way the event-search tick owns
- * its reply. A reply for a search that is no longer
- * pending is dropped by its query id before it is
- * stashed, never applied.
+ * id it answers under, the result rows, in the grid's
+ * order, and the reply's [status] — the first StatusData
+ * block's value (linkpoint-base's `DirSearchStatus` bit
+ * set), 0 when the reply carried none. The region scope
+ * stashes it in one @Volatile var when the reply lands,
+ * and the loop thread's frame tick applies it — the
+ * results and the status line stay loop-thread work, the
+ * way the event-search tick owns its reply. A reply for a
+ * search that is no longer pending is dropped by its query
+ * id before it is stashed, never applied.
  */
 data class PlaceSearchReply(
     val queryId: UUID,
     val results: List<DirPlaceResult>,
+    val status: Int,
 )
 
 /**

@@ -1,6 +1,6 @@
 # M6, step 115 — the rest of the panel views go with the panel on Exit VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `902fa34f7b39a41395867b9f21c2bb2006a3d5a7`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 114 closed the chat-panel family at the one site
 and named the gap itself: the views neither the teardown

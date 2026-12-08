@@ -326,7 +326,19 @@ sealed class Incoming {
         val eventFlags: Long,
     ) : Incoming()
     data class DirPeopleReply(val queryId: UUID, val results: List<DirPeopleResult>) : Incoming()
-    data class DirEventsReply(val queryId: UUID, val results: List<DirEventResult>) : Incoming()
+    /**
+     * One packet of an events directory search (DirEventsReply, Low
+     * 37, zerocoded): the [queryId] the search was started with, its
+     * hits in the dataserver's order, and the reply's [status] — the
+     * first StatusData block's value (linkpoint-base's
+     * `DirSearchStatus` bit set), 0 when the reply carries no
+     * StatusData block. Ported field-for-field from
+     * linkpoint-base (M6 step 126, docs/M6-EVENT-STATUS.md) —
+     * the android trunk's decode drops the block, so this file
+     * diverges from the trunk pin by that read until a trunk
+     * re-vendor brings it in (docs/SEAM.md).
+     */
+    data class DirEventsReply(val queryId: UUID, val results: List<DirEventResult>, val status: Int) : Incoming()
     data class DirGroupsReply(val queryId: UUID, val results: List<DirGroupResult>) : Incoming()
     data class DirClassifiedReply(val queryId: UUID, val results: List<DirClassifiedResult>) : Incoming()
     data class ParcelAccessListReply(val localId: Int, val flags: Long, val entries: List<ParcelAccessEntry>) : Incoming()
@@ -2580,7 +2592,14 @@ object Messages {
                     val flags = r.u32()
                     if (name.isNotBlank()) out += DirEventResult(owner, name, eventId, date, unixTime, flags)
                 }
-                Incoming.DirEventsReply(qid, out)
+                // StatusData is Variable too; the status is block
+                // 0's (the viewer reads only it — grids that send
+                // one block per hit repeat the value). Absent on a
+                // truncated packet — then the status is 0. The
+                // base's read, ported field-for-field (M6 step
+                // 126, docs/M6-EVENT-STATUS.md).
+                val status = if (r.remaining >= 1 && r.u8() > 0) r.s32() else 0
+                Incoming.DirEventsReply(qid, out, status)
             }
             Msg.DirGroupsReply -> {
                 r.uuid() // AgentID

@@ -69,9 +69,10 @@ docs):
 - The vendored `Messages.kt` docstring on `dirFindQuery` says events ride
   "flags 8" — the stale pre-1.21 form. The builder takes the flags as a
   parameter, so the shell passes DATE_EVENTS = 32; only the comment is wrong.
-- The vendored `DirEventsReply` decode drops the reply's StatusData block (the
-  base reads it for BANNED_WORD and the rest) — the shell sees the grid's hits,
-  never its status notes. Carrying the status is a later chunk.
+- The vendored `DirEventsReply` decode dropped the reply's StatusData block (the
+  base reads it for BANNED_WORD and the rest) — closed by M6 step 126
+  (docs/M6-EVENT-STATUS.md): the decode reads the block the base's way and the
+  view names the grid's note on its status line.
 
 ## Honesty rules
 
@@ -168,8 +169,9 @@ fire later by surprise.
   searches; the base allows an empty text, and the grid's EVENTS_NO_QUERY status
   bit suggests some grids require one. A deliberate empty-query browse is a later
   chunk.
-- The reply's StatusData (BANNED_WORD and the rest) — the vendored decode drops
-  it; carrying it is a later chunk.
+- The reply's StatusData (BANNED_WORD and the rest) — closed by M6 step 126
+  (docs/M6-EVENT-STATUS.md): the decode reads the block the base's way and the
+  view names the grid's note on its status line.
 - First run on a Quest.
 
 ## Verification

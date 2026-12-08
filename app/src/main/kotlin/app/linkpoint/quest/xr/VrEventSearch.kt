@@ -63,10 +63,11 @@ import java.util.UUID
  *   rows at once, and a detail whose event left the answer
  *   falls back to the list, never a dead detail — the same
  *   fallback the member detail rides.
- * - The vendored `DirEventsReply` decode drops the reply's
+ * - The vendored `DirEventsReply` decode carried the reply's
  *   StatusData block (the base reads it for BANNED_WORD and
- *   the rest) — the shell never sees the grid's status notes,
- *   only its hits. Carrying the status is a later chunk.
+ *   the rest) since M6 step 126 (docs/M6-EVENT-STATUS.md) —
+ *   the shell reads the grid's status notes, not only its
+ *   hits, and names a refusal on the view's status line.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -84,6 +85,88 @@ const val EVENT_SEARCH_TIMEOUT_MS: Long = 15_000L
 
 /** The directory-search flag for an events query by date — linkpoint-base's `DirFindFlags.DATE_EVENTS`. */
 const val DIR_FIND_FLAGS_DATE_EVENTS: Int = 32
+
+/**
+ * The reply's status bits — linkpoint-base's
+ * `DirSearchStatus`, the events meanings (the base's
+ * PLACES_ESTATE_EMPTY shares bit 16 with
+ * EVENTS_NO_DATE_OFFSET; the two never meet, one reply
+ * kind each). Bit 16 / 32 / 64 are events-only; the rest
+ * are shared across the directory replies.
+ */
+object EventSearchStatus {
+    /** The search text contained a banned word. */
+    const val BANNED_WORD: Int = 1
+    /** The search text was too short for the grid. */
+    const val SHORT_STRING: Int = 2
+    /** The grid answered with no hits. */
+    const val FOUND_NONE: Int = 4
+    /** The grid has directory search disabled. */
+    const val SEARCH_DISABLED: Int = 8
+    /** The query carried no recognisable day offset. */
+    const val EVENTS_NO_DATE_OFFSET: Int = 16
+    /** The query carried no category. */
+    const val EVENTS_NO_CATEGORY: Int = 32
+    /** The query text was empty where one was required. */
+    const val EVENTS_NO_QUERY: Int = 64
+}
+
+/** Every status bit this shell names, so an unknown bit is visible as one. */
+const val EVENT_SEARCH_STATUS_KNOWN_BITS: Int =
+    EventSearchStatus.BANNED_WORD or
+        EventSearchStatus.SHORT_STRING or
+        EventSearchStatus.FOUND_NONE or
+        EventSearchStatus.SEARCH_DISABLED or
+        EventSearchStatus.EVENTS_NO_DATE_OFFSET or
+        EventSearchStatus.EVENTS_NO_CATEGORY or
+        EventSearchStatus.EVENTS_NO_QUERY
+
+/**
+ * The status line's words for a reply's [status], in bit
+ * order — the grid's notes about the search, not its
+ * hits. FOUND_NONE contributes no word: the empty answer
+ * is already named by "NO EVENTS FOUND" where the line
+ * falls back to it, so a bare FOUND_NONE reads as no
+ * note at all. Bits the shell does not name collapse to
+ * one "STATUS <bits>" word, so a grid note is never
+ * silently dropped — the unknown bits ride as their raw
+ * mask, the powers view's unknown-bits idiom.
+ */
+fun eventSearchStatusWords(status: Int): List<String> {
+    val words = ArrayList<String>()
+    if (status and EventSearchStatus.BANNED_WORD != 0) words += "BANNED WORD"
+    if (status and EventSearchStatus.SHORT_STRING != 0) words += "QUERY TOO SHORT"
+    if (status and EventSearchStatus.SEARCH_DISABLED != 0) words += "SEARCH DISABLED"
+    if (status and EventSearchStatus.EVENTS_NO_DATE_OFFSET != 0) words += "NO DATE"
+    if (status and EventSearchStatus.EVENTS_NO_CATEGORY != 0) words += "NO CATEGORY"
+    if (status and EventSearchStatus.EVENTS_NO_QUERY != 0) words += "NO QUERY"
+    val unknown = status and EVENT_SEARCH_STATUS_KNOWN_BITS.inv()
+    if (unknown != 0) words += "STATUS $unknown"
+    return words
+}
+
+/**
+ * The status line for a reply's [status] — the words
+ * joined, or null when the reply carries no note (0, or
+ * FOUND_NONE alone, which the empty answer already
+ * names). The tick falls back to "NO EVENTS FOUND" for
+ * an empty answer and to blank for hits.
+ */
+fun eventSearchStatusLine(status: Int): String? {
+    val words = eventSearchStatusWords(status)
+    return if (words.isEmpty()) null else words.joinToString(" ")
+}
+
+/**
+ * True when a reply's [status] names a refusal — an
+ * error, drawn red on the status line. FOUND_NONE alone
+ * is not one: the empty answer is an answer, not a
+ * failure, and it already reads "NO EVENTS FOUND" in
+ * the plain colour. Any other non-zero status — a
+ * refusal bit, or a bit the shell does not name — is.
+ */
+fun eventSearchStatusIsError(status: Int): Boolean =
+    status != 0 && status != EventSearchStatus.FOUND_NONE
 
 /** The maturity-include bits — linkpoint-base's `DirFindFlags.INCLUDE_ALL_MATURITIES` (PG | MATURE | ADULT). */
 const val DIR_FIND_FLAGS_INCLUDE_ALL_MATURITIES: Int = 117440512
@@ -140,18 +223,21 @@ data class EventSearchSearch(
 
 /**
  * One event-search reply, as the grid sent it: the query
- * id it answers under and the result rows, in the grid's
- * order. The region scope stashes it in one @Volatile var
- * when the reply lands, and the loop thread's frame tick
- * applies it — the results and the status line stay
- * loop-thread work, the way the group-search tick owns
- * its reply. A reply for a search that is no longer
- * pending is dropped by its query id before it is
- * stashed, never applied.
+ * id it answers under, the result rows, in the grid's
+ * order, and the reply's [status] — the first StatusData
+ * block's value (linkpoint-base's `DirSearchStatus` bit
+ * set), 0 when the reply carried none. The region scope
+ * stashes it in one @Volatile var when the reply lands,
+ * and the loop thread's frame tick applies it — the
+ * results and the status line stay loop-thread work, the
+ * way the group-search tick owns its reply. A reply for a
+ * search that is no longer pending is dropped by its
+ * query id before it is stashed, never applied.
  */
 data class EventSearchReply(
     val queryId: UUID,
     val results: List<DirEventResult>,
+    val status: Int,
 )
 
 /**

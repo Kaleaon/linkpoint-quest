@@ -444,6 +444,8 @@ import app.linkpoint.quest.xr.EventSearchSearch
 import app.linkpoint.quest.xr.eventMaturityWord
 import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
+import app.linkpoint.quest.xr.eventSearchStatusIsError
+import app.linkpoint.quest.xr.eventSearchStatusLine
 import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
 import app.linkpoint.quest.xr.renderEventSearchPanelPixels
@@ -12352,8 +12354,13 @@ class QuestVrActivity : Activity() {
                 if (detailId != null && reply.results.none { it.eventId == detailId }) {
                     eventSearchDetailId = null
                 }
-                eventSearchStatus = if (reply.results.isEmpty()) "NO EVENTS FOUND" else ""
-                eventSearchStatusError = false
+                // The grid's status note names the line when the
+                // reply carried one (M6 step 126); a bare
+                // FOUND_NONE falls back to the empty answer, and
+                // hits with no note go quiet, as before.
+                eventSearchStatus = eventSearchStatusLine(reply.status)
+                    ?: if (reply.results.isEmpty()) "NO EVENTS FOUND" else ""
+                eventSearchStatusError = eventSearchStatusIsError(reply.status)
             }
             return
         }
@@ -19436,7 +19443,7 @@ class QuestVrActivity : Activity() {
                                     if (pending != null && reply.queryId == pending.queryId) {
                                         eventSearchSearch = null
                                         eventSearchReply = EventSearchReply(
-                                            pending.queryId, reply.results,
+                                            pending.queryId, reply.results, reply.status,
                                         )
                                     }
                                 },

@@ -808,11 +808,15 @@ import app.linkpoint.quest.xr.EventSearchPanelLayout
 import app.linkpoint.quest.xr.EventSearchPanelState
 import app.linkpoint.quest.xr.EventSearchRow
 import app.linkpoint.quest.xr.EventSearchSearch
+import app.linkpoint.quest.xr.EventSearchStatus
 import app.linkpoint.quest.xr.eventMaturityWord
 import app.linkpoint.quest.xr.eventSearchDetailLines
 import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchRowText
+import app.linkpoint.quest.xr.eventSearchStatusIsError
+import app.linkpoint.quest.xr.eventSearchStatusLine
+import app.linkpoint.quest.xr.eventSearchStatusWords
 import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
 import app.linkpoint.quest.xr.packEventSearchText
@@ -3536,7 +3540,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "fde7bec15028c9dabfd7cab0fd1395fded7e93a0"
+        gitBlobSha(bytes) == "241592d1b40a12d813f6c8b051794f8bbbde3183"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -32181,7 +32185,8 @@ fun main(args: Array<String>) {
             parsed.results[0].unixTime == 1_770_000_000L && parsed.results[0].eventFlags == 0L &&
             parsed.results[1].ownerId == dialogId(6) &&
             parsed.results[1].name == "Live Music" && parsed.results[1].eventId == 1003L &&
-            parsed.results[1].eventFlags == 2L
+            parsed.results[1].eventFlags == 2L &&
+            parsed.status == 0 // no StatusData block on this body: the status is 0, never a misread
     }
     check("searchEventsByName sends a reliable DirFindQuery with the packed text and returns its query id") {
         val created = mutableListOf<FakeRegionCircuit>()
@@ -33714,6 +33719,136 @@ fun main(args: Array<String>) {
         followLine(following, running = true) == " — Following Pyn (running)" &&
             followLine(following) == " — Following Pyn" &&
             followLine(following, waiting = true, running = true) == " — Following Pyn (waiting)"
+    }
+
+    // --- 180. M6, step 126 — the DirEventsReply StatusData
+    // (docs/M6-EVENT-STATUS.md): the step-118 doc's named
+    // later chunk — the vendored decode now reads the
+    // reply's StatusData block the way linkpoint-base does
+    // (block 0's value, 0 when the reply carries none), and
+    // the search view names the grid's note on its status
+    // line: a refusal in red, the empty answer still
+    // "NO EVENTS FOUND" in the plain colour.
+    check("event search status bits are the base's DirSearchStatus values") {
+        EventSearchStatus.BANNED_WORD == 1 &&
+            EventSearchStatus.SHORT_STRING == 2 &&
+            EventSearchStatus.FOUND_NONE == 4 &&
+            EventSearchStatus.SEARCH_DISABLED == 8 &&
+            EventSearchStatus.EVENTS_NO_DATE_OFFSET == 16 &&
+            EventSearchStatus.EVENTS_NO_CATEGORY == 32 &&
+            EventSearchStatus.EVENTS_NO_QUERY == 64
+    }
+    check("eventSearchStatusWords names each refusal bit, and FOUND_NONE alone names nothing") {
+        eventSearchStatusWords(EventSearchStatus.BANNED_WORD) == listOf("BANNED WORD") &&
+            eventSearchStatusWords(EventSearchStatus.SHORT_STRING) == listOf("QUERY TOO SHORT") &&
+            eventSearchStatusWords(EventSearchStatus.SEARCH_DISABLED) == listOf("SEARCH DISABLED") &&
+            eventSearchStatusWords(EventSearchStatus.EVENTS_NO_DATE_OFFSET) == listOf("NO DATE") &&
+            eventSearchStatusWords(EventSearchStatus.EVENTS_NO_CATEGORY) == listOf("NO CATEGORY") &&
+            eventSearchStatusWords(EventSearchStatus.EVENTS_NO_QUERY) == listOf("NO QUERY") &&
+            eventSearchStatusWords(EventSearchStatus.FOUND_NONE).isEmpty() &&
+            eventSearchStatusWords(0).isEmpty()
+    }
+    check("eventSearchStatusWords joins set bits in bit order and collapses unknown bits to their mask") {
+        eventSearchStatusWords(
+            EventSearchStatus.BANNED_WORD or EventSearchStatus.EVENTS_NO_QUERY,
+        ) == listOf("BANNED WORD", "NO QUERY") &&
+            eventSearchStatusWords(128) == listOf("STATUS 128") &&
+            eventSearchStatusWords(
+                EventSearchStatus.BANNED_WORD or 128,
+            ) == listOf("BANNED WORD", "STATUS 128") &&
+            eventSearchStatusWords(
+                EventSearchStatus.FOUND_NONE or 128,
+            ) == listOf("STATUS 128") &&
+            eventSearchStatusWords(
+                EventSearchStatus.BANNED_WORD or EventSearchStatus.SHORT_STRING or
+                    EventSearchStatus.SEARCH_DISABLED or EventSearchStatus.EVENTS_NO_DATE_OFFSET or
+                    EventSearchStatus.EVENTS_NO_CATEGORY or EventSearchStatus.EVENTS_NO_QUERY,
+            ) == listOf("BANNED WORD", "QUERY TOO SHORT", "SEARCH DISABLED", "NO DATE", "NO CATEGORY", "NO QUERY")
+    }
+    check("eventSearchStatusLine is null with no note and names a refusal otherwise") {
+        eventSearchStatusLine(0) == null &&
+            eventSearchStatusLine(EventSearchStatus.FOUND_NONE) == null &&
+            eventSearchStatusLine(EventSearchStatus.BANNED_WORD) == "BANNED WORD" &&
+            eventSearchStatusLine(
+                EventSearchStatus.BANNED_WORD or EventSearchStatus.EVENTS_NO_QUERY,
+            ) == "BANNED WORD NO QUERY" &&
+            eventSearchStatusLine(128) == "STATUS 128"
+    }
+    check("eventSearchStatusIsError refuses everything but FOUND_NONE alone") {
+        !eventSearchStatusIsError(0) &&
+            !eventSearchStatusIsError(EventSearchStatus.FOUND_NONE) &&
+            eventSearchStatusIsError(EventSearchStatus.BANNED_WORD) &&
+            eventSearchStatusIsError(EventSearchStatus.SHORT_STRING) &&
+            eventSearchStatusIsError(EventSearchStatus.SEARCH_DISABLED) &&
+            eventSearchStatusIsError(EventSearchStatus.EVENTS_NO_QUERY) &&
+            eventSearchStatusIsError(EventSearchStatus.FOUND_NONE or EventSearchStatus.BANNED_WORD) &&
+            eventSearchStatusIsError(128)
+    }
+    check("Messages.parse reads the DirEventsReply status: FOUND_NONE on an empty answer") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(0)
+            .u8(1).s32(EventSearchStatus.FOUND_NONE)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirEventsReply, body)
+        parsed is Incoming.DirEventsReply && parsed.queryId == queryId &&
+            parsed.results.isEmpty() && parsed.status == EventSearchStatus.FOUND_NONE
+    }
+    check("Messages.parse reads block 0 when the grid sends two StatusData blocks") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(1)
+            .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
+            .u8(2).s32(EventSearchStatus.BANNED_WORD).s32(EventSearchStatus.BANNED_WORD)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirEventsReply, body)
+        parsed is Incoming.DirEventsReply && parsed.queryId == queryId &&
+            parsed.results.size == 1 && parsed.results[0].name == "Jazz Night" &&
+            parsed.status == EventSearchStatus.BANNED_WORD
+    }
+    check("Messages.parse reads status 0 when the StatusData count is zero") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(1)
+            .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
+            .u8(0)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirEventsReply, body)
+        parsed is Incoming.DirEventsReply && parsed.queryId == queryId &&
+            parsed.results.size == 1 && parsed.status == 0
+    }
+    check("region connect delivers the DirEventsReply status to its listener") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        fun eventsReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn).uuid(queryId).u8(1)
+                .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
+                .u8(1).s32(EventSearchStatus.BANNED_WORD)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.DirEventsReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onEventSearchResults = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.DirEventsReply, eventsReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].queryId == queryId &&
+            seen[0].results.map { it.name } == listOf("Jazz Night") &&
+            seen[0].status == EventSearchStatus.BANNED_WORD
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("event search render draws a refused status on the status line, red where the plain line is not") {
+        val refused = renderEventSearchPanelPixels(
+            EventSearchPanelState(status = "BANNED WORD", statusError = true), 1024, 512,
+        )
+        val plain = renderEventSearchPanelPixels(
+            EventSearchPanelState(status = "BANNED WORD", statusError = false), 1024, 512,
+        )
+        val empty = renderEventSearchPanelPixels(
+            EventSearchPanelState(), 1024, 512,
+        )
+        !refused.contentEquals(empty) && !refused.contentEquals(plain)
     }
 
     println()

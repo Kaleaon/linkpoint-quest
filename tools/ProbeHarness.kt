@@ -723,6 +723,23 @@ import app.linkpoint.quest.xr.TypingSendAction
 import app.linkpoint.quest.xr.TypingTarget
 import app.linkpoint.quest.xr.VrTypingSend
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
+import app.linkpoint.quest.xr.OBJECTS_LIST_ROWS
+import app.linkpoint.quest.xr.OBJECTS_MAX_ROWS
+import app.linkpoint.quest.xr.ObjectRow
+import app.linkpoint.quest.xr.ObjectsCounts
+import app.linkpoint.quest.xr.ObjectsPanelHit
+import app.linkpoint.quest.xr.ObjectsPanelLayout
+import app.linkpoint.quest.xr.ObjectsPanelState
+import app.linkpoint.quest.xr.objectKindLabel
+import app.linkpoint.quest.xr.objectRowText
+import app.linkpoint.quest.xr.objectRows
+import app.linkpoint.quest.xr.objectsCounts
+import app.linkpoint.quest.xr.objectsHeaderLine
+import app.linkpoint.quest.xr.objectsPageCount
+import app.linkpoint.quest.xr.objectsPageDown
+import app.linkpoint.quest.xr.objectsPageRows
+import app.linkpoint.quest.xr.objectsPageUp
+import app.linkpoint.quest.xr.renderObjectsPanelPixels
 import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.placeCaptureIndicatorPlan
@@ -18287,6 +18304,183 @@ fun main(args: Array<String>) {
         // name), so no teal ever enters the picture box.
         long.size == 1024 * 512 * 4 &&
             formCount(long, 1024, 824, 20, 152, 152, 45, 212, 191) == 0
+    }
+
+    // --- 195. M6, step 141 — the objects list from VR
+    // (docs/M6-OBJECTS.md): the flat viewer's Objects
+    // screen over the live snapshot — every non-avatar
+    // object, nearest first, kind + local id + hover text
+    // + distance on one line, capped at the flat screen's
+    // 300 — reached from the radar view's OBJECTS button
+    // (the chat view is full and the radar is the "what is
+    // around me" view), a row tap opening the inspector
+    // for that object's full id. Distances are 3D (the flat
+    // screen's rule, not the radar's horizontal ones); a
+    // row with no full id yet draws dim and refuses
+    // "NO OBJECT ID" instead of opening an inspector for
+    // an id the shell does not have.
+    val objectsSelf = floatArrayOf(0f, 0f, 30f)
+    fun objectsObj(
+        localId: Long, x: Float, y: Float, z: Float,
+        fullId: UUID? = UUID.fromString("a0a0a0a0-a0a0-a0a0-a0a0-%012d".format(localId)),
+        text: String? = null, sculpt: SculptInfo? = null, pcode: Int = PCode.PRIM,
+    ) = SimObject(
+        localId = localId, position = Vec3(x, y, z), rotation = Quat.IDENTITY,
+        fullId = fullId, text = text, sculpt = sculpt, pcode = pcode,
+    )
+    val objectsMeshId = UUID.fromString("b1b1b1b1-b1b1-b1b1-b1b1-b1b1b1b1b1b1")
+    check("objectKindLabel names Mesh, Sculpt, Prim, and an odd pcode") {
+        val mesh = objectsObj(1, 0f, 0f, 30f, sculpt = SculptInfo(objectsMeshId, 5))
+        val sculpt = objectsObj(2, 0f, 0f, 30f, sculpt = SculptInfo(objectsMeshId, 1))
+        val prim = objectsObj(3, 0f, 0f, 30f)
+        val grass = objectsObj(4, 0f, 0f, 30f, pcode = PCode.GRASS)
+        objectKindLabel(mesh) == "Mesh" && objectKindLabel(sculpt) == "Sculpt" &&
+            objectKindLabel(prim) == "Prim" && objectKindLabel(grass) == "Object (pcode 95)"
+    }
+    check("objectRows drops avatars and sorts nearest first, 3D") {
+        val near = objectsObj(1, 3f, 4f, 30f)
+        val far = objectsObj(2, 0f, 0f, 50f)
+        val high = objectsObj(3, 0f, 0f, 38f)
+        val avatar = SimObject(
+            localId = 9, position = Vec3(1f, 0f, 30f), rotation = Quat.IDENTITY,
+            pcode = PCode.AVATAR,
+        )
+        val rows = objectRows(listOf(far, avatar, high, near), objectsSelf)
+        rows.size == 3 && rows[0].localId == 1L && rows[1].localId == 3L && rows[2].localId == 2L &&
+            rows[0].distanceM == 5f && rows[1].distanceM == 8f && rows[2].distanceM == 20f &&
+            rows.all { it.inspectable }
+    }
+    check("objectRows reads a null distance last, never first") {
+        val a = objectsObj(1, 3f, 4f, 30f)
+        val b = objectsObj(2, 0f, 0f, 50f)
+        val rows = objectRows(listOf(b, a), null)
+        rows.size == 2 && rows[0].localId == 1L && rows[1].localId == 2L &&
+            rows.all { it.distanceM == null }
+    }
+    check("objectRows caps at the flat screen's 300") {
+        val many = (1..301).map { objectsObj(it.toLong(), it.toFloat(), 0f, 30f) }
+        objectRows(many, objectsSelf).size == OBJECTS_MAX_ROWS &&
+            objectRows(many, objectsSelf).last().localId == 300L
+    }
+    check("objectsCounts counts the whole snapshot the flat way") {
+        val counts = objectsCounts(
+            listOf(
+                objectsObj(1, 0f, 0f, 30f, sculpt = SculptInfo(objectsMeshId, 5)),
+                objectsObj(2, 0f, 0f, 30f, sculpt = SculptInfo(objectsMeshId, 1)),
+                objectsObj(3, 0f, 0f, 30f, text = "hi"),
+                SimObject(
+                    localId = 9, position = Vec3(1f, 0f, 30f), rotation = Quat.IDENTITY,
+                    pcode = PCode.AVATAR,
+                ),
+            ),
+        )
+        counts.objects == 4 && counts.avatars == 1 && counts.withParticles == 0 &&
+            counts.meshes == 1 && counts.sculpts == 1
+    }
+    check("objectsHeaderLine reads the flat counts line") {
+        objectsHeaderLine(ObjectsCounts(128, 3, 5, 12, 4)) ==
+            "128 objects - 3 avatars - 5 with particles - 12 meshes - 4 sculpts" &&
+            objectsHeaderLine(ObjectsCounts()) ==
+            "0 objects - 0 avatars - 0 with particles - 0 meshes - 0 sculpts"
+    }
+    check("objectRowText carries kind, id, hover text and distance") {
+        val full = ObjectRow(12, objectsMeshId, "Mesh", "hover text", 12.6f)
+        val plain = ObjectRow(3, objectsMeshId, "Prim", null, null)
+        objectRowText(full) == "Mesh #12 \"hover text\" - 12 m" &&
+            objectRowText(plain) == "Prim #3"
+    }
+    check("objects paging clamps past either end") {
+        val rows = (1..10).map {
+            ObjectRow(it.toLong(), objectsMeshId, "Prim", null, it.toFloat())
+        }
+        objectsPageCount(10) == 2 && objectsPageCount(0) == 1 &&
+            objectsPageRows(rows, 0).size == OBJECTS_LIST_ROWS &&
+            objectsPageRows(rows, 1).size == 1 &&
+            objectsPageRows(rows, 9).size == 1 &&
+            objectsPageRows(rows, -1).size == OBJECTS_LIST_ROWS &&
+            objectsPageUp(0) == 0 && objectsPageUp(1) == 0 &&
+            objectsPageDown(0, 10) == 1 && objectsPageDown(1, 10) == 1
+    }
+    check("objects hit test: rows, footer, a row past the list and the gaps miss") {
+        val row0 = ObjectsPanelLayout.hitAt(0.5f, 0.12f, 3)
+        val row2 = ObjectsPanelLayout.hitAt(0.5f, 0.23f, 3)
+        val pastList = ObjectsPanelLayout.hitAt(0.5f, 0.23f, 2)
+        val prev = ObjectsPanelLayout.hitAt(0.16f, 0.81f, 3)
+        val back = ObjectsPanelLayout.hitAt(0.5f, 0.81f, 3)
+        val next = ObjectsPanelLayout.hitAt(0.84f, 0.81f, 3)
+        val header = ObjectsPanelLayout.hitAt(0.5f, 0.70f, 3)
+        val nan = ObjectsPanelLayout.hitAt(Float.NaN, 0.12f, 3)
+        row0 == ObjectsPanelHit.ObjectRow(0) && row2 == ObjectsPanelHit.ObjectRow(2) &&
+            pastList == null && prev == ObjectsPanelHit.Prev &&
+            back == ObjectsPanelHit.Back && next == ObjectsPanelHit.Next &&
+            header == null && nan == null
+    }
+    check("radar OBJECTS button hits and the old probes still miss") {
+        val objects = RadarPanelLayout.itemAt(0.71f, 0.89f, 3)
+        val back = RadarPanelLayout.itemAt(0.7266f, 0.8086f, 3)
+        val plot = RadarPanelLayout.itemAt(0.25f, 0.5f, 3)
+        val gap = RadarPanelLayout.itemAt(0.71f, 0.93f, 3)
+        objects == RadarPanelHit.Objects && back == RadarPanelHit.Back &&
+            plot == null && gap == null
+    }
+    check("objects render returns width*height*4 RGBA bytes at any size") {
+        renderObjectsPanelPixels(ObjectsPanelState(), 1024, 512).size == 1024 * 512 * 4 &&
+            renderObjectsPanelPixels(ObjectsPanelState(), 256, 128).size == 256 * 128 * 4
+    }
+    check("objects render draws a bright row for an inspectable object and dim for one with no id") {
+        val bright = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = listOf(ObjectRow(1, objectsMeshId, "Prim", null, 5f)),
+                header = "1 objects - 0 avatars - 0 with particles - 0 meshes - 0 sculpts",
+            ),
+            1024, 512,
+        )
+        val dim = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = listOf(ObjectRow(1, null, "Prim", null, 5f)),
+                header = "1 objects - 0 avatars - 0 with particles - 0 meshes - 0 sculpts",
+            ),
+            1024, 512,
+        )
+        // The first row's band (x 48..976, y 48..76): the
+        // inspectable row draws in VALUE_TEXT, the no-id row
+        // in LABEL_TEXT — and the two panels differ only
+        // there.
+        bright.size == 1024 * 512 * 4 && dim.size == 1024 * 512 * 4 &&
+            formCount(bright, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
+            formCount(bright, 1024, 48, 48, 928, 28, 203, 213, 225) == 0 &&
+            formCount(dim, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(dim, 1024, 48, 48, 928, 28, 235, 240, 245) == 0 &&
+            !bright.contentEquals(dim)
+    }
+    check("objects render shows NO OBJECTS YET and the counts header on an empty list") {
+        val empty = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                header = "0 objects - 0 avatars - 0 with particles - 0 meshes - 0 sculpts",
+            ),
+            1024, 512,
+        )
+        // "NO OBJECTS YET" in the first row's band, the
+        // counts line in its band below the rows (y
+        // 340..384) — both in LABEL_TEXT.
+        empty.size == 1024 * 512 * 4 &&
+            formCount(empty, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, 48, 340, 928, 44, 203, 213, 225) > 0
+    }
+    check("objects render dims PREV on the first page and NEXT on the last") {
+        val first = renderObjectsPanelPixels(
+            ObjectsPanelState(page = 0, pageCount = 2), 1024, 512,
+        )
+        val last = renderObjectsPanelPixels(
+            ObjectsPanelState(page = 1, pageCount = 2), 1024, 512,
+        )
+        // A pixel inside each footer button, clear of its
+        // centred label: PREV's left edge, NEXT's left edge.
+        first.size == 1024 * 512 * 4 && last.size == 1024 * 512 * 4 &&
+            formIs(formPx(first, 1024, 52, 414), 24, 90, 84) &&
+            formIs(formPx(first, 1024, 740, 414), 45, 212, 191) &&
+            formIs(formPx(last, 1024, 52, 414), 45, 212, 191) &&
+            formIs(formPx(last, 1024, 740, 414), 24, 90, 84)
     }
 
     // --- 84. M6 script permission requests, step 30

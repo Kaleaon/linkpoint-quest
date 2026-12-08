@@ -233,7 +233,7 @@ class RadarPanelToggle {
     }
 }
 
-/** One hit on the radar view — BACK, RANGE, one list row (tap-to-IM), or one row's OFFER / REQUEST button. The plot itself is read, not pressed. */
+/** One hit on the radar view — BACK, RANGE, OBJECTS, one list row (tap-to-IM), or one row's OFFER / REQUEST button. The plot itself is read, not pressed. */
 sealed interface RadarPanelHit {
     /** BACK — closes the radar view (the panel hides with it, like the chat view's DONE). */
     data object Back : RadarPanelHit
@@ -244,6 +244,14 @@ sealed interface RadarPanelHit {
      * M6 step 28.
      */
     data object Range : RadarPanelHit
+
+    /**
+     * OBJECTS — opens the objects list (M6 step 141,
+     * docs/M6-OBJECTS.md): the flat viewer's Objects
+     * screen over the live snapshot, a sub-view of the
+     * radar view — BACK on that list returns here.
+     */
+    data object Objects : RadarPanelHit
 
     /** One list row — opens that resident's IM thread. */
     data class Row(val index: Int) : RadarPanelHit
@@ -299,6 +307,19 @@ object RadarPanelLayout {
      */
     val rangeButton = PanelRect(0.4766f, 0.6642f, 0.4766f, 0.0859f)
 
+    /**
+     * OBJECTS — under the list, below BACK (M6 step 141):
+     * the objects-list switch, full list width. It sits
+     * below BACK's end (0.8516) and above the status line
+     * (0.935), clear of both — and clear of the plot, which
+     * ends at x 0.4375 while this button starts at 0.4766.
+     * The chat view is full and the radar is the "what is
+     * around me" view, so the objects list opens from here,
+     * not from a face button (all four are bound: A jumps,
+     * B flies, X is this view, Y is the chat view).
+     */
+    val objectsButton = PanelRect(0.4766f, 0.8594f, 0.4766f, 0.0625f)
+
     /** One list row's rect: the list's width, the header's row below the header, then down. */
     fun rowRect(index: Int): PanelRect =
         PanelRect(listArea.x, listArea.y + (index + 1) * rowPitch, listArea.w, rowPitch)
@@ -347,6 +368,7 @@ object RadarPanelLayout {
     fun rect(hit: RadarPanelHit): PanelRect = when (hit) {
         RadarPanelHit.Back -> backButton
         RadarPanelHit.Range -> rangeButton
+        RadarPanelHit.Objects -> objectsButton
         is RadarPanelHit.Row -> rowRect(hit.index)
         is RadarPanelHit.Offer -> offerButton(hit.index)
         is RadarPanelHit.Request -> requestButton(hit.index)
@@ -367,6 +389,7 @@ object RadarPanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return RadarPanelHit.Back
         if (rangeButton.contains(u, v)) return RadarPanelHit.Range
+        if (objectsButton.contains(u, v)) return RadarPanelHit.Objects
         for (i in 0 until min(rowCount, RADAR_LIST_ROWS)) {
             if (requestButton(i).contains(u, v)) return RadarPanelHit.Request(i)
             if (offerButton(i).contains(u, v)) return RadarPanelHit.Offer(i)
@@ -670,6 +693,25 @@ fun renderRadarPanelPixels(
     val rangeLabel = if (state.mode == RadarRangeMode.REGION) "RANGE: REGION" else "RANGE: NEARBY"
     val rangeY = gy + (gh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, rangeLabel, valueScale, gx + gw / 2, rangeY, BUTTON_TEXT)
+
+    // OBJECTS: the objects-list switch (M6 step 141), teal,
+    // under the list below BACK — full list width, so the
+    // label reads at a glance. It draws even while the list
+    // is empty: the wearer opens it to see that, not only
+    // to check the button is there.
+    val (jx, jy, jw, jh) = intArrayOf(
+        (RadarPanelLayout.objectsButton.x * width).toInt(),
+        (RadarPanelLayout.objectsButton.y * height).toInt(),
+        (RadarPanelLayout.objectsButton.w * width).toInt(),
+        (RadarPanelLayout.objectsButton.h * height).toInt(),
+    )
+    val objectsHovered = state.hover?.let { RadarPanelLayout.objectsButton.contains(it.u, it.v) } ?: false
+    fillRect(pixels, width, height, jx, jy, jw, jh, if (objectsHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (objectsHovered) {
+        drawRectOutline(pixels, width, height, jx, jy, jw, jh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val objectsY = jy + (jh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "OBJECTS", valueScale, jx + jw / 2, objectsY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

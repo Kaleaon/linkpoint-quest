@@ -55,6 +55,9 @@ import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
 import app.linkpoint.quest.xr.CoarseNearby
+import app.linkpoint.quest.xr.ObjectsPanelHit
+import app.linkpoint.quest.xr.ObjectsPanelLayout
+import app.linkpoint.quest.xr.ObjectsPanelState
 import app.linkpoint.quest.xr.RadarOfferAction
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
@@ -70,6 +73,14 @@ import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRequestAction
 import app.linkpoint.quest.xr.radarRowsFor
+import app.linkpoint.quest.xr.objectRows
+import app.linkpoint.quest.xr.objectsCounts
+import app.linkpoint.quest.xr.objectsHeaderLine
+import app.linkpoint.quest.xr.objectsPageCount
+import app.linkpoint.quest.xr.objectsPageDown
+import app.linkpoint.quest.xr.objectsPageRows
+import app.linkpoint.quest.xr.objectsPageUp
+import app.linkpoint.quest.xr.renderObjectsPanelPixels
 import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.AttachmentFaceTextures
@@ -2261,6 +2272,30 @@ class QuestVrActivity : Activity() {
     private var radarStatusError: Boolean = false
 
     /**
+     * Whether the panel shows the objects list instead of the
+     * radar view (M6 step 141 — docs/M6-OBJECTS.md): the
+     * flat viewer's Objects screen over the live snapshot, a
+     * sub-view of the radar view — BACK on the list returns
+     * to the radar, and the radar closing closes it. Volatile:
+     * the frame loop thread reads it (the pixels provider)
+     * while the loop thread writes it (a panel click); the
+     * loop thread also writes it so the next frame's pixels
+     * switch at once. The list itself is read fresh from the
+     * snapshot each frame, never stored — only the page and
+     * the status stand here.
+     */
+    @Volatile
+    var objectsOpen: Boolean = false
+        private set
+
+    /** The objects list's page (M6 step 141) — loop-thread only, like the view flag above. */
+    private var objectsPage: Int = 0
+
+    /** The objects list's status line (M6 step 141) — loop-thread only, like the view flag above. */
+    private var objectsStatus: String = ""
+    private var objectsStatusError: Boolean = false
+
+    /**
      * The latest coarse nearby list (M6 step 28 —
      * docs/M6-COARSE-NEARBY.md): the whole region's
      * residents from the simulator's CoarseLocationUpdate,
@@ -2288,6 +2323,15 @@ class QuestVrActivity : Activity() {
      */
     private var lastRadarPixels: ByteArray? = null
     private var lastRadarState: RadarPanelState? = null
+
+    /**
+     * The last objects-list pixels rendered for the panel +
+     * the state they were rendered from (M6 step 141) —
+     * loop-thread only, the objects half of the radar's
+     * cache above.
+     */
+    private var lastObjectsPixels: ByteArray? = null
+    private var lastObjectsState: ObjectsPanelState? = null
 
     /**
      * Whether the panel shows the IM view instead of the chat
@@ -6495,6 +6539,40 @@ class QuestVrActivity : Activity() {
             lastTeleportState = state
             return pixels
         }
+        if (objectsOpen) {
+            // The objects list (M6 step 141): the flat
+            // viewer's Objects screen over the live snapshot —
+            // the rows are read fresh each frame, so an object
+            // rezzing or leaving moves the list the frame the
+            // feed says so, and the page clamps here (a page
+            // that emptied under the wearer never reads past
+            // the list). With no snapshot yet (not connected)
+            // the list is empty and the header counts zeros —
+            // the view can only be open while the radar is,
+            // and the radar needs a session, so this is the
+            // between-regions moment, not a broken view.
+            val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition())
+            val pageCount = objectsPageCount(allRows.size)
+            if (objectsPage >= pageCount) objectsPage = pageCount - 1
+            val state = ObjectsPanelState(
+                rows = objectsPageRows(allRows, objectsPage),
+                page = objectsPage,
+                pageCount = pageCount,
+                header = objectsHeaderLine(objectsCounts(snapshotObjects)),
+                hover = hover,
+                status = objectsStatus,
+                statusError = objectsStatusError,
+            )
+            val cached = lastObjectsPixels
+            if (cached != null && lastObjectsState == state) return cached
+            val pixels = renderObjectsPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastObjectsPixels = pixels
+            lastObjectsState = state
+            return pixels
+        }
         if (radarOpen) {
             // The radar view (M6 step 27, RANGE in step 28):
             // the north-up plot of the nearby residents + the
@@ -10123,6 +10201,51 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The objects list (M6 step 141) — a sub-view of the
+        // radar view, so this branch runs before the radar's:
+        // a row tap opens the inspector for that object (the
+        // row's full id — the touch path's open, same id), a
+        // tap on a row with no full id yet refuses "NO OBJECT
+        // ID" on the view's status line instead of opening an
+        // inspector for an id the shell does not have, PREV /
+        // NEXT walk the pages, and BACK returns to the radar
+        // view. The rows are the live snapshot's, re-read
+        // here like the pixels provider reads them — a row
+        // that left the region since the last frame is not
+        // here to tap.
+        if (objectsOpen && keyboardField == null) {
+            val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition())
+            val pageRows = objectsPageRows(allRows, objectsPage)
+            when (val hit = ObjectsPanelLayout.hitAt(click.u, click.v, pageRows.size)) {
+                null -> return
+                ObjectsPanelHit.Back -> {
+                    objectsOpen = false
+                    objectsPage = 0
+                    objectsStatus = ""
+                    objectsStatusError = false
+                }
+                ObjectsPanelHit.Prev -> {
+                    objectsPage = objectsPageUp(objectsPage)
+                }
+                ObjectsPanelHit.Next -> {
+                    objectsPage = objectsPageDown(objectsPage, allRows.size)
+                }
+                is ObjectsPanelHit.ObjectRow -> {
+                    val row = pageRows.getOrNull(hit.index) ?: return
+                    val id = row.fullId
+                    if (id == null) {
+                        objectsStatus = "NO OBJECT ID"
+                        objectsStatusError = true
+                    } else {
+                        objectsStatus = ""
+                        objectsStatusError = false
+                        openObjectInspect(id)
+                    }
+                }
+            }
+            return
+        }
         // The radar view (M6 step 27, RANGE in step 28, the
         // row's OFFER button in step 112, the row's REQUEST
         // button in step 123): BACK, RANGE, one list row
@@ -10161,6 +10284,16 @@ class QuestVrActivity : Activity() {
                         RadarRangeMode.NEARBY
                     }
                     radarStatus = ""
+                }
+                RadarPanelHit.Objects -> {
+                    // The objects list (M6 step 141) — a sub-view
+                    // of the radar view: it opens on the same
+                    // panel, on the first page, with a clear
+                    // status; BACK on the list returns here.
+                    objectsOpen = true
+                    objectsPage = 0
+                    objectsStatus = ""
+                    objectsStatusError = false
                 }
                 is RadarPanelHit.Offer -> {
                     val row = rows.getOrNull(hit.index) ?: return
@@ -17254,12 +17387,22 @@ class QuestVrActivity : Activity() {
      * view with its role-assign picker, and the roles view with
      * its powers view, powers editor, role create and its delete
      * / rename / description / title arms — each with its own
-     * close block, in this step's shape, view by view.
+     * close block, in this step's shape, view by view. The
+     * objects list goes with it too (M6 step 141) — a sub-view
+     * of the radar view, so it closes with the chat panel.
      */
     private fun closeChatPanel() {
         chatOpen = false
         radarOpen = false
         radarStatus = ""
+        // The objects list goes with it too (M6, step 141) —
+        // it is a sub-view of the radar view, so it closes
+        // with the chat panel; the list is live from the
+        // snapshot, so nothing stands to keep, and the page
+        // resets. The status stands across a panel close for
+        // the teardown (M6 step 115, the send-names rule).
+        objectsOpen = false
+        objectsPage = 0
         // The keyboard goes with the panel — and our typing
         // ends with it (M6 step 78).
         stopTyping()
@@ -17691,6 +17834,15 @@ class QuestVrActivity : Activity() {
     private fun closeRadarPanel() {
         radarOpen = false
         radarStatus = ""
+        // The objects list goes with the radar view too (M6
+        // step 141) — it is a sub-view of the radar view, so
+        // it closes with it; the page resets, so a reopened
+        // list starts on the first page. The status stands
+        // across a panel close for the teardown (M6 step 115,
+        // the send-names rule — the "NO OBJECT ID" refusal
+        // names a tap that already happened).
+        objectsOpen = false
+        objectsPage = 0
         // The lure arm goes with the radar view too (M6
         // step 112) — a standing message can never fire
         // later by surprise — and the keyboard goes with
@@ -18811,6 +18963,13 @@ class QuestVrActivity : Activity() {
                     rolesStatusError = false
                     muteListStatus = ""
                     muteListStatusError = false
+                    // The objects list's status goes with it too
+                    // (M6 step 141): "NO OBJECT ID" names a tap
+                    // that already happened, and the list is live
+                    // from the next login's snapshot — the refusal
+                    // belongs to the old session, not the new one.
+                    objectsStatus = ""
+                    objectsStatusError = false
                     // The group-pay arm goes with it too (M6 steps
                     // 108/109): a standing payment draft can never
                     // fire later by surprise (the memo doc's rule),
@@ -19735,6 +19894,15 @@ class QuestVrActivity : Activity() {
                         chatOpen = false
                         radarOpen = false
                         radarStatus = ""
+                        // The objects list goes with it too (M6
+                        // step 141) — it is a view of the old
+                        // region's objects, so it closes with the
+                        // radar; the page and the status clear
+                        // with it.
+                        objectsOpen = false
+                        objectsPage = 0
+                        objectsStatus = ""
+                        objectsStatusError = false
                         lastCoarseNearby = CoarseNearby.EMPTY
                         radarRange = RadarRangeMode.NEARBY
                         chatDraft = ""

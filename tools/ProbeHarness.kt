@@ -803,6 +803,25 @@ import app.linkpoint.quest.xr.groupSearchPageRows
 import app.linkpoint.quest.xr.groupSearchRowText
 import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_PERSON_ID
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.PeopleSearchPanelHit
+import app.linkpoint.quest.xr.PeopleSearchPanelLayout
+import app.linkpoint.quest.xr.PeopleSearchPanelState
+import app.linkpoint.quest.xr.PeopleSearchRow
+import app.linkpoint.quest.xr.PeopleSearchSearch
+import app.linkpoint.quest.xr.peopleSearchDisplayName
+import app.linkpoint.quest.xr.peopleSearchNameValid
+import app.linkpoint.quest.xr.peopleSearchPageCount
+import app.linkpoint.quest.xr.peopleSearchPageRows
+import app.linkpoint.quest.xr.peopleSearchProfileRefusal
+import app.linkpoint.quest.xr.peopleSearchRowText
+import app.linkpoint.quest.xr.peopleSearchTimedOut
+import app.linkpoint.quest.xr.renderPeopleSearchPanelPixels
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.EVENT_SEARCH_PANEL_VISIBLE_ROWS
@@ -34848,6 +34867,169 @@ fun main(args: Array<String>) {
         val ok = result is RegionConnectResult.Connected
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 189. M6, step 135 — the people directory search
+    // view from VR (docs/M6-PEOPLE-SEARCH.md): the step-134
+    // doc's named later chunk — places, events and groups
+    // have search views, people only had the by-name add.
+    // The friends list gains a SEARCH button top-right in
+    // its title row (the membership SEARCH geometry
+    // mirrored); the first tap latches the arm and opens
+    // the keyboard on PEOPLE_SEARCH_NAME, the second sends
+    // the people-directory search through the region
+    // connect's existing searchPeopleByName — no new wire,
+    // no trunk change. The answer opens over the friends
+    // list as its own view — one row per resident, the name
+    // with its online state, nine to a page — and a row tap
+    // opens that resident's profile, the search view staying
+    // open underneath so BACK from the profile returns to
+    // the results. The two people flows share the
+    // onPeopleSearchResults listener and dispatch by query
+    // id, so a friend-add search never answers the view.
+    fun peopleResults(): List<DirPeopleResult> = (0 until 20).map {
+        DirPeopleResult(dialogId(it), "First$it", "Last$it", it % 2 == 0)
+    }
+    check("peopleSearchNameValid refuses a blank name and accepts a typed one") {
+        !peopleSearchNameValid("") && !peopleSearchNameValid("   ") &&
+            peopleSearchNameValid("Pyn Resident")
+    }
+    check("people-search name cap is the longest legacy full name, 31 + 1 + 31") {
+        PEOPLE_SEARCH_NAME_MAX_LENGTH == 63 &&
+            PEOPLE_SEARCH_NAME_MAX_LENGTH == FRIEND_ADD_NAME_MAX_LENGTH
+    }
+    check("peopleSearchTimedOut waits the base's fifteen seconds, and no search never times out") {
+        val search = PeopleSearchSearch(chatOther, "Pyn Resident", 1000L)
+        PEOPLE_SEARCH_TIMEOUT_MS == 15_000L &&
+            !peopleSearchTimedOut(search, 1000L + 14_999L) &&
+            peopleSearchTimedOut(search, 1000L + 15_000L) &&
+            peopleSearchTimedOut(search, 1000L + 15_001L) &&
+            !peopleSearchTimedOut(null, 1000L + 60_000L)
+    }
+    check("people-search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
+        PEOPLE_SEARCH_STATUS_SEARCHING == "SEARCHING..." &&
+            PEOPLE_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
+    }
+    check("peopleSearchDisplayName reads a blank name as UNNAMED and a real name verbatim") {
+        peopleSearchDisplayName("") == "UNNAMED" &&
+            peopleSearchDisplayName("   ") == "UNNAMED" &&
+            peopleSearchDisplayName("Pyn Resident") == "Pyn Resident"
+    }
+    check("peopleSearchProfileRefusal refuses the zero UUID and nothing else") {
+        peopleSearchProfileRefusal(UUID(0, 0)) == PEOPLE_SEARCH_STATUS_NO_PERSON_ID &&
+            peopleSearchProfileRefusal(UUID(0, 0)) == "NO PERSON ID" &&
+            peopleSearchProfileRefusal(chatOther) == null
+    }
+    check("peopleSearchRowText names the online state and the friend mark") {
+        peopleSearchRowText("Pyn Resident", true, false) == "Pyn Resident (online)" &&
+            peopleSearchRowText("Pyn Resident", false, false) == "Pyn Resident (offline)" &&
+            peopleSearchRowText("Pyn Resident", true, true) == "Pyn Resident (online) (FRIEND)" &&
+            peopleSearchRowText("UNNAMED", false, true) == "UNNAMED (offline) (FRIEND)"
+    }
+    check("peopleSearchPageCount is at least one and peopleSearchPageRows clamps a stale page into range") {
+        val rows = peopleResults()
+        peopleSearchPageCount(emptyList()) == 1 && peopleSearchPageCount(rows) == 3 &&
+            peopleSearchPageRows(rows, 0).size == 9 && peopleSearchPageRows(rows, 1).size == 9 &&
+            peopleSearchPageRows(rows, 2).size == 2 &&
+            peopleSearchPageRows(rows, 5).size == 2 && peopleSearchPageRows(rows, -1).size == 9 &&
+            peopleSearchPageRows(emptyList(), 0).isEmpty()
+    }
+    check("searchPeopleByName returns a fresh query id per search, so the two people flows never share one") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val first = rc.searchPeopleByName("Pyn Resident")
+        val second = rc.searchPeopleByName("Sen Moon")
+        val queries = created[0].sent.filter { it.id == Msg.DirFindQuery }
+            .map { WireReader(it.body).let { r -> r.uuid(); r.uuid(); r.uuid() } }
+        val ok = result is RegionConnectResult.Connected && first != null && second != null &&
+            first != second && queries.size == 2 && queries[0] == first && queries[1] == second
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("friends list SEARCH button sits top-right in the title row, and the title row between the buttons is no hit") {
+        FriendListPanelLayout.searchButton == PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f) &&
+            FriendListPanelLayout.hitAt(0.86f, 0.06f) == FriendListPanelHit.Search &&
+            FriendListPanelLayout.hitAt(0.14f, 0.06f) == FriendListPanelHit.Add &&
+            FriendListPanelLayout.hitAt(0.5f, 0.06f) == null
+    }
+    check("friends list render lights the SEARCH button while the search flow is armed") {
+        val names = mapOf(chatOther to "Pyn")
+        val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 0, 0)))
+            .listedFriends(names)
+        val plain = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows), 1024, 512,
+        )
+        val armed = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows, searchArmed = true), 1024, 512,
+        )
+        !plain.contentEquals(armed)
+    }
+    check("PeopleSearchPanelLayout hit-tests rows, footer buttons, and nothing else") {
+        PeopleSearchPanelLayout.hitAt(0.5f, 0.12f) == PeopleSearchPanelHit.Row(0) &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.56f) == PeopleSearchPanelHit.Row(8) &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.8085f) == PeopleSearchPanelHit.Back &&
+            PeopleSearchPanelLayout.hitAt(0.1641f, 0.8085f) == PeopleSearchPanelHit.Prev &&
+            PeopleSearchPanelLayout.hitAt(0.836f, 0.8085f) == PeopleSearchPanelHit.Next &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.02f) == null &&
+            PeopleSearchPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("people search render shows SEARCHING before the reply, NO PEOPLE FOUND for an empty list, and rows for a full one") {
+        val searching = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(searching = true), 1024, 512,
+        )
+        val empty = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(), 1024, 512,
+        )
+        val full = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(
+                rows = listOf(
+                    PeopleSearchRow(chatOther, "Pyn Resident", online = true),
+                    PeopleSearchRow(dialogId(5), "Sen Moon", online = false),
+                ),
+                page = 0, pageCount = 1,
+            ), 1024, 512,
+        )
+        val paged = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(
+                rows = listOf(
+                    PeopleSearchRow(chatOther, "Pyn Resident", online = true),
+                ),
+                page = 1, pageCount = 3,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        searching.size == 1024 * 512 * 4 &&
+            formCount(searching, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            !searching.contentEquals(empty) && !empty.contentEquals(full) &&
+            !full.contentEquals(paged)
+    }
+    check("people search render draws an offline row dim and an online row bright") {
+        val onlyOffline = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(
+                rows = listOf(PeopleSearchRow(chatOther, "Pyn Resident", online = false)),
+            ), 1024, 512,
+        )
+        val onlyOnline = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(
+                rows = listOf(PeopleSearchRow(chatOther, "Pyn Resident", online = true)),
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(onlyOffline, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(onlyOffline, 1024, lx, ly, lw, lh, 235, 240, 245) == 0 &&
+            formCount(onlyOnline, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(onlyOnline, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !onlyOffline.contentEquals(onlyOnline)
+    }
+    check("PEOPLE_SEARCH_NAME has no form rect and its label reads NAME") {
+        LoginFormLayout.rect(LoginFormField.PEOPLE_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PEOPLE_SEARCH_NAME !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PEOPLE_SEARCH_NAME) == "NAME"
     }
 
     println()

@@ -74,14 +74,17 @@ data class FriendListPanelState(
     val removePendingId: UUID? = null,
     val rightsArmed: Boolean = false,
     val addArmed: Boolean = false,
+    val searchArmed: Boolean = false,
 )
 
-/** One hit of the friends list — a friend row (by visible index), ADD, REMOVE, RIGHTS, or BACK. */
+/** One hit of the friends list — a friend row (by visible index), ADD, SEARCH, REMOVE, RIGHTS, or BACK. */
 sealed interface FriendListPanelHit {
     /** A tap on the [index]-th visible row — opens that friend's IM thread, or arms/confirms a removal. */
     data class Row(val index: Int) : FriendListPanelHit
     /** ADD — opens the VR keyboard for the name to offer friendship to (M6 step 104). */
     object Add : FriendListPanelHit
+    /** SEARCH — opens the VR keyboard for the name to search the people directory for (M6 step 135). */
+    object Search : FriendListPanelHit
     /** REMOVE — latches (or drops) the remove arm (M6 step 50). */
     object Remove : FriendListPanelHit
     /** RIGHTS — latches (or drops) the rights arm (M6 step 88). */
@@ -114,6 +117,21 @@ object FriendListPanelLayout {
     val addButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
+     * SEARCH — top-right in the title row, the membership
+     * list's SEARCH geometry (M6 step 117: 192×32 px at x
+     * 784..976, y 16..48): the mirror of ADD across the
+     * centred title, clear of it — the title is shorter
+     * here ("FRIENDS", seven letters) than the membership
+     * title it already clears. The hit test checks it
+     * before the rows, which start below the title row.
+     * The hit test does NOT cover it through
+     * [ImPanelLayout.hitAt] — the shared hit test must not
+     * gain a new arm — the activity checks this rect here,
+     * before delegating, on the friends list only.
+     */
+    val searchButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
+
+    /**
      * RIGHTS — bottom-right of BACK, the form's button rect
      * (M6 step 88): the mirror of REMOVE across BACK (the
      * membership button's rect, 0.7188 — the same gap from
@@ -141,6 +159,7 @@ object FriendListPanelLayout {
      */
     fun hitAt(u: Float, v: Float): FriendListPanelHit? {
         if (addButton.contains(u, v)) return FriendListPanelHit.Add
+        if (searchButton.contains(u, v)) return FriendListPanelHit.Search
         if (ImPanelLayout.friendsButton.contains(u, v)) return FriendListPanelHit.Remove
         if (rightsButton.contains(u, v)) return FriendListPanelHit.Rights
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
@@ -215,6 +234,27 @@ fun renderFriendListPanelPixels(
     }
     val addY = ay + (ah - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "ADD", valueScale, ax + aw / 2, addY, BUTTON_TEXT)
+
+    // SEARCH: teal, top-right in the title row — the
+    // membership SEARCH geometry (M6 step 117), free on
+    // this view (M6 step 135). Lit while the people-search
+    // flow is live (the name keyboard open, or a search in
+    // flight), so the wearer sees the flow's state without
+    // reading the status line.
+    val (sx, sy, sw, sh) = intArrayOf(
+        (FriendListPanelLayout.searchButton.x * width).toInt(),
+        (FriendListPanelLayout.searchButton.y * height).toInt(),
+        (FriendListPanelLayout.searchButton.w * width).toInt(),
+        (FriendListPanelLayout.searchButton.h * height).toInt(),
+    )
+    val searchHovered = state.hover?.let { FriendListPanelLayout.searchButton.contains(it.u, it.v) } ?: false
+    val searchFill = if (state.searchArmed || searchHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, sx, sy, sw, sh, searchFill)
+    if (searchHovered) {
+        drawRectOutline(pixels, width, height, sx, sy, sw, sh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val searchY = sy + (sh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "SEARCH", valueScale, sx + sw / 2, searchY, BUTTON_TEXT)
 
     // The friends: one row each, online first then by name —
     // or the empty hint when the list holds nobody yet.

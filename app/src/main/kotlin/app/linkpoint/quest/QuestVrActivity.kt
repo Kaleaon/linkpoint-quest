@@ -19,6 +19,7 @@ import android.widget.TextView
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
+import app.linkpoint.core.model.DirPeopleResult
 import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
@@ -489,6 +490,24 @@ import app.linkpoint.quest.xr.placeTeleportRefusal
 import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_PERSON_ID
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.PeopleSearchPanelHit
+import app.linkpoint.quest.xr.PeopleSearchPanelLayout
+import app.linkpoint.quest.xr.PeopleSearchPanelState
+import app.linkpoint.quest.xr.PeopleSearchReply
+import app.linkpoint.quest.xr.PeopleSearchRow
+import app.linkpoint.quest.xr.PeopleSearchSearch
+import app.linkpoint.quest.xr.peopleSearchDisplayName
+import app.linkpoint.quest.xr.peopleSearchNameValid
+import app.linkpoint.quest.xr.peopleSearchPageCount
+import app.linkpoint.quest.xr.peopleSearchPageRows
+import app.linkpoint.quest.xr.peopleSearchProfileRefusal
+import app.linkpoint.quest.xr.peopleSearchRowText
+import app.linkpoint.quest.xr.peopleSearchTimedOut
+import app.linkpoint.quest.xr.renderPeopleSearchPanelPixels
 import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.GroupMembersDetailHit
 import app.linkpoint.quest.xr.GroupMembersDetailLayout
@@ -1501,6 +1520,53 @@ class QuestVrActivity : Activity() {
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastGroupSearchPixels: ByteArray? = null
     private var lastGroupSearchState: GroupSearchPanelState? = null
+
+    /**
+     * The people-search flow on the friends list (M6
+     * step 135 — docs/M6-PEOPLE-SEARCH.md): whether SEARCH
+     * is latched and the name draft the VR keyboard types,
+     * plus the search in flight, the reply it stashed, and
+     * the results it listed. Loop-thread only, like the
+     * group-search arm — except the search, the reply and
+     * the open flag, which are @Volatile: the region scope
+     * clears the search when the reply lands and stashes
+     * the resolved reply, while the loop thread writes the
+     * search when it goes out and applies the reply (and
+     * ages the search out) on the frame tick, so one write
+     * swaps the whole value — no torn reads. The first
+     * SEARCH tap latches the arm and opens the keyboard on
+     * PEOPLE_SEARCH_NAME for the name (the draft starts
+     * blank); DONE returns with the draft standing; the
+     * second SEARCH tap sends the people-directory search.
+     * A result-row tap opens that resident's profile (step
+     * 46); the search view stays open underneath it, so
+     * BACK from the profile returns to the results. The
+     * friend-add search shares this listener (step 104):
+     * the two searches carry distinct query ids and the
+     * listener dispatches by id, so one never answers the
+     * other. Closing the friends list (BACK, a row tap
+     * opening a thread, the chat panel closing, a fresh
+     * login) closes the search view and clears the draft,
+     * the search, the reply and the results, so a standing
+     * name can never fire later by surprise.
+     */
+    private var peopleSearchArmed: Boolean = false
+    private var peopleSearchDraft: String = ""
+    private var peopleSearchCursor: Int = 0
+    @Volatile
+    private var peopleSearchSearch: PeopleSearchSearch? = null
+    @Volatile
+    private var peopleSearchReply: PeopleSearchReply? = null
+    @Volatile
+    private var peopleSearchOpen: Boolean = false
+    private var peopleSearchResults: List<DirPeopleResult> = emptyList()
+    private var peopleSearchPage: Int = 0
+    private var peopleSearchStatus: String = ""
+    private var peopleSearchStatusError: Boolean = false
+
+    /** The last search-view pixels and the last panel state rendered from them. */
+    private var lastPeopleSearchPixels: ByteArray? = null
+    private var lastPeopleSearchState: PeopleSearchPanelState? = null
 
     /**
      * The event-search flow on the teleport view (M6
@@ -4361,6 +4427,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
+                    LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchDraft
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
@@ -4396,6 +4463,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
+                    LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchCursor
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
@@ -5694,6 +5762,47 @@ class QuestVrActivity : Activity() {
             lastFriendRightsState = state
             return pixels
         }
+        if (peopleSearchOpen) {
+            // The people-search view (M6, step 135): the grid's
+            // last answer to the people-directory search, read
+            // from the live values each frame, so a reply
+            // landing while the view is open replaces the rows
+            // at once, and a row whose resident left the answer
+            // falls back to nothing, never a dead profile. The
+            // search view sits above the friends list, which
+            // stays open underneath it — this branch is checked
+            // first, so the search view wins while it is open.
+            // The profile branch sits above this one, so a
+            // profile opened from a row wins while it is open
+            // and BACK from it returns here.
+            val search = peopleSearchSearch
+            val searching = search != null
+            val rows = peopleSearchPageRows(peopleSearchResults, peopleSearchPage).map {
+                PeopleSearchRow(
+                    id = it.agentId,
+                    displayName = peopleSearchDisplayName(it.fullName),
+                    online = it.online,
+                    isFriend = friends.entries.containsKey(it.agentId),
+                )
+            }
+            val state = PeopleSearchPanelState(
+                rows = rows,
+                page = peopleSearchPage.coerceIn(0, peopleSearchPageCount(peopleSearchResults) - 1),
+                pageCount = peopleSearchPageCount(peopleSearchResults),
+                hover = hover,
+                status = peopleSearchStatus,
+                statusError = peopleSearchStatusError,
+                searching = searching,
+            )
+            val cached = lastPeopleSearchPixels
+            if (cached != null && lastPeopleSearchState == state) return cached
+            val pixels = renderPeopleSearchPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastPeopleSearchPixels = pixels
+            lastPeopleSearchState = state
+            return pixels
+        }
         if (friendsOpen) {
             // The friends list (M6 step 39): the rows are read
             // from the live friends value each frame, so a name
@@ -5716,6 +5825,11 @@ class QuestVrActivity : Activity() {
                 // standing for its second tap) or a search is
                 // in flight (M6 step 104).
                 addArmed = friendAddArmed || friendAddSearch != null,
+                // The search flow is live while SEARCH is latched
+                // (the name keyboard open, or the draft
+                // standing for its second tap) or a search is
+                // in flight (M6 step 135).
+                searchArmed = peopleSearchArmed || peopleSearchSearch != null,
             )
             val cached = lastFriendListPixels
             if (cached != null && lastFriendListState == state) return cached
@@ -9166,6 +9280,52 @@ class QuestVrActivity : Activity() {
         // latched a row tap opens the rights editor for that
         // friend, never a thread — and the two arms are a
         // two-way radio, latching one disarms the other.
+        // The people-search view (M6, step 135): the search
+        // results, or one resident's profile over them — the
+        // click goes to its hits instead, and never to the
+        // keyboard while the keyboard is down (SEARCH opens
+        // the keyboard on PEOPLE_SEARCH_NAME — while it is up
+        // the keyboard block above owns the clicks). A row tap
+        // opens that resident's profile; a tap on a carried
+        // hit with no id refuses "NO PERSON ID" and opens
+        // nothing; the search view stays open underneath the
+        // profile, so BACK from it returns to the results.
+        // PREV / NEXT walk the pages (a no-op past either
+        // end); BACK closes the search view back to the
+        // friends list.
+        if (peopleSearchOpen && keyboardField == null) {
+            val hit = PeopleSearchPanelLayout.hitAt(click.u, click.v) ?: return
+            when (hit) {
+                is PeopleSearchPanelHit.Row -> {
+                    val rows = peopleSearchPageRows(peopleSearchResults, peopleSearchPage)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    // M6 step 133 — a carried hit with no id
+                    // refuses its profile: a profile for the
+                    // zero UUID is a profile of nobody, so the
+                    // status names it and nothing opens. The
+                    // row still lists, so the wearer learns why
+                    // instead of tapping a dead row.
+                    val refusal = peopleSearchProfileRefusal(row.agentId)
+                    if (refusal != null) {
+                        peopleSearchStatus = refusal
+                        peopleSearchStatusError = true
+                        return
+                    }
+                    peopleSearchStatus = ""
+                    peopleSearchStatusError = false
+                    openProfile(row.agentId)
+                }
+                PeopleSearchPanelHit.Prev -> {
+                    peopleSearchPage = (peopleSearchPage - 1).coerceAtLeast(0)
+                }
+                PeopleSearchPanelHit.Next -> {
+                    peopleSearchPage = (peopleSearchPage + 1)
+                        .coerceAtMost(peopleSearchPageCount(peopleSearchResults) - 1)
+                }
+                PeopleSearchPanelHit.Back -> clearPeopleSearch()
+            }
+            return
+        }
         if (friendsOpen && keyboardField == null) {
             when (val hit = FriendListPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
@@ -9191,6 +9351,32 @@ class QuestVrActivity : Activity() {
                     }
                     searchFriendByName()
                 }
+                FriendListPanelHit.Search -> {
+                    // SEARCH (M6 step 135): opens the people
+                    // search — the first tap latches the arm and
+                    // opens the keyboard on PEOPLE_SEARCH_NAME for
+                    // the name (the draft starts blank); DONE
+                    // returns with the draft standing; the second
+                    // tap sends the people-directory search. A
+                    // search in flight makes the tap inert — the
+                    // wearer waits for the grid, never queues a
+                    // second search behind the first. The
+                    // friend-add search does not block it: the two
+                    // searches carry distinct query ids and the
+                    // listener dispatches by id.
+                    if (peopleSearchSearch != null) return
+                    if (!peopleSearchArmed) {
+                        peopleSearchArmed = true
+                        peopleSearchDraft = ""
+                        peopleSearchCursor = 0
+                        this.keyboardField = LoginFormField.PEOPLE_SEARCH_NAME
+                        keyboard.reset()
+                        friendListStatus = "TYPE A NAME"
+                        friendListStatusError = false
+                        return
+                    }
+                    searchPeopleByName()
+                }
                 FriendListPanelHit.Remove -> {
                     friendRemove = friendRemove.toggleArmed()
                     friendRightsArmed = false
@@ -9212,6 +9398,10 @@ class QuestVrActivity : Activity() {
                     // 104) — a standing name can never fire later
                     // by surprise.
                     clearFriendAdd()
+                    // The search flow goes with the view too (M6
+                    // step 135) — a standing name or a standing
+                    // search can never fire later by surprise.
+                    clearPeopleSearch()
                 }
                 is FriendListPanelHit.Row -> {
                     val names = regionConnect?.displayNames?.names ?: emptyMap()
@@ -9235,6 +9425,11 @@ class QuestVrActivity : Activity() {
                             // step 104): a standing name can never
                             // fire later by surprise.
                             clearFriendAdd()
+                            // The search flow closes with the list
+                            // too (M6 step 135): a standing name or
+                            // a standing search can never fire
+                            // later by surprise.
+                            clearPeopleSearch()
                             imStatus = ""
                         }
                         is FriendRemoveTap.FirstTap -> {
@@ -10407,6 +10602,19 @@ class QuestVrActivity : Activity() {
                         }
                         membershipStatusError = !groupSearchNameValid(groupSearchDraft)
                     }
+                    if (keyboardField == LoginFormField.PEOPLE_SEARCH_NAME) {
+                        // DONE on the people-search-name keyboard returns
+                        // to the friends list with the draft
+                        // standing: the status names the resident to
+                        // search for, so the wearer sees the name
+                        // before tapping SEARCH — or the refusal, when
+                        // the draft cannot be searched.
+                        friendListStatus = when {
+                            !peopleSearchNameValid(peopleSearchDraft) -> "TYPE A NAME"
+                            else -> "SEARCH ${peopleSearchDraft.trim()}"
+                        }
+                        friendListStatusError = !peopleSearchNameValid(peopleSearchDraft)
+                    }
                     if (keyboardField == LoginFormField.EVENT_SEARCH_NAME) {
                         // DONE on the event-search-name keyboard returns
                         // to the teleport view with the draft
@@ -10907,6 +11115,20 @@ class QuestVrActivity : Activity() {
                         groupSearchCursor = result.cursor.coerceAtMost(groupSearchDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PEOPLE_SEARCH_NAME) {
+                        // The people-search-name draft is the same, on the
+                        // PEOPLE_SEARCH_NAME field (M6 step 135): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the friends list, not the form. The
+                        // draft is trimmed to the longest legacy
+                        // full name as it is typed, so the name the
+                        // wearer sees is the name the grid gets.
+                        val result = applyKeyboardEdit(peopleSearchDraft, peopleSearchCursor, edit) ?: return
+                        peopleSearchDraft = result.text.take(PEOPLE_SEARCH_NAME_MAX_LENGTH)
+                        peopleSearchCursor = result.cursor.coerceAtMost(peopleSearchDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.EVENT_SEARCH_NAME) {
                         // The event-search-name draft is the same, on the
                         // EVENT_SEARCH_NAME field (M6 step 118): the edit
@@ -11210,6 +11432,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the membership
                 // list, never from a form tap.
                 LoginFormField.GROUP_SEARCH_NAME -> {}
+                // PEOPLE SEARCH NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 135):
+                // the keyboard opens on it from the friends
+                // list, never from a form tap.
+                LoginFormField.PEOPLE_SEARCH_NAME -> {}
                 // EVENT SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 118):
                 // the keyboard opens on it from the teleport
@@ -12560,6 +12787,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the people-search reply and ages the search
+     * out (M6 step 135 — docs/M6-PEOPLE-SEARCH.md) — loop
+     * thread, on the frame tick, the same shape as
+     * onGroupSearchTick: the region scope stashes the
+     * resolved reply when it lands; this tick picks it up
+     * on the next frame and applies it — the results replace
+     * the rows at once, in the grid's order, and the view
+     * says "NO PEOPLE FOUND" when the grid answered with
+     * none — then a search that outlives its fifteen
+     * seconds ages out with "NO ANSWER" and the pending
+     * search clears, so the wearer retries. A reply stashed
+     * while the search view was open applies even though
+     * the tick runs a frame later; closing the view clears
+     * the stash, so a late reply for a closed view never
+     * replaces the rows. The reply's query id is matched to
+     * the pending search first: a reply for a search that
+     * already timed out or closed is dropped, never applied.
+     * A new reply never closes an open profile: the profile
+     * is the cache's, not the search's — a resident who left
+     * the answer still has a profile, and its own re-ask
+     * keeps it honest.
+     */
+    private fun onPeopleSearchTick() {
+        val reply = peopleSearchReply
+        if (reply != null) {
+            peopleSearchReply = null
+            val pending = peopleSearchSearch
+            if (pending != null && reply.queryId == pending.queryId) {
+                peopleSearchSearch = null
+                peopleSearchResults = reply.results
+                peopleSearchPage = 0
+                peopleSearchStatus = if (reply.results.isEmpty()) "NO PEOPLE FOUND" else ""
+                peopleSearchStatusError = false
+            }
+            return
+        }
+        val pending = peopleSearchSearch
+        if (pending != null && peopleSearchTimedOut(pending, System.currentTimeMillis())) {
+            peopleSearchSearch = null
+            peopleSearchStatus = PEOPLE_SEARCH_STATUS_NO_ANSWER
+            peopleSearchStatusError = true
+        }
+    }
+
+    /**
      * Applies the event-search reply and ages the search
      * out (M6 step 118 — docs/M6-EVENT-SEARCH.md) — loop
      * thread, on the frame tick, the same shape as
@@ -13704,6 +13976,79 @@ class QuestVrActivity : Activity() {
         joiningGroupName = groupName
         groupSearchStatus = "JOINING ${groupName.uppercase()}"
         groupSearchStatusError = false
+    }
+
+    /**
+     * Clears the people-search flow (M6 step 135) — loop
+     * thread. The search view closes, the arm disarms and
+     * the draft, the search, the reply and the results clear
+     * together: a standing name or a standing search can
+     * never fire later by surprise, and a reply landing
+     * after the close finds no pending search and drops.
+     * Called from every site that closes the friends list
+     * (the search view's BACK, the friends list's BACK, a
+     * row tap opening a thread, the chat panel closing, a
+     * fresh login). A profile opened from a result row is
+     * NOT closed here — it sits over the view, and BACK
+     * from it returns to the results.
+     */
+    private fun clearPeopleSearch() {
+        peopleSearchOpen = false
+        peopleSearchArmed = false
+        peopleSearchDraft = ""
+        peopleSearchCursor = 0
+        peopleSearchSearch = null
+        peopleSearchReply = null
+        peopleSearchResults = emptyList()
+        peopleSearchPage = 0
+        peopleSearchStatus = ""
+        peopleSearchStatusError = false
+    }
+
+    /**
+     * Sends the people-directory search for the typed name
+     * (M6 step 135 — docs/M6-PEOPLE-SEARCH.md) — loop
+     * thread, the second SEARCH tap. A blank draft refuses
+     * with "TYPE A NAME" and stays armed, so the wearer
+     * types the name instead of searching nothing; a search
+     * already in flight makes the tap inert (the button
+     * stays lit while it runs). Otherwise the search goes
+     * out (a reliable DirFindQuery, Low 31, flags PEOPLE =
+     * 1) through the region connect's existing
+     * `searchPeopleByName` — the friend-add search's send,
+     * no new wire — and the reply lands on the shared
+     * `onPeopleSearchResults` listener, which dispatches by
+     * query id to this flow's stash for the frame tick to
+     * apply. A search that never went out ("NOT CONNECTED")
+     * stays armed with the draft standing, so the wearer
+     * retries; a search that went out disarms and clears
+     * the draft — the name rides in the pending search now
+     * — opens the search view over the friends list, and
+     * says "SEARCHING..." until the grid answers.
+     */
+    private fun searchPeopleByName() {
+        val name = peopleSearchDraft.trim()
+        if (!peopleSearchNameValid(name)) {
+            friendListStatus = "TYPE A NAME"
+            friendListStatusError = true
+            return
+        }
+        if (peopleSearchSearch != null) return
+        val queryId = regionConnect?.searchPeopleByName(name)
+        if (queryId == null) {
+            friendListStatus = "NOT CONNECTED"
+            friendListStatusError = true
+            return
+        }
+        peopleSearchSearch = PeopleSearchSearch(queryId, name, System.currentTimeMillis())
+        peopleSearchArmed = false
+        peopleSearchDraft = ""
+        peopleSearchCursor = 0
+        peopleSearchOpen = true
+        peopleSearchResults = emptyList()
+        peopleSearchPage = 0
+        peopleSearchStatus = PEOPLE_SEARCH_STATUS_SEARCHING
+        peopleSearchStatusError = false
     }
 
     /**
@@ -16738,6 +17083,11 @@ class QuestVrActivity : Activity() {
         // standing name can never fire later by surprise,
         // and a search in flight dies with the panel.
         clearFriendAdd()
+        // The search flow goes with it too (M6 step 135) —
+        // a standing name or a standing search never stands
+        // while the panel is down, and a search in flight
+        // dies with the panel.
+        clearPeopleSearch()
         // The resident profile goes with it too (M6 step 46)
         // — it is a sub-view of the IM thread view, so it
         // closes with the chat panel; the cache stands, and
@@ -18508,7 +18858,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -19046,6 +19396,13 @@ class QuestVrActivity : Activity() {
                         // offering the old name — and a search in
                         // flight dies with the old account.
                         clearFriendAdd()
+                        // The search flow goes with it too (M6 step
+                        // 135): it names a resident the wearer was
+                        // searching for from the old account's list,
+                        // so a fresh login disarms it instead of
+                        // listing the old name — and a search in
+                        // flight dies with the old account.
+                        clearPeopleSearch()
                         // The friend-answer notice goes with the
                         // old account too (M6 step 80): it names
                         // a resident who answered the old
@@ -19725,28 +20082,46 @@ class QuestVrActivity : Activity() {
                                         runOnUiThread { renderStatus() }
                                     }
                                 },
-                                // Friend-add people search (M6 step
-                                // 104 — docs/M6-FRIEND-ADD-BY-NAME.md):
-                                // a DirPeopleReply answering the
-                                // search in flight resolves on the
-                                // region scope and stashes the exact
-                                // match for the loop thread's frame
-                                // tick to offer — the offer itself,
-                                // and the status line it writes,
-                                // stay loop-thread work. A reply for
-                                // a search that is no longer pending
+                                // People-directory replies (M6 step
+                                // 104 — docs/M6-FRIEND-ADD-BY-NAME.md;
+                                // M6 step 135 — docs/M6-PEOPLE-SEARCH.
+                                // md): two flows share this listener —
+                                // the friend-add search and the people
+                                // search view — and it dispatches by
+                                // query id. A DirPeopleReply answering
+                                // the view's search in flight stashes
+                                // the reply's rows for the loop
+                                // thread's frame tick to list; a reply
+                                // answering the add's search resolves
+                                // on the region scope and stashes the
+                                // exact match for the add's tick to
+                                // offer — the offer itself, and the
+                                // status line it writes, stay
+                                // loop-thread work. A reply for a
+                                // search that is no longer pending
                                 // (aged out, or closed with the
                                 // friends list) drops by query id —
-                                // a late reply never offers.
+                                // a late reply never offers or lists.
+                                // The two searches carry distinct
+                                // random query ids, so one never
+                                // answers the other.
                                 onPeopleSearchResults = { reply ->
-                                    val pending = friendAddSearch
-                                    if (pending != null && reply.queryId == pending.queryId) {
-                                        friendAddSearch = null
-                                        friendAddReply = FriendAddReply(
-                                            pending.name,
-                                            exactPeopleMatch(pending.name, reply.results),
-                                            exactPeopleMatchHasNoId(pending.name, reply.results),
+                                    val viewPending = peopleSearchSearch
+                                    if (viewPending != null && reply.queryId == viewPending.queryId) {
+                                        peopleSearchSearch = null
+                                        peopleSearchReply = PeopleSearchReply(
+                                            viewPending.queryId, reply.results,
                                         )
+                                    } else {
+                                        val pending = friendAddSearch
+                                        if (pending != null && reply.queryId == pending.queryId) {
+                                            friendAddSearch = null
+                                            friendAddReply = FriendAddReply(
+                                                pending.name,
+                                                exactPeopleMatch(pending.name, reply.results),
+                                                exactPeopleMatchHasNoId(pending.name, reply.results),
+                                            )
+                                        }
                                     }
                                 },
                                 // A group-directory reply (M6,

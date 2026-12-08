@@ -1,6 +1,6 @@
 # M6, step 139 — teleport to a resident from VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote TBD). Still
+Landed Dec 8, 2026 (remote f6b1b3585de91a2036d2c2148e6e04adb13fe34d). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The flat viewer's RadarTeleportDialog carries four actions —

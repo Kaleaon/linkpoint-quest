@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.image.TextureData
 import java.util.UUID
 import kotlin.math.max
 
@@ -22,7 +23,10 @@ import kotlin.math.max
  * The view: NAME / BORN / PARTNER / ABOUT (wrapped, up to
  * four lines) / URL — one line each in the log's area, the
  * offer detail's shape (docs/M6-CHAT.md, step 9), so the
- * detail views can never drift — plus OFFER TELEPORT, MUTE,
+ * detail views can never drift — plus the resident's profile
+ * picture in the top-right square (M6, step 96 —
+ * docs/M6-PROFILE-PICTURE.md), the field rows narrowing to
+ * its left edge while a record stands — plus OFFER TELEPORT, MUTE,
  * PAY and ADD FRIEND on the composer row (M6, steps 47, 53,
  * 49 and 80), the invitation to the peer, the mute for them,
  * the gift to them, and the friendship offer — and EDIT ABOUT
@@ -108,7 +112,13 @@ import kotlin.math.max
  * is entering the new profile URL); [urlDraft] the draft, so
  * the button reads lit while the arm stands. The two edit
  * buttons share the band (M6 step 87): EDIT ABOUT the left
- * half, EDIT URL the right half.
+ * half, EDIT URL the right half. [picture] is the resident's
+ * decoded profile picture (M6 step 96 — docs/M6-PROFILE-PICTURE.md),
+ * or null while it has not landed yet; [pictureFailed] while
+ * its fetch failed — the box reads "NO PICTURE" then, and
+ * "LOADING" while neither stands. Both ride the state so a
+ * picture landing (or failing) re-renders the panel the same
+ * frame — the activity's pixels cache keys on this state.
  */
 data class ProfilePanelState(
     val displayName: String = "",
@@ -130,6 +140,8 @@ data class ProfilePanelState(
     val aboutDraft: String = "",
     val editUrlArmed: Boolean = false,
     val urlDraft: String = "",
+    val picture: TextureData? = null,
+    val pictureFailed: Boolean = false,
 )
 
 /** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, or RETRY. */
@@ -300,6 +312,24 @@ object ProfilePanelLayout {
     val aboutArea = PanelRect(0.0469f, 0.3438f, 0.9062f, 0.2188f)
     /** URL — the profile URL, or "-" when blank. */
     val urlRow = PanelRect(0.0469f, 0.5703f, 0.9062f, 0.0547f)
+    /**
+     * The profile picture box (M6 step 96 —
+     * docs/M6-PROFILE-PICTURE.md): the top-right square,
+     * 152×152 px at the default panel size (x 824..976, y
+     * 20..172), its right edge the rows' right edge (within
+     * a pixel — the rows' 0.9062 width truncates a pixel
+     * short at 1024 wide), its bottom 4 px clear of the ABOUT area (which starts at y
+     * 176) — so the NAME / BORN / PARTNER rows and the ABOUT
+     * label narrow to its left edge while it shows
+     * ([profileFieldMaxChars]), and the ABOUT lines and the
+     * URL keep their full width below it. The fractions are
+     * exact (824/1024, 20/512, 152/1024, 152/512), so the
+     * pixel rect is the same at any panel size the layout
+     * scales to. It draws whenever a record stands — the
+     * picture, "LOADING", or "NO PICTURE" — and never while
+     * the profile itself is loading or failed.
+     */
+    val pictureBox = PanelRect(0.8046875f, 0.0390625f, 0.1484375f, 0.296875f)
     /**
      * OFFER TELEPORT — the left quarter of the composer row
      * (M6, step 47): the peer's id is known even while the
@@ -488,6 +518,13 @@ fun renderProfilePanelPixels(
         // record exists yet.
         entry != null -> {
             val maxChars = max(1, lw / (6 * lineScale))
+            // The field rows narrow while the picture box shows
+            // (M6 step 96): the NAME / BORN / PARTNER rows and
+            // the ABOUT label end at the box's left edge, so no
+            // text ever runs under the picture. The ABOUT lines
+            // and the URL sit below the box and keep the full
+            // width — [maxChars] is theirs, never the rows'.
+            val fieldMaxChars = profileFieldMaxChars(width, height, profilePictureVisible(entry))
             // NAME / BORN / PARTNER — one line each, in the
             // layout's rows. A blank born-on reads "-"; a
             // partner reads "-" when the grid named none (the
@@ -509,7 +546,7 @@ fun renderProfilePanelPixels(
                 val y = (row.y * height).toInt() +
                     (linePitch - 7 * lineScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
+                    pixels, width, height, line.take(fieldMaxChars),
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
@@ -520,12 +557,12 @@ fun renderProfilePanelPixels(
                 (linePitch - 7 * lineScale) / 2
             if (entry.aboutText.isBlank()) {
                 drawText(
-                    pixels, width, height, "ABOUT: -",
+                    pixels, width, height, "ABOUT: -".take(fieldMaxChars),
                     lineScale, lx, aboutLabelY, VALUE_TEXT,
                 )
             } else {
                 drawText(
-                    pixels, width, height, "ABOUT:",
+                    pixels, width, height, "ABOUT:".take(fieldMaxChars),
                     lineScale, lx, aboutLabelY, VALUE_TEXT,
                 )
                 val aboutLines = profileAboutLines(entry.aboutText, maxChars)
@@ -546,6 +583,41 @@ fun renderProfilePanelPixels(
                 "URL: ${entry.profileUrl.ifBlank { "-" }}".take(maxChars),
                 lineScale, lx, urlY, VALUE_TEXT,
             )
+            // The picture box (M6 step 96): the top-right
+            // square, drawn after the field rows so it covers
+            // any text that would run under it — the rows are
+            // capped at its left edge already, so nothing is
+            // lost. The outline is the panel's box border; the
+            // picture blits inside it, nearest-neighbour from
+            // the decoded level-0 pixels. "LOADING" while the
+            // fetch is in flight, "NO PICTURE" when the
+            // resident has none (a zero image id) or the fetch
+            // failed — both fit the box at line type ("NO
+            // PICTURE" is 10 chars, 120 px against the 148 px
+            // interior at the default panel size).
+            val (qx, qy, qw, qh) = intArrayOf(
+                (ProfilePanelLayout.pictureBox.x * width).toInt(),
+                (ProfilePanelLayout.pictureBox.y * height).toInt(),
+                (ProfilePanelLayout.pictureBox.w * width).toInt(),
+                (ProfilePanelLayout.pictureBox.h * height).toInt(),
+            )
+            val outline = pxScale(2, height)
+            drawRectOutline(pixels, width, height, qx, qy, qw, qh, outline, BOX_BORDER)
+            val boxLabelY = qy + (qh - 7 * lineScale) / 2
+            when {
+                state.picture != null -> blitTextureData(
+                    pixels, width, height, state.picture,
+                    qx + outline, qy + outline, qw - 2 * outline, qh - 2 * outline,
+                )
+                state.pictureFailed || entry.imageId == UUID(0, 0) -> drawTextCentred(
+                    pixels, width, height, "NO PICTURE", lineScale,
+                    qx + qw / 2, boxLabelY, LABEL_TEXT,
+                )
+                else -> drawTextCentred(
+                    pixels, width, height, "LOADING", lineScale,
+                    qx + qw / 2, boxLabelY, LABEL_TEXT,
+                )
+            }
         }
         state.loading -> {
             drawTextCentred(

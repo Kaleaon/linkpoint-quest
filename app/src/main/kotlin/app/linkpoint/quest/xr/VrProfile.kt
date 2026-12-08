@@ -28,7 +28,11 @@ import java.util.UUID
  * at once, and an unresolved resident reads "Resident", never a
  * UUID. The partner's name resolves the same way — the activity
  * asks for it when the profile lands — and a partner id of the
- * zero UUID means no partner, never a "Resident" partner.
+ * zero UUID means no partner, never a "Resident" partner. The
+ * image id is the picture chunk's key (M6 step 96 —
+ * docs/M6-PROFILE-PICTURE.md): the panel fetches it over
+ * GetTexture and draws it in the top-right box; a zero id
+ * reads "NO PICTURE" there, never a fetch.
  *
  * The cache is this login's: a profile fetched once is kept
  * for the login, a fresh login starts empty, and a cached
@@ -65,8 +69,9 @@ const val PROFILE_ABOUT_MAX_LINES: Int = 4
  * (the zero UUID when the resident has no partner), the
  * profile URL (blank when none), and the profile image's
  * asset id (the zero UUID when the resident has no profile
- * picture — the image itself is not fetched: the panel is
- * text, and a picture fetch is a later chunk). The
+ * picture — the picture chunk, M6 step 96, fetches it over
+ * GetTexture and draws it in the panel's top-right box;
+ * a zero id reads "NO PICTURE" there, never a fetch). The
  * first-life picture id and first-life about text ride too
  * (M6 step 86 — docs/M6-OWN-PROFILE-EDIT.md): an about edit
  * sends the whole record back, and a send that zeroed them

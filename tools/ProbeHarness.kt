@@ -2,6 +2,7 @@ package app.linkpoint.quest.tools
 
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.RegionEnvironment
+import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
@@ -515,8 +516,12 @@ import app.linkpoint.quest.xr.ProfilePanelHit
 import app.linkpoint.quest.xr.ProfilePanelLayout
 import app.linkpoint.quest.xr.ProfilePanelState
 import app.linkpoint.quest.xr.VrProfile
+import app.linkpoint.quest.xr.VrProfilePictures
+import app.linkpoint.quest.xr.blitTextureData
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.profileFieldMaxChars
+import app.linkpoint.quest.xr.profilePictureVisible
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -28878,6 +28883,219 @@ fun main(args: Array<String>) {
         formIs(formPx(pending, 1024, bx + 3, by + 2), 94, 234, 212) &&
             formIs(formPx(inFlight, 1024, bx + 3, by + 2), 24, 90, 84) &&
             !pending.contentEquals(inFlight)
+    }
+
+    // --- 150. M6, step 96 — the profile picture
+    // (docs/M6-PROFILE-PICTURE.md): the profile step kept
+    // the image id for this chunk, and VR had no way to see
+    // the resident's face — the panel was text. The picture
+    // fetches over GetTexture through the trunk's
+    // TextureFetcher (the baked-texture shape) and blits its
+    // decoded level-0 pixels into the panel's top-right
+    // square, the field rows narrowing to its left edge.
+    fun solidTexture(r: Int, g: Int, b: Int, w: Int = 4, h: Int = 4): TextureData {
+        val bytes = ByteArray(w * h * 4)
+        for (i in 0 until w * h) {
+            bytes[i * 4] = r.toByte()
+            bytes[i * 4 + 1] = g.toByte()
+            bytes[i * 4 + 2] = b.toByte()
+            bytes[i * 4 + 3] = 255.toByte()
+        }
+        return TextureData(w, h, false, listOf(bytes))
+    }
+    fun pictureEntry(imageId: UUID = profileImageId) = ProfileEntry(
+        profilePeerId, "Builder of small worlds.", "2007-03-14",
+        profilePartnerId, "https://example.invalid/pyn", imageId,
+    )
+    check("profile picture box is the top-right square, clear of the ABOUT area and the URL row") {
+        val (qx, qy, qw, qh) = formRectPx(ProfilePanelLayout.pictureBox, 1024, 512)
+        val (ax, _, aw, _) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        val (_, uy, _, _) = formRectPx(ProfilePanelLayout.urlRow, 1024, 512)
+        qx == 824 && qy == 20 && qw == 152 && qh == 152 &&
+            // The fractions align (0.8046875 + 0.1484375 =
+            // 0.953125, the rows' 0.0469 + 0.9062 = 0.9531) —
+            // the rows' width truncates a pixel short at 1024
+            // wide, so the edges agree within that one pixel.
+            abs((qx + qw) - (ax + aw)) <= 1 &&
+            qy + qh < (0.3438f * 512).toInt() &&
+            qy + qh < uy
+    }
+    check("profilePictureVisible shows the box exactly while a record stands") {
+        profilePictureVisible(pictureEntry()) &&
+            profilePictureVisible(pictureEntry(UUID(0, 0))) &&
+            !profilePictureVisible(null)
+    }
+    check("VrProfilePictures starts empty: no picture, nothing failed") {
+        val cache = VrProfilePictures.EMPTY
+        cache.pictureFor(profileImageId) == null &&
+            !cache.hasFailed(profileImageId)
+    }
+    check("withPicture records the picture and clears a failure") {
+        val cache = VrProfilePictures.EMPTY.markFailed(profileImageId)
+            .withPicture(profileImageId, solidTexture(200, 40, 90))
+        cache.pictureFor(profileImageId)?.width == 4 &&
+            !cache.hasFailed(profileImageId)
+    }
+    check("markFailed records the failure; clearFailed clears it without dropping the picture") {
+        val pictured = VrProfilePictures.EMPTY
+            .withPicture(profileImageId, solidTexture(200, 40, 90))
+        val failed = pictured.markFailed(profileImageId)
+        val cleared = failed.clearFailed(profileImageId)
+        failed.hasFailed(profileImageId) &&
+            cleared.pictureFor(profileImageId)?.width == 4 &&
+            !cleared.hasFailed(profileImageId)
+    }
+    check("profileFieldMaxChars narrows the field rows while the box shows") {
+        profileFieldMaxChars(1024, 512, true) == 64 &&
+            profileFieldMaxChars(1024, 512, false) == 77
+    }
+    check("blitTextureData flips the rows and scales nearest-neighbour") {
+        // Level 0 is bottom-row-first: bottom row red /
+        // green, top row blue / white.
+        val bytes = byteArrayOf(
+            255.toByte(), 0, 0, 255.toByte(), 0, 255.toByte(), 0, 255.toByte(),
+            0, 0, 255.toByte(), 255.toByte(),
+            255.toByte(), 255.toByte(), 255.toByte(), 255.toByte(),
+        )
+        val texture = TextureData(2, 2, false, listOf(bytes))
+        val buf = ByteArray(4 * 4 * 4)
+        blitTextureData(buf, 4, 4, texture, 0, 0, 4, 4)
+        formIs(formPx(buf, 4, 0, 0), 0, 0, 255) &&
+            formIs(formPx(buf, 4, 3, 0), 255, 255, 255) &&
+            formIs(formPx(buf, 4, 0, 3), 255, 0, 0) &&
+            formIs(formPx(buf, 4, 3, 3), 0, 255, 0) &&
+            formIs(formPx(buf, 4, 1, 1), 0, 0, 255)
+    }
+    check("blitTextureData blends a partly transparent pixel over the panel") {
+        val bytes = byteArrayOf(200.toByte(), 100.toByte(), 50.toByte(), 128.toByte())
+        val texture = TextureData(1, 1, true, listOf(bytes))
+        val buf = ByteArray(4)
+        buf[0] = 10.toByte(); buf[1] = 20.toByte(); buf[2] = 30.toByte(); buf[3] = 255.toByte()
+        blitTextureData(buf, 1, 1, texture, 0, 0, 1, 1)
+        formIs(formPx(buf, 1, 0, 0), 105, 60, 40)
+    }
+    check("blitTextureData leaves the panel alone under a fully transparent pixel") {
+        val bytes = byteArrayOf(200.toByte(), 100.toByte(), 50.toByte(), 0.toByte())
+        val texture = TextureData(1, 1, true, listOf(bytes))
+        val buf = ByteArray(4)
+        buf[0] = 10.toByte(); buf[1] = 20.toByte(); buf[2] = 30.toByte(); buf[3] = 255.toByte()
+        blitTextureData(buf, 1, 1, texture, 0, 0, 1, 1)
+        formIs(formPx(buf, 1, 0, 0), 10, 20, 30)
+    }
+    check("blitTextureData refuses an empty texture and a short level 0") {
+        val empty = try {
+            blitTextureData(ByteArray(16), 2, 2, TextureData(0, 0, false, emptyList()), 0, 0, 2, 2)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        val short = try {
+            blitTextureData(
+                ByteArray(16), 2, 2,
+                TextureData(2, 2, false, listOf(ByteArray(4))), 0, 0, 2, 2,
+            )
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        empty && short
+    }
+    check("profile picture fetches READY over GetTexture") {
+        val j2k = File(seed, "tools/j2k/tiny.j2k").readBytes()
+        val http = FakeTextureHttp(HttpResponse(200, j2k))
+        val scope = connectScope()
+        val fetcher = TextureFetcher(http, scope, { "http://127.0.0.1:9000/texture" })
+        val data = runBlocking { fetcher.awaitTexture(profileImageId) }
+        val ok = data != null && data.width > 0 && data.height > 0 && data.levels.isNotEmpty() &&
+            http.textureCalls == 1 &&
+            http.lastTextureUrl?.contains("texture_id=$profileImageId") == true &&
+            http.lastTextureHeaders?.get("Accept") == "image/x-j2c"
+        scope.cancel()
+        ok
+    }
+    check("profile picture fetch failure is FAILED with the error kept") {
+        val http = FakeTextureHttp(HttpResponse(404, byteArrayOf()))
+        val scope = connectScope()
+        val fetcher = TextureFetcher(http, scope, { "http://127.0.0.1:9000/texture" })
+        fetcher.request(profileImageId)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.failure(profileImageId) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = fetcher.peek(profileImageId) == null &&
+            fetcher.failure(profileImageId) != null
+        scope.cancel()
+        ok
+    }
+    check("profile render: the picture blits into the box") {
+        val pixels = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = pictureEntry(),
+                picture = solidTexture(200, 40, 90),
+            ),
+            1024, 512,
+        )
+        formIs(formPx(pixels, 1024, 900, 96), 200, 40, 90)
+    }
+    check("profile render: the box outline draws with a record, and no box shows while the profile loads") {
+        val withRecord = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = pictureEntry()),
+            1024, 512,
+        )
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", loading = true),
+            1024, 512,
+        )
+        formIs(formPx(withRecord, 1024, 824, 20), 71, 85, 105) &&
+            !formIs(formPx(loading, 1024, 824, 20), 71, 85, 105)
+    }
+    check("profile render: picture, LOADING and NO PICTURE are three different boxes") {
+        val pictured = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = pictureEntry(),
+                picture = solidTexture(200, 40, 90),
+            ),
+            1024, 512,
+        )
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = pictureEntry()),
+            1024, 512,
+        )
+        val noPicture = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = pictureEntry(),
+                pictureFailed = true,
+            ),
+            1024, 512,
+        )
+        val noId = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = pictureEntry(UUID(0, 0)),
+            ),
+            1024, 512,
+        )
+        !pictured.contentEquals(loading) &&
+            !loading.contentEquals(noPicture) &&
+            !pictured.contentEquals(noPicture) &&
+            !noId.contentEquals(loading)
+    }
+    check("profile render: a long name's text ends before the picture box") {
+        val longName = "W".repeat(200)
+        val pixels = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = longName, entry = pictureEntry(),
+                picture = solidTexture(200, 40, 90),
+            ),
+            1024, 512,
+        )
+        // The NAME row's y band is 52..80; the capped text ends
+        // at x 816 (48 + 64 chars * 12 px), so 816..824 holds no
+        // text pixels — while the row itself is drawn (the
+        // check is not vacuous: the text fills 48..816).
+        formCount(pixels, 1024, 816, 52, 8, 28, 235, 240, 245) == 0 &&
+            formCount(pixels, 1024, 48, 52, 768, 28, 235, 240, 245) > 0
     }
 
     println()

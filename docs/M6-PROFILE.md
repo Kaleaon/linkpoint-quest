@@ -95,11 +95,13 @@ on a panel one tap past the conversation.
 
 ## What is NOT here
 
-- The profile picture: the entry carries the image id, but
-  the panel is text — fetching the picture over GetTexture and
-  drawing it is a later chunk (the baked-texture path, steps
-  M3, already fetches and uploads textures; the picture is the
-  same shape with a different capability).
+- The profile picture: landed as M6 step 96
+  (docs/M6-PROFILE-PICTURE.md) — the entry's image id
+  fetches over GetTexture through the trunk's
+  `TextureFetcher` (the baked-texture shape) and draws in
+  the panel's top-right square, the field rows narrowing to
+  its left edge; "LOADING" while the fetch runs, "NO
+  PICTURE" for a zero id or a failed fetch.
 - Editing our own profile's about text: landed as M6 step
   86 (docs/M6-OWN-PROFILE-EDIT.md) — EDIT ABOUT on our own
   profile sends the AvatarPropertiesUpdate (Low 174) with

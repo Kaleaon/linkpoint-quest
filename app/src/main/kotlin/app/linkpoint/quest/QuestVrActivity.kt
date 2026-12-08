@@ -163,6 +163,7 @@ import app.linkpoint.quest.xr.payNoticeLine
 import app.linkpoint.quest.xr.payRefusal
 import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
+import app.linkpoint.quest.xr.VrProfilePictures
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
@@ -954,6 +955,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var profiles: VrProfile = VrProfile.EMPTY
+
+    /**
+     * The profile pictures this login (M6 profile picture,
+     * step 96 — docs/M6-PROFILE-PICTURE.md): the decoded
+     * picture per picture asset id, fed by the pixels
+     * provider's fetch tick over the region connect's
+     * texture fetcher. Volatile, like profiles: the loop
+     * thread writes it (a fetch landing) while the loop
+     * thread reads it (the same provider, building the panel
+     * state), and the cache is an immutable value, so one
+     * volatile write swaps the whole cache — no torn reads.
+     * A fresh login starts an empty cache (a new account is a
+     * new set of pictures); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var profilePictures: VrProfilePictures = VrProfilePictures.EMPTY
 
     /**
      * The inspected objects this login (M6 object inspector,
@@ -3998,6 +4016,35 @@ class QuestVrActivity : Activity() {
             val peer = profilePeer
             val entry = peer?.let { profiles.entryFor(it) }
             val partnerId = entry?.partnerId
+            // The profile picture (M6 step 96): the entry's
+            // image id fetches over the region's GetTexture
+            // the baked-texture way — request once (the
+            // fetcher dedups), peek each frame, so the picture
+            // lands on the panel the frame it decodes. A zero
+            // image id is no picture, never a fetch; a failed
+            // fetch marks the picture failed, so the box reads
+            // NO PICTURE instead of retrying every frame — the
+            // failure clears on a profile re-ask
+            // (refreshProfile), so reopening retries it. The
+            // tick rides the pixels provider, which runs every
+            // frame the view is open, so no separate timer is
+            // owed; the state below carries the picture (and
+            // the failure), so a landing picture re-renders
+            // the panel the same frame through the cache key.
+            val pictureId = entry?.imageId?.takeIf { it != UUID(0, 0) }
+            if (pictureId != null &&
+                profilePictures.pictureFor(pictureId) == null &&
+                !profilePictures.hasFailed(pictureId)
+            ) {
+                val fetcher = regionConnect?.textureFetcher
+                fetcher?.request(pictureId)
+                val decoded = fetcher?.peek(pictureId)
+                if (decoded != null) {
+                    profilePictures = profilePictures.withPicture(pictureId, decoded)
+                } else if (fetcher?.failure(pictureId) != null) {
+                    profilePictures = profilePictures.markFailed(pictureId)
+                }
+            }
             val state = ProfilePanelState(
                 displayName = peer?.let { names[it] } ?: "Resident",
                 entry = entry,
@@ -4036,6 +4083,16 @@ class QuestVrActivity : Activity() {
                 // dims its button the same frame — the same
                 // live-read discipline as the offer view.
                 muted = peer?.let { mutedObjects.isResidentMuted(it) } ?: false,
+                // The picture (M6 step 96): the decoded pixels
+                // for the entry's image id, read live each
+                // frame, so a fetch landing while the view is
+                // open fills the box the same frame — the same
+                // live-read discipline as the mute button above
+                // it. A zero image id carries no picture and no
+                // failure — the box reads NO PICTURE from the
+                // id itself, never from a failed fetch.
+                picture = pictureId?.let { profilePictures.pictureFor(it) },
+                pictureFailed = pictureId?.let { profilePictures.hasFailed(it) } ?: false,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -9596,6 +9653,17 @@ class QuestVrActivity : Activity() {
         // of LOADING... while a record is already on show.
         val hadEntry = profiles.entryFor(peerId) != null
         profiles = profiles.markLoading(peerId)
+        // Step 96 — the picture: a re-ask retries a failed
+        // picture fetch, so a picture that failed once is not
+        // NO PICTURE for the rest of the login — the failure
+        // clears for the entry's current image id (a re-baked
+        // picture is a new id, and the old failure never
+        // applied to it). The picture itself, when one stands,
+        // is untouched: a re-ask never drops what the wearer
+        // already saw.
+        profiles.entryFor(peerId)?.imageId?.takeIf { it != UUID(0, 0) }?.let {
+            profilePictures = profilePictures.clearFailed(it)
+        }
         profileStatus = if (hadEntry) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
         profileStatusError = false
         if (regionConnect?.requestProfile(peerId) != true) {
@@ -14264,6 +14332,7 @@ class QuestVrActivity : Activity() {
                         profileOpen = false
                         profilePeer = null
                         profiles = VrProfile.EMPTY
+                        profilePictures = VrProfilePictures.EMPTY
                         profileStatus = ""
                         profileStatusError = false
                         // Step 91 — the timeout's clock goes

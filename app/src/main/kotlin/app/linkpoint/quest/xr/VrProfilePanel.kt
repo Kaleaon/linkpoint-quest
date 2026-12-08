@@ -77,10 +77,13 @@ import kotlin.math.max
  * (M6 step 94 — docs/M6-PROFILE-MANUAL-REFRESH.md), so an
  * about text or a partner changed after the first open
  * re-asks without closing the view — the same button as the
- * inspector's, on the profile's side; our own profile keeps
- * the edit halves there instead (its changes ride our own
- * edits, which re-ask already), so REFRESH is a peer's
- * button.
+ * inspector's, on the profile's side; our own profile
+ * thirds the band instead (M6 step 122 —
+ * docs/M6-OWN-PROFILE-REFRESH.md): EDIT ABOUT / EDIT URL /
+ * REFRESH on the profile tab, EDIT 1ST LIFE / REFRESH on
+ * the first-life tab, so our own profile re-asks from its
+ * own button too — its changes from another viewer no
+ * longer wait for a reopen.
  *
  * MUTE (M6 step 53 — docs/M6-MUTE-RESIDENT.md) mutes the
  * peer on the grid (muteType 1) and suppresses their
@@ -123,8 +126,10 @@ import kotlin.math.max
  * button draws, and only then — a peer's profile never
  * offers to rewrite their about — and REFRESH draws only
  * while it is not (M6 step 94): the edit band holds the
- * halves for our own profile, REFRESH for a peer's with a
- * record on show. [editAboutArmed] while the
+ * thirds for our own profile with a record on show (M6 step
+ * 122 — docs/M6-OWN-PROFILE-REFRESH.md), the halves while
+ * one is still loading, REFRESH full width for a peer's with
+ * a record on show. [editAboutArmed] while the
  * own-about arm is latched (M6 step 86 — the wearer is
  * entering the new about text); [aboutDraft] the draft, so
  * the button reads lit while the arm stands. [editUrlArmed]
@@ -132,7 +137,9 @@ import kotlin.math.max
  * is entering the new profile URL); [urlDraft] the draft, so
  * the button reads lit while the arm stands. The two edit
  * buttons share the band (M6 step 87): EDIT ABOUT the left
- * half, EDIT URL the right half. [editFirstLifeArmed] while
+ * half, EDIT URL the right half — thirded once a record
+ * stands, with REFRESH the right third (M6 step 122).
+ * [editFirstLifeArmed] while
  * the own first-life-about arm is latched (M6 step 98 — the
  * wearer is entering the new first-life about text);
  * [firstLifeDraft] the draft, so the button reads lit while
@@ -296,14 +303,15 @@ sealed interface ProfilePanelHit {
      * open sends, so a peer's about text or partner changed
      * after the first open shows at once without closing the
      * view. The button draws only while the profile has a
-     * record on show and is not our own — the COULD NOT LOAD
-     * state is RETRY's, and our own profile keeps the edit
-     * halves in the band — so the hit still lands on a
-     * profile with no record or on our own (the rect is
-     * geometry, not state), and the activity answers it with
-     * silence, never with a re-ask it did not ask for — the
-     * dispatch guards on the same record-and-not-own rule
-     * the renderer draws on.
+     * record on show — full width for a peer's, the right
+     * third on our own profile tab and the right half on our
+     * own first-life tab (M6, step 122 —
+     * docs/M6-OWN-PROFILE-REFRESH.md) — the COULD NOT LOAD
+     * state is RETRY's, so the hit still lands on a profile
+     * with no record (the rect is geometry, not state), and
+     * the activity answers it with silence, never with a
+     * re-ask it did not ask for — the dispatch guards on the
+     * same record rule the renderer draws on.
      */
     object Refresh : ProfilePanelHit
     /**
@@ -376,6 +384,28 @@ fun profileRetryVisible(entry: ProfileEntry?, failed: Boolean): Boolean =
  */
 fun profileRefreshVisible(entry: ProfileEntry?, isOwn: Boolean): Boolean =
     entry != null && !isOwn
+
+/**
+ * Whether the profile view shows REFRESH for our own
+ * profile (M6 step 122 — docs/M6-OWN-PROFILE-REFRESH.md):
+ * exactly while the profile has a record on show ([entry]
+ * non-null) and is the wearer's own ([isOwn]) — our own
+ * profile can change from another viewer while we watch it
+ * in VR, and reopening was the only re-ask until now. The
+ * button rides the edit band with the edits instead of
+ * replacing them: the band goes thirds on the profile tab
+ * (EDIT ABOUT / EDIT URL / REFRESH) and halves on the
+ * first-life tab (EDIT 1ST LIFE / REFRESH). A profile with
+ * no record never shows it — that state is RETRY's (M6 step
+ * 93), and the halves draw while one is loading. Loading
+ * never hides it: the request in flight is the refresh
+ * already going out, and the button dims while it runs.
+ * The peer rule ([profileRefreshVisible]) is untouched:
+ * the two are disjoint on [isOwn], so one profile shows
+ * one REFRESH, never two.
+ */
+fun profileOwnRefreshVisible(entry: ProfileEntry?, isOwn: Boolean): Boolean =
+    entry != null && isOwn
 
 /**
  * Whether the profile view shows the 1ST LIFE toggle (M6
@@ -461,18 +491,25 @@ fun profileEditProfilePictureVisible(entry: ProfileEntry?, isOwn: Boolean, showF
  * the right half at y 440..472 in the free band between BACK
  * and the status line
  * (M6, step 86 for ABOUT, step 87 for URL — drawn only while
- * the open profile is our own), EDIT 1ST LIFE full width in
- * that same band at y 440..472 while the open profile is our
- * own AND the first-life tab shows (M6, step 98 — the halves
- * hide there, so the band is free), RETRY full width in that
- * same band at y 440..472 while the profile has no record
- * and has failed (M6, step 93 — the inspector's REFRESH
- * geometry), REFRESH full width in that same band while a
- * peer's profile has a record on show (M6, step 94 — the
- * same rect, the four never sharing the band: RETRY needs
- * no record, REFRESH needs one and a peer, the halves need
- * our own on the profile tab, EDIT 1ST LIFE needs our own
- * on the first-life tab), the status
+ * the open profile is our own), EDIT 1ST LIFE the left half
+ * and REFRESH the right half of that same band at y 440..472
+ * while the open profile is our own AND the first-life tab
+ * shows (M6, step 98 for the edit, step 122 for the refresh
+ * joining it — docs/M6-OWN-PROFILE-REFRESH.md), the band
+ * thirding on our own profile tab once a record stands
+ * (M6, step 122): EDIT ABOUT the left third, EDIT URL the
+ * middle, REFRESH the right — so the halves draw only
+ * while our own profile tab has no record yet, RETRY full
+ * width in that same band at y 440..472 while the profile
+ * has no record and has failed (M6, step 93 — the
+ * inspector's REFRESH geometry), REFRESH full width in that
+ * same band while a peer's profile has a record on show (M6,
+ * step 94 — the same rect, the band's occupants never
+ * sharing it: RETRY needs no record, REFRESH needs one and
+ * a peer, the thirds need our own with a record on the
+ * profile tab, the first-life halves need our own with a
+ * record on the first-life tab, the halves need our own on
+ * the profile tab with no record yet), the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
  * profile reads as a detail view, not a new shape.
@@ -621,6 +658,41 @@ object ProfilePanelLayout {
     val editUrlButton = PanelRect(0.5117f, 0.8594f, 0.4414f, 0.0625f)
 
     /**
+     * EDIT ABOUT, thirded (M6, step 122 —
+     * docs/M6-OWN-PROFILE-REFRESH.md): the left third of the
+     * free band between BACK and the status line, 292 px at
+     * the default panel size (x 48..340) — the band goes
+     * thirds on our own profile tab once a record stands, so
+     * REFRESH joins the edits instead of replacing them.
+     * "EDIT ABOUT" is 10 chars, 180 px at value type, so it
+     * fits its third with room; the thirds share the
+     * composer's 24 px gap, so no button covers anything the
+     * view already draws.
+     */
+    val editAboutThirdButton = PanelRect(0.0469f, 0.8594f, 0.2861f, 0.0625f)
+
+    /**
+     * EDIT URL, thirded (M6, step 122): the middle third of
+     * the free band, 292 px at the default panel size (x
+     * 364..656) — the same draw rule as the thirds' left
+     * button, the same 24 px gap on both sides. "EDIT URL"
+     * is 8 chars, 144 px at value type, so it fits.
+     */
+    val editUrlThirdButton = PanelRect(0.3564f, 0.8594f, 0.2861f, 0.0625f)
+
+    /**
+     * REFRESH, thirded (M6, step 122): the right third of
+     * the free band, 293 px at the default panel size (x
+     * 681..974) — our own profile's manual refresh, the
+     * peer's full-width REFRESH (M6, step 94) on our own
+     * side. It draws exactly while our own profile has a
+     * record on show ([profileOwnRefreshVisible]), dimmed
+     * while a request is in flight; "REFRESH" is 7 chars,
+     * 126 px at value type, so it fits.
+     */
+    val ownRefreshThirdButton = PanelRect(0.6660f, 0.8594f, 0.2871f, 0.0625f)
+
+    /**
      * RETRY — the profile retry (M6, step 93): full width in
      * the free band between BACK and the status line, the
      * inspector's REFRESH geometry (the profile view's
@@ -659,11 +731,25 @@ object ProfilePanelLayout {
      * flips the tab; while it hides, the rect is no hit.
      * [editFirstLifeVisible] is the [profileEditFirstLifeVisible]
      * rule for the open profile: while EDIT 1ST LIFE shows, its
-     * full-width rect — the same band rect RETRY and REFRESH
-     * ride — covers the two edit halves, so it is checked
-     * before them — a tap in the band edits the first-life
-     * text instead of reaching an edit button that is not
-     * drawn; while it hides, the halves hit as before.
+     * left-half rect — the same band rect RETRY and REFRESH
+     * ride, halved — is the first-life edit, and its right
+     * half is our own REFRESH (M6, step 122): a tap in the
+     * band edits the first-life text on the left or refreshes
+     * on the right, instead of reaching an edit button that
+     * is not drawn; while it hides, the halves hit as before.
+     * [ownRefreshVisible] is the [profileOwnRefreshVisible]
+     * rule for the open profile, and [showFirstLife] the
+     * open tab: while our own REFRESH shows on the profile
+     * tab, the band is thirds — EDIT ABOUT the left third,
+     * EDIT URL the middle, REFRESH the right — so the thirds
+     * are checked before the halves, which they overlap, and
+     * the halves are guarded while the thirds show, so a tap
+     * in a gap between two thirds hits nothing instead of
+     * falling through to the half underneath it; on the
+     * first-life tab the halves above already carry it,
+     * so the thirds never run there. While it hides, the
+     * halves hit as before — a loading own profile, with no
+     * record yet, still offers its edits in halves.
      * [publishTogglesVisible] is the [profilePublishTogglesVisible]
      * rule for the open profile: while PUBLISH and MATURE show,
      * a tap on their rects — flanking BACK on the BACK row,
@@ -686,7 +772,7 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -699,9 +785,22 @@ object ProfilePanelLayout {
         if ((editFirstLifePictureVisible || editProfilePictureVisible) && pictureBox.contains(u, v)) return ProfilePanelHit.Picture
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
-        if (editFirstLifeVisible && retryButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
-        if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
-        if (editUrlButton.contains(u, v)) return ProfilePanelHit.EditUrl
+        if (editFirstLifeVisible && editAboutButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
+        if (editFirstLifeVisible && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
+        if (ownRefreshVisible && !showFirstLife && editAboutThirdButton.contains(u, v)) return ProfilePanelHit.EditAbout
+        if (ownRefreshVisible && !showFirstLife && editUrlThirdButton.contains(u, v)) return ProfilePanelHit.EditUrl
+        if (ownRefreshVisible && !showFirstLife && ownRefreshThirdButton.contains(u, v)) return ProfilePanelHit.Refresh
+        // The halves (M6 step 122): they run only while the
+        // thirds do not — a loading own profile, or the
+        // first-life tab, where the halves above already
+        // carried the band. Without the guard the thirds'
+        // gaps would fall through to the halves they overlap
+        // and a tap between two thirds would edit instead of
+        // hitting nothing.
+        if (!ownRefreshVisible || showFirstLife) {
+            if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
+            if (editUrlButton.contains(u, v)) return ProfilePanelHit.EditUrl
+        }
         return null
     }
 }
@@ -1190,33 +1289,116 @@ fun renderProfilePanelPixels(
         val refreshY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (profileEditFirstLifeVisible(state.entry, state.isOwn, state.showFirstLife)) {
-        // EDIT 1ST LIFE (M6 step 98): full width in the free
-        // band between BACK and the status line, the
-        // inspector's REFRESH geometry — the same rect RETRY
-        // and REFRESH ride, the three never drawing together.
-        // Teal while idle, lit while the arm is latched (the
-        // inventory buttons' discipline), so the wearer sees
-        // the second tap is the send. It draws exactly while
-        // the open profile is our own AND the first-life tab
-        // shows — the halves hide there, so the band is free;
-        // a peer's profile, or our own on the profile tab,
-        // leaves the band to the halves or empty.
-        // "EDIT 1ST LIFE" is 13 chars, so it fits the
-        // full-width rect at value type.
-        val (rx, ry, rw, rh) = intArrayOf(
-            (ProfilePanelLayout.retryButton.x * width).toInt(),
-            (ProfilePanelLayout.retryButton.y * height).toInt(),
-            (ProfilePanelLayout.retryButton.w * width).toInt(),
-            (ProfilePanelLayout.retryButton.h * height).toInt(),
+        // EDIT 1ST LIFE + REFRESH (M6 step 98 for the edit,
+        // step 122 for the refresh): the two halves of the
+        // free band between BACK and the status line — EDIT
+        // 1ST LIFE the left half, REFRESH the right half, the
+        // halves' rects and the composer's 24 px gap between
+        // them. Teal while idle, the edit lit while its arm
+        // is latched (the inventory buttons' discipline), so
+        // the wearer sees the second tap is the send, and
+        // REFRESH dimmed while a request is in flight. They
+        // draw exactly while the open profile is our own AND
+        // the first-life tab shows — the halves hide there,
+        // so the band is free; a peer's profile, or our own
+        // on the profile tab, leaves the band to the halves,
+        // the thirds, or empty. "EDIT 1ST LIFE" is 13 chars,
+        // so it fits its half at value type, and "REFRESH" 7.
+        val (ex, ey, ew, eh) = intArrayOf(
+            (ProfilePanelLayout.editAboutButton.x * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.y * height).toInt(),
+            (ProfilePanelLayout.editAboutButton.w * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.h * height).toInt(),
         )
-        val firstLifeHovered = state.hover?.let { ProfilePanelLayout.retryButton.contains(it.u, it.v) } ?: false
+        val firstLifeHovered = state.hover?.let { ProfilePanelLayout.editAboutButton.contains(it.u, it.v) } ?: false
         val firstLifeFill = if (state.editFirstLifeArmed) BUTTON_FILL_HOVER else BUTTON_FILL
-        fillRect(pixels, width, height, rx, ry, rw, rh, if (firstLifeHovered) BUTTON_FILL_HOVER else firstLifeFill)
+        fillRect(pixels, width, height, ex, ey, ew, eh, if (firstLifeHovered) BUTTON_FILL_HOVER else firstLifeFill)
         if (firstLifeHovered) {
+            drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val firstLifeY = ey + (eh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT 1ST LIFE", valueScale, ex + ew / 2, firstLifeY, BUTTON_TEXT)
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.editUrlButton.x * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.y * height).toInt(),
+            (ProfilePanelLayout.editUrlButton.w * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.h * height).toInt(),
+        )
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.editUrlButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            state.loading -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !state.loading) {
             drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
         }
-        val firstLifeY = ry + (rh - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, "EDIT 1ST LIFE", valueScale, rx + rw / 2, firstLifeY, BUTTON_TEXT)
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
+    } else if (profileOwnRefreshVisible(state.entry, state.isOwn) && !state.showFirstLife) {
+        // EDIT ABOUT / EDIT URL / REFRESH (M6 step 122): teal,
+        // the three thirds of the free band between BACK and
+        // the status line — EDIT ABOUT the left third, EDIT
+        // URL the middle, REFRESH the right, the composer's
+        // 24 px gap between them. They draw exactly while
+        // the open profile is our own with a record on show,
+        // on the profile tab — the record is what earns the
+        // third, so a loading own profile still draws the
+        // halves below, and the layout never shifts under a
+        // tap already in flight. The edits are lit while
+        // their arms are latched (the inventory buttons'
+        // discipline), and REFRESH is dimmed while a request
+        // is in flight. All three labels fit their thirds
+        // at value type: "EDIT ABOUT" 10 chars, "EDIT URL"
+        // 8, "REFRESH" 7, against 293 px a third at the
+        // default panel size.
+        val (ex, ey, ew, eh) = intArrayOf(
+            (ProfilePanelLayout.editAboutThirdButton.x * width).toInt(),
+            (ProfilePanelLayout.editAboutThirdButton.y * height).toInt(),
+            (ProfilePanelLayout.editAboutThirdButton.w * width).toInt(),
+            (ProfilePanelLayout.editAboutThirdButton.h * height).toInt(),
+        )
+        val editHovered = state.hover?.let { ProfilePanelLayout.editAboutThirdButton.contains(it.u, it.v) } ?: false
+        val editFill = if (state.editAboutArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, ex, ey, ew, eh, if (editHovered) BUTTON_FILL_HOVER else editFill)
+        if (editHovered) {
+            drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val editY = ey + (eh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT ABOUT", valueScale, ex + ew / 2, editY, BUTTON_TEXT)
+        val (ux, uy, uw, uh) = intArrayOf(
+            (ProfilePanelLayout.editUrlThirdButton.x * width).toInt(),
+            (ProfilePanelLayout.editUrlThirdButton.y * height).toInt(),
+            (ProfilePanelLayout.editUrlThirdButton.w * width).toInt(),
+            (ProfilePanelLayout.editUrlThirdButton.h * height).toInt(),
+        )
+        val urlHovered = state.hover?.let { ProfilePanelLayout.editUrlThirdButton.contains(it.u, it.v) } ?: false
+        val urlFill = if (state.editUrlArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, ux, uy, uw, uh, if (urlHovered) BUTTON_FILL_HOVER else urlFill)
+        if (urlHovered) {
+            drawRectOutline(pixels, width, height, ux, uy, uw, uh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val urlY = uy + (uh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT URL", valueScale, ux + uw / 2, urlY, BUTTON_TEXT)
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.ownRefreshThirdButton.x * width).toInt(),
+            (ProfilePanelLayout.ownRefreshThirdButton.y * height).toInt(),
+            (ProfilePanelLayout.ownRefreshThirdButton.w * width).toInt(),
+            (ProfilePanelLayout.ownRefreshThirdButton.h * height).toInt(),
+        )
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.ownRefreshThirdButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            state.loading -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !state.loading) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (state.isOwn && !state.showFirstLife) {
         // EDIT ABOUT / EDIT URL: teal, the two halves of the
         // free band between BACK and the status line (M6 step 86
@@ -1228,7 +1410,11 @@ fun renderProfilePanelPixels(
         // while the first-life tab shows (M6 step 97): the
         // halves rewrite the profile about and URL, never the
         // first-life text, so a first-life tab must not offer
-        // them. Lit while
+        // them — and never once a record stands (M6 step 122):
+        // the thirds above take the band then, so the halves
+        // are the loading shape now, the layout the wearer
+        // sees while their own profile is still on its way.
+        // Lit while
         // the arm is latched (the inventory buttons'
         // discipline), so the wearer sees the second tap is the
         // send. Both labels fit their halves at value type:

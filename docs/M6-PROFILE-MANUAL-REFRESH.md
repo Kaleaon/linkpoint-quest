@@ -82,16 +82,14 @@ tightening is the dim, not the failure.
 ## What is NOT here
 
 - A manual refresh while our own profile is open with a
-  record on show: the edit band holds EDIT ABOUT / EDIT URL
-  while the open profile is our own, and there is no other
-  free band on the view — the composer row is quarters, the
-  status line is the bottom line. Our own profile can only
-  change through our own edits, which re-ask already (steps
-  86/87), and reopening re-asks too (step 85), so the gap is
-  a peer editing their own profile from another viewer while
-  we watch ours — a reopen covers it. A refresh button for
-  our own profile is a later chunk's layout decision, not a
-  squeeze.
+  record on show: landed as step 122
+  (docs/M6-OWN-PROFILE-REFRESH.md) — the layout decision
+  this doc owed: the edit band thirds on our own profile
+  tab (EDIT ABOUT / EDIT URL / REFRESH) and halves on the
+  first-life tab (EDIT 1ST LIFE / REFRESH), so our own
+  profile re-asks from its own button. The gap this doc
+  named — a change from another viewer while we watch our
+  own profile in VR — no longer waits for a reopen.
 - The group mask on the inspector: still unrendered — the
   panel has no free band left for it, unchanged from step 82.
 - Buying the object from the inspector: the SALE line names

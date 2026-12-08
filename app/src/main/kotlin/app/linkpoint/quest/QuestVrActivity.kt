@@ -185,6 +185,7 @@ import app.linkpoint.quest.xr.profileEditFirstLifeVisible
 import app.linkpoint.quest.xr.profileFirstLifeVisible
 import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePublishTogglesVisible
+import app.linkpoint.quest.xr.profileOwnRefreshVisible
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -7433,6 +7434,14 @@ class QuestVrActivity : Activity() {
             // can never disagree about whose profile is open.
             val refreshVisible = retryPeer != null &&
                 profileRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
+            // M6 step 122 — our own REFRESH shows exactly
+            // while the open profile has a record and is our
+            // own, the peer rule's mirror: the band thirds on
+            // the profile tab and halves on the first-life
+            // tab, so the hit test carries this rule and the
+            // open tab beside it, the same live isOwn.
+            val ownRefreshVisible = retryPeer != null &&
+                profileOwnRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
             // M6 step 97 — 1ST LIFE shows exactly while the
             // open profile has a record, so the hit test
             // carries the same rule the renderer draws on.
@@ -7483,7 +7492,7 @@ class QuestVrActivity : Activity() {
                     retryPeer == viewerSession?.agentUuid,
                     profileShowFirstLife,
                 )
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible)) {
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -7639,6 +7648,13 @@ class QuestVrActivity : Activity() {
                     // (the inspector's REFRESH guard, the
                     // RETRY dispatch's shape — the same
                     // refreshProfile rides both buttons).
+                    // M6 step 122 — the same dispatch serves
+                    // our own REFRESH too: the thirds on the
+                    // profile tab and the right half on the
+                    // first-life tab land here, and the
+                    // in-flight guard is the same — a refresh
+                    // already out is a tap that does nothing,
+                    // whichever tab it came from.
                     val id = profilePeer
                     if (id != null && !profiles.isLoading(id)) refreshProfile()
                 }

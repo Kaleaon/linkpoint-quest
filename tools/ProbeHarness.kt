@@ -546,6 +546,7 @@ import app.linkpoint.quest.xr.profileFirstLifeVisible
 import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePictureVisible
 import app.linkpoint.quest.xr.profilePublishTogglesVisible
+import app.linkpoint.quest.xr.profileOwnRefreshVisible
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -28603,12 +28604,15 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        // (512, 442): inside the full-width band, above the
+        // (353, 442): inside the full-width band, above the
         // RETRY label's glyphs, and inside the 24 px gap
-        // between the two edit halves — teal on the retry
-        // panel, background on the loaded own profile.
-        formIs(formPx(failed, 1024, 512, 442), 45, 212, 191) &&
-            !formIs(formPx(loadedOwn, 1024, 512, 442), 45, 212, 191)
+        // between the first and second thirds on our own
+        // profile (M6 step 122 — the band thirds once a
+        // record stands, so the old centre point is the
+        // middle third now) — teal on the retry panel,
+        // background on the loaded own profile.
+        formIs(formPx(failed, 1024, 353, 442), 45, 212, 191) &&
+            !formIs(formPx(loadedOwn, 1024, 353, 442), 45, 212, 191)
     }
     check("profile render: a failed own profile shows RETRY, not the edit halves") {
         val entry = ProfileEntry(
@@ -28741,12 +28745,15 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        // (512, 442): inside the full-width band, above the
+        // (353, 442): inside the full-width band, above the
         // REFRESH label's glyphs, and inside the 24 px gap
-        // between the two edit halves — teal on the peer
-        // panel, background on our own profile.
-        formIs(formPx(loadedPeer, 1024, 512, 442), 45, 212, 191) &&
-            !formIs(formPx(loadedOwn, 1024, 512, 442), 45, 212, 191)
+        // between the first and second thirds on our own
+        // profile (M6 step 122 — the band thirds once a
+        // record stands, so the old centre point is the
+        // middle third now) — teal on the peer panel,
+        // background on our own profile.
+        formIs(formPx(loadedPeer, 1024, 353, 442), 45, 212, 191) &&
+            !formIs(formPx(loadedOwn, 1024, 353, 442), 45, 212, 191)
     }
     check("profile render: REFRESH dims while a request is in flight") {
         // The activity builds this state for real: a refresh
@@ -29374,19 +29381,24 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        // The edit band is y 440..472; the halves fill it teal
-        // (45, 212, 191) on the profile tab, with the 24 px gap
-        // between them (x 499..523) bare — and EDIT 1ST LIFE
-        // (M6 step 98) fills the whole band, gap included, on
-        // the first-life tab of our own profile. The gap probe
-        // (x 505..517) is the halves' absence, not the band's:
-        // it reads teal only where the full-width button covers
-        // it. (A peer's band is REFRESH's, not the halves' —
-        // it says nothing about the halves and is not probed
-        // here.)
+        // The edit band is y 440..472; the thirds fill it teal
+        // (45, 212, 191) on the profile tab, with the 24 px gaps
+        // between them (x 340..364 and x 656..682) bare — and
+        // EDIT 1ST LIFE (M6 step 98) takes the left half, with
+        // REFRESH (M6 step 122) the right, on the first-life
+        // tab of our own profile, the 24 px gap between the
+        // halves (x 499..524) bare. The gap probes are the
+        // tabs' difference: x 347..359 reads teal only where
+        // the first-life left half covers it, and x 505..517
+        // reads teal only where the profile tab's middle third
+        // covers it. (A peer's band is REFRESH's, not the
+        // thirds' — it says nothing about them and is not
+        // probed here.)
         formCount(ownProfile, 1024, 48, 440, 928, 32, 45, 212, 191) > 0 &&
-            formCount(ownProfile, 1024, 505, 440, 12, 32, 45, 212, 191) == 0 &&
-            formCount(ownFirstLife, 1024, 505, 440, 12, 32, 45, 212, 191) > 0
+            formCount(ownProfile, 1024, 347, 440, 12, 32, 45, 212, 191) == 0 &&
+            formCount(ownFirstLife, 1024, 347, 440, 12, 32, 45, 212, 191) > 0 &&
+            formCount(ownProfile, 1024, 505, 440, 12, 32, 45, 212, 191) > 0 &&
+            formCount(ownFirstLife, 1024, 505, 440, 12, 32, 45, 212, 191) == 0
     }
     check("profile render: the toggle is lit on the first-life tab, plain on the profile tab, absent while loading") {
         val firstLifePixels = renderProfilePanelPixels(
@@ -29481,10 +29493,16 @@ fun main(args: Array<String>) {
             !profileEditFirstLifeVisible(firstLifeEntry(), true, false) &&
             !profileEditFirstLifeVisible(null, true, true)
     }
-    check("profile layout: EDIT 1ST LIFE hits the full-width band while it shows, the halves hit while it hides") {
-        ProfilePanelLayout.hitAt(0.25f, 0.8906f, editFirstLifeVisible = true) == ProfilePanelHit.EditFirstLifeAbout &&
-            ProfilePanelLayout.hitAt(0.75f, 0.8906f, editFirstLifeVisible = true) == ProfilePanelHit.EditFirstLifeAbout &&
-            ProfilePanelLayout.hitAt(0.5f, 0.8906f, editFirstLifeVisible = true) == ProfilePanelHit.EditFirstLifeAbout &&
+    check("profile layout: EDIT 1ST LIFE hits the left half and REFRESH the right while they show, the halves hit while they hide") {
+        // The activity passes both flags together on the
+        // first-life tab — the edit's rule and our own
+        // refresh's — so the check passes both, and the tab
+        // with them: the left half edits the first-life text,
+        // the right half refreshes, and the 24 px gap between
+        // the halves hits nothing.
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f, editFirstLifeVisible = true, ownRefreshVisible = true, showFirstLife = true) == ProfilePanelHit.EditFirstLifeAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f, editFirstLifeVisible = true, ownRefreshVisible = true, showFirstLife = true) == ProfilePanelHit.Refresh &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f, editFirstLifeVisible = true, ownRefreshVisible = true, showFirstLife = true) == null &&
             ProfilePanelLayout.hitAt(0.25f, 0.8906f) == ProfilePanelHit.EditAbout &&
             ProfilePanelLayout.hitAt(0.75f, 0.8906f) == ProfilePanelHit.EditUrl &&
             ProfilePanelLayout.hitAt(0.5f, 0.8906f) == null
@@ -32754,6 +32772,210 @@ fun main(args: Array<String>) {
         )
         val plain = EventSearchPanelState()
         !idle.contentEquals(finding) && !plain.findingEvent
+    }
+
+    // --- 176. M6, step 122 — a manual refresh while our
+    // own profile is open (docs/M6-OWN-PROFILE-REFRESH.md):
+    // the step-94 doc's named later chunk, the layout
+    // decision it owed. Our own profile could only change
+    // through our own edits, which re-ask, or a reopen —
+    // a change from another viewer while we watched our own
+    // profile in VR waited for the view to close. The band
+    // now thirds on our own profile tab — EDIT ABOUT /
+    // EDIT URL / REFRESH — and halves on the first-life tab
+    // — EDIT 1ST LIFE / REFRESH — so our own profile
+    // re-asks from its own button, on the same plain
+    // AvatarPropertiesRequest the first open sends.
+    check("profileOwnRefreshVisible shows REFRESH exactly while our own profile has a record on show") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        profileOwnRefreshVisible(entry, true) &&
+            !profileOwnRefreshVisible(entry, false) &&
+            !profileOwnRefreshVisible(null, true) &&
+            !profileOwnRefreshVisible(null, false)
+    }
+    check("the peer and own REFRESH rules are disjoint on whose profile it is, and cover every record") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        // One profile shows one REFRESH, never two — and a
+        // record always shows one of them, whichever side
+        // the profile is on.
+        listOf<Pair<ProfileEntry?, Boolean>>(
+            null to false, null to true, entry to false, entry to true,
+        ).all { (e, isOwn) ->
+            !(profileRefreshVisible(e, isOwn) && profileOwnRefreshVisible(e, isOwn)) &&
+                (e == null || profileRefreshVisible(e, isOwn) || profileOwnRefreshVisible(e, isOwn))
+        }
+    }
+    check("profile layout: the thirds hit while our own REFRESH shows on the profile tab") {
+        ProfilePanelLayout.hitAt(0.19f, 0.8906f, ownRefreshVisible = true, showFirstLife = false) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.4995f, 0.8906f, ownRefreshVisible = true, showFirstLife = false) == ProfilePanelHit.EditUrl &&
+            ProfilePanelLayout.hitAt(0.8096f, 0.8906f, ownRefreshVisible = true, showFirstLife = false) == ProfilePanelHit.Refresh &&
+            ProfilePanelLayout.hitAt(0.3447f, 0.8906f, ownRefreshVisible = true, showFirstLife = false) == null &&
+            ProfilePanelLayout.hitAt(0.6543f, 0.8906f, ownRefreshVisible = true, showFirstLife = false) == null &&
+            ProfilePanelLayout.hitAt(0.19f, 0.855f, ownRefreshVisible = true, showFirstLife = false) == null &&
+            ProfilePanelLayout.hitAt(0.19f, 0.93f, ownRefreshVisible = true, showFirstLife = false) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.8906f, ownRefreshVisible = true, showFirstLife = false) == null
+    }
+    check("profile layout: the thirds never hit on the first-life tab") {
+        // The activity passes the open tab with the rule, so
+        // on the first-life tab the halves above carry our
+        // own REFRESH — the thirds are the profile tab's
+        // shape only, and a tap in them lands on the halves
+        // or the gap between them, never an edit of the
+        // wrong text. All three flags ride together, the way
+        // the activity passes them.
+        ProfilePanelLayout.hitAt(0.19f, 0.8906f, editFirstLifeVisible = true, ownRefreshVisible = true, showFirstLife = true) == ProfilePanelHit.EditFirstLifeAbout &&
+            ProfilePanelLayout.hitAt(0.4995f, 0.8906f, editFirstLifeVisible = true, ownRefreshVisible = true, showFirstLife = true) == null &&
+            ProfilePanelLayout.hitAt(0.8096f, 0.8906f, editFirstLifeVisible = true, ownRefreshVisible = true, showFirstLife = true) == ProfilePanelHit.Refresh
+    }
+    check("profile layout: the thirds' rects sit in the band with the composer's gap") {
+        val (ax, ay, aw, ah) = formRectPx(ProfilePanelLayout.editAboutThirdButton, 1024, 512)
+        val (ux, uy, uw, uh) = formRectPx(ProfilePanelLayout.editUrlThirdButton, 1024, 512)
+        val (rx, ry, rw, rh) = formRectPx(ProfilePanelLayout.ownRefreshThirdButton, 1024, 512)
+        val (bx, _, bw, _) = formRectPx(ProfilePanelLayout.retryButton, 1024, 512)
+        // 48..340 / 364..656 / 681..974 at the default panel
+        // size: the composer's 24 px gap between the thirds —
+        // 24 on the left, 25 on the right by the fractions'
+        // 1 px rounding, the same as the halves' — and the
+        // right third ends 1 px short of the band edge, the
+        // halves' rounding again.
+        ax == 48 && ay == 440 && aw == 292 && ah == 32 &&
+            ux == 364 && uy == 440 && uw == 292 && uh == 32 &&
+            rx == 681 && ry == 440 && rw == 293 && rh == 32 &&
+            ax + aw + 24 == ux && ux + uw + 25 == rx &&
+            rx + rw + 1 == bx + bw
+    }
+    check("profile render: the thirds draw on our own profile tab, REFRESH in the right third") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val own = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        val peer = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry, partnerName = "Sen"),
+            1024, 512,
+        )
+        // (353, 442) is the first thirds-gap, teal on the
+        // peer's full-width REFRESH and background on our
+        // own — and each third is teal above its label's
+        // glyphs: EDIT ABOUT at x 195, EDIT URL at x 511,
+        // REFRESH at x 829.
+        !own.contentEquals(peer) &&
+            formIs(formPx(peer, 1024, 353, 442), 45, 212, 191) &&
+            !formIs(formPx(own, 1024, 353, 442), 45, 212, 191) &&
+            formIs(formPx(own, 1024, 195, 442), 45, 212, 191) &&
+            formIs(formPx(own, 1024, 511, 442), 45, 212, 191) &&
+            formIs(formPx(own, 1024, 829, 442), 45, 212, 191)
+    }
+    check("profile render: our own REFRESH dims while a request is in flight, the edits stay teal") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val refreshing = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+                isOwn = true, loading = true,
+            ),
+            1024, 512,
+        )
+        // The activity builds this state for real: a refresh
+        // marks the entry loading and keeps it on show, so
+        // the dim is the in-flight refresh — and the two edit
+        // thirds stay teal beside it, the tap still offered.
+        formIs(formPx(refreshing, 1024, 829, 442), 24, 90, 84) &&
+            formIs(formPx(refreshing, 1024, 195, 442), 45, 212, 191) &&
+            formIs(formPx(refreshing, 1024, 511, 442), 45, 212, 191)
+    }
+    check("profile render: the edit thirds light while armed, REFRESH stays teal") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val aboutArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+                isOwn = true, editAboutArmed = true,
+            ),
+            1024, 512,
+        )
+        val urlArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+                isOwn = true, editUrlArmed = true,
+            ),
+            1024, 512,
+        )
+        // Lit is the hover teal (94, 234, 212), the
+        // inventory buttons' discipline — one armed third
+        // lights, the other two stay plain teal.
+        formIs(formPx(aboutArmed, 1024, 195, 442), 94, 234, 212) &&
+            formIs(formPx(aboutArmed, 1024, 829, 442), 45, 212, 191) &&
+            formIs(formPx(urlArmed, 1024, 511, 442), 94, 234, 212) &&
+            formIs(formPx(urlArmed, 1024, 829, 442), 45, 212, 191)
+    }
+    check("profile render: the first-life halves draw, REFRESH in the right half") {
+        val ownFirstLife = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = true, showFirstLife = true,
+            ),
+            1024, 512,
+        )
+        // EDIT 1ST LIFE fills the left half, REFRESH the
+        // right, and the 24 px gap between them (x 499..524)
+        // stays bare — the same gap probe the section-151
+        // check pins, from this step's side.
+        formIs(formPx(ownFirstLife, 1024, 256, 442), 45, 212, 191) &&
+            formIs(formPx(ownFirstLife, 1024, 768, 442), 45, 212, 191) &&
+            !formIs(formPx(ownFirstLife, 1024, 512, 442), 45, 212, 191)
+    }
+    check("profile render: the halves still draw while our own profile loads") {
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", isOwn = true, loading = true),
+            1024, 512,
+        )
+        // No record yet, so no third is earned: the band
+        // keeps the halves, the loading shape — the edits
+        // offered while the profile is still on its way.
+        formIs(formPx(loading, 1024, 256, 442), 45, 212, 191) &&
+            formIs(formPx(loading, 1024, 768, 442), 45, 212, 191) &&
+            !formIs(formPx(loading, 1024, 512, 442), 45, 212, 191)
+    }
+    check("profile render: a failed own refresh keeps the record and the thirds") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val loaded = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        val failedRefresh = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+                isOwn = true, failed = true,
+            ),
+            1024, 512,
+        )
+        // The record stays on show and the band stays the
+        // thirds — a failed refresh changes nothing at all,
+        // not even the band, because the failed flag is
+        // invisible in the pixels once a record stands.
+        failedRefresh.contentEquals(loaded) &&
+            formIs(formPx(failedRefresh, 1024, 829, 442), 45, 212, 191)
     }
 
     println()

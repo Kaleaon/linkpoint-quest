@@ -121,10 +121,12 @@ entry point was added.
 - Editing anything but the about: the first-life text, the
   profile URL and the publish flags ride back unchanged
   this step — editing them from VR is a later chunk.
-- A manual refresh while the profile is open: the refresh
-  rides the re-ask after a sent edit and the reopen, not a
-  button — a REFRESH row is still a later chunk's layout
-  decision.
+- A manual refresh while the profile is open: landed as
+  step 122 (docs/M6-OWN-PROFILE-REFRESH.md) — the layout
+  decision this doc owed: the edit band thirds on our own
+  profile tab (EDIT ABOUT / EDIT URL / REFRESH) and halves
+  on the first-life tab (EDIT 1ST LIFE / REFRESH), so the
+  refresh rides the band instead of needing a new row.
 
 ## Verification
 

@@ -95,11 +95,15 @@ first-life about text new.
   (docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the PUBLISH /
   MATURE toggles flanking BACK on our own profile's
   BACK row, on both tabs.
-- A manual refresh while our own profile is open: the
-  edit band is full on both tabs now (the halves on the
-  profile tab, EDIT 1ST LIFE on the first-life tab), so
-  it stays a layout decision — our own changes ride our
-  own edits, which re-ask already.
+- A manual refresh while our own profile is open: landed
+  as step 122 (docs/M6-OWN-PROFILE-REFRESH.md) — the
+  layout decision this doc owed: the edit band thirds on
+  our own profile tab and halves on the first-life tab
+  (EDIT 1ST LIFE the left half, REFRESH the right), so the
+  refresh rides the band instead of needing a new one.
+  EDIT 1ST LIFE no longer fills the band full width: the
+  section-152 hit check and the section-151 render check
+  were corrected, not weakened, to the halves geometry.
 - No trunk file changed, so no SEAM entry is owed. The
   send is the trunk's `avatarPropertiesUpdate` builder,
   already verified field-for-field against Lumiya's

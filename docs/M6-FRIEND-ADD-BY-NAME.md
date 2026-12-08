@@ -1,6 +1,6 @@
 # M6 step 104 — offer friendship by typing a name from VR
 
-Dec 8, 2026. The named later chunk from step 80
+Dec 8, 2026 (remote 7980bd3281dca8d4e4fe8f334a06f2ea41b3f776). The named later chunk from step 80
 (docs/M6-FRIEND-OFFER.md): "Offering by typing a name is
 a later chunk (it needs the name-to-id lookup the base's
 `sendFriendRequestByName` rides)". The profile view's ADD

@@ -893,6 +893,7 @@ import app.linkpoint.quest.xr.CoarseYou
 import app.linkpoint.quest.xr.RADAR_LIST_ROWS
 import app.linkpoint.quest.xr.RADAR_MAX_DOTS
 import app.linkpoint.quest.xr.RADAR_RANGE_M
+import app.linkpoint.quest.xr.RadarOfferAction
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
 import app.linkpoint.quest.xr.RadarPanelState
@@ -901,6 +902,7 @@ import app.linkpoint.quest.xr.RadarPlot
 import app.linkpoint.quest.xr.RadarRangeMode
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
+import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRowsFor
 import app.linkpoint.quest.xr.renderRadarPanelPixels
@@ -31158,6 +31160,106 @@ fun main(args: Array<String>) {
             PayNotice.Received(dividendGroupId, 50, isGroupDividend = true),
             nameOf,
         ) == "L\$ 50 FROM Group ${dividendGroupId.toString().take(8)}"
+    }
+
+    // --- 166. M6, step 112 — offer a teleport from a radar
+    // row (docs/M6-RADAR-OFFER.md): the flat viewer's
+    // RadarTeleportDialog offer, from the radar row instead
+    // of the profile — each list row carries an OFFER button
+    // on its right end, and the button latches the shared
+    // lure arm for that resident (the profile arm's two-tap
+    // shape: first tap opens the VR keyboard for the
+    // message, second tap sends the StartLure). The row's
+    // name part still opens the IM thread, the button never
+    // does by mistake; a message typed for one resident
+    // never rides to another, because the latch-vs-send
+    // decision re-latches whenever the standing arm belongs
+    // to the profile or to a different resident.
+    check("radar offer button sits inside its row, at the row's right end") {
+        val row0 = RadarPanelLayout.rowRect(0)
+        val offer0 = RadarPanelLayout.offerButton(0)
+        val row2 = RadarPanelLayout.rowRect(2)
+        val offer2 = RadarPanelLayout.offerButton(2)
+        kotlin.math.abs(offer0.x + offer0.w - (row0.x + row0.w)) < 0.0001f &&
+            offer0.y == row0.y && offer0.h == row0.h &&
+            offer0.w == RadarPanelLayout.offerButtonWidth &&
+            kotlin.math.abs(offer2.x + offer2.w - (row2.x + row2.w)) < 0.0001f &&
+            offer2.y == row2.y && offer2.h == row2.h &&
+            RadarPanelLayout.rect(RadarPanelHit.Offer(1)) == RadarPanelLayout.offerButton(1) &&
+            RadarPanelState().offerArmedFor == null
+    }
+    check("radar layout: the OFFER button hits before its row, the name part still opens the thread") {
+        val offer0 = RadarPanelLayout.itemAt(0.88f, 0.1992f, 3)
+        val offer2 = RadarPanelLayout.itemAt(0.88f, 0.3086f, 3)
+        val name0 = RadarPanelLayout.itemAt(0.7149f, 0.1992f, 3)
+        val name2 = RadarPanelLayout.itemAt(0.7149f, 0.3086f, 3)
+        val pastList = RadarPanelLayout.itemAt(0.88f, 0.3086f, 2)
+        val back = RadarPanelLayout.itemAt(0.7266f, 0.8086f, 3)
+        offer0 == RadarPanelHit.Offer(0) && offer2 == RadarPanelHit.Offer(2) &&
+            name0 == RadarPanelHit.Row(0) && name2 == RadarPanelHit.Row(2) &&
+            pastList == null && back == RadarPanelHit.Back
+    }
+    check("radarOfferAction latches unarmed, from the profile, or for another resident — and sends only for this resident") {
+        val pyn = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val sen = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        radarOfferAction(false, false, null, pyn) == RadarOfferAction.LATCH &&
+            radarOfferAction(false, true, null, pyn) == RadarOfferAction.LATCH &&
+            radarOfferAction(true, false, pyn, pyn) == RadarOfferAction.LATCH &&
+            radarOfferAction(true, true, sen, pyn) == RadarOfferAction.LATCH &&
+            radarOfferAction(true, true, pyn, pyn) == RadarOfferAction.SEND &&
+            radarOfferAction(true, true, null, pyn) == RadarOfferAction.LATCH
+    }
+    check("radar render draws the OFFER button teal on each row, lit while its resident's arm stands") {
+        val pynId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val senId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(1L, pynId, 8f),
+                avatarObject(2L, senId, -8f),
+            ),
+            ownId, presenceHead, mapOf(pynId to "Pyn", senId to "Sen"),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        val rows = radarRowsFor(plot)
+        // Row 0's button at 1024x512: x 832..975, y 88..115;
+        // the "OFFER" label is centred, so the left edge is
+        // bare fill — teal idle, the lit teal while armed.
+        val idle = renderRadarPanelPixels(
+            RadarPanelState(plot = plot, rows = rows, headKnown = true), 1024, 512,
+        )
+        val armed = renderRadarPanelPixels(
+            RadarPanelState(
+                plot = plot, rows = rows, headKnown = true, offerArmedFor = pynId,
+            ),
+            1024, 512,
+        )
+        val otherArmed = renderRadarPanelPixels(
+            RadarPanelState(
+                plot = plot, rows = rows, headKnown = true, offerArmedFor = senId,
+            ),
+            1024, 512,
+        )
+        formIs(formPx(idle, 1024, 840, 92), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 840, 92), 94, 234, 212) &&
+            formIs(formPx(otherArmed, 1024, 840, 92), 45, 212, 191)
+    }
+    check("radar render truncates a long name before the OFFER button, never under it") {
+        val longId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val longName = "Averyverylongresidentnameindeed"
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(avatarObject(1L, longId, 8f)),
+            ownId, presenceHead, mapOf(longId to longName),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        val rows = radarRowsFor(plot)
+        val pixels = renderRadarPanelPixels(
+            RadarPanelState(plot = plot, rows = rows, headKnown = true), 1024, 512,
+        )
+        // The button's left edge stays bare teal fill — no
+        // name glyph paints under the button — while the
+        // name still reads in the name area.
+        formIs(formPx(pixels, 1024, 840, 92), 45, 212, 191) &&
+            formCount(pixels, 1024, 488, 88, 340, 28, 235, 240, 245) > 0
     }
 
     println()

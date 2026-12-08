@@ -50,14 +50,17 @@ import app.linkpoint.quest.render.FilamentEngineFactory
 import app.linkpoint.quest.render.FilamentStereoRenderer
 import app.linkpoint.quest.render.SyncedWorldScene
 import app.linkpoint.quest.xr.CoarseNearby
+import app.linkpoint.quest.xr.RadarOfferAction
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
 import app.linkpoint.quest.xr.RadarPanelState
 import app.linkpoint.quest.xr.RadarPlot
 import app.linkpoint.quest.xr.RadarRangeMode
+import app.linkpoint.quest.xr.RadarRow
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
+import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRowsFor
 import app.linkpoint.quest.xr.renderRadarPanelPixels
@@ -1245,11 +1248,22 @@ class QuestVrActivity : Activity() {
      * (a blank draft sends "Join me"). Closing the profile
      * (BACK, or the chat panel) disarms it and clears the
      * draft, so a standing draft can never fire later by
-     * surprise; a fresh login clears it too.
+     * surprise; a fresh login clears it too. The arm is
+     * shared with the radar (M6 step 112): `lureTarget` is
+     * the resident the latched offer goes to, `lureTargetName`
+     * the name the radar's status line reads back (the
+     * profile view already names its peer, so it never reads
+     * the name), and `lureFromRadar` says which view's status
+     * line the DONE and send narrate on — the arm latches
+     * from one view at a time, and opening the other view
+     * disarms it first, so the two can never share a draft.
      */
     private var lureArmed: Boolean = false
     private var lureDraft: String = ""
     private var lureCursor: Int = 0
+    private var lureTarget: UUID? = null
+    private var lureTargetName: String = ""
+    private var lureFromRadar: Boolean = false
 
     /**
      * The friend-request arm on the profile view (M6 friend
@@ -5575,6 +5589,12 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = if (!known) "NOT CONNECTED" else radarStatus,
                 statusError = !known || radarStatusError,
+                // The OFFER button lights only for an arm
+                // latched from this view (M6 step 112) — a
+                // profile-latched arm never lights a radar
+                // row, and the profile view is closed while
+                // the radar is open.
+                offerArmedFor = if (lureArmed && lureFromRadar) lureTarget else null,
             )
             val cached = lastRadarPixels
             if (cached != null && lastRadarState == state) return cached
@@ -7053,6 +7073,9 @@ class QuestVrActivity : Activity() {
                     // 79): a standing message can never fire
                     // later by surprise either.
                     lureArmed = false
+                    lureTarget = null
+                    lureTargetName = ""
+                    lureFromRadar = false
                     lureDraft = ""
                     lureCursor = 0
                     // The friend-request arm goes with it too
@@ -8626,16 +8649,18 @@ class QuestVrActivity : Activity() {
             }
             return
         }
-        // The radar view (M6 step 27, RANGE in step 28): BACK,
-        // RANGE, or one list row opening that resident's IM
-        // thread — but only when the keyboard is not up from
-        // it (the radar opens no keyboard, so this is the
-        // whole branch). A row whose resident has never
-        // messaged gains an empty thread first, so the
-        // composer works at once; the plot itself is read,
-        // not pressed. The plot is computed the pixels
-        // provider's way, so the rows the hit-test reads are
-        // the rows the panel drew.
+        // The radar view (M6 step 27, RANGE in step 28, the
+        // row's OFFER button in step 112): BACK, RANGE, one
+        // list row opening that resident's IM thread, or one
+        // row's OFFER button offering them a teleport — but
+        // only when the keyboard is not up from it (the
+        // keyboard's keys are panel clicks too, and they
+        // belong to the keyboard block below, which types the
+        // draft). A row whose resident has never messaged
+        // gains an empty thread first, so the composer works
+        // at once; the plot itself is read, not pressed. The
+        // plot is computed the pixels provider's way, so the
+        // rows the hit-test reads are the rows the panel drew.
         if (radarOpen && keyboardField == null) {
             val head = currentRigPlacement()?.avatarPosition
             val presence = lastPresence
@@ -8661,8 +8686,23 @@ class QuestVrActivity : Activity() {
                     }
                     radarStatus = ""
                 }
+                is RadarPanelHit.Offer -> {
+                    val row = rows.getOrNull(hit.index) ?: return
+                    offerTeleportFromRadar(row)
+                }
                 is RadarPanelHit.Row -> {
                     val row = rows.getOrNull(hit.index) ?: return
+                    // The radar closes for the thread — and
+                    // the lure arm goes with it (M6 step
+                    // 112): a standing message can never
+                    // fire later by surprise, and the thread
+                    // is a different conversation.
+                    lureArmed = false
+                    lureTarget = null
+                    lureTargetName = ""
+                    lureFromRadar = false
+                    lureDraft = ""
+                    lureCursor = 0
                     imLog = imLog.ensureThread(row.agentId, row.name)
                     imOpen = true
                     imPeer = row.agentId
@@ -9087,19 +9127,33 @@ class QuestVrActivity : Activity() {
                         profileStatusError = peer == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.LURE_MESSAGE) {
-                        // DONE on the lure-message keyboard returns
-                        // to the profile view with the draft
-                        // standing: the status names the message to
-                        // send, so the wearer sees it before
-                        // tapping OFFER TELEPORT — a blank draft
-                        // sends "Join me", the flat viewer's
-                        // default, so the status names that.
-                        val peer = profilePeer
-                        profileStatus = when {
-                            peer == null -> "NO PROFILE OPEN"
-                            else -> "OFFER: ${lureMessageToSend(lureDraft)}"
+                        // DONE on the lure-message keyboard
+                        // returns with the draft standing: the
+                        // status names the message to send, so
+                        // the wearer sees it before the second
+                        // tap — a blank draft sends "Join me",
+                        // the flat viewer's default, so the
+                        // status names that. From the radar
+                        // (M6 step 112) the status also names
+                        // the resident, because the radar shows
+                        // nine of them and the profile view
+                        // already names its peer; from the
+                        // profile the peer is on screen, so
+                        // the message alone is the confirmation.
+                        if (lureFromRadar) {
+                            radarStatus = when {
+                                lureTarget == null -> "NO RESIDENT"
+                                else -> "OFFER ${lureTargetName.uppercase()}: ${lureMessageToSend(lureDraft)}"
+                            }
+                            radarStatusError = lureTarget == null
+                        } else {
+                            val peer = profilePeer
+                            profileStatus = when {
+                                peer == null -> "NO PROFILE OPEN"
+                                else -> "OFFER: ${lureMessageToSend(lureDraft)}"
+                            }
+                            profileStatusError = peer == null
                         }
-                        profileStatusError = peer == null
                     }
                     if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
                         // DONE on the friend-message keyboard returns
@@ -11468,8 +11522,15 @@ class QuestVrActivity : Activity() {
      */
     private fun offerTeleportFromProfile() {
         val peer = profilePeer ?: return
-        if (!lureArmed) {
+        if (!lureArmed || lureFromRadar) {
+            // A radar-latched arm re-latches here: the
+            // profile's peer is a different resident, and a
+            // message typed for the radar row never rides to
+            // the profile's peer on a first tap.
             lureArmed = true
+            lureTarget = peer
+            lureTargetName = ""
+            lureFromRadar = false
             lureDraft = LURE_OFFER_MESSAGE
             lureCursor = lureDraft.length
             this.keyboardField = LoginFormField.LURE_MESSAGE
@@ -11490,10 +11551,75 @@ class QuestVrActivity : Activity() {
             return
         }
         lureArmed = false
+        lureTarget = null
+        lureTargetName = ""
+        lureFromRadar = false
         lureDraft = ""
         lureCursor = 0
         profileStatus = "OFFER SENT"
         profileStatusError = false
+    }
+
+    /**
+     * Offers a radar row's resident a teleport to where we
+     * are (M6, step 112 — docs/M6-RADAR-OFFER.md) — loop
+     * thread. The profile arm's shape, on a radar row: the
+     * first OFFER tap latches the shared lure arm for that
+     * resident and opens the VR keyboard on LURE_MESSAGE,
+     * prefilled with the flat viewer's "Join me"; DONE
+     * returns to the radar with the draft standing and the
+     * status naming the resident and the message to send.
+     * The second OFFER tap on the same row sends the offer
+     * through the region connect's `offerTeleport`
+     * (StartLure, Low 70) with the draft — a blank draft
+     * sends "Join me", so a wearer who taps straight
+     * through sends exactly what step 47 sent. A tap on
+     * another row's OFFER re-targets the arm (the draft
+     * re-prefills — a message typed for one resident never
+     * rides to another by surprise); a send with nowhere
+     * to go (not connected) stays armed, so the wearer
+     * retries instead of starting over; a resident can
+     * never be ourselves — the radar never lists us — but
+     * the connect refuses it all the same and it reads
+     * "CANNOT OFFER YOURSELF". A sent offer disarms, clears
+     * the draft and says "OFFER SENT TO <name>" — the
+     * wearer sees the offer on the radar, which is the
+     * confirmation. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it.
+     */
+    private fun offerTeleportFromRadar(row: RadarRow) {
+        if (radarOfferAction(lureArmed, lureFromRadar, lureTarget, row.agentId) == RadarOfferAction.LATCH) {
+            lureArmed = true
+            lureTarget = row.agentId
+            lureTargetName = row.name
+            lureFromRadar = true
+            lureDraft = LURE_OFFER_MESSAGE
+            lureCursor = lureDraft.length
+            this.keyboardField = LoginFormField.LURE_MESSAGE
+            keyboard.reset()
+            radarStatus = "ENTER MESSAGE"
+            radarStatusError = false
+            return
+        }
+        val message = lureMessageToSend(lureDraft)
+        val sent = regionConnect?.offerTeleport(row.agentId, message) ?: false
+        if (!sent) {
+            radarStatus = if (row.agentId == viewerSession?.agentUuid) {
+                "CANNOT OFFER YOURSELF"
+            } else {
+                "NOT CONNECTED"
+            }
+            radarStatusError = true
+            return
+        }
+        lureArmed = false
+        lureTarget = null
+        lureTargetName = ""
+        lureFromRadar = false
+        lureDraft = ""
+        lureCursor = 0
+        radarStatus = "OFFER SENT TO ${row.name.uppercase()}"
+        radarStatusError = false
     }
 
     /**
@@ -14478,6 +14604,9 @@ class QuestVrActivity : Activity() {
         payMemoCursor = 0
         // The lure arm goes with it too (M6 step 79).
         lureArmed = false
+        lureTarget = null
+        lureTargetName = ""
+        lureFromRadar = false
         lureDraft = ""
         lureCursor = 0
         // The friend-request arm goes with it too (M6 step 80).
@@ -14566,6 +14695,17 @@ class QuestVrActivity : Activity() {
         if (chatOpen) {
             closeChatPanel()
         } else {
+            // The radar closes for the chat view — and the
+            // lure arm goes with it (M6 step 112): the
+            // keyboard is dismissed with the view, so a
+            // standing radar message can never fire from the
+            // profile on a later tap.
+            lureArmed = false
+            lureTarget = null
+            lureTargetName = ""
+            lureFromRadar = false
+            lureDraft = ""
+            lureCursor = 0
             radarOpen = false
             chatOpen = true
             keyboardField = null
@@ -14605,6 +14745,23 @@ class QuestVrActivity : Activity() {
     private fun closeRadarPanel() {
         radarOpen = false
         radarStatus = ""
+        // The lure arm goes with the radar view too (M6
+        // step 112) — a standing message can never fire
+        // later by surprise — and the keyboard goes with
+        // it when it was opened from a radar row: the view
+        // the keyboard belonged to is gone, so the draft
+        // goes with it. The keyboard can only be up from
+        // the radar while the radar is open (the radar and
+        // the chat view are mutually exclusive), so clearing
+        // it here can never dismiss the chat view's keyboard.
+        lureArmed = false
+        lureTarget = null
+        lureTargetName = ""
+        lureFromRadar = false
+        lureDraft = ""
+        lureCursor = 0
+        keyboardField = null
+        keyboard.reset()
         panelController?.hide()
     }
 
@@ -15534,6 +15691,21 @@ class QuestVrActivity : Activity() {
                     // stands the same way. The radar view goes
                     // with it too (M6 step 27) — it is a view of
                     // the old region's presence, so it closes.
+                    // The lure arm goes with it too (M6 step
+                    // 112): the keyboard is dismissed with the
+                    // session, so a standing message can never
+                    // fire later by surprise — this also closes
+                    // the pre-existing hole where a
+                    // profile-latched arm survived Exit VR
+                    // (the pay and friend-request arms still
+                    // ride out the teardown un-cleared here —
+                    // a named gap, not this step's arm).
+                    lureArmed = false
+                    lureTarget = null
+                    lureTargetName = ""
+                    lureFromRadar = false
+                    lureDraft = ""
+                    lureCursor = 0
                     chatOpen = false
                     radarOpen = false
                     radarStatus = ""
@@ -16517,6 +16689,9 @@ class QuestVrActivity : Activity() {
                         // too (M6 step 79) — the profile itself
                         // closes with the panel above.
                         lureArmed = false
+                        lureTarget = null
+                        lureTargetName = ""
+                        lureFromRadar = false
                         lureDraft = ""
                         lureCursor = 0
                         // The friend-request arm disarms with its

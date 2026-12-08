@@ -111,7 +111,10 @@ ACCEPT / DECLINE, and the offer from the profile view.
 - A radar-row offer: the flat viewer's RadarTeleportDialog
   offers from the radar; this step offers from the profile
   (one button, one resident, no ambiguity). Offering from a
-  radar row is a later chunk.
+  radar row — LANDED Dec 8, 2026 as M6 step 112
+  (docs/M6-RADAR-OFFER.md): each radar list row carries an
+  OFFER button on its right end, latching the shared lure
+  arm for that resident.
 - The offerer's answer: when we offer a teleport and the
   peer answers, the grid sends us dialog 23/24 — the flat
   viewer ignores those, and this step ignores them too.

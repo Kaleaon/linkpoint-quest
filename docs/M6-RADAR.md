@@ -123,3 +123,9 @@ residents in `ResidentPresence`, inside 32 m of the head.
   same panel, the flat radar's 256 m square at absolute
   coords, with the RANGE button flipping between NEARBY
   and REGION.
+- Offering a teleport from a radar row — LANDED Dec 8, 2026
+  as M6 step 112 (docs/M6-RADAR-OFFER.md): each list row
+  carries an OFFER button on its right end, latching the
+  shared lure arm for that resident (the profile arm's
+  two-tap shape), the row's name part still opening the IM
+  thread.

@@ -129,7 +129,13 @@ accepter to the friends list.
 - Friend rights management: the accept grants see-online
   both ways (the grid's rule at creation) and the entry
   keeps the login reply's rights until then — changing
-  rights from VR (GrantUserRights) is a later chunk.
+  rights from VR (GrantUserRights) landed as step 88
+  (docs/M6-FRIEND-RIGHTS.md), and the offer flows naming
+  the rights they ask for landed as step 105
+  (docs/M6-FRIEND-OFFER-RIGHTS.md): the inbound detail
+  carries a RIGHTS line, the armed status names the right
+  beside the message, and both send confirmations read
+  "REQUEST SENT - SEE ONLINE ON ACCEPT".
 
 ## Verification
 

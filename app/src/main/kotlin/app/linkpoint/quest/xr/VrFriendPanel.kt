@@ -136,7 +136,7 @@ sealed interface FriendDetailHit {
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
- * 48..300 — the chat log's area, three lines at 28 px pitch —
+ * 48..300 — the chat log's area, four lines at 28 px pitch —
  * ACCEPT / DECLINE at y 320..372, the composer's row, BACK at
  * y 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size. The rects are
@@ -185,10 +185,11 @@ object FriendDetailLayout {
  * unanswered first; or the empty hint when no request exists
  * yet, so an empty log reads as empty, never as a broken
  * panel. FRIEND: the request's details — FROM, MESSAGE (the
- * grid's own text, or "—" when the grid sent none), and
- * STATUS (PENDING / ACCEPTED / DECLINED) — with ACCEPT and
- * DECLINE side by side and BACK under them; the answer
- * buttons draw teal while the request is unanswered and
+ * grid's own text, or "—" when the grid sent none), STATUS
+ * (PENDING / ACCEPTED / DECLINED), and RIGHTS (the right
+ * accepting grants — SEE ONLINE both ways, step 105) — with
+ * ACCEPT and DECLINE side by side and BACK under them; the
+ * answer buttons draw teal while the request is unanswered and
  * dimmed once it is answered, so an answered request never
  * reads as answerable. A row longer than the friend area
  * clips to its prefix; a status longer than the panel clips
@@ -218,10 +219,14 @@ fun renderFriendPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (friend != null) {
-            // The details: FROM, MESSAGE, STATUS — one line
-            // each in the log's area. The message is the
-            // grid's own text; when the grid sent none the
-            // line reads "—", never an invented message.
+            // The details: FROM, MESSAGE, STATUS, RIGHTS —
+            // one line each in the log's area. The message is
+            // the grid's own text; when the grid sent none the
+            // line reads "—", never an invented message. The
+            // RIGHTS line names the right accepting grants
+            // (SEE ONLINE both ways, step 105) — the offer
+            // itself carries no rights on the wire, so the
+            // line is the UI naming the grid's creation rule.
             val (lx, ly, lw) = intArrayOf(
                 (FriendDetailLayout.detailArea.x * width).toInt(),
                 (FriendDetailLayout.detailArea.y * height).toInt(),
@@ -233,6 +238,7 @@ fun renderFriendPanelPixels(
                 "FROM: ${friend.fromName}",
                 "MESSAGE: ${friend.text.ifBlank { "—" }}",
                 "STATUS: ${friend.answer}",
+                friendOfferRightsLine(),
             )
             lines.forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2

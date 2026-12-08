@@ -109,5 +109,5 @@ the list render (RIGHTS teal, lit while armed).
 ## Still owed
 
 - First run on a Quest.
-- Adding friends from VR (needs the wire + the flat viewer's dialog shape).
-- Friend request / offer flows naming the rights they ask for (the step-80 offer doc's later chunk).
+- Adding friends from VR (needs the wire + the flat viewer's dialog shape) — landed as steps 80 and 104 (docs/M6-FRIEND-OFFER.md, docs/M6-FRIEND-ADD-BY-NAME.md).
+- Friend request / offer flows naming the rights they ask for (the step-80 offer doc's later chunk) — landed as step 105 (docs/M6-FRIEND-OFFER-RIGHTS.md): the inbound detail carries a RIGHTS line, the armed status names the right beside the message, and both send confirmations read "REQUEST SENT - SEE ONLINE ON ACCEPT".

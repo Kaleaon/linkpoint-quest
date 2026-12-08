@@ -852,7 +852,9 @@ wire code — only the shell-side view around it.
   answered — unanswered rows bright, answered rows dim, so the
   eye finds the unanswered first. The detail shows FROM,
   MESSAGE (the grid's own text, or "—" when the grid sent
-  none), and STATUS (PENDING / ACCEPTED / DECLINED).
+  none), STATUS (PENDING / ACCEPTED / DECLINED), and RIGHTS
+  (SEE ONLINE, the right accepting grants — step 105,
+  docs/M6-FRIEND-OFFER-RIGHTS.md).
 - **The chat view's FRIENDS button** — `VrChatPanel.kt`:
   `ChatPanelItem.FRIENDS` + `ChatPanelLayout.friendButton` (top
   row, right of the centred title and left of IMS, clear of

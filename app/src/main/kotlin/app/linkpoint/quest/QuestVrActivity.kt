@@ -199,6 +199,8 @@ import app.linkpoint.quest.xr.lureMessageToSend
 import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
 import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
 import app.linkpoint.quest.xr.friendRequestMessageToSend
+import app.linkpoint.quest.xr.friendRequestArmedLine
+import app.linkpoint.quest.xr.friendRequestSentLine
 import app.linkpoint.quest.xr.friendshipAnswerOf
 import app.linkpoint.quest.xr.FRIEND_ADD_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_ANSWER
@@ -8798,15 +8800,16 @@ class QuestVrActivity : Activity() {
                         // DONE on the friend-message keyboard returns
                         // to the profile view with the draft
                         // standing: the status names the message to
-                        // send, so the wearer sees it before
-                        // tapping ADD FRIEND — a blank draft sends
-                        // "Would you like to be my friend?", the
-                        // flat viewer's default, so the status names
-                        // that.
+                        // send and the right the offer carries, so
+                        // the wearer sees both before tapping ADD
+                        // FRIEND — a blank draft sends "Would you
+                        // like to be my friend?", the flat viewer's
+                        // default, so the status names that, and the
+                        // right is SEE ONLINE on accept (step 105).
                         val peer = profilePeer
                         profileStatus = when {
                             peer == null -> "NO PROFILE OPEN"
-                            else -> "REQUEST: ${friendRequestMessageToSend(friendRequestDraft)}"
+                            else -> friendRequestArmedLine(friendRequestMessageToSend(friendRequestDraft))
                         }
                         profileStatusError = peer == null
                     }
@@ -10856,7 +10859,8 @@ class QuestVrActivity : Activity() {
      * to go (not connected) stays armed, and offering
      * ourselves refuses with "CANNOT ADD YOURSELF". A sent
      * offer disarms, clears the draft, and says "REQUEST
-     * SENT" — the answer itself arrives asynchronously on
+     * SENT - SEE ONLINE ON ACCEPT" (step 105: the right
+     * the offer carries, named on the confirmation) — the answer itself arrives asynchronously on
      * the dialog-39/40 listener and rewrites the friends
      * list (and the flat line) from there. The send itself
      * rides the circuit's thread-safe `send`, so the loop
@@ -10895,7 +10899,7 @@ class QuestVrActivity : Activity() {
         friendRequestArmed = false
         friendRequestDraft = ""
         friendRequestCursor = 0
-        profileStatus = "REQUEST SENT"
+        profileStatus = friendRequestSentLine()
         profileStatusError = false
     }
 
@@ -10931,7 +10935,9 @@ class QuestVrActivity : Activity() {
      * and never reads as offered; a failed send stays armed
      * with the draft standing, so the wearer taps ADD again
      * to retry. A sent offer disarms the add flow, clears
-     * the draft, and says "REQUEST SENT" — the answer
+     * the draft, and says "REQUEST SENT - SEE ONLINE ON
+     * ACCEPT" (step 105: the right the offer carries,
+     * named on the confirmation) — the answer
      * itself arrives asynchronously on the dialog-39/40
      * listener and rewrites the friends list (and the flat
      * line) from there. The send itself rides the circuit's
@@ -10954,7 +10960,7 @@ class QuestVrActivity : Activity() {
                 friendListStatusError = true
                 return
             }
-            friendListStatus = "REQUEST SENT"
+            friendListStatus = friendRequestSentLine()
             friendListStatusError = false
         }
         clearFriendAdd()

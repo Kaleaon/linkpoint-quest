@@ -304,6 +304,56 @@ fun friendRequestMessageToSend(draft: String): String =
     if (draft.isBlank()) FRIEND_REQUEST_DEFAULT_MESSAGE else draft.take(FRIEND_REQUEST_MAX_LENGTH)
 
 /**
+ * The rights a fresh friendship starts with (M6, step 105 —
+ * docs/M6-FRIEND-OFFER-RIGHTS.md): SEE ONLINE only, granted
+ * both ways at creation. The dialog-38 offer carries no
+ * rights payload on the wire — the flat viewer's
+ * `ViewerSession.onInstantMessage` records a dialog-39
+ * answer with `rightsGiven = rightsHas =
+ * FriendRights.SEE_ONLINE` (LibreMetaverse's accept arm;
+ * OpenSim stores CanSeeOnline both ways at creation), and
+ * this shell's `VrFriends.withAcceptedFriend` records the
+ * same pair. The offer flows name this set so the wearer
+ * sees what an offer asks for before answering or sending
+ * one: the wire never carries it, the UI does. Changing the
+ * set after the friendship exists is the rights editor's
+ * job (step 88, GrantUserRights), never the offer's.
+ */
+const val FRESH_FRIENDSHIP_RIGHTS: Int = FRIEND_RIGHT_SEE_ONLINE
+
+/** The fresh-friendship rights as words — "SEE ONLINE". */
+fun freshFriendshipRightsWords(): String = friendRightsWords(FRESH_FRIENDSHIP_RIGHTS)
+
+/**
+ * The rights line on the inbound offer detail — "RIGHTS:
+ * SEE ONLINE" — naming the right accepting grants (both
+ * ways). The same line stands while the offer is answered:
+ * an accepted offer's rights ARE this set (the grid granted
+ * them at creation), a declined offer's would have been.
+ */
+fun friendOfferRightsLine(): String = "RIGHTS: ${freshFriendshipRightsWords()}"
+
+/**
+ * The send confirmation for an offer we send — "REQUEST
+ * SENT - SEE ONLINE ON ACCEPT" — naming the right the
+ * offer carries, so the wearer sees it the moment the offer
+ * leaves. The hyphen is the panel font's "-" (the 5×7 font
+ * has no em-dash — anything else maps to a space).
+ */
+fun friendRequestSentLine(): String = "REQUEST SENT - ${freshFriendshipRightsWords()} ON ACCEPT"
+
+/**
+ * The armed status for an offer we are about to send —
+ * "REQUEST: <message> - SEE ONLINE ON ACCEPT" — naming the
+ * message and the right together, so the wearer sees both
+ * before the second tap sends the offer. [message] is the
+ * resolved message to send (the default for a blank draft),
+ * never the raw draft.
+ */
+fun friendRequestArmedLine(message: String): String =
+    "REQUEST: $message - ${freshFriendshipRightsWords()} ON ACCEPT"
+
+/**
  * One friendship offer we send: who it goes to, what it
  * says, and the name it carries as ours. The offer is a
  * reliable ImprovedInstantMessage, dialog

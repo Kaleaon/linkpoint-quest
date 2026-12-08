@@ -516,6 +516,11 @@ import app.linkpoint.quest.xr.FriendRightsPanelHit
 import app.linkpoint.quest.xr.FriendRightsPanelLayout
 import app.linkpoint.quest.xr.FriendRightsPanelState
 import app.linkpoint.quest.xr.friendRequestMessageToSend
+import app.linkpoint.quest.xr.FRESH_FRIENDSHIP_RIGHTS
+import app.linkpoint.quest.xr.freshFriendshipRightsWords
+import app.linkpoint.quest.xr.friendOfferRightsLine
+import app.linkpoint.quest.xr.friendRequestArmedLine
+import app.linkpoint.quest.xr.friendRequestSentLine
 import app.linkpoint.quest.xr.friendRightLabel
 import app.linkpoint.quest.xr.friendRightsWords
 import app.linkpoint.quest.xr.friendshipAnswerOf
@@ -30177,6 +30182,84 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.FRIEND_ADD_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.FRIEND_ADD_NAME !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.FRIEND_ADD_NAME) == "NAME"
+    }
+
+    // --- 159. M6, step 105 — the friend request / offer
+    // flows naming the rights they ask for
+    // (docs/M6-FRIEND-OFFER-RIGHTS.md): the named later chunk
+    // from steps 80 and 88. The dialog-38 offer carries no
+    // rights on the wire, so the naming is the UI surfacing
+    // the grid's creation rule — a fresh friendship starts
+    // with SEE ONLINE granted both ways (the base's
+    // ViewerSession dialog-39 arm, LibreMetaverse's accept
+    // arm, OpenSim's CanSeeOnline at creation) — on the
+    // inbound detail, in the armed status before the second
+    // tap, and on both send confirmations.
+    check("a fresh friendship starts with SEE ONLINE only, granted both ways") {
+        FRESH_FRIENDSHIP_RIGHTS == FRIEND_RIGHT_SEE_ONLINE && FRESH_FRIENDSHIP_RIGHTS == 1
+    }
+    check("freshFriendshipRightsWords reads SEE ONLINE, the step-88 words for the set") {
+        freshFriendshipRightsWords() == "SEE ONLINE" &&
+            freshFriendshipRightsWords() == friendRightsWords(FRIEND_RIGHT_SEE_ONLINE)
+    }
+    check("friendOfferRightsLine reads RIGHTS: SEE ONLINE") {
+        friendOfferRightsLine() == "RIGHTS: SEE ONLINE"
+    }
+    check("friendRequestSentLine names the right on the send confirmation") {
+        friendRequestSentLine() == "REQUEST SENT - SEE ONLINE ON ACCEPT"
+    }
+    check("friendRequestArmedLine names the message and the right together") {
+        friendRequestArmedLine("Hi Pyn!") == "REQUEST: Hi Pyn! - SEE ONLINE ON ACCEPT"
+    }
+    check("friendRequestArmedLine names the default message for a blank draft") {
+        friendRequestArmedLine(friendRequestMessageToSend("")) ==
+            "REQUEST: Would you like to be my friend? - SEE ONLINE ON ACCEPT"
+    }
+    check("the named rights are the rights the accept records, both ways") {
+        val entry = VrFriends.EMPTY.withAcceptedFriend(chatOther).entries[chatOther]
+        entry != null && entry.online &&
+            entry.rightsGiven == FRESH_FRIENDSHIP_RIGHTS &&
+            entry.rightsHas == FRESH_FRIENDSHIP_RIGHTS
+    }
+    check("friend detail render draws the RIGHTS line on the fourth detail row") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val entry = log.entry(friendSession)!!
+        val pixels = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = entry), 1024, 512,
+        )
+        val (lx, ly, lw, _) = formRectPx(FriendDetailLayout.detailArea, 1024, 512)
+        // The detail rows run at 28 px pitch; the fourth
+        // row's glyphs sit inside its 28 px band, and the
+        // bright text colour (235, 240, 245) only ever
+        // comes from drawn text — the dark background
+        // carries none of it.
+        formCount(pixels, 1024, lx, ly + 3 * 28, lw, 28, 235, 240, 245) > 0
+    }
+    check("friend detail render keeps the RIGHTS line once the offer is answered") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        ).markAnswered(friendSession, true)
+        val entry = log.entry(friendSession)!!
+        val pixels = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = entry), 1024, 512,
+        )
+        val (lx, ly, lw, _) = formRectPx(FriendDetailLayout.detailArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly + 3 * 28, lw, 28, 235, 240, 245) > 0
+    }
+    check("the offer lines use the panel font's hyphen, never the em-dash it cannot draw") {
+        !friendRequestSentLine().contains('—') && !friendRequestArmedLine("Hi").contains('—') &&
+            friendRequestSentLine().contains(" - ") && friendRequestArmedLine("Hi").contains(" - ")
+    }
+    check("friendRequestArmedLine keeps the rights suffix on a max-length message") {
+        friendRequestArmedLine("x".repeat(FRIEND_REQUEST_MAX_LENGTH))
+            .endsWith(" - SEE ONLINE ON ACCEPT")
+    }
+    check("friendRequestSentLine keeps the old REQUEST SENT confirmation up front") {
+        friendRequestSentLine().startsWith("REQUEST SENT")
     }
 
     println()

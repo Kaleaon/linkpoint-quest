@@ -1,6 +1,6 @@
 # M6 step 117 — group directory search from VR
 
-Dec 8, 2026 (remote — filled after landing). The named later chunk from step 104
+Dec 8, 2026 (remote c4697608a0cba3c1365a3900fb2cb5c3e53bc806). The named later chunk from step 104
 (docs/M6-FRIEND-ADD-BY-NAME.md): "Group / places / events directory search from VR —
 the builder rides the same DirFindQuery with different flags, but no view exposes
 them yet". Groups first: the membership list now has a SEARCH button in its title row

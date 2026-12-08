@@ -1,6 +1,6 @@
 # M6, step 105 — the friend request / offer flows naming the rights they ask for (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 8, 2026 (remote `d39cc34506cea17bd8d7308b1287200a34525a95`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The friend request / offer flows never said what a friendship

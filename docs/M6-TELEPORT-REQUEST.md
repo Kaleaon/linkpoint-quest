@@ -143,7 +143,11 @@ IM thread; the buttons never do by mistake.
 
 - No follow from a radar row: the flat dialog's Follow
   action is a separate surface (an autopilot state, not a
-  lure) and is still unbuilt in VR.
+  lure) — LANDED Dec 8, 2026 as M6 step 124
+  (docs/M6-FOLLOW.md): the IM thread view carries a
+  FOLLOW button at the hidden INVENTORY rect, and the
+  avatar walks itself toward the resident by steering the
+  posed AgentUpdate, walk-only, stopping within 2 m.
 - The group mask on the inspector stays unrendered — no
   free band left. (The manual refresh while our own profile
   is open, which sat beside it in the step-112 doc's list,

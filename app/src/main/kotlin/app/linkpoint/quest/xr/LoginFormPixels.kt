@@ -157,6 +157,18 @@ enum class LoginFormField {
      */
     PAY_AMOUNT,
     /**
+     * The pay memo draft (M6 step 107) — the VR keyboard's
+     * field when it types the memo a resident payment
+     * carries. Same discipline as CHAT: no form rect,
+     * opened from the profile view, never from a form tap.
+     * A separate field from PAY_AMOUNT so the two drafts
+     * never share state — a memo typed after an amount
+     * starts empty, not prefilled with the amount. DONE on
+     * the amount chains to this field; DONE here returns
+     * to the profile view with the payment to apply.
+     */
+    PAY_MEMO,
+    /**
      * The group pay amount draft (M6 step 59) — the VR
      * keyboard's field when it types the L$ amount to pay
      * a group. Same discipline as CHAT: no form rect,
@@ -356,6 +368,7 @@ object LoginFormLayout {
         LoginFormField.ROLE_TITLE -> "TITLE"
         LoginFormField.NEW_FOLDER -> "NEW FOLDER"
         LoginFormField.PAY_AMOUNT -> "L$ AMOUNT"
+        LoginFormField.PAY_MEMO -> "MEMO"
         LoginFormField.GROUP_PAY_AMOUNT -> "L$ AMOUNT"
         LoginFormField.NOTICE_SUBJECT -> "SUBJECT"
         LoginFormField.NOTICE_BODY -> "MESSAGE"
@@ -392,6 +405,7 @@ object LoginFormLayout {
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
                 it != LoginFormField.PAY_AMOUNT &&
+                it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
                 it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
@@ -458,6 +472,10 @@ object LoginFormLayout {
         // as CHAT (the keyboard opens on it from the profile
         // view, M6 step 49).
         LoginFormField.PAY_AMOUNT -> PanelRect(0f, 0f, 0f, 0f)
+        // PAY MEMO has no form rect either — same discipline
+        // as CHAT (the keyboard opens on it from the profile
+        // view, M6 step 107 — DONE on the amount chains to it).
+        LoginFormField.PAY_MEMO -> PanelRect(0f, 0f, 0f, 0f)
         // GROUP PAY AMOUNT has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the membership detail, M6 step 59).

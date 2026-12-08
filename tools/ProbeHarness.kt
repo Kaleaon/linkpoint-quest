@@ -625,10 +625,12 @@ import app.linkpoint.quest.xr.BALANCE_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterLanding
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterTimeout
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
+import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
 import app.linkpoint.quest.xr.classifyPayNotice
 import app.linkpoint.quest.xr.payApplyLine
+import app.linkpoint.quest.xr.payMemoToSend
 import app.linkpoint.quest.xr.payNoticeLine
 import app.linkpoint.quest.xr.payRefusal
 import app.linkpoint.quest.xr.validatePayAmount
@@ -30351,6 +30353,97 @@ fun main(args: Array<String>) {
     }
     check("the balance refresh timeout is the family's 30 s slow-grid bound") {
         BALANCE_REFRESH_TIMEOUT_MS == 30_000L
+    }
+
+    // --- 161. M6, step 107 — a memo on the resident payment
+    // from VR (docs/M6-PAY-MEMO.md): the step-106 doc's owed
+    // item. The base's `payResident` takes a description and
+    // the trunk's `moneyTransferRequest` writes it, but the
+    // pay flow sent "" — a gift arrived with no word
+    // attached. DONE on the amount now chains to the memo
+    // keyboard (PAY_MEMO — DONE on an empty memo sends
+    // none), and the second PAY tap sends amount + memo.
+    // The confirmation match is unchanged (type +
+    // destination + amount — the reply carries no
+    // description to match on), and a group gift's memo
+    // is a later chunk: the group arm still sends "".
+    check("payMemoToSend sends nothing for a blank draft") {
+        payMemoToSend("") == "" && payMemoToSend("   ") == ""
+    }
+    check("payMemoToSend keeps a short memo and trims its edges") {
+        payMemoToSend("Thanks!") == "Thanks!" &&
+            payMemoToSend("  thanks for the dance  ") == "thanks for the dance"
+    }
+    check("payMemoToSend trims a long memo to the wire's 254-char cap") {
+        val long = "a".repeat(255)
+        payMemoToSend(long).length == 254 && payMemoToSend(long) == "a".repeat(254) &&
+            payMemoToSend("b".repeat(254)).length == 254
+    }
+    check("the pay memo cap is the trunk's 254-byte description cap") {
+        PAY_MEMO_MAX_LENGTH == 254
+    }
+    check("payApplyLine with a memo names it after the amount and peer") {
+        payApplyLine(50, "Pyn", "Thanks!") == "PAY L\$ 50 TO Pyn - Thanks!"
+    }
+    check("payApplyLine with a blank memo reads exactly as before") {
+        payApplyLine(50, "Pyn") == "PAY L\$ 50 TO Pyn" &&
+            payApplyLine(50, "Pyn", "") == "PAY L\$ 50 TO Pyn" &&
+            payApplyLine(50, "Pyn", "   ") == "PAY L\$ 50 TO Pyn"
+    }
+    check("moneyTransferRequest writes a non-empty description as str1") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(
+            agent, session, payPeerId, 50, PaymentValidator.TRANS_GIFT, 0, "Thanks!",
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.MoneyTransferRequest && out.reliable && out.body.size == 84 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == agent &&
+            r.uuid() == payPeerId && r.u8() == 0 && r.s32() == 50 &&
+            r.u8() == 0 && r.u8() == 0 && r.s32() == PaymentValidator.TRANS_GIFT &&
+            r.str1() == "Thanks!" && r.remaining == 0
+    }
+    check("moneyTransferRequest sanitizes the description the wire's way") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(
+            agent, session, payPeerId, 50, PaymentValidator.TRANS_GIFT, 0, "  hi  ",
+        )
+        val r = WireReader(out.body)
+        out.body.size == 79 && run {
+            r.uuid(); r.uuid(); r.uuid(); r.uuid(); r.u8(); r.s32(); r.u8(); r.u8(); r.s32()
+            r.str1() == "hi" && r.remaining == 0
+        }
+    }
+    check("payResident passes the memo through to the wire") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.payResident(payPeerId, 50, "For the build")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyTransferRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 90 && run {
+                r?.uuid(); r?.uuid(); r?.uuid(); r?.uuid(); r?.u8(); r?.s32(); r?.u8(); r?.u8()
+                r?.s32() == PaymentValidator.TRANS_GIFT && r?.str1() == "For the build" &&
+                    r?.remaining == 0
+            }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("PAY_MEMO is a keyboard-only field: label MEMO, zero rect, never a form hit") {
+        LoginFormLayout.label(LoginFormField.PAY_MEMO) == "MEMO" &&
+            LoginFormLayout.rect(LoginFormField.PAY_MEMO) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.PAY_MEMO &&
+            LoginFormField.PAY_MEMO !in LoginFormLayout.formFields
+    }
+    check("keyboard render draws the memo value on the PAY_MEMO field") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.PAY_MEMO, "Thanks!"), 1024, 512,
+        )
+        val (x, y, w, h) = kbValueBoxPx()
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
     }
 
     println()

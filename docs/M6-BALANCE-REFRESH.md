@@ -85,8 +85,10 @@ is 0 until the tap sets it.
 
 ## Still owed
 
-- A memo/description field on the payment (the base's
-  `payResident` takes one; the pay flow sends "").
+- A memo/description field on the payment landed as step
+  107 (docs/M6-PAY-MEMO.md): DONE on the amount chains to
+  the memo keyboard, and the second PAY tap sends amount +
+  memo.
 - Paying an object (its pay buttons / default price — the
   trunk already has `requestPayPrice` / `PayPriceReply`;
   the UI is a later chunk). Paying a group landed as step

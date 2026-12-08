@@ -69,11 +69,54 @@ import java.util.UUID
  * is never the wearer). The match, the send-once rule and
  * the one-payment-at-a-time rule are unchanged.
  *
+ * Step 107 (docs/M6-PAY-MEMO.md) adds the memo the
+ * request already carried: the base's `payResident` takes
+ * a description and the trunk's `moneyTransferRequest`
+ * writes it (sanitized, `str1`), but the pay flow sent ""
+ * — a gift arrived with no word attached. The profile pay
+ * arm now types a memo after the amount (DONE on the
+ * amount chains to the memo keyboard; DONE on an empty
+ * memo sends none), and the second PAY tap sends amount +
+ * memo. The confirmation match is unchanged (type +
+ * destination + amount — the reply carries no description
+ * to match on), and the memo is never shown on the
+ * confirmation line: the grid's reply is the proof, the
+ * memo was the wearer's own word.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
 /** The most digits a pay amount ever carries — 9 digits is under Int.MAX_VALUE. */
 const val PAY_AMOUNT_MAX_LENGTH = 9
+
+/**
+ * The most characters a pay memo ever carries — the wire's
+ * `str1` cap, the trunk's `MAX_DESCRIPTION_BYTES` (254).
+ * The draft is trimmed to this as it is typed, so the memo
+ * the wearer sees is the memo the grid gets — up to the
+ * builder's own byte-level sanitize, which trims
+ * whitespace and cuts multi-byte text at 254 bytes, so a
+ * memo of 254 multi-byte characters may still arrive
+ * shorter. The lure and friend-request messages (M6 steps
+ * 79/80) use the same 254-char draft rule on their own
+ * wires.
+ */
+const val PAY_MEMO_MAX_LENGTH = 254
+
+/**
+ * The memo a pay draft sends (M6 step 107): a blank draft
+ * sends "" — no memo — and any other draft sends itself,
+ * trimmed to [PAY_MEMO_MAX_LENGTH] as typed. There is no
+ * default memo: unlike a lure ("Join me") or a friend
+ * request ("Would you like to be my friend?"), a payment
+ * has no flat-viewer default text, so an untouched memo
+ * is an absent one, never an invented one. The trim is
+ * the wire's own: the trunk's `sanitizeDescription`
+ * trims the description before writing it, so the memo
+ * the wearer sees on the apply line is the memo the grid
+ * gets.
+ */
+fun payMemoToSend(draft: String): String = draft.trim().take(PAY_MEMO_MAX_LENGTH)
 
 /**
  * The DEST_GROUP bit of MoneyTransferRequest's Flags byte —
@@ -170,7 +213,20 @@ fun payRefusal(result: PaymentValidationResult): String? = when (result) {
 }
 
 /** "PAY L$ 50 TO Pyn" — the apply prompt DONE leaves standing on the profile view. */
-fun payApplyLine(amount: Int, displayName: String): String = "PAY L\$ $amount TO $displayName"
+fun payApplyLine(amount: Int, displayName: String, memo: String = ""): String =
+    if (memo.isBlank()) {
+        "PAY L\$ $amount TO $displayName"
+    } else {
+        // The memo rides the apply line so the wearer sees
+        // the whole payment before the second PAY tap sends
+        // it — the profile status line truncates what does
+        // not fit (the lure arm names its message the same
+        // way), and the hyphen is the panel font's "-" (it
+        // has no em-dash — the step-105 note). A blank memo
+        // reads exactly as before, so the group-pay DONE —
+        // which calls this with no memo — is untouched.
+        "PAY L\$ $amount TO $displayName - $memo"
+    }
 
 /**
  * What [reply] means as a payment, against the one

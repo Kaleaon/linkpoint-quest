@@ -159,10 +159,12 @@ import app.linkpoint.quest.xr.BALANCE_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterLanding
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterTimeout
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
+import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
 import app.linkpoint.quest.xr.classifyPayNotice
 import app.linkpoint.quest.xr.payApplyLine
+import app.linkpoint.quest.xr.payMemoToSend
 import app.linkpoint.quest.xr.payNoticeLine
 import app.linkpoint.quest.xr.payRefusal
 import app.linkpoint.quest.xr.validatePayAmount
@@ -1165,10 +1167,20 @@ class QuestVrActivity : Activity() {
      * disarms it and clears the draft, so a standing draft
      * can never fire later by surprise; a fresh login
      * clears it too.
+     *
+     * Step 107 (docs/M6-PAY-MEMO.md) adds the memo the
+     * gift carries: DONE on the amount no longer returns
+     * to the profile view — the keyboard chains to
+     * PAY_MEMO, and DONE there returns with the payment to
+     * apply (amount + memo when one was typed). The memo
+     * draft is separate state from the amount draft, so a
+     * memo typed after an amount starts empty.
      */
     private var payArmed: Boolean = false
     private var payDraft: String = ""
     private var payCursor: Int = 0
+    private var payMemoDraft: String = ""
+    private var payMemoCursor: Int = 0
 
     /**
      * The lure arm on the profile view (M6 lure, step 79):
@@ -3731,6 +3743,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.NEW_FOLDER -> newFolderDraft
                     LoginFormField.LANDMARK -> landmarkDraft
                     LoginFormField.PAY_AMOUNT -> payDraft
+                    LoginFormField.PAY_MEMO -> payMemoDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
@@ -3759,6 +3772,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.NEW_FOLDER -> newFolderCursor
                     LoginFormField.LANDMARK -> landmarkCursor
                     LoginFormField.PAY_AMOUNT -> payCursor
+                    LoginFormField.PAY_MEMO -> payMemoCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
@@ -6839,6 +6853,8 @@ class QuestVrActivity : Activity() {
                     payArmed = false
                     payDraft = ""
                     payCursor = 0
+                    payMemoDraft = ""
+                    payMemoCursor = 0
                     // The lure arm goes with it too (M6 step
                     // 79): a standing message can never fire
                     // later by surprise either.
@@ -8623,6 +8639,14 @@ class QuestVrActivity : Activity() {
             when (val edit = keyboard.press(key)) {
                 null -> return
                 VrKeyboardEdit.Done -> {
+                    // DONE on the pay amount chains to the memo
+                    // keyboard (M6 step 107) instead of closing:
+                    // a valid amount re-opens the keyboard on
+                    // PAY_MEMO, and DONE there closes it. Set
+                    // only by the PAY_AMOUNT block, read only by
+                    // the tail below — every other field closes
+                    // the keyboard as before.
+                    var chainToMemo = false
                     if (keyboardField == LoginFormField.RENAME) {
                         // DONE on the rename keyboard returns to
                         // the inventory view with the draft
@@ -8777,15 +8801,65 @@ class QuestVrActivity : Activity() {
                         landmarkStatusError = refusal != null
                     }
                     if (keyboardField == LoginFormField.PAY_AMOUNT) {
-                        // DONE on the pay keyboard returns to
-                        // the profile view with the draft
-                        // standing: the status names the payment
-                        // to apply, so the wearer sees the amount
-                        // before tapping PAY — or the refusal,
-                        // when the draft cannot be sent. The
-                        // peer's name comes from the display-name
-                        // cache ("Resident" while unresolved —
-                        // the profile view's own discipline).
+                        // DONE on the pay keyboard chains to the
+                        // memo keyboard when the amount is valid
+                        // (M6 step 107): the keyboard re-opens on
+                        // PAY_MEMO, so the wearer types the memo
+                        // right after the amount — DONE on an
+                        // empty memo sends none — and DONE there
+                        // returns to the profile view with the
+                        // payment to apply. A refused amount
+                        // still returns at once, so the wearer
+                        // corrects the amount instead of typing
+                        // a memo for a payment that cannot go.
+                        // The peer's name comes from the
+                        // display-name cache ("Resident" while
+                        // unresolved — the profile view's own
+                        // discipline).
+                        val peer = profilePeer
+                        val result = if (peer == null) {
+                            null
+                        } else {
+                            validatePayAmount(
+                                payDraft, balance.balance, peer,
+                                viewerSession?.agentUuid,
+                            )
+                        }
+                        val refusal = result?.let { payRefusal(it) }
+                        val name = peer?.let {
+                            regionConnect?.displayNames?.names?.get(it)
+                        } ?: "Resident"
+                        if (result is PaymentValidationResult.Valid) {
+                            chainToMemo = true
+                            payMemoDraft = ""
+                            payMemoCursor = 0
+                            profileStatus = "ENTER MEMO"
+                            profileStatusError = false
+                        } else {
+                            profileStatus = when {
+                                peer == null -> "NO PROFILE OPEN"
+                                refusal != null -> refusal
+                                else -> "INVALID AMOUNT"
+                            }
+                            profileStatusError = peer == null || refusal != null
+                        }
+                    }
+                    if (keyboardField == LoginFormField.PAY_MEMO) {
+                        // DONE on the memo keyboard returns to
+                        // the profile view with the drafts
+                        // standing (M6 step 107): the status
+                        // names the payment to apply — amount,
+                        // peer, and the memo when one was typed
+                        // — so the wearer sees the whole payment
+                        // before tapping PAY a second time. The
+                        // amount is re-validated here (the
+                        // balance may have moved under the
+                        // keyboard), so a payment that stopped
+                        // being affordable reads as refused,
+                        // never as sendable; the memo itself is
+                        // never refused — any text up to the
+                        // 254-char cap goes, and an empty memo
+                        // sends none.
                         val peer = profilePeer
                         val result = if (peer == null) {
                             null
@@ -8803,7 +8877,10 @@ class QuestVrActivity : Activity() {
                             peer == null -> "NO PROFILE OPEN"
                             refusal != null -> refusal
                             result is PaymentValidationResult.Valid ->
-                                payApplyLine(result.amount, name)
+                                payApplyLine(
+                                    result.amount, name,
+                                    payMemoToSend(payMemoDraft),
+                                )
                             else -> "INVALID AMOUNT"
                         }
                         profileStatusError = peer == null || refusal != null
@@ -8957,9 +9034,16 @@ class QuestVrActivity : Activity() {
                     // ends with it (M6 step 78): the stop goes
                     // out before the field clears, so the peer
                     // never keeps a presence for a closed
-                    // composer.
+                    // composer. Except the pay-amount DONE (M6
+                    // step 107): a valid amount chains to the
+                    // memo keyboard instead, so the field
+                    // switches to PAY_MEMO and the keyboard
+                    // stays up — the typing stop still goes out
+                    // first (no episode is live for a pay field,
+                    // so it is a no-op there).
                     stopTyping()
-                    this.keyboardField = null
+                    this.keyboardField =
+                        if (chainToMemo) LoginFormField.PAY_MEMO else null
                     keyboard.reset()
                 }
                 is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace,
@@ -9127,6 +9211,23 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(payDraft, payCursor, edit) ?: return
                         payDraft = result.text.take(PAY_AMOUNT_MAX_LENGTH)
                         payCursor = result.cursor.coerceAtMost(payDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.PAY_MEMO) {
+                        // The memo draft is the same, on the
+                        // PAY_MEMO field (M6 step 107): the edit
+                        // applies here, on the loop thread, and
+                        // the next frame's pixels show it. DONE
+                        // returns to the profile view, not the
+                        // form. The draft is trimmed to the
+                        // wire's 254-char cap as it is typed, so
+                        // the memo the wearer sees is the memo
+                        // the grid gets — up to the builder's
+                        // byte-level sanitize (multi-byte text
+                        // may still arrive shorter).
+                        val result = applyKeyboardEdit(payMemoDraft, payMemoCursor, edit) ?: return
+                        payMemoDraft = result.text.take(PAY_MEMO_MAX_LENGTH)
+                        payMemoCursor = result.cursor.coerceAtMost(payMemoDraft.length)
                         return
                     }
                     if (keyboardField == LoginFormField.LURE_MESSAGE) {
@@ -9358,6 +9459,12 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.PAY_AMOUNT -> {}
+                // PAY MEMO is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 107):
+                // the keyboard opens on it from the profile
+                // view, never from a form tap — DONE on the
+                // amount chains to it.
+                LoginFormField.PAY_MEMO -> {}
                 // GROUP PAY AMOUNT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 59):
                 // the keyboard opens on it from the membership
@@ -11404,16 +11511,20 @@ class QuestVrActivity : Activity() {
 
     /**
      * Pays the profile's peer L$ (M6, step 49 —
-     * docs/M6-PAY.md) — loop thread. The first PAY tap
+     * docs/M6-PAY.md; the memo is step 107,
+     * docs/M6-PAY-MEMO.md) — loop thread. The first PAY tap
      * latches the pay arm and opens the VR keyboard on
      * PAY_AMOUNT for the amount (the draft starts empty —
      * a payment has no current value to prefill, unlike a
-     * rename); DONE returns with the draft standing and
-     * the status naming the payment to apply, or the
-     * refusal. The second PAY tap validates the draft
-     * ([validatePayAmount] — the trunk's PaymentValidator,
-     * the flat viewer's pay floater's rule) and sends the
-     * gift through the region connect's `payResident`
+     * rename); DONE on the amount chains to the memo
+     * keyboard (PAY_MEMO — DONE on an empty memo sends
+     * none), and DONE there returns with the drafts
+     * standing and the status naming the payment to apply,
+     * or the refusal. The second PAY tap validates the
+     * draft ([validatePayAmount] — the trunk's
+     * PaymentValidator, the flat viewer's pay floater's
+     * rule) and sends the gift — amount plus the memo —
+     * through the region connect's `payResident`
      * (MoneyTransferRequest, Low 311, TRANS_GIFT 5001).
      * No peer sends nothing, silently (there is no peer
      * to pay); a payment already in flight refuses with
@@ -11442,6 +11553,8 @@ class QuestVrActivity : Activity() {
             payArmed = true
             payDraft = ""
             payCursor = 0
+            payMemoDraft = ""
+            payMemoCursor = 0
             this.keyboardField = LoginFormField.PAY_AMOUNT
             keyboard.reset()
             profileStatus = "ENTER AMOUNT"
@@ -11458,7 +11571,7 @@ class QuestVrActivity : Activity() {
             return
         }
         val amount = (result as PaymentValidationResult.Valid).amount
-        val sent = regionConnect?.payResident(peer, amount) ?: false
+        val sent = regionConnect?.payResident(peer, amount, payMemoToSend(payMemoDraft)) ?: false
         if (!sent) {
             profileStatus = "NOT CONNECTED"
             profileStatusError = true
@@ -11468,6 +11581,8 @@ class QuestVrActivity : Activity() {
         payArmed = false
         payDraft = ""
         payCursor = 0
+        payMemoDraft = ""
+        payMemoCursor = 0
         profileStatus = "PAYING L$ $amount..."
         profileStatusError = false
     }
@@ -13862,6 +13977,8 @@ class QuestVrActivity : Activity() {
         payArmed = false
         payDraft = ""
         payCursor = 0
+        payMemoDraft = ""
+        payMemoCursor = 0
         // The lure arm goes with it too (M6 step 79).
         lureArmed = false
         lureDraft = ""
@@ -15823,6 +15940,8 @@ class QuestVrActivity : Activity() {
                         payArmed = false
                         payDraft = ""
                         payCursor = 0
+                        payMemoDraft = ""
+                        payMemoCursor = 0
                         // A purchase in flight and its notice go
                         // with it too (M6 step 95): a new
                         // account never confirms the old one's

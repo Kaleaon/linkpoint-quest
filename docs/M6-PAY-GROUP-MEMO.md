@@ -1,6 +1,6 @@
 # M6, step 108 — a memo on the group payment from VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 8, 2026 (remote `d3619fa50c07cbaaca9cff15c78c79aedd896383`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The base's `payGroup` takes a description and the trunk's
@@ -94,4 +94,4 @@ as usual. First run on a Quest is still owed.
 
 ## Remote sha
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `d3619fa50c07cbaaca9cff15c78c79aedd896383`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.

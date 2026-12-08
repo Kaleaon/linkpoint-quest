@@ -114,10 +114,13 @@ shape, view by view.
   behind it.
 - The active group on the flat status line / the
   wearer's own nameplate (named in
-  docs/M6-GROUP-ACTIVATE.md, still open): the title is
+  docs/M6-GROUP-ACTIVATE.md): the flat status line half
+  landed as M6 step 136
+  (docs/M6-ACTIVE-GROUP-STATUS.md); the wearer's own
+  nameplate is still open. The title is
   which role speaks inside the group, not where the
   group itself is shown. The detail names it; the
-  status line does not yet.
+  status line now names the group too.
 - The people directory search view (unlisted, bigger):
   the four directory searches are otherwise complete —
   places, events and groups have views, people only has

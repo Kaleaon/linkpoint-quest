@@ -107,9 +107,11 @@ Low 377) landed as M6 step 134
 title is which of its roles speaks for you. Group
 notices (whether a group's notices reach the
 wearer — `SetGroupAcceptNotices`, Low 370) are separate
-too. The active group is not shown on the nameplate or
-the flat status line yet: the membership view names it,
-and the wearer's own nameplate is a later chunk.
+too. The active group is not shown on the nameplate
+yet — the flat status line half landed as M6 step 136
+(docs/M6-ACTIVE-GROUP-STATUS.md): the membership view
+names it, and the wearer's own nameplate is a later
+chunk.
 
 ## Verification
 

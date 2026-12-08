@@ -1,6 +1,6 @@
 # M6 step 126 — the DirEventsReply StatusData from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 118
+Dec 8, 2026 (remote 3020b43f07ac4d396dd44d898ebb7fb5b1b3f4e4). The named later chunk from step 118
 (docs/M6-EVENT-SEARCH.md): "The reply's StatusData (BANNED_WORD
 and the rest) — the vendored decode drops it; carrying it is a
 later chunk." The events search now reads the grid's status

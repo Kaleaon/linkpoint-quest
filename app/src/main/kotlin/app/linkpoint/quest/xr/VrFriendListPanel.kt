@@ -73,12 +73,15 @@ data class FriendListPanelState(
     val removeArmed: Boolean = false,
     val removePendingId: UUID? = null,
     val rightsArmed: Boolean = false,
+    val addArmed: Boolean = false,
 )
 
-/** One hit of the friends list — a friend row (by visible index), REMOVE, RIGHTS, or BACK. */
+/** One hit of the friends list — a friend row (by visible index), ADD, REMOVE, RIGHTS, or BACK. */
 sealed interface FriendListPanelHit {
     /** A tap on the [index]-th visible row — opens that friend's IM thread, or arms/confirms a removal. */
     data class Row(val index: Int) : FriendListPanelHit
+    /** ADD — opens the VR keyboard for the name to offer friendship to (M6 step 104). */
+    object Add : FriendListPanelHit
     /** REMOVE — latches (or drops) the remove arm (M6 step 50). */
     object Remove : FriendListPanelHit
     /** RIGHTS — latches (or drops) the rights arm (M6 step 88). */
@@ -96,6 +99,20 @@ sealed interface FriendListPanelHit {
  * activity's `when` reads as friends, not threads.
  */
 object FriendListPanelLayout {
+    /**
+     * ADD — top-left in the title row, the 1ST LIFE toggle's
+     * geometry (M6 step 97: 192×32 px at x 48..240, y
+     * 16..48): the footer is full (REMOVE / BACK / RIGHTS),
+     * so the add lives where the profile's tab toggle lives
+     * — beside the centred title, never over it — and the
+     * hit test checks it before the rows, which start below
+     * the title row. The hit test does NOT cover it through
+     * [ImPanelLayout.hitAt] — the shared hit test must not
+     * gain a new arm — the activity checks this rect here,
+     * before delegating, on the friends list only.
+     */
+    val addButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
+
     /**
      * RIGHTS — bottom-right of BACK, the form's button rect
      * (M6 step 88): the mirror of REMOVE across BACK (the
@@ -123,6 +140,7 @@ object FriendListPanelLayout {
      * of BACK, by the same rule.
      */
     fun hitAt(u: Float, v: Float): FriendListPanelHit? {
+        if (addButton.contains(u, v)) return FriendListPanelHit.Add
         if (ImPanelLayout.friendsButton.contains(u, v)) return FriendListPanelHit.Remove
         if (rightsButton.contains(u, v)) return FriendListPanelHit.Rights
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
@@ -176,6 +194,27 @@ fun renderFriendListPanelPixels(
         pixels, width, height, "FRIENDS", titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
+
+    // ADD: teal, top-left in the title row — the 1ST LIFE
+    // toggle's geometry (M6 step 97), free on this view
+    // (M6 step 104). Lit while the add flow is live (the
+    // name keyboard open, or a search in flight), so the
+    // wearer sees the flow's state without reading the
+    // status line.
+    val (ax, ay, aw, ah) = intArrayOf(
+        (FriendListPanelLayout.addButton.x * width).toInt(),
+        (FriendListPanelLayout.addButton.y * height).toInt(),
+        (FriendListPanelLayout.addButton.w * width).toInt(),
+        (FriendListPanelLayout.addButton.h * height).toInt(),
+    )
+    val addHovered = state.hover?.let { FriendListPanelLayout.addButton.contains(it.u, it.v) } ?: false
+    val addFill = if (state.addArmed || addHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, ax, ay, aw, ah, addFill)
+    if (addHovered) {
+        drawRectOutline(pixels, width, height, ax, ay, aw, ah, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val addY = ay + (ah - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "ADD", valueScale, ax + aw / 2, addY, BUTTON_TEXT)
 
     // The friends: one row each, online first then by name —
     // or the empty hint when the list holds nobody yet.

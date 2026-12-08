@@ -219,6 +219,17 @@ enum class LoginFormField {
      */
     FRIEND_MESSAGE,
     /**
+     * The friend-add draft (M6 step 104) — the VR
+     * keyboard's field when it types the name to offer
+     * friendship to. Same discipline as FRIEND_MESSAGE:
+     * no form rect, opened from the friends list, never
+     * from a form tap. A separate field from FRIEND_MESSAGE
+     * so the two offer drafts never share state — a name
+     * typed after a message starts blank, not prefilled
+     * with "Would you like to be my friend?".
+     */
+    FRIEND_ADD_NAME,
+    /**
      * The own-about draft (M6 step 86) — the VR
      * keyboard's field when it types our own profile's
      * new about text. Same discipline as CHAT: no form
@@ -351,6 +362,7 @@ object LoginFormLayout {
         LoginFormField.LANDMARK -> "LANDMARK"
         LoginFormField.LURE_MESSAGE -> "MESSAGE"
         LoginFormField.FRIEND_MESSAGE -> "MESSAGE"
+        LoginFormField.FRIEND_ADD_NAME -> "NAME"
         LoginFormField.PROFILE_ABOUT -> "ABOUT"
         LoginFormField.PROFILE_URL -> "URL"
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
@@ -358,7 +370,7 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -375,6 +387,7 @@ object LoginFormLayout {
                 it != LoginFormField.NEW_FOLDER && it != LoginFormField.LANDMARK &&
                 it != LoginFormField.LURE_MESSAGE &&
                 it != LoginFormField.FRIEND_MESSAGE &&
+                it != LoginFormField.FRIEND_ADD_NAME &&
                 it != LoginFormField.PROFILE_ABOUT &&
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
@@ -469,6 +482,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 80).
         LoginFormField.FRIEND_MESSAGE -> PanelRect(0f, 0f, 0f, 0f)
+        // FRIEND ADD NAME has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the friends list, M6 step 104).
+        LoginFormField.FRIEND_ADD_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // PROFILE ABOUT has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 86).

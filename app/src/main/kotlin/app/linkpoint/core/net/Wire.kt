@@ -59,21 +59,35 @@ object Msg {
     val AttachedSoundGainChange = medium(14)
     val PreloadSound = medium(15)
     val UseCircuitCode = low(3)
+    // The directory run (message_template.msg, verified
+    // three ways for this step — linkpoint-base's Wire.kt,
+    // Lumiya's SLMessageFactory sparse-switch keys, and the
+    // SL wiki's layouts): DirFindQuery Low 31 is the ONE
+    // query message — people, places, events, groups and
+    // classifieds all ride it with different QueryFlags
+    // (PEOPLE = 1) — and the replies are DirPlacesReply Low
+    // 35, DirPeopleReply Low 36, DirEventsReply Low 37,
+    // DirGroupsReply Low 38, DirClassifiedQuery Low 39,
+    // DirClassifiedReply Low 41, AvatarClassifiedReply Low
+    // 42, ClassifiedInfoRequest Low 43 / Reply Low 44 /
+    // Update Low 45. There is NO DirPeopleQuery / DirEventsQuery
+    // / DirGroupsQuery wire message: the trunk's old
+    // DirPeopleQuery = low(36) was a phantom that stole
+    // DirPeopleReply's number and shifted the whole run +1
+    // (M6 step 104 — docs/M6-FRIEND-ADD-BY-NAME.md).
+    val DirFindQuery = low(31)
     val DirPlacesQuery = low(33)
     val DirPlacesReply = low(35)
-    val DirPeopleQuery = low(36)
-    val DirPeopleReply = low(37)
-    val DirEventsQuery = low(38)
-    val DirEventsReply = low(39)
-    val DirGroupsQuery = low(40)
-    val DirGroupsReply = low(41)
-    val DirClassifiedQuery = low(42)
-    val DirClassifiedReply = low(43)
-    val AvatarClassifiedReply = low(44)
-    val ClassifiedInfoRequest = low(45)
-    val ClassifiedInfoReply = low(46)
-    val ClassifiedInfoUpdate = low(47)
-    val ClassifiedDelete = low(48)
+    val DirPeopleReply = low(36)
+    val DirEventsReply = low(37)
+    val DirGroupsReply = low(38)
+    val DirClassifiedQuery = low(39)
+    val DirClassifiedReply = low(41)
+    val AvatarClassifiedReply = low(42)
+    val ClassifiedInfoRequest = low(43)
+    val ClassifiedInfoReply = low(44)
+    val ClassifiedInfoUpdate = low(45)
+    val ClassifiedDelete = low(46)
     val GroupNoticesListRequest = low(58)
     val GroupNoticesListReply = low(59)
     val GroupNoticeRequest = low(60)

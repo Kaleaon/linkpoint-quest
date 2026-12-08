@@ -28,6 +28,7 @@ import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
 import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
@@ -500,6 +501,21 @@ class RegionConnect(
      * scope — the activity posts to the UI thread itself.
      */
     private val onFriendshipAnswer: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each people-directory reply (M6, step 104 —
+     * docs/M6-FRIEND-ADD-BY-NAME.md): the decoded `Incoming
+     * .DirPeopleReply` (DirPeopleReply, Low 36), as the circuit
+     * delivers it — the answer to a [searchPeopleByName] the
+     * activity sent, carrying the query id the search went out
+     * under. The connect delivers every reply to the listener
+     * and the listener matches the query id: a reply for a
+     * search that already timed out or closed is dropped
+     * there, never offered on. Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onPeopleSearchResults: ((Incoming.DirPeopleReply) -> Unit)? = null,
     /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
@@ -1952,6 +1968,17 @@ class RegionConnect(
                 // own, and a missing listener drops the reply
                 // without affecting the connection.
                 onGroupRoles?.invoke(m)
+            }
+            is Incoming.DirPeopleReply -> {
+                // A people-directory reply (M6 friend-add by
+                // name, step 104 —
+                // docs/M6-FRIEND-ADD-BY-NAME.md): the reply
+                // goes to the listener (the activity's
+                // friend-add flow, which matches the query id);
+                // the connect itself never answers a search on
+                // its own, and a missing listener drops the
+                // reply without affecting the connection.
+                onPeopleSearchResults?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -3427,6 +3454,40 @@ class RegionConnect(
             ),
         )
         return true
+    }
+
+    /**
+     * Search the people directory for [name] (M6 friend-add
+     * by name, step 104 — docs/M6-FRIEND-ADD-BY-NAME.md):
+     * a reliable DirFindQuery (Low 31) carrying our agent +
+     * session ids, a fresh query id (so the reply can be
+     * matched to its search — the base sends a random UUID
+     * the same way), the typed name, flags PEOPLE = 1, and
+     * query start 0 — the base's `ViewerSession.searchPeople`
+     * sends exactly this. The reply arrives as `Incoming
+     * .DirPeopleReply` on the [onPeopleSearchResults]
+     * listener; the caller owns the match (the activity takes
+     * the first hit whose full name equals the typed name,
+     * case-insensitive — the base's `findUuidByName` rule).
+     * Returns the query id the search went out under, or null
+     * — and sends nothing — when not CONNECTED, with no
+     * circuit, or when the name is blank: a search before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go, and the base refuses an empty search text.
+     */
+    fun searchPeopleByName(name: String): UUID? {
+        val c = circuit ?: return null
+        if (state != RegionConnectState.CONNECTED) return null
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return null
+        val queryId = UUID.randomUUID()
+        c.send(
+            Messages.dirFindQuery(
+                agentId(), sessionId(), queryId, trimmed,
+                DIR_FIND_FLAGS_PEOPLE, 0,
+            ),
+        )
+        return queryId
     }
 
     /**

@@ -10,6 +10,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.llsd.LlsdDate
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.DirPeopleResult
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupRole
@@ -499,6 +500,16 @@ import app.linkpoint.quest.xr.FRIEND_RIGHT_SEE_ONLINE
 import app.linkpoint.quest.xr.FRIEND_RIGHT_SEE_ON_MAP
 import app.linkpoint.quest.xr.FRIEND_RIGHT_MODIFY_OBJECTS
 import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
+import app.linkpoint.quest.xr.FRIEND_ADD_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.FRIEND_ADD_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_SEARCHING
+import app.linkpoint.quest.xr.FriendAddSearch
+import app.linkpoint.quest.xr.exactPeopleMatch
+import app.linkpoint.quest.xr.friendAddCachedId
+import app.linkpoint.quest.xr.friendAddNameValid
+import app.linkpoint.quest.xr.friendAddTimedOut
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendRightsDraft
 import app.linkpoint.quest.xr.FriendRightsPanelHit
@@ -3371,7 +3382,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "04911742f1c87518cdfda33f18c50ee2d46764f9"
+        gitBlobSha(bytes) == "1477ede68d9cf863a2cf8e6a1e5ca507ed29a7ab"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3379,7 +3390,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "6de955f1f523ac36fe6bce76ab03fb94b80fe0cb"
+        gitBlobSha(bytes) == "ec8176ef7ffa203bf0d67c5de2b1f3e8456dbe4b"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -29981,6 +29992,191 @@ fun main(args: Array<String>) {
             FriendListPanelState(rows = rows, removePendingId = chatOther), 1024, 512,
         )
         !plain.contentEquals(pending)
+    }
+
+    // --- 158. M6, step 104 — offer friendship by typing a
+    // name from VR (docs/M6-FRIEND-ADD-BY-NAME.md): the
+    // named later chunk from step 80 — a name typed cold
+    // carries no id, so the shell resolves it first from
+    // the display-name cache, then over a people-directory
+    // search (DirFindQuery, Low 31, flags PEOPLE = 1), and
+    // offers with the flat viewer's default message. The
+    // trunk's old per-kind query numbers were phantoms —
+    // a DirPeopleQuery at Low 36 stole DirPeopleReply's
+    // number and shifted the run +1 — so the wire numbers
+    // below are the true run, proven three ways in the
+    // step doc (base Wire.kt, Lumiya's message classes,
+    // the SL wiki layouts).
+    check("friendAddNameValid refuses a blank name and accepts a typed one") {
+        !friendAddNameValid("") && !friendAddNameValid("   ") && friendAddNameValid("Pyn Resident")
+    }
+    check("friend-add name cap is the longest legacy full name, 31 + 1 + 31") {
+        FRIEND_ADD_NAME_MAX_LENGTH == 63
+    }
+    check("friendAddCachedId resolves the one id carrying the typed name, case-insensitive") {
+        val names = mapOf(chatOther to "Pyn Resident", dialogId(5) to "Sen Moon")
+        friendAddCachedId("pyn resident", names) == chatOther &&
+            friendAddCachedId("Pyn Resident", names) == chatOther
+    }
+    check("friendAddCachedId resolves nothing when two ids share one display name") {
+        val names = mapOf(chatOther to "Pyn Resident", dialogId(5) to "Pyn Resident")
+        friendAddCachedId("Pyn Resident", names) == null
+    }
+    check("friendAddCachedId resolves nothing for an unknown or blank name") {
+        val names = mapOf(chatOther to "Pyn Resident")
+        friendAddCachedId("Nobody Here", names) == null && friendAddCachedId("  ", names) == null
+    }
+    check("exactPeopleMatch takes the first hit carrying the typed name, case-insensitive") {
+        val results = listOf(
+            DirPeopleResult(chatOther, "Pyn", "Residen", true),
+            DirPeopleResult(dialogId(5), "Pyn", "Resident", true),
+            DirPeopleResult(dialogId(6), "PYN", "RESIDENT", false),
+        )
+        exactPeopleMatch("pyn resident", results) == dialogId(5)
+    }
+    check("exactPeopleMatch offers nobody when no hit carries the typed name") {
+        val results = listOf(
+            DirPeopleResult(chatOther, "Pyn", "Residen", true),
+            DirPeopleResult(dialogId(5), "Sen", "Moon", false),
+        )
+        exactPeopleMatch("Pyn Resident", results) == null
+    }
+    check("exactPeopleMatch matches nothing for a blank name, and a blank last name still reads as the first name") {
+        val results = listOf(DirPeopleResult(chatOther, "Pyn", "", true))
+        exactPeopleMatch("  ", results) == null &&
+            exactPeopleMatch("Pyn", results) == chatOther &&
+            DirPeopleResult(chatOther, "Pyn", "", true).fullName == "Pyn"
+    }
+    check("friendAddTimedOut waits the base's fifteen seconds, and no search never times out") {
+        val search = FriendAddSearch(UUID.randomUUID(), "Pyn Resident", 1_000L)
+        !friendAddTimedOut(search, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS - 1) &&
+            friendAddTimedOut(search, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS) &&
+            friendAddTimedOut(search, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS + 1) &&
+            !friendAddTimedOut(null, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS + 1) &&
+            FRIEND_ADD_SEARCH_TIMEOUT_MS == 15_000L
+    }
+    check("friend-add search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
+        FRIEND_ADD_STATUS_SEARCHING == "SEARCHING..." && FRIEND_ADD_STATUS_NO_ANSWER == "NO ANSWER"
+    }
+    check("dirFindQuery builds a reliable 70-byte DirFindQuery with the people flags") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.dirFindQuery(agent, session, queryId, "Pyn Resident", DIR_FIND_FLAGS_PEOPLE, 0)
+        val r = WireReader(out.body)
+        out.id == Msg.DirFindQuery && out.reliable && out.body.size == 70 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == queryId &&
+            r.str1() == "Pyn Resident" && r.u32() == 1L && r.s32() == 0 && r.remaining == 0
+    }
+    check("directory numbers are the true run: FindQuery 31, PlacesQuery 33, PeopleReply 36, EventsReply 37") {
+        // Msg.low(n) stores the number with 0xFFFF in the
+        // high half — the wire id, not the bare number — so
+        // the check reads the low 16 bits back out, and the
+        // relations pin the run: FindQuery sits two below
+        // PlacesQuery, PeopleReply one above PlacesReply.
+        (Msg.DirFindQuery and 0xFFFF) == 31 && (Msg.DirPlacesQuery and 0xFFFF) == 33 &&
+            Msg.DirFindQuery == Msg.DirPlacesQuery - 2 &&
+            (Msg.DirPeopleReply and 0xFFFF) == 36 && Msg.DirPeopleReply == Msg.DirPlacesReply + 1 &&
+            (Msg.DirEventsReply and 0xFFFF) == 37 && (Msg.DirGroupsReply and 0xFFFF) == 38 &&
+            (Msg.DirClassifiedQuery and 0xFFFF) == 39 && (Msg.DirClassifiedReply and 0xFFFF) == 41
+    }
+    check("Messages.parse decodes DirPeopleReply field-for-field and skips a zero-UUID hit") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(3)
+            .uuid(chatOther).str1("Pyn").str1("Resident").str1("Pyn's Group").bool(true).s32(42)
+            .uuid(UUID(0, 0)).str1("Ghost").str1("Resident").str1("").bool(false).s32(0)
+            .uuid(dialogId(5)).str1("Sen").str1("Moon").str1("").bool(false).s32(-1)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirPeopleReply, body)
+        parsed is Incoming.DirPeopleReply && parsed.queryId == queryId &&
+            parsed.results.size == 2 &&
+            parsed.results[0].agentId == chatOther &&
+            parsed.results[0].fullName == "Pyn Resident" && parsed.results[0].online &&
+            parsed.results[1].agentId == dialogId(5) &&
+            parsed.results[1].fullName == "Sen Moon" && !parsed.results[1].online
+    }
+    check("searchPeopleByName sends a reliable DirFindQuery and returns its query id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val queryId = rc.searchPeopleByName("Pyn Resident")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirFindQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 70 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "Pyn Resident" &&
+            r?.u32() == 1L && r?.s32() == 0 && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("searchPeopleByName before connect and for a blank name sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val blank = rc.searchPeopleByName("   ")
+        val noQuery = created[0].sent.none { it.id == Msg.DirFindQuery }
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
+        val coldOk = cold.searchPeopleByName("Pyn Resident") == null && coldCreated.isEmpty()
+        cold.disconnect()
+        result is RegionConnectResult.Connected && blank == null && noQuery && coldOk
+    }
+    check("region connect delivers DirPeopleReply to its listener, and a null listener drops it") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        fun peopleReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn).uuid(queryId).u8(2)
+                .uuid(chatOther).str1("Pyn").str1("Resident").str1("").bool(true).s32(0)
+                .uuid(dialogId(5)).str1("Sen").str1("Moon").str1("").bool(false).s32(0)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.DirPeopleReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onPeopleSearchResults = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.DirPeopleReply, peopleReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].queryId == queryId &&
+            seen[0].results.map { it.fullName } == listOf("Pyn Resident", "Sen Moon") &&
+            seen[0].results[0].agentId == chatOther
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.DirPeopleReply, peopleReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("friends list ADD button sits in the title row, and the title row beside it is no hit") {
+        FriendListPanelLayout.hitAt(0.14f, 0.06f) == FriendListPanelHit.Add &&
+            FriendListPanelLayout.hitAt(0.30f, 0.06f) == null
+    }
+    check("friends list render lights the ADD button while the add flow is armed") {
+        val names = mapOf(chatOther to "Pyn")
+        val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 0, 0)))
+            .listedFriends(names)
+        val plain = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows), 1024, 512,
+        )
+        val armed = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows, addArmed = true), 1024, 512,
+        )
+        !plain.contentEquals(armed)
+    }
+    check("FRIEND_ADD_NAME has no form rect and its label reads NAME") {
+        LoginFormLayout.rect(LoginFormField.FRIEND_ADD_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.FRIEND_ADD_NAME !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.FRIEND_ADD_NAME) == "NAME"
     }
 
     println()

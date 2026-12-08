@@ -443,7 +443,24 @@ Dec 4, 2026 — the remote main head read this run).
   linkpoint-base — the android trunk carries the 320 id
   (`Msg.GrantUserRights`) but no 321 id — same divergence
   class as the step-16 port. New blob
-  `04911742f1c87518cdfda33f18c50ee2d46764f9`.
+  `04911742f1c87518cdfda33f18c50ee2d46764f9`. The blob moved
+  again Dec 8, 2026 (M6 step 104): the file's directory run
+  is corrected — the trunk's numbers were wrong (a phantom
+  `DirPeopleQuery = low(36)` stole DirPeopleReply's number
+  and shifted the run +1; proven three ways in
+  docs/M6-FRIEND-ADD-BY-NAME.md — base Wire.kt, Lumiya's
+  message classes, the SL wiki layouts): `DirFindQuery`
+  Low 31 added; `DirPeopleReply` 37 → 36, `DirEventsReply`
+  39 → 37, `DirGroupsReply` 41 → 38, `DirClassifiedQuery`
+  42 → 39, `DirClassifiedReply` 43 → 41,
+  `AvatarClassifiedReply` 44 → 42,
+  `ClassifiedInfoRequest` / `Reply` / `Update` 45 / 46 / 47
+  → 43 / 44 / 45; the phantom `DirPeopleQuery` /
+  `DirEventsQuery` / `DirGroupsQuery` removed;
+  `ClassifiedDelete` corrected 48 → 46. The decode arms
+  were already field-for-field right; only the numbers
+  moved. New blob
+  `1477ede68d9cf863a2cf8e6a1e5ca507ed29a7ab`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -564,7 +581,16 @@ Dec 4, 2026 — the remote main head read this run).
   it and parses no inbound ChangeUserRights — same
   divergence class as the step-16 port. New blob
   `6de955f1f523ac36fe6bce76ab03fb94b80fe0cb`.
-  re-vendor brings it in.
+  re-vendor brings it in. The blob moved again Dec 8, 2026
+  (M6 step 104): the file now also carries `dirFindQuery`
+  (Low 31), ported field-for-field from linkpoint-base —
+  the android trunk carries no builder for it — and the
+  phantom builders `dirPeopleQuery` / `dirEventsQuery` /
+  `dirGroupsQuery` are deleted (they sent on phantom
+  numbers 36 / 38 / 40); `dirClassifiedQuery` stays, its
+  message (Low 39) being real — same divergence class as
+  the step-16 port. New blob
+  `ec8176ef7ffa203bf0d67c5de2b1f3e8456dbe4b`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

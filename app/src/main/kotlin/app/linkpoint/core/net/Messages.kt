@@ -1181,7 +1181,39 @@ object Messages {
         false,
     )
 
-    // ---- Grid Directory Search (Dir*Query Low 33..42) ----
+    // ---- Grid Directory Search (DirFindQuery Low 31 +
+    // the Dir*Reply family) ----
+
+    /**
+     * Start a directory query (DirFindQuery, Low 31,
+     * zerocoded in the template; like every builder here the
+     * body is sent unencoded — the packet flag, not the
+     * template, says how a packet is read). QueryData order
+     * is the template's: QueryID, QueryText (Variable 1),
+     * QueryFlags U32, QueryStart S32. People searches carry
+     * flags 1 (PEOPLE) and answer with DirPeopleReply under
+     * the same [queryId] (LibreMetaverse's StartPeopleSearch
+     * sends exactly this shape) — ported field-for-field
+     * from linkpoint-base (M6 step 104 —
+     * docs/M6-FRIEND-ADD-BY-NAME.md). There is no
+     * per-kind query message: events (flags 8), groups
+     * (flags 16) and every other kind ride this same
+     * builder, and the trunk's old `dirPeopleQuery` /
+     * `dirEventsQuery` / `dirGroupsQuery` builders sent on
+     * phantom numbers (36 / 38 / 40 — 36 is DirPeopleReply,
+     * 38 is DirGroupsReply, 40 is no message at all), so
+     * they are gone; `dirClassifiedQuery` stays, its
+     * message (Low 39) being real.
+     */
+    fun dirFindQuery(
+        agentId: UUID, sessionId: UUID, queryId: UUID, text: String,
+        flags: Int, queryStart: Int,
+    ) = Outgoing(
+        Msg.DirFindQuery,
+        agentData(agentId, sessionId)
+            .uuid(queryId).str1(text).u32(flags.toLong() and 0xFFFFFFFFL).s32(queryStart).toByteArray(),
+        true,
+    )
 
     fun dirPlacesQuery(
         agentId: UUID, sessionId: UUID, queryId: UUID, queryText: String,
@@ -1191,36 +1223,6 @@ object Messages {
         agentData(agentId, sessionId)
             .uuid(queryId).str1(queryText.take(254)).u32(queryFlags).u8(category and 0xFF)
             .str1(simName.take(254)).s32(queryStart).toByteArray(),
-        true,
-    )
-
-    fun dirPeopleQuery(
-        agentId: UUID, sessionId: UUID, queryId: UUID, queryText: String,
-        queryFlags: Long = 0x00000001L, queryStart: Int = 0,
-    ) = Outgoing(
-        Msg.DirPeopleQuery,
-        agentData(agentId, sessionId)
-            .uuid(queryId).str1(queryText.take(254)).u32(queryFlags).s32(queryStart).toByteArray(),
-        true,
-    )
-
-    fun dirEventsQuery(
-        agentId: UUID, sessionId: UUID, queryId: UUID, queryText: String,
-        queryFlags: Long = 0x00000401L, queryStart: Int = 0,
-    ) = Outgoing(
-        Msg.DirEventsQuery,
-        agentData(agentId, sessionId)
-            .uuid(queryId).str1(queryText.take(254)).u32(queryFlags).s32(queryStart).toByteArray(),
-        true,
-    )
-
-    fun dirGroupsQuery(
-        agentId: UUID, sessionId: UUID, queryId: UUID, queryText: String,
-        queryFlags: Long = 0x00000401L, queryStart: Int = 0,
-    ) = Outgoing(
-        Msg.DirGroupsQuery,
-        agentData(agentId, sessionId)
-            .uuid(queryId).str1(queryText.take(254)).u32(queryFlags).s32(queryStart).toByteArray(),
         true,
     )
 

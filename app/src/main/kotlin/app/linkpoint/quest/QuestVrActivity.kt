@@ -200,6 +200,15 @@ import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
 import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
 import app.linkpoint.quest.xr.friendRequestMessageToSend
 import app.linkpoint.quest.xr.friendshipAnswerOf
+import app.linkpoint.quest.xr.FRIEND_ADD_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_SEARCHING
+import app.linkpoint.quest.xr.FriendAddReply
+import app.linkpoint.quest.xr.FriendAddSearch
+import app.linkpoint.quest.xr.exactPeopleMatch
+import app.linkpoint.quest.xr.friendAddCachedId
+import app.linkpoint.quest.xr.friendAddNameValid
+import app.linkpoint.quest.xr.friendAddTimedOut
 import app.linkpoint.quest.xr.LureDetailHit
 import app.linkpoint.quest.xr.LureDetailLayout
 import app.linkpoint.quest.xr.LurePanelHit
@@ -1174,6 +1183,37 @@ class QuestVrActivity : Activity() {
     private var friendRequestArmed: Boolean = false
     private var friendRequestDraft: String = ""
     private var friendRequestCursor: Int = 0
+
+    /**
+     * The friend-add-by-name flow on the friends list (M6
+     * step 104 — docs/M6-FRIEND-ADD-BY-NAME.md): whether ADD
+     * is latched and the name draft the VR keyboard types,
+     * plus the search in flight and the reply it stashed.
+     * Loop-thread only, like the friend-request arm — except
+     * the search and the reply, which are @Volatile: the
+     * region scope clears the search when the reply lands
+     * and stashes the resolved reply, while the loop thread
+     * writes the search when it goes out and applies the
+     * reply (and ages the search out) on the frame tick, so
+     * one write swaps the whole value — no torn reads. The
+     * first ADD tap latches the arm and opens the keyboard
+     * on FRIEND_ADD_NAME for the name (the draft starts
+     * blank); DONE returns with the draft standing; the
+     * second ADD tap resolves the name — from the
+     * display-name cache at once, or over a people-directory
+     * search — and offers with the flat viewer's default
+     * message. Closing the friends list (BACK, or the chat
+     * panel) disarms it and clears the draft, the search
+     * and the reply, so a standing name can never fire
+     * later by surprise; a fresh login clears it too.
+     */
+    private var friendAddArmed: Boolean = false
+    private var friendAddDraft: String = ""
+    private var friendAddCursor: Int = 0
+    @Volatile
+    private var friendAddSearch: FriendAddSearch? = null
+    @Volatile
+    private var friendAddReply: FriendAddReply? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -3673,6 +3713,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
+                    LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
@@ -3700,6 +3741,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
+                    LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
@@ -4875,6 +4917,11 @@ class QuestVrActivity : Activity() {
                 removeArmed = friendRemove.armed,
                 removePendingId = friendRemove.pendingId,
                 rightsArmed = friendRightsArmed,
+                // The add flow is live while ADD is latched
+                // (the name keyboard open, or the draft
+                // standing for its second tap) or a search is
+                // in flight (M6 step 104).
+                addArmed = friendAddArmed || friendAddSearch != null,
             )
             val cached = lastFriendListPixels
             if (cached != null && lastFriendListState == state) return cached
@@ -7905,6 +7952,28 @@ class QuestVrActivity : Activity() {
         if (friendsOpen && keyboardField == null) {
             when (val hit = FriendListPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
+                FriendListPanelHit.Add -> {
+                    // ADD (M6 step 104): the friend-add-by-name
+                    // arm — the profile arm's shape, on a typed
+                    // name. A search already in flight makes the
+                    // tap inert (the button stays lit while it
+                    // runs); otherwise the first tap latches the
+                    // arm and opens the keyboard for the name, and
+                    // the second tap — the draft standing after
+                    // DONE — resolves it and offers.
+                    if (friendAddSearch != null) return
+                    if (!friendAddArmed) {
+                        friendAddArmed = true
+                        friendAddDraft = ""
+                        friendAddCursor = 0
+                        this.keyboardField = LoginFormField.FRIEND_ADD_NAME
+                        keyboard.reset()
+                        friendListStatus = "TYPE A NAME"
+                        friendListStatusError = false
+                        return
+                    }
+                    searchFriendByName()
+                }
                 FriendListPanelHit.Remove -> {
                     friendRemove = friendRemove.toggleArmed()
                     friendRightsArmed = false
@@ -7922,6 +7991,10 @@ class QuestVrActivity : Activity() {
                     friendRemove = friendRemove.clearPending()
                     friendRightsArmed = false
                     friendListStatus = ""
+                    // The add arm goes with the view (M6 step
+                    // 104) — a standing name can never fire later
+                    // by surprise.
+                    clearFriendAdd()
                 }
                 is FriendListPanelHit.Row -> {
                     val names = regionConnect?.displayNames?.names ?: emptyMap()
@@ -7941,6 +8014,10 @@ class QuestVrActivity : Activity() {
                             imLog = imLog.markRead(row.id)
                             friendsOpen = false
                             friendRemove = FriendRemove.EMPTY
+                            // The add flow closes with the list (M6
+                            // step 104): a standing name can never
+                            // fire later by surprise.
+                            clearFriendAdd()
                             imStatus = ""
                         }
                         is FriendRemoveTap.FirstTap -> {
@@ -8733,6 +8810,19 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = peer == null
                     }
+                    if (keyboardField == LoginFormField.FRIEND_ADD_NAME) {
+                        // DONE on the friend-add-name keyboard returns
+                        // to the friends list with the draft
+                        // standing: the status names the resident to
+                        // search for, so the wearer sees the name
+                        // before tapping ADD — or the refusal, when
+                        // the draft cannot be searched.
+                        friendListStatus = when {
+                            !friendAddNameValid(friendAddDraft) -> "TYPE A NAME"
+                            else -> "SEARCH ${friendAddDraft.trim()}"
+                        }
+                        friendListStatusError = !friendAddNameValid(friendAddDraft)
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
                         // the profile view with the draft standing
@@ -9038,6 +9128,20 @@ class QuestVrActivity : Activity() {
                         friendRequestCursor = result.cursor.coerceAtMost(friendRequestDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.FRIEND_ADD_NAME) {
+                        // The friend-add-name draft is the same, on the
+                        // FRIEND_ADD_NAME field (M6 step 104): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the friends list, not the form. The
+                        // draft is trimmed to the longest legacy
+                        // full name as it is typed, so the name the
+                        // wearer sees is the name the grid gets.
+                        val result = applyKeyboardEdit(friendAddDraft, friendAddCursor, edit) ?: return
+                        friendAddDraft = result.text.take(FRIEND_ADD_NAME_MAX_LENGTH)
+                        friendAddCursor = result.cursor.coerceAtMost(friendAddDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // The own-about draft is the same, on the
                         // PROFILE_ABOUT field (M6 step 86): the edit
@@ -9239,6 +9343,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.FRIEND_MESSAGE -> {}
+                // FRIEND ADD NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 104):
+                // the keyboard opens on it from the friends
+                // list, never from a form tap.
+                LoginFormField.FRIEND_ADD_NAME -> {}
                 // PROFILE ABOUT is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 86):
                 // the keyboard opens on it from the profile
@@ -10311,6 +10420,43 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the friend-add search on the frame tick (M6
+     * step 104 — docs/M6-FRIEND-ADD-BY-NAME.md) — loop
+     * thread, riding the frame loop beside
+     * `onRecordRequestTick` (the profile/inspector timeout's
+     * own tick). The region scope stashes the resolved reply
+     * when it lands; this tick picks it up on the next
+     * frame and applies it — a match offers at once, no
+     * match refuses with "NO MATCH FOR <name>" — then a
+     * search that outlives its fifteen seconds ages out with
+     * "NO ANSWER" and the pending search clears, so the
+     * wearer retries. A reply stashed while the friends
+     * list was open applies even though the tick runs a
+     * frame later; closing the list clears the stash, so a
+     * late reply for a closed list never offers.
+     */
+    private fun onFriendAddTick() {
+        val reply = friendAddReply
+        if (reply != null) {
+            friendAddReply = null
+            val match = reply.matchId
+            if (match == null) {
+                friendListStatus = "NO MATCH FOR ${reply.name}"
+                friendListStatusError = true
+            } else {
+                offerFriendshipToId(match)
+            }
+            return
+        }
+        val pending = friendAddSearch
+        if (pending != null && friendAddTimedOut(pending, System.currentTimeMillis())) {
+            friendAddSearch = null
+            friendListStatus = FRIEND_ADD_STATUS_NO_ANSWER
+            friendListStatusError = true
+        }
+    }
+
+    /**
      * Closes the object inspector (M6 step 81) — loop thread.
      * The panel hides with it when the inspector summoned it;
      * when the inspector opened over a panel that was already
@@ -10751,6 +10897,114 @@ class QuestVrActivity : Activity() {
         friendRequestCursor = 0
         profileStatus = "REQUEST SENT"
         profileStatusError = false
+    }
+
+    /**
+     * Clears the friend-add-by-name flow (M6 step 104) —
+     * loop thread. The arm disarms and the draft, the search
+     * and the reply clear together: a standing name can
+     * never fire later by surprise, and a reply landing
+     * after the close finds no pending search and drops.
+     * Called from every site that closes the friends list
+     * (BACK, a row tap opening a thread, the chat panel
+     * closing, a fresh login).
+     */
+    private fun clearFriendAdd() {
+        friendAddArmed = false
+        friendAddDraft = ""
+        friendAddCursor = 0
+        friendAddSearch = null
+        friendAddReply = null
+    }
+
+    /**
+     * Offers friendship to one resident by id (M6 step 104
+     * — docs/M6-FRIEND-ADD-BY-NAME.md) — loop thread. The
+     * profile arm's send, without the profile: a peer
+     * already on the friends list refuses with "ALREADY
+     * FRIENDS"; the offer goes out with the flat viewer's
+     * default message through the region connect's
+     * `offerFriendship` (a reliable ImprovedInstantMessage,
+     * dialog 38, with a fresh random IM session id); a send
+     * with nowhere to go stays legible — "CANNOT ADD
+     * YOURSELF" for ourselves, "NOT CONNECTED" otherwise —
+     * and never reads as offered; a failed send stays armed
+     * with the draft standing, so the wearer taps ADD again
+     * to retry. A sent offer disarms the add flow, clears
+     * the draft, and says "REQUEST SENT" — the answer
+     * itself arrives asynchronously on the dialog-39/40
+     * listener and rewrites the friends list (and the flat
+     * line) from there. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it.
+     */
+    private fun offerFriendshipToId(toId: UUID) {
+        if (friends.entries.containsKey(toId)) {
+            friendListStatus = "ALREADY FRIENDS"
+            friendListStatusError = true
+        } else {
+            val sent = regionConnect?.offerFriendship(
+                toId, FRIEND_REQUEST_DEFAULT_MESSAGE, viewerSession?.avatarName ?: "",
+            ) ?: false
+            if (!sent) {
+                friendListStatus = if (toId == viewerSession?.agentUuid) {
+                    "CANNOT ADD YOURSELF"
+                } else {
+                    "NOT CONNECTED"
+                }
+                friendListStatusError = true
+                return
+            }
+            friendListStatus = "REQUEST SENT"
+            friendListStatusError = false
+        }
+        clearFriendAdd()
+    }
+
+    /**
+     * Resolves the friend-add draft to an offer (M6 step
+     * 104 — docs/M6-FRIEND-ADD-BY-NAME.md) — loop thread,
+     * the second ADD tap. A blank draft refuses with "TYPE
+     * A NAME" and stays armed, so the wearer types the name
+     * instead of searching nothing; a search already in
+     * flight makes the tap inert (the button stays lit
+     * while it runs). A name the shell already knows — one
+     * id in the display-name cache carrying it — offers at
+     * once, no search; otherwise the people-directory
+     * search goes out (a reliable DirFindQuery, flags
+     * PEOPLE = 1) and the reply lands on the
+     * onPeopleSearchResults listener, which stashes the
+     * exact match for the frame tick to offer. A search
+     * that never went out ("NOT CONNECTED") stays armed
+     * with the draft standing, so the wearer retries; a
+     * search that went out disarms and clears the draft —
+     * the name rides in the pending search now.
+     */
+    private fun searchFriendByName() {
+        val name = friendAddDraft.trim()
+        if (!friendAddNameValid(name)) {
+            friendListStatus = "TYPE A NAME"
+            friendListStatusError = true
+            return
+        }
+        if (friendAddSearch != null) return
+        val names = regionConnect?.displayNames?.names ?: emptyMap()
+        val cached = friendAddCachedId(name, names)
+        if (cached != null) {
+            offerFriendshipToId(cached)
+            return
+        }
+        val queryId = regionConnect?.searchPeopleByName(name)
+        if (queryId == null) {
+            friendListStatus = "NOT CONNECTED"
+            friendListStatusError = true
+            return
+        }
+        friendAddSearch = FriendAddSearch(queryId, name, System.currentTimeMillis())
+        friendAddArmed = false
+        friendAddDraft = ""
+        friendAddCursor = 0
+        friendListStatus = FRIEND_ADD_STATUS_SEARCHING
+        friendListStatusError = false
     }
 
     /**
@@ -13458,6 +13712,10 @@ class QuestVrActivity : Activity() {
         friendRightsArmed = false
         friendRightsDraft = null
         friendRightsStatus = ""
+        // The add arm goes with it too (M6 step 104) — a
+        // standing name can never fire later by surprise,
+        // and a search in flight dies with the panel.
+        clearFriendAdd()
         // The resident profile goes with it too (M6 step 46)
         // — it is a sub-view of the IM thread view, so it
         // closes with the chat panel; the cache stands, and
@@ -14812,7 +15070,7 @@ class QuestVrActivity : Activity() {
                                         // 92) a live typing episode's start
                                         // is re-sent before the peer's
                                         // 15-second expiry clears it.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -15292,6 +15550,13 @@ class QuestVrActivity : Activity() {
                         friendRightsArmed = false
                         friendRightsDraft = null
                         friendRightsStatus = ""
+                        // The add arm goes with it too (M6 step
+                        // 104): it names a friend the wearer was
+                        // adding from the old account's list, so a
+                        // fresh login disarms it instead of
+                        // offering the old name — and a search in
+                        // flight dies with the old account.
+                        clearFriendAdd()
                         // The friend-answer notice goes with the
                         // old account too (M6 step 80): it names
                         // a resident who answered the old
@@ -15903,6 +16168,28 @@ class QuestVrActivity : Activity() {
                                             friendAnswerNotice = "$name DECLINED YOUR FRIEND REQUEST"
                                         }
                                         runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // Friend-add people search (M6 step
+                                // 104 — docs/M6-FRIEND-ADD-BY-NAME.md):
+                                // a DirPeopleReply answering the
+                                // search in flight resolves on the
+                                // region scope and stashes the exact
+                                // match for the loop thread's frame
+                                // tick to offer — the offer itself,
+                                // and the status line it writes,
+                                // stay loop-thread work. A reply for
+                                // a search that is no longer pending
+                                // (aged out, or closed with the
+                                // friends list) drops by query id —
+                                // a late reply never offers.
+                                onPeopleSearchResults = { reply ->
+                                    val pending = friendAddSearch
+                                    if (pending != null && reply.queryId == pending.queryId) {
+                                        friendAddSearch = null
+                                        friendAddReply = FriendAddReply(
+                                            pending.name, exactPeopleMatch(pending.name, reply.results),
+                                        )
                                     }
                                 },
                                 // Teleport lures (M6, step 47 —

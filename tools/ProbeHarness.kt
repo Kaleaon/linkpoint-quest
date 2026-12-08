@@ -718,6 +718,16 @@ import app.linkpoint.quest.xr.GroupNoticeSendPanelState
 import app.linkpoint.quest.xr.AttachmentTap
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
+import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT
+import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_TITLE
+import app.linkpoint.quest.xr.FirstLifePicturePick
+import app.linkpoint.quest.xr.FirstLifePictureTap
+import app.linkpoint.quest.xr.TEXTURES_FOLDER_TYPE
+import app.linkpoint.quest.xr.TEXTURE_ASSET_TYPE
+import app.linkpoint.quest.xr.firstLifePictureRows
+import app.linkpoint.quest.xr.firstLifePictureTap
+import app.linkpoint.quest.xr.profileEditFirstLifePictureVisible
+import app.linkpoint.quest.xr.validateFirstLifePicture
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.VrGroupNotices
 import app.linkpoint.quest.xr.attachmentTap
@@ -29490,6 +29500,134 @@ fun main(args: Array<String>) {
             formIs(formPx(ownLoading, 1024, 670, 414), 24, 90, 84) &&
             !formIs(formPx(peer, 1024, 60, 414), 45, 212, 191) &&
             !formIs(formPx(peer, 1024, 670, 414), 45, 212, 191)
+    }
+
+    // --- 154. M6, step 100 — edit our own first-life picture
+    // from VR (docs/M6-OWN-PROFILE-FIRST-LIFE-PICTURE.md): the
+    // first-life tab's picture box opens a texture picker —
+    // the stock viewer's own affordance, tap the picture to
+    // change it — and a texture row pictures that texture
+    // through the same AvatarPropertiesUpdate (Low 174) the
+    // text edits ride, carrying the whole record back with
+    // only the first-life picture new. The picker is the
+    // move-folder picker's shape over the open inventory
+    // folder, opening at the Textures system folder when the
+    // skeleton knows it; only folders and textures list, a
+    // texture with no asset id never appears, and the pick
+    // is by asset id, never by name.
+    val pictureChairId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    val pictureChairAsset = UUID.fromString("13131313-1313-1313-1313-131313131313")
+    val pictureNewFlImage = UUID.fromString("14141414-1414-1414-1414-141414141414")
+    fun pictureInventory(): VrInventory {
+        val skeleton = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(
+                invFolder(invTextures, "Textures", TEXTURES_FOLDER_TYPE),
+                invFolder(invObjects, "Objects", 6),
+            ),
+        )
+        return skeleton.withContents(
+            FolderContents(
+                invRoot,
+                items = listOf(
+                    InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "", invItemAsset),
+                    InventoryItem(invItemApple, invRoot, "apple", 0, 0, "", null),
+                    InventoryItem(pictureChairId, invRoot, "Chair", 6, 6, "", pictureChairAsset),
+                ),
+            ),
+        )
+    }
+    check("TEXTURES_FOLDER_TYPE is 0 and TEXTURE_ASSET_TYPE is 0, the folder type mirroring the asset type") {
+        TEXTURES_FOLDER_TYPE == 0 && TEXTURE_ASSET_TYPE == 0 &&
+            pictureInventory().folderByType(TEXTURES_FOLDER_TYPE) == invTextures &&
+            // The merged fixture's Textures folder came from a
+            // fetch with type -1, so the type lookup finds no
+            // Textures system folder there — the picker falls
+            // back to the root instead of a guessed folder.
+            invMerged().folderByType(TEXTURES_FOLDER_TYPE) == null
+    }
+    check("first-life picture rows list folders first then textures only, in name order, with the inventory view's labels") {
+        val rows = firstLifePictureRows(pictureInventory(), invRoot)
+        rows.map { it.label } == listOf(
+            "Objects /", "Textures /", "Zebra (Texture)",
+        ) &&
+            rows[0].folderId == invObjects && rows[1].folderId == invTextures &&
+            rows[2].folderId == invItemZebra
+    }
+    check("first-life picture rows on an unknown folder, or with no inventory, list nothing") {
+        firstLifePictureRows(pictureInventory(), UUID.fromString("12121212-1212-1212-1212-121212121212")).isEmpty() &&
+            firstLifePictureRows(VrInventory.EMPTY, invRoot).isEmpty()
+    }
+    check("firstLifePictureTap resolves a folder row to Folder, a texture row to Picture with its asset id, and a stale id to Unknown") {
+        val inv = pictureInventory()
+        firstLifePictureTap(inv, invRoot, invTextures) == FirstLifePictureTap.Folder(invTextures) &&
+            firstLifePictureTap(inv, invRoot, invItemZebra) ==
+            FirstLifePictureTap.Picture(FirstLifePicturePick(invItemZebra, invItemAsset, "Zebra")) &&
+            firstLifePictureTap(inv, invRoot, pictureChairId) == FirstLifePictureTap.Unknown &&
+            firstLifePictureTap(inv, invRoot, invItemApple) == FirstLifePictureTap.Unknown &&
+            firstLifePictureTap(inv, invRoot, UUID.fromString("15151515-1515-1515-1515-151515151515")) == FirstLifePictureTap.Unknown
+    }
+    check("firstLifePictureTap reads a blank texture name as its asset-type label") {
+        val renamed = pictureInventory().withRenamed(invItemZebra, "")
+        firstLifePictureTap(renamed, invRoot, invItemZebra) ==
+            FirstLifePictureTap.Picture(FirstLifePicturePick(invItemZebra, invItemAsset, "Texture"))
+    }
+    check("validateFirstLifePicture refuses only the picture the grid already shows") {
+        val entry = firstLifeEntry()
+        validateFirstLifePicture(entry, profileFirstLifeId) == "PICTURE UNCHANGED" &&
+            validateFirstLifePicture(entry, pictureNewFlImage) == null
+    }
+    check("region connect sends our first-life picture as a reliable AvatarPropertiesUpdate; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            profileFirstLifeId, "First life.", 3L,
+        )
+        val sent = rc.updateOwnProfileFirstLifePicture(entry, pictureNewFlImage)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 135 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profileImageId && r?.uuid() == pictureNewFlImage &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.updateOwnProfileFirstLifePicture(entry, pictureNewFlImage)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("profileEditFirstLifePictureVisible shows the box tap exactly on our own first-life tab") {
+        profileEditFirstLifePictureVisible(firstLifeEntry(), true, true) &&
+            !profileEditFirstLifePictureVisible(firstLifeEntry(), false, true) &&
+            !profileEditFirstLifePictureVisible(firstLifeEntry(), true, false) &&
+            !profileEditFirstLifePictureVisible(null, true, true)
+    }
+    check("profile layout: the picture box hits only while the picker is available, and never steals the toggle or BACK") {
+        ProfilePanelLayout.hitAt(0.8789f, 0.1875f, editFirstLifePictureVisible = true) == ProfilePanelHit.Picture &&
+            ProfilePanelLayout.hitAt(0.8789f, 0.1875f) == null &&
+            ProfilePanelLayout.hitAt(0.14f, 0.06f, firstLifeVisible = true, editFirstLifePictureVisible = true) == ProfilePanelHit.FirstLife &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8086f, editFirstLifePictureVisible = true) == ProfilePanelHit.Back
+    }
+    check("profile render: the picture box wears the hover outline only on our own first-life tab") {
+        fun rendered(isOwn: Boolean, showFirstLife: Boolean, hover: LoginFormHover?) = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = isOwn, showFirstLife = showFirstLife, hover = hover,
+            ),
+            1024, 512,
+        )
+        val boxHover = LoginFormHover(0.8789f, 0.1875f)
+        !rendered(true, true, boxHover).contentEquals(rendered(true, true, null)) &&
+            rendered(false, true, boxHover).contentEquals(rendered(false, true, null)) &&
+            rendered(true, false, boxHover).contentEquals(rendered(true, false, null))
     }
 
     println()

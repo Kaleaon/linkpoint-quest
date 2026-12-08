@@ -90,12 +90,17 @@ and the ABOUT block the first-life about text.
   width in the edit band on our own first-life tab, the
   same AvatarPropertiesUpdate carrying the whole record
   back with only the first-life about new.
-- Editing the first-life picture: same shape, same
-  later chunk — the update carries `flImageId` already,
-  but no picker exists for it in VR.
-- The publish flags: the Flags word rides the record
-  (step 86) and the edit preserves it, but no toggle
-  exposes it in VR.
+- Editing the first-life picture landed as step 100
+  (docs/M6-OWN-PROFILE-FIRST-LIFE-PICTURE.md): tap the
+  picture box on our own first-life tab, the texture
+  picker opens at the Textures folder, and a texture row
+  pictures that texture through the same
+  AvatarPropertiesUpdate carrying the whole record back
+  with only the first-life picture new.
+- The publish flags landed as step 99
+  (docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the PUBLISH /
+  MATURE toggles flanking BACK on our own profile's
+  BACK row, on both tabs.
 - No trunk file changed, so no SEAM entry is owed. The
   fetch is the trunk's `TextureFetcher` over GetTexture
   — the baked-texture path (M3,

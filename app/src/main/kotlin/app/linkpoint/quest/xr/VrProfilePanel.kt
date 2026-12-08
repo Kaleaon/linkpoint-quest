@@ -26,7 +26,12 @@ import kotlin.math.max
  * detail views can never drift — plus the resident's profile
  * picture in the top-right square (M6, step 96 —
  * docs/M6-PROFILE-PICTURE.md), the field rows narrowing to
- * its left edge while a record stands — plus the 1ST LIFE
+ * its left edge while a record stands — a tap on it while
+ * the open profile is the wearer's own AND the first-life
+ * tab shows opens the texture picker for the first-life
+ * picture (M6, step 100 —
+ * docs/M6-OWN-PROFILE-FIRST-LIFE-PICTURE.md), the stock
+ * viewer's own affordance — plus the 1ST LIFE
  * toggle in the title row (M6, step 97 —
  * docs/M6-PROFILE-FIRST-LIFE.md), the stock viewer's
  * separate first-life tab on the same panel: the box carries
@@ -322,6 +327,21 @@ sealed interface ProfilePanelHit {
      * while-our-own rule, the same silence on a peer.
      */
     object ToggleMaturePublish : ProfilePanelHit
+    /**
+     * PICTURE — rewrites our own first-life picture (M6,
+     * step 100): a tap on the picture box while our own
+     * first-life tab shows opens the texture picker, the
+     * stock viewer's own affordance — the picture is the
+     * thing to tap to change it. The box draws only while
+     * a record stands, and the hit lands only while the
+     * open profile is our own AND the first-life tab
+     * shows — a tap on the box on the profile tab, or on
+     * a peer's profile, is silence, never a picture edit
+     * of the wrong field: the profile picture (`imageId`)
+     * is a separate later chunk, and a peer's picture is
+     * never ours to rewrite.
+     */
+    object Picture : ProfilePanelHit
 }
 
 /**
@@ -383,6 +403,26 @@ fun profileFirstLifeVisible(entry: ProfileEntry?): Boolean =
  * together.
  */
 fun profileEditFirstLifeVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstLife: Boolean): Boolean =
+    entry != null && isOwn && showFirstLife
+
+/**
+ * Whether the profile view's picture box opens the
+ * first-life picture picker (M6 step 100 —
+ * docs/M6-OWN-PROFILE-FIRST-LIFE-PICTURE.md): exactly
+ * while the profile has a record on show ([entry]
+ * non-null) and is the wearer's own ([isOwn]) and the
+ * first-life tab shows ([showFirstLife]) — the box
+ * carries the first-life picture there, and only our own
+ * record is ours to re-picture. The profile tab's box
+ * never opens it: the profile picture is a separate
+ * field (`imageId`), a separate later chunk — and a
+ * peer's box never opens it either. RETRY needs no
+ * record and REFRESH needs a peer, so the box never
+ * shares its tap with them; the edit band's buttons are
+ * below it, so it never shares its tap with those
+ * either.
+ */
+fun profileEditFirstLifePictureVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstLife: Boolean): Boolean =
     entry != null && isOwn && showFirstLife
 
 /**
@@ -613,10 +653,16 @@ object ProfilePanelLayout {
      * clear of every other rect — flips the flag; while they
      * hide, the rects are no hit, and BACK still hits between
      * them — the toggles never cover BACK.
+     * [editFirstLifePictureVisible] is the
+     * [profileEditFirstLifePictureVisible] rule for the open
+     * profile: while the picture box opens the picker, a tap
+     * on it opens the texture picker; while it hides, the box
+     * is no hit — the box never overlaps another rect, so the
+     * check's position is only a guard.
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -626,6 +672,7 @@ object ProfilePanelLayout {
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
         if (publishTogglesVisible && publishButton.contains(u, v)) return ProfilePanelHit.TogglePublish
         if (publishTogglesVisible && matureButton.contains(u, v)) return ProfilePanelHit.ToggleMaturePublish
+        if (editFirstLifePictureVisible && pictureBox.contains(u, v)) return ProfilePanelHit.Picture
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (editFirstLifeVisible && retryButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
@@ -823,6 +870,19 @@ fun renderProfilePanelPixels(
             )
             val outline = pxScale(2, height)
             drawRectOutline(pixels, width, height, qx, qy, qw, qh, outline, BOX_BORDER)
+            // The picture edit (M6 step 100): the box wears
+            // the hover outline while the first-life picture
+            // picker is one tap away — our own first-life tab
+            // — so the wearer sees the picture is tappable
+            // before tapping it. A peer's box, or our own on
+            // the profile tab, never wears it: the box is
+            // display-only there.
+            val pictureEditable = profileEditFirstLifePictureVisible(entry, state.isOwn, state.showFirstLife)
+            val pictureHovered = pictureEditable &&
+                (state.hover?.let { ProfilePanelLayout.pictureBox.contains(it.u, it.v) } ?: false)
+            if (pictureHovered) {
+                drawRectOutline(pixels, width, height, qx, qy, qw, qh, pxScale(2, height), HOVER_OUTLINE)
+            }
             val boxLabelY = qy + (qh - 7 * lineScale) / 2
             when {
                 state.picture != null -> blitTextureData(

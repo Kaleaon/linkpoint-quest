@@ -232,6 +232,15 @@ import app.linkpoint.quest.xr.AttachmentPickerPanelState
 import app.linkpoint.quest.xr.AttachmentTap
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
+import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT
+import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_TITLE
+import app.linkpoint.quest.xr.FirstLifePicturePick
+import app.linkpoint.quest.xr.FirstLifePictureTap
+import app.linkpoint.quest.xr.TEXTURES_FOLDER_TYPE
+import app.linkpoint.quest.xr.firstLifePictureRows
+import app.linkpoint.quest.xr.firstLifePictureTap
+import app.linkpoint.quest.xr.profileEditFirstLifePictureVisible
+import app.linkpoint.quest.xr.validateFirstLifePicture
 import app.linkpoint.quest.xr.NoticeAttachment
 import app.linkpoint.quest.xr.attachmentPointDisplayName
 import app.linkpoint.quest.xr.attachmentPointPageCount
@@ -2906,6 +2915,28 @@ class QuestVrActivity : Activity() {
     private var lastNoticeAttachState: MoveFolderPanelState? = null
 
     /**
+     * The first-life picture picker, open over the profile
+     * view (M6, step 100) — the move-folder picker's shape
+     * over the open inventory folder, nine rows a page.
+     * Loop-thread only, like the notice-attach picker
+     * above; the picker stands across Exit VR with the
+     * profile, and closes on a fresh login, when the
+     * profile closes, and when its texture is picked.
+     */
+    private var firstLifePictureOpen: Boolean = false
+    private var firstLifePictureFolderId: UUID? = null
+    private var firstLifePicturePage: Int = 0
+    private var firstLifePictureStatus: String = ""
+    private var firstLifePictureStatusError: Boolean = false
+
+    /** The folder a picker fetch is in flight for (M6, step 100) — the inventory view's `inventoryLoadingFolder` shape. */
+    private var firstLifePictureLoadingFolder: UUID? = null
+
+    /** The picker's last pixels + the state they were rendered from (M6, step 100) — loop-thread only. */
+    private var lastFirstLifePicturePixels: ByteArray? = null
+    private var lastFirstLifePictureState: MoveFolderPanelState? = null
+
+    /**
      * The groups with a notice-list request out (M6, step
      * 57) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -4045,6 +4076,51 @@ class QuestVrActivity : Activity() {
                 lastNoticesState = state
                 return pixels
             }
+        }
+        if (firstLifePictureOpen) {
+            // The first-life picture picker (M6, step 100): the
+            // move-folder picker's shape over the open
+            // inventory folder — subfolders first, then
+            // textures, nine rows a page, read from the live
+            // inventory each frame, so a fetch landing while
+            // it is open fills its rows at once. The title
+            // never names the folder — the move picker's rule
+            // — and the status reads "LOADING..." while the
+            // folder's fetch is in flight, "NO INVENTORY"
+            // when login carried none at all.
+            val folderId = firstLifePictureFolderId ?: inventory.rootId
+            val allRows = if (folderId != null) {
+                firstLifePictureRows(inventory, folderId)
+            } else {
+                emptyList()
+            }
+            val pageCount = moveFolderPageCount(allRows)
+            val page = firstLifePicturePage.coerceIn(0, pageCount - 1)
+            val loading = firstLifePictureLoadingFolder != null &&
+                firstLifePictureLoadingFolder == folderId
+            val status = when {
+                folderId == null -> "NO INVENTORY"
+                loading -> "LOADING..."
+                else -> firstLifePictureStatus
+            }
+            val state = MoveFolderPanelState(
+                title = FIRST_LIFE_PICTURE_PICKER_TITLE,
+                rows = moveFolderPageRows(allRows, page),
+                page = page,
+                pageCount = pageCount,
+                hover = hover,
+                status = status,
+                statusError = firstLifePictureStatusError,
+                emptyText = FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT,
+            )
+            val cached = lastFirstLifePicturePixels
+            if (cached != null && lastFirstLifePictureState == state) return cached
+            val pixels = renderMoveFolderPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastFirstLifePicturePixels = pixels
+            lastFirstLifePictureState = state
+            return pixels
         }
         if (profileOpen) {
             // The resident profile (M6 step 46): the peer's
@@ -6425,6 +6501,52 @@ class QuestVrActivity : Activity() {
         // step 67) opens the member's profile over the view.
         // A detail whose member left the store under it falls
         // back to the list, never a dead view.
+        // The first-life picture picker (M6, step 100): a
+        // folder row opens that folder (fetching on demand,
+        // the inventory view's rule); a texture row pictures
+        // that texture and closes the picker back to the
+        // profile view; PREV / NEXT walk the pages; BACK
+        // closes it with nothing picked. The branch runs
+        // before the profile's: while the picker is up, no
+        // click reaches the profile underneath it.
+        if (firstLifePictureOpen && keyboardField == null) {
+            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MoveFolderHit.Back -> {
+                    firstLifePictureOpen = false
+                    firstLifePictureStatus = ""
+                    firstLifePictureStatusError = false
+                }
+                MoveFolderHit.Prev -> {
+                    firstLifePicturePage = (firstLifePicturePage - 1).coerceAtLeast(0)
+                }
+                MoveFolderHit.Next -> {
+                    val folderId = firstLifePictureFolderId ?: inventory.rootId
+                    val rows = if (folderId != null) {
+                        firstLifePictureRows(inventory, folderId)
+                    } else {
+                        emptyList()
+                    }
+                    firstLifePicturePage = (firstLifePicturePage + 1)
+                        .coerceAtMost(moveFolderPageCount(rows) - 1)
+                }
+                is MoveFolderHit.FolderRow -> {
+                    val folderId = firstLifePictureFolderId ?: inventory.rootId ?: return
+                    val rows = firstLifePictureRows(inventory, folderId)
+                    val page = firstLifePicturePage.coerceIn(
+                        0, moveFolderPageCount(rows) - 1,
+                    )
+                    val row = moveFolderPageRows(rows, page)
+                        .getOrNull(hit.index) ?: return
+                    when (val tap = firstLifePictureTap(inventory, folderId, row.folderId)) {
+                        is FirstLifePictureTap.Folder -> openFirstLifePictureFolder(tap.folderId)
+                        is FirstLifePictureTap.Picture -> setFirstLifePictureFromPicker(tap.pick)
+                        FirstLifePictureTap.Unknown -> return
+                    }
+                }
+            }
+            return
+        }
         // The resident profile (M6 step 46): BACK returns to
         // the view that opened it — the IM thread, or the
         // member detail (M6, step 67) — the profile is a
@@ -6476,7 +6598,17 @@ class QuestVrActivity : Activity() {
                     profiles.entryFor(retryPeer),
                     retryPeer == viewerSession?.agentUuid,
                 )
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible)) {
+            // M6 step 100 — the picture box opens the picker
+            // exactly while the open profile is our own AND
+            // the first-life tab shows, so the hit test
+            // carries the same rule the renderer draws on.
+            val editFirstLifePictureVisible = retryPeer != null &&
+                profileEditFirstLifePictureVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowFirstLife,
+                )
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -6530,6 +6662,15 @@ class QuestVrActivity : Activity() {
                     ownFirstLifeArmed = false
                     ownFirstLifeDraft = ""
                     ownFirstLifeCursor = 0
+                    // The first-life picture picker goes with
+                    // it too (M6 step 100): it opened over
+                    // this profile, and the profile is gone.
+                    firstLifePictureOpen = false
+                    firstLifePictureFolderId = null
+                    firstLifePicturePage = 0
+                    firstLifePictureStatus = ""
+                    firstLifePictureStatusError = false
+                    firstLifePictureLoadingFolder = null
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
                 ProfilePanelHit.Mute -> muteResidentFromProfile()
@@ -6578,6 +6719,15 @@ class QuestVrActivity : Activity() {
                     // M6 step 99 — the allow toggle's mirror,
                     // on the mature-publish flag instead.
                     toggleOwnProfilePublishFlag(mature = true)
+                }
+                ProfilePanelHit.Picture -> {
+                    // M6 step 100 — the picture box opens the
+                    // texture picker for the first-life
+                    // picture; the hit test already gated on
+                    // our own profile with the first-life tab
+                    // showing, so the tap never opens the
+                    // picker on a peer or on the profile tab.
+                    openFirstLifePicturePicker()
                 }
                 ProfilePanelHit.Retry -> {
                     // M6 step 93 — RETRY re-asks the grid for
@@ -11257,6 +11407,132 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens the first-life picture picker over the profile
+     * view (M6, step 100 — docs/M6-OWN-PROFILE-FIRST-LIFE-PICTURE.md)
+     * — loop thread. The picker opens at the Textures
+     * system folder when the skeleton knows it, at the
+     * inventory root otherwise — the wearer's textures may
+     * live anywhere, and the picker navigates like the
+     * inventory view does. With no inventory at all the
+     * profile says so instead of opening an empty picker
+     * (the notice-attach picker's "NO INVENTORY" rule).
+     * The hit test already gated on our own profile with
+     * the first-life tab showing, so the guards here are
+     * the same rule restated, never a second decision.
+     */
+    private fun openFirstLifePicturePicker() {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        if (!profileShowFirstLife) return
+        if (profiles.entryFor(peer) == null) return
+        val folderId = inventory.folderByType(TEXTURES_FOLDER_TYPE) ?: inventory.rootId
+        if (folderId == null) {
+            profileStatus = "NO INVENTORY"
+            profileStatusError = true
+            return
+        }
+        firstLifePictureOpen = true
+        firstLifePictureStatus = ""
+        firstLifePictureStatusError = false
+        openFirstLifePictureFolder(folderId)
+    }
+
+    /**
+     * Opens one folder of the first-life picture picker
+     * (M6, step 100) — loop thread. The notice-attach
+     * folder opener's shape: the folder becomes the open
+     * one, the page resets, and a folder whose contents
+     * never landed fetches on demand through the region
+     * connect — the fetch landing fills the picker's rows
+     * the next frame, the same live-read discipline as the
+     * inventory view. A failed fetch says so on the
+     * picker's status line, and the rows stay what the
+     * skeleton knew.
+     */
+    private fun openFirstLifePictureFolder(folderId: UUID?) {
+        firstLifePictureFolderId = folderId
+        firstLifePicturePage = 0
+        firstLifePictureStatus = ""
+        firstLifePictureStatusError = false
+        if (folderId == null) return
+        if (folderId in inventory.state.loaded) return
+        val rc = regionConnect ?: return
+        firstLifePictureLoadingFolder = folderId
+        regionScope.launch {
+            val contents = try {
+                rc.fetchInventoryFolder(folderId)
+            } catch (_: Exception) {
+                if (firstLifePictureLoadingFolder == folderId) firstLifePictureLoadingFolder = null
+                if (firstLifePictureFolderId == folderId) {
+                    firstLifePictureStatus = "COULD NOT LOAD"
+                    firstLifePictureStatusError = true
+                }
+                return@launch
+            }
+            if (firstLifePictureLoadingFolder == folderId) firstLifePictureLoadingFolder = null
+            if (contents != null) {
+                inventory = inventory.withContents(contents)
+            }
+        }
+    }
+
+    /**
+     * Pictures the picked texture as our own first-life
+     * picture (M6, step 100) — loop thread. The pick is
+     * the send, the publish toggles' one-tap shape: the
+     * region connect's `updateOwnProfileFirstLifePicture`
+     * (a reliable AvatarPropertiesUpdate, Low 174, the
+     * whole record back with only the first-life picture
+     * new) goes out, the cached entry's picture id updates
+     * in place so the box fetches the new picture the same
+     * frame, the picker closes, and the profile says
+     * "PICTURE SAVED" — then the profile re-asks, so the
+     * panel shows the grid's record once it lands (the
+     * dataserver sends no reply to an update). A pick of
+     * the picture the grid already shows refuses with
+     * "PICTURE UNCHANGED" and the picker stays open; a
+     * send with nowhere to go says "NOT CONNECTED" and the
+     * picker stays open too; a tap while a request is
+     * already in flight is inert — the publish toggle's
+     * guard — so a second pick can never stack two
+     * updates on one record.
+     */
+    private fun setFirstLifePictureFromPicker(pick: FirstLifePicturePick) {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        val entry = profiles.entryFor(peer)
+        if (entry == null) {
+            firstLifePictureStatus = "NO PROFILE LOADED"
+            firstLifePictureStatusError = true
+            return
+        }
+        val refusal = validateFirstLifePicture(entry, pick.assetId)
+        if (refusal != null) {
+            firstLifePictureStatus = refusal
+            firstLifePictureStatusError = true
+            return
+        }
+        if (profiles.isLoading(peer)) return
+        val sent = regionConnect?.updateOwnProfileFirstLifePicture(entry, pick.assetId) ?: false
+        if (!sent) {
+            firstLifePictureStatus = "NOT CONNECTED"
+            firstLifePictureStatusError = true
+            return
+        }
+        profiles = profiles.withEntry(entry.copy(flImageId = pick.assetId))
+        firstLifePictureOpen = false
+        firstLifePictureFolderId = null
+        firstLifePicturePage = 0
+        firstLifePictureStatus = ""
+        firstLifePictureStatusError = false
+        firstLifePictureLoadingFolder = null
+        profileStatus = "PICTURE SAVED"
+        profileStatusError = false
+        profiles = profiles.markLoading(peer)
+        regionConnect?.requestProfile(peer)
+    }
+
+    /**
      * Answers one inventory offer (M6 step 9) — loop thread.
      * The answer rides the region connect's
      * `answerInventoryOffer` (dialog 5 / 6, or 10 / 11 for a
@@ -12780,6 +13056,15 @@ class QuestVrActivity : Activity() {
         profileShowFirstLife = false
         // Step 91 — the timeout's clock goes with the view.
         profileRequestedAtMs = 0
+        // The first-life picture picker goes with the
+        // profile too (M6 step 100): it opened over this
+        // profile, and the panel is down.
+        firstLifePictureOpen = false
+        firstLifePictureFolderId = null
+        firstLifePicturePage = 0
+        firstLifePictureStatus = ""
+        firstLifePictureStatusError = false
+        firstLifePictureLoadingFolder = null
         // The object inspector goes with it too (M6 step 81)
         // — it is a layer over the world a tap opened, so it
         // closes with the chat panel; the cache stands, and
@@ -14438,6 +14723,16 @@ class QuestVrActivity : Activity() {
                         noticeAttachStatus = ""
                         noticeAttachStatusError = false
                         noticeAttachLoadingFolder = null
+                        // The first-life picture picker goes
+                        // with it too (M6, step 100): it was
+                        // for the old login's profile, and
+                        // the picker with it.
+                        firstLifePictureOpen = false
+                        firstLifePictureFolderId = null
+                        firstLifePicturePage = 0
+                        firstLifePictureStatus = ""
+                        firstLifePictureStatusError = false
+                        firstLifePictureLoadingFolder = null
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is

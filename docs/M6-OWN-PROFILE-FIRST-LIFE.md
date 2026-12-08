@@ -84,12 +84,17 @@ first-life about text new.
 
 ## What is NOT here
 
-- Editing the first-life picture: the update carries
-  `flImageId` already, but no picker exists for it in VR
-  — the same later chunk step 97 named.
-- The publish flags: the Flags word rides the record
-  (step 86) and the edit preserves it, but no toggle
-  exposes it in VR.
+- Editing the first-life picture landed as step 100
+  (docs/M6-OWN-PROFILE-FIRST-LIFE-PICTURE.md): tap the
+  picture box on our own first-life tab, the texture
+  picker opens at the Textures folder, and a texture row
+  pictures that texture through the same
+  AvatarPropertiesUpdate carrying the whole record back
+  with only the first-life picture new.
+- The publish flags landed as step 99
+  (docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the PUBLISH /
+  MATURE toggles flanking BACK on our own profile's
+  BACK row, on both tabs.
 - A manual refresh while our own profile is open: the
   edit band is full on both tabs now (the halves on the
   profile tab, EDIT 1ST LIFE on the first-life tab), so

@@ -1,6 +1,6 @@
 # M6 step 118 — events directory search from VR
 
-Dec 8, 2026 (remote — filled after landing). The named later chunk from step 104
+Dec 8, 2026 (remote 6ebb5087087560885b5a3c95c0dd46cd40dd09e4). The named later chunk from step 104
 (docs/M6-FRIEND-ADD-BY-NAME.md) and step 117 (docs/M6-GROUP-SEARCH.md): "Group /
 places / events directory search from VR". Groups landed as step 117; events land
 here. The teleport view now has an EVENTS button in its title row (top-right, the

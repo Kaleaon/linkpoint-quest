@@ -125,6 +125,14 @@ on a panel one tap past the conversation.
 - Profiles from anywhere but a thread: the radar and the
   friends list both open threads, so the profile is one tap
   past any of them — no second entry point was added.
+- Exit VR closes the profile view: landed as M6 step 113
+  (docs/M6-PROFILE-EXIT-VR.md) — the teardown mirrors the
+  profile-close block, closing the view and clearing its
+  whole arm family (pay, lure, friend-request, own-about,
+  own-URL, own-first-life) plus the two picture pickers,
+  so a standing draft can never fire later by surprise on
+  re-entry. A payment already sent is untouched — its
+  confirmation still lands on the flat status line.
 
 ## Verification
 

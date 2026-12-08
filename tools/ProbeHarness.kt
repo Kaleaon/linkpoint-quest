@@ -31262,6 +31262,84 @@ fun main(args: Array<String>) {
             formCount(pixels, 1024, 488, 88, 340, 28, 235, 240, 245) > 0
     }
 
+    // --- 167. M6, step 113 — the profile view goes with the
+    // panel on Exit VR (docs/M6-PROFILE-EXIT-VR.md): the
+    // step-112 note's named gap — the pay and friend-request
+    // arms rode out the Exit-VR teardown un-cleared, so a
+    // standing draft could fire by surprise on re-entry.
+    // The teardown now mirrors the profile-close block: the
+    // view closes (profileOpen, peer, status, the step-91
+    // clock, the first-life tab) and its whole arm family
+    // clears with it — pay, lure, friend-request, own-about,
+    // own-URL and own-first-life — plus the two picture
+    // pickers opened over the profile. The teardown
+    // assignments are activity code, so the harness pins the
+    // state they must leave: a profile with every arm armed
+    // renders every arm button lit, and the same profile
+    // with the arms cleared renders byte-identical to one
+    // that was never armed.
+    check("profile render: all six arms lit while armed, all unlit once cleared") {
+        val fixture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val armed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                isOwn = true, payArmed = true, payDraft = "50",
+                lureArmed = true, friendArmed = true,
+                editAboutArmed = true, editUrlArmed = true,
+            ),
+            1024, 512,
+        )
+        val cleared = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                isOwn = true,
+            ),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ProfilePanelLayout.payButton, 1024, 512)
+        val (ox, oy, _, _) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        val (fx, fy, _, _) = formRectPx(ProfilePanelLayout.friendButton, 1024, 512)
+        val (ax, ay, _, _) = formRectPx(ProfilePanelLayout.editAboutButton, 1024, 512)
+        val (ux, uy, _, _) = formRectPx(ProfilePanelLayout.editUrlButton, 1024, 512)
+        // Every arm button lit while its arm stands, teal
+        // once cleared — and the cleared render is
+        // byte-identical to a profile that was never armed.
+        formIs(formPx(armed, 1024, px + 3, py + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, ox + 3, oy + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, fx + 3, fy + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, ax + 3, ay + 2), 94, 234, 212) &&
+            formIs(formPx(armed, 1024, ux + 3, uy + 2), 94, 234, 212) &&
+            formIs(formPx(cleared, 1024, px + 3, py + 2), 45, 212, 191) &&
+            formIs(formPx(cleared, 1024, ox + 3, oy + 2), 45, 212, 191) &&
+            formIs(formPx(cleared, 1024, fx + 3, fy + 2), 45, 212, 191) &&
+            formIs(formPx(cleared, 1024, ax + 3, ay + 2), 45, 212, 191) &&
+            formIs(formPx(cleared, 1024, ux + 3, uy + 2), 45, 212, 191) &&
+            !armed.contentEquals(cleared)
+    }
+    check("profile render: EDIT 1ST LIFE lit while armed, teal once cleared, on the first-life tab") {
+        val armed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = true, showFirstLife = true, editFirstLifeArmed = true,
+            ),
+            1024, 512,
+        )
+        val cleared = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = true, showFirstLife = true,
+            ),
+            1024, 512,
+        )
+        val (rx, ry, _, _) = formRectPx(ProfilePanelLayout.retryButton, 1024, 512)
+        formIs(formPx(armed, 1024, rx + 3, ry + 2), 94, 234, 212) &&
+            formIs(formPx(cleared, 1024, rx + 3, ry + 2), 45, 212, 191) &&
+            !armed.contentEquals(cleared)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

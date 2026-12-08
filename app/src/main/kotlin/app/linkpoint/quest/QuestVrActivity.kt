@@ -1221,7 +1221,7 @@ class QuestVrActivity : Activity() {
      * gift. Closing the profile (BACK, or the chat panel)
      * disarms it and clears the draft, so a standing draft
      * can never fire later by surprise; a fresh login
-     * clears it too.
+     * clears it too; Exit VR clears it too (M6 step 113).
      *
      * Step 107 (docs/M6-PAY-MEMO.md) adds the memo the
      * gift carries: DONE on the amount no longer returns
@@ -1248,7 +1248,8 @@ class QuestVrActivity : Activity() {
      * (a blank draft sends "Join me"). Closing the profile
      * (BACK, or the chat panel) disarms it and clears the
      * draft, so a standing draft can never fire later by
-     * surprise; a fresh login clears it too. The arm is
+     * surprise; a fresh login clears it too; Exit VR clears
+     * it too (M6 step 113). The arm is
      * shared with the radar (M6 step 112): `lureTarget` is
      * the resident the latched offer goes to, `lureTargetName`
      * the name the radar's status line reads back (the
@@ -1277,7 +1278,8 @@ class QuestVrActivity : Activity() {
      * draft sends the default). Closing the profile (BACK, or
      * the chat panel) disarms it and clears the draft, so a
      * standing draft can never fire later by surprise; a
-     * fresh login clears it too.
+     * fresh login clears it too; Exit VR clears it too
+     * (M6 step 113).
      */
     private var friendRequestArmed: Boolean = false
     private var friendRequestDraft: String = ""
@@ -1325,7 +1327,8 @@ class QuestVrActivity : Activity() {
      * the AvatarPropertiesUpdate. Closing the profile (BACK,
      * or the chat panel) disarms it and clears the draft, so
      * a standing draft can never fire later by surprise; a
-     * fresh login clears it too. The arm only ever latches
+     * fresh login clears it too; Exit VR clears it too
+     * (M6 step 113). The arm only ever latches
      * while the open profile is our own — a peer's profile
      * never shows the button, and a tap in the empty band
      * answers with silence.
@@ -1345,7 +1348,8 @@ class QuestVrActivity : Activity() {
      * the AvatarPropertiesUpdate. Closing the profile (BACK,
      * or the chat panel) disarms it and clears the draft, so
      * a standing draft can never fire later by surprise; a
-     * fresh login clears it too. The edit arms are a
+     * fresh login clears it too; Exit VR clears it too
+     * (M6 step 113). The edit arms are a
      * three-way radio (M6 step 98): latching one disarms
      * the other two, so a standing about draft can never
      * fire while the wearer is typing a URL, and the other
@@ -1370,7 +1374,8 @@ class QuestVrActivity : Activity() {
      * AvatarPropertiesUpdate. Closing the profile (BACK, or
      * the chat panel) disarms it and clears the draft, so a
      * standing draft can never fire later by surprise; a
-     * fresh login clears it too. The edit arms are a
+     * fresh login clears it too; Exit VR clears it too
+     * (M6 step 113). The edit arms are a
      * three-way radio: latching one disarms the other two —
      * the first-life arm lives on the first-life tab, so it
      * stands across a tab flip (the button that would send
@@ -1916,7 +1921,8 @@ class QuestVrActivity : Activity() {
      * Whether the panel shows the resident profile instead of
      * the IM thread (M6 profile view, step 46 —
      * docs/M6-PROFILE.md) — a sub-view of the IM thread view,
-     * so [imOpen] stays true while it is up. Volatile: the
+     * so [imOpen] stays true while it is up. Exit VR closes
+     * it with the panel (M6 step 113). Volatile: the
      * frame loop thread reads it (the pixels provider) while
      * the loop thread writes it (a panel click, the thread
      * view's PROFILE button); the loop thread also writes it
@@ -15694,18 +15700,95 @@ class QuestVrActivity : Activity() {
                     // The lure arm goes with it too (M6 step
                     // 112): the keyboard is dismissed with the
                     // session, so a standing message can never
-                    // fire later by surprise — this also closes
-                    // the pre-existing hole where a
-                    // profile-latched arm survived Exit VR
-                    // (the pay and friend-request arms still
-                    // ride out the teardown un-cleared here —
-                    // a named gap, not this step's arm).
+                    // fire later by surprise.
                     lureArmed = false
                     lureTarget = null
                     lureTargetName = ""
                     lureFromRadar = false
                     lureDraft = ""
                     lureCursor = 0
+                    // The profile view goes with it too (M6 step
+                    // 113): the view closes — the record stands
+                    // in the cache (a reopen re-asks, step 85),
+                    // but the view's own state dies here, and
+                    // every arm latched on it dies with it, so
+                    // a standing draft can never fire later by
+                    // surprise on re-entry. The step-112 note
+                    // named only the pay and the friend-request
+                    // arms, but the close-site audit showed the
+                    // own-about, own-URL and own-first-life
+                    // arms ride the same hole, so the step
+                    // clears the profile view's whole arm
+                    // family — plus the two picture pickers
+                    // opened over the profile (steps 100 +
+                    // 101). A payment already sent is
+                    // untouched (its confirmation still lands
+                    // on the flat status line).
+                    profileOpen = false
+                    profilePeer = null
+                    profileStatus = ""
+                    // Step 91 — the timeout's clock goes with
+                    // the view, so a closed view can never time
+                    // out a request it no longer shows.
+                    profileRequestedAtMs = 0
+                    // M6 step 97 — the first-life tab goes with
+                    // the view too, so a reopened profile always
+                    // opens on the profile tab.
+                    profileShowFirstLife = false
+                    // The pay arm goes with the profile (M6
+                    // step 49): a standing draft can never
+                    // fire later by surprise — a payment in
+                    // flight, already sent, is untouched (its
+                    // confirmation still lands on the flat
+                    // status line).
+                    payArmed = false
+                    payDraft = ""
+                    payCursor = 0
+                    payMemoDraft = ""
+                    payMemoCursor = 0
+                    // The friend-request arm goes with it too
+                    // (M6 step 80): a standing message can
+                    // never fire later by surprise either.
+                    friendRequestArmed = false
+                    friendRequestDraft = ""
+                    friendRequestCursor = 0
+                    // The own-about arm goes with it too (M6
+                    // step 86): a standing about can never
+                    // fire later by surprise either.
+                    ownAboutArmed = false
+                    ownAboutDraft = ""
+                    ownAboutCursor = 0
+                    // The own-URL arm goes with it too (M6
+                    // step 87): a standing URL can never
+                    // fire later by surprise either.
+                    ownUrlArmed = false
+                    ownUrlDraft = ""
+                    ownUrlCursor = 0
+                    // The own first-life-about arm goes with
+                    // it too (M6 step 98): a standing
+                    // first-life text can never fire later by
+                    // surprise either.
+                    ownFirstLifeArmed = false
+                    ownFirstLifeDraft = ""
+                    ownFirstLifeCursor = 0
+                    // The first-life picture picker goes with
+                    // it too (M6 step 100): it opened over
+                    // this profile, and the profile is gone.
+                    firstLifePictureOpen = false
+                    firstLifePictureFolderId = null
+                    firstLifePicturePage = 0
+                    firstLifePictureStatus = ""
+                    firstLifePictureStatusError = false
+                    firstLifePictureLoadingFolder = null
+                    // The profile picture picker goes with it
+                    // too (M6 step 101): it opened over this
+                    // profile, and the profile is gone.
+                    profilePictureOpen = false
+                    profilePictureFolderId = null
+                    profilePicturePage = 0
+                    profilePictureStatus = ""
+                    profilePictureStatusError = false
+                    profilePictureLoadingFolder = null
                     chatOpen = false
                     radarOpen = false
                     radarStatus = ""

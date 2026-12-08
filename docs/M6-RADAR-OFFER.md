@@ -91,9 +91,12 @@ the IM thread; the button never does by mistake.
   and the send-success clear. The Exit-VR addition also
   closes the pre-existing hole where a profile-latched arm
   survived Exit VR (the teardown reset the views and the
-  drafts but never the arms); the pay and friend-request
-  arms still ride out the teardown un-cleared — a named
-  gap, not this step's arm.
+  drafts but never the arms). The pay and friend-request
+  arms rode out the teardown un-cleared until M6 step 113
+  (docs/M6-PROFILE-EXIT-VR.md) closed the profile view's
+  whole arm family there — the close-site audit showed the
+  own-about, own-URL and own-first-life arms rode the same
+  hole.
 
 ## What is NOT here
 

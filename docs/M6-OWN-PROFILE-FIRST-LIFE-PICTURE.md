@@ -1,6 +1,6 @@
 # M6, step 100 — edit our own first-life picture from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote PENDING). Still
+Landed Dec 7, 2026 (remote 0170641e69fbf23e4dc1bb03158aa196d6caffff). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The first-life tab (step 97,

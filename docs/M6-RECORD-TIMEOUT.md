@@ -104,5 +104,5 @@ a variable). The Android compile + NDK compile + host probes
 + M2 verify ride `verify.sh`, as usual. First run on a Quest
 is still owed.
 
-Landed Dec 7, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `d91fe7c7085608a96671009e4f30c460d5462ad7`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.

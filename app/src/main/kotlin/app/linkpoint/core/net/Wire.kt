@@ -101,6 +101,26 @@ object Msg {
      */
     val ParcelInfoRequest = low(54)
     val ParcelInfoReply = low(55)
+    /**
+     * EventInfoRequest (Low 179) / EventInfoReply (Low 180),
+     * ported from the template (message_template.msg — M6 step
+     * 121, docs/M6-EVENT-TELEPORT.md): the event-id → position
+     * ask the event teleport rides. Verified four ways — the
+     * linkpoint-agy message_template.msg copy (EventInfoRequest
+     * Low 179 / EventInfoReply Low 180, same block/field order),
+     * linkpoint-agy's generated protocol (MessageIdRegistry:
+     * 0xFFFF00B3 / 0xFFFF00B4), the SL wiki's EventInfoRequest /
+     * EventInfoReply layouts (same blocks and fields), and
+     * Lumiya's EventInfoRequest / EventInfoReply classes (same
+     * wire bytes FF FF 00 B3 / B4, same field order). The android
+     * trunk carries neither id — same divergence class as the
+     * step-16 port. The run 175–178 (AvatarInterestsUpdate /
+     * AvatarNotesReply / AvatarNotesUpdate / AvatarPicksReply)
+     * and 181–183 (EventNotification* / EventGodDelete) stays
+     * unported, as do 56/57 (ParcelObjectOwners*).
+     */
+    val EventInfoRequest = low(179)
+    val EventInfoReply = low(180)
     val GroupNoticesListRequest = low(58)
     val GroupNoticesListReply = low(59)
     val GroupNoticeRequest = low(60)

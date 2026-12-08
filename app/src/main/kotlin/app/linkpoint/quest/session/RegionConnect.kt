@@ -582,6 +582,21 @@ class RegionConnect(
      */
     private val onParcelInfo: ((Incoming.ParcelInfoReply) -> Unit)? = null,
     /**
+     * Called with each event-info reply (M6, step 121 —
+     * docs/M6-EVENT-TELEPORT.md): the decoded `Incoming
+     * .EventInfoReply` (EventInfoReply, Low 180), as the
+     * circuit delivers it — the answer to a [requestEventInfo]
+     * the activity sent, carrying the event id the ask went
+     * out under. The connect delivers every reply to the
+     * listener and the listener matches the event id: a reply
+     * for an ask that already timed out or closed is dropped
+     * there, never teleported on. Null means nobody listens:
+     * the reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onEventInfo: ((Incoming.EventInfoReply) -> Unit)? = null,
+    /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
      * .InstantMessage` with dialog [ImDialog.LURE_USER] (22),
@@ -2140,6 +2155,16 @@ class RegionConnect(
                 // own, and a missing listener drops the reply
                 // without affecting the connection.
                 onParcelInfo?.invoke(m)
+            }
+            is Incoming.EventInfoReply -> {
+                // An event-info reply (M6 event teleport,
+                // step 121 — docs/M6-EVENT-TELEPORT.md): the
+                // reply goes to the listener (the activity's
+                // event-teleport flow, which matches the event
+                // id); the connect itself never teleports on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onEventInfo?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -3837,6 +3862,27 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.parcelInfoRequest(agentId(), sessionId(), parcelId))
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one event's info by its id (M6,
+     * step 121 — docs/M6-EVENT-TELEPORT.md): a reliable
+     * EventInfoRequest (Low 179, the trunk's `eventInfoRequest`
+     * builder — AgentData + the event id as a U32, 36 body
+     * bytes), the template's shape. The reply arrives as
+     * `Incoming.EventInfoReply` on the [onEventInfo] listener;
+     * the caller owns the match (the activity takes the reply's
+     * global position only when its EventID is the event the
+     * ask went out for). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: an ask before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go.
+     */
+    fun requestEventInfo(eventId: Long): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.eventInfoRequest(agentId(), sessionId(), eventId))
         return true
     }
 

@@ -283,6 +283,38 @@ sealed class Incoming {
         val salePrice: Int,
         val auctionId: Int,
     ) : Incoming()
+    /**
+     * An EventInfoReply (Low 180): the dataserver's answer to an
+     * [eventInfoRequest] for one event — its id, creator, name,
+     * category, description, date, UTC start, duration, cover,
+     * amount, region name, global position in meters (LLVector3d
+     * — doubles, unlike the parcel reply's F32 globals) and flags
+     * — field-for-field the template (message_template.msg, M6 step
+     * 121, docs/M6-EVENT-TELEPORT.md). The event teleport reads
+     * only the globals; the rest rides so the record is the grid's
+     * whole answer, never a partial one. The reply is Unencoded
+     * in the template (not Zerocoded like the parcel reply), so
+     * the simulator never sets the packet's zero-code flag for
+     * it — the decode is flag-driven either way, so the arm
+     * reads the body exactly as it arrives.
+     */
+    data class EventInfoReply(
+        val eventId: Long,
+        val creator: String,
+        val name: String,
+        val category: String,
+        val desc: String,
+        val date: String,
+        val dateUtc: Long,
+        val duration: Long,
+        val cover: Long,
+        val amount: Long,
+        val simName: String,
+        val globalX: Double,
+        val globalY: Double,
+        val globalZ: Double,
+        val eventFlags: Long,
+    ) : Incoming()
     data class DirPeopleReply(val queryId: UUID, val results: List<DirPeopleResult>) : Incoming()
     data class DirEventsReply(val queryId: UUID, val results: List<DirEventResult>) : Incoming()
     data class DirGroupsReply(val queryId: UUID, val results: List<DirGroupResult>) : Incoming()
@@ -1280,6 +1312,20 @@ object Messages {
      */
     fun parcelInfoRequest(agentId: UUID, sessionId: UUID, parcelId: UUID) =
         Outgoing(Msg.ParcelInfoRequest, agentData(agentId, sessionId).uuid(parcelId).toByteArray(), true)
+
+    /**
+     * Ask the dataserver for one event's info by its id (M6,
+     * step 121 — docs/M6-EVENT-TELEPORT.md): a reliable
+     * EventInfoRequest (Low 179), AgentData + EventData EventID
+     * (U32) — the template's shape, verified against
+     * message_template.msg and the SL wiki layout. The answer
+     * is [Incoming.EventInfoReply] (Low 180) with the event's
+     * global position, which the event teleport turns into a
+     * region handle + local position. 36 body bytes (32 AgentData
+     * + 4 EventID).
+     */
+    fun eventInfoRequest(agentId: UUID, sessionId: UUID, eventId: Long) =
+        Outgoing(Msg.EventInfoRequest, agentData(agentId, sessionId).u32(eventId).toByteArray(), true)
 
     fun parcelPropertiesUpdate(
         agentId: UUID,
@@ -2472,6 +2518,26 @@ object Messages {
                 Incoming.ParcelInfoReply(
                     parcelId, ownerId, name, desc, actualArea, billableArea, flags,
                     globalX, globalY, globalZ, simName, snapshotId, dwell, salePrice, auctionId,
+                )
+            }
+            Msg.EventInfoReply -> {
+                r.uuid() // AgentID
+                val eventId = r.u32()
+                val creator = r.str1()
+                val name = r.str1()
+                val category = r.str1()
+                val desc = r.str2()
+                val date = r.str1()
+                val dateUtc = r.u32()
+                val duration = r.u32()
+                val cover = r.u32()
+                val amount = r.u32()
+                val simName = r.str1()
+                val pos = r.vec3d()
+                val eventFlags = r.u32()
+                Incoming.EventInfoReply(
+                    eventId, creator, name, category, desc, date, dateUtc, duration,
+                    cover, amount, simName, pos[0], pos[1], pos[2], eventFlags,
                 )
             }
             Msg.DirPeopleReply -> {

@@ -787,6 +787,13 @@ import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
 import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.renderEventSearchPanelPixels
+import app.linkpoint.quest.xr.EVENT_TELEPORT_STATUS_FINDING
+import app.linkpoint.quest.xr.EVENT_TELEPORT_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.EVENT_TELEPORT_STATUS_NO_POSITION
+import app.linkpoint.quest.xr.EVENT_TELEPORT_TIMEOUT_MS
+import app.linkpoint.quest.xr.EventTeleportFetch
+import app.linkpoint.quest.xr.eventTeleportTarget
+import app.linkpoint.quest.xr.eventTeleportTimedOut
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_DWELL_SORT
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_INCLUDE_ALL_MATURITIES
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PLACES
@@ -3489,7 +3496,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "ef3f1502e571d497dbbe075f07d1ac5876f7bd49"
+        gitBlobSha(bytes) == "df4ef8fb4304b1b1c0b592942dd30734dc36c4da"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3497,7 +3504,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "b0d5da79bd278d869dc83aa084bc120659717fc4"
+        gitBlobSha(bytes) == "178e2037a920053727f107bee2c570b7e4110401"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -32173,11 +32180,13 @@ fun main(args: Array<String>) {
             EventSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
             EventSearchPanelLayout.hitAt(0.5f, 0.95f) == null
     }
-    check("event search panel in detail mode takes only BACK, never a row or a page turn") {
+    check("event search panel in detail mode takes BACK and TELEPORT, never a row or a page turn") {
         EventSearchPanelLayout.hitAt(0.5f, 0.12f, detailOpen = true) == null &&
             EventSearchPanelLayout.hitAt(0.16f, 0.81f, detailOpen = true) == null &&
             EventSearchPanelLayout.hitAt(0.84f, 0.81f, detailOpen = true) == null &&
-            EventSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == EventSearchPanelHit.Back
+            EventSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == EventSearchPanelHit.Back &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = true) == EventSearchPanelHit.Teleport &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = false) == null
     }
     check("event search render shows SEARCHING... while searching and NO EVENTS FOUND when empty") {
         val searching = renderEventSearchPanelPixels(
@@ -32592,6 +32601,159 @@ fun main(args: Array<String>) {
         )
         val plain = PlaceSearchPanelState()
         !idle.contentEquals(finding) && !plain.findingPlace
+    }
+
+    // --- 175. M6, step 121 — teleport to an event from its search row
+    // (docs/M6-EVENT-TELEPORT.md): the last leg of the events search —
+    // TELEPORT on the detail asks the dataserver for the event's info
+    // (EventInfoRequest, Low 179, AgentData + the event id as a U32)
+    // and the reply (Low 180) carries the event's global position
+    // (an LLVector3d — doubles, unlike the parcel reply's F32
+    // globals), which turns into the region handle + local position
+    // the teleport sends. The template port is proven four ways (the
+    // linkpoint-agy template copy, linkpoint-agy's generated
+    // protocol, the SL wiki layouts, Lumiya's message classes); the
+    // base carries no EventInfoRequest / Reply surface.
+    check("eventTeleportTarget reads the region tile and the local position off the globals") {
+        val origin = eventTeleportTarget(256000.0, 256256.0, 25.0)
+        val mid = eventTeleportTarget(256100.5, 256300.25, 30.0)
+        origin != null && mid != null &&
+            (origin.regionHandle shr 32) == 256000L &&
+            (origin.regionHandle and 0xFFFFFFFFL) == 256256L &&
+            origin.x == 0f && origin.y == 0f && origin.z == 25f &&
+            (mid.regionHandle shr 32) == 256000L &&
+            (mid.regionHandle and 0xFFFFFFFFL) == 256256L &&
+            mid.x == 100.5f && mid.y == 44.25f && mid.z == 30f
+    }
+    check("eventTeleportTarget reads a position on a tile boundary as the tile's origin") {
+        val at = eventTeleportTarget(256256.0, 256512.0, 10.0)
+        at != null && (at.regionHandle shr 32) == 256256L &&
+            (at.regionHandle and 0xFFFFFFFFL) == 256512L && at.x == 0f && at.y == 0f
+    }
+    check("eventTeleportTarget matches the map-block handle rule for the same region") {
+        val blocks = listOf(MapBlockInfo(1000, 1001, "Sunny", 0, 0L, 0, 0, dialogId(1)))
+        val target = eventTeleportTarget(256000.0, 256256.0, 25.0)
+        target != null && regionHandleFor(blocks, "sunny") == target.regionHandle
+    }
+    check("eventTeleportTarget refuses a non-finite or negative global, never a guessed handle") {
+        eventTeleportTarget(Double.NaN, 256256.0, 25.0) == null &&
+            eventTeleportTarget(256000.0, Double.POSITIVE_INFINITY, 25.0) == null &&
+            eventTeleportTarget(-1.0, 256256.0, 25.0) == null &&
+            eventTeleportTarget(256000.0, 256256.0, -5.0) == null &&
+            eventTeleportTarget(0.0, 0.0, 0.0) != null
+    }
+    check("eventTeleportTimedOut waits the base's fifteen seconds, and no ask never times out") {
+        val fetch = EventTeleportFetch(1001L, 1_000L)
+        !eventTeleportTimedOut(fetch, 1_000L + EVENT_TELEPORT_TIMEOUT_MS - 1) &&
+            eventTeleportTimedOut(fetch, 1_000L + EVENT_TELEPORT_TIMEOUT_MS) &&
+            eventTeleportTimedOut(fetch, 1_000L + EVENT_TELEPORT_TIMEOUT_MS + 1) &&
+            !eventTeleportTimedOut(null, 1_000L + EVENT_TELEPORT_TIMEOUT_MS + 1) &&
+            EVENT_TELEPORT_TIMEOUT_MS == 15_000L
+    }
+    check("event teleport status lines are FINDING EVENT... in flight, NO ANSWER past the timeout, NO POSITION for a malformed reply") {
+        EVENT_TELEPORT_STATUS_FINDING == "FINDING EVENT..." &&
+            EVENT_TELEPORT_STATUS_NO_ANSWER == "NO ANSWER" &&
+            EVENT_TELEPORT_STATUS_NO_POSITION == "NO POSITION"
+    }
+    check("eventInfoRequest builds a reliable 36-byte EventInfoRequest with the event id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.eventInfoRequest(agent, session, 1001L)
+        val r = WireReader(out.body)
+        out.id == Msg.EventInfoRequest && out.reliable && out.body.size == 36 &&
+            r.uuid() == agent && r.uuid() == session && r.u32() == 1001L && r.remaining == 0
+    }
+    check("event numbers are the template's: EventInfoRequest 179, EventInfoReply 180") {
+        (Msg.EventInfoRequest and 0xFFFF) == 179 &&
+            (Msg.EventInfoReply and 0xFFFF) == 180 &&
+            Msg.EventInfoReply == Msg.EventInfoRequest + 1
+    }
+    check("Messages.parse decodes EventInfoReply field-for-field") {
+        val body = WireWriter().uuid(chatOwn)
+            .u32(1001L).str1("Joe").str1("Jazz Night").str1("Music")
+            .str2("A night of jazz").str1("Dec 8, 7:00 PM")
+            .u32(1796736000L).u32(7200L).u32(0L).u32(50L)
+            .str1("Sunny").vec3d(256100.5, 256300.25, 30.0).u32(1L)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.EventInfoReply, body)
+        parsed is Incoming.EventInfoReply && parsed.eventId == 1001L &&
+            parsed.creator == "Joe" && parsed.name == "Jazz Night" &&
+            parsed.category == "Music" && parsed.desc == "A night of jazz" &&
+            parsed.date == "Dec 8, 7:00 PM" && parsed.dateUtc == 1796736000L &&
+            parsed.duration == 7200L && parsed.cover == 0L && parsed.amount == 50L &&
+            parsed.simName == "Sunny" && parsed.globalX == 256100.5 &&
+            parsed.globalY == 256300.25 && parsed.globalZ == 30.0 &&
+            parsed.eventFlags == 1L
+    }
+    check("requestEventInfo sends a reliable EventInfoRequest with the event id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestEventInfo(1001L)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.EventInfoRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 36 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u32() == 1001L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestEventInfo before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(created))
+        val ok = !cold.requestEventInfo(1001L) && created.isEmpty()
+        cold.disconnect()
+        ok
+    }
+    check("region connect delivers EventInfoReply to its listener, and a null listener drops it") {
+        fun eventReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn)
+                .u32(1001L).str1("Joe").str1("Jazz Night").str1("Music")
+                .str2("A night of jazz").str1("Dec 8, 7:00 PM")
+                .u32(1796736000L).u32(7200L).u32(0L).u32(50L)
+                .str1("Sunny").vec3d(256100.5, 256300.25, 30.0).u32(1L)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.EventInfoReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onEventInfo = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.EventInfoReply, eventReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].eventId == 1001L &&
+            seen[0].globalX == 256100.5 && seen[0].simName == "Sunny"
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.EventInfoReply, eventReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("event detail render dims the TELEPORT button while the event-info ask is out") {
+        val idle = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Joe", "PG"),
+                findingEvent = false,
+            ), 1024, 512,
+        )
+        val finding = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Joe", "PG"),
+                findingEvent = true,
+            ), 1024, 512,
+        )
+        val plain = EventSearchPanelState()
+        !idle.contentEquals(finding) && !plain.findingEvent
     }
 
     println()

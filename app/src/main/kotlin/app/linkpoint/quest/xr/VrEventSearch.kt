@@ -31,15 +31,13 @@ import java.util.UUID
  * and pages them nine to a view, the list layout's nine.
  *
  * A row tap opens the event's detail — NAME / DATE / HOST /
- * MATURITY — on the same quad panel. There is no teleport from
- * a row yet: the reply carries no position, and the base
- * carries no EventInfoRequest / EventInfoReply to ask for one
- * (verified: no EventInfo in base-seed Wire.kt, Messages.kt or
- * ViewerSession.kt, nor in the vendored trunk), so the
- * teleport-from-event is a named follow-up needing a fresh
- * template port, and this step never invents a position. The
- * host name resolves live through the display-name cache
- * ("Resident" while unresolved), the way the nameplates do.
+ * MATURITY — on the same quad panel. The teleport from a row
+ * landed as step 121 (docs/M6-EVENT-TELEPORT.md): the detail's
+ * TELEPORT button asks the dataserver for the event's info
+ * (EventInfoRequest, Low 179) and teleports to the reply's
+ * global position when it lands. The host name resolves live
+ * through the display-name cache ("Resident" while unresolved),
+ * the way the nameplates do.
  *
  * Honesty rules, all harness-checked:
  * - A blank text searches nothing — the base's `searchPeople`

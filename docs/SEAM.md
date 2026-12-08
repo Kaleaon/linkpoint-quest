@@ -472,7 +472,13 @@ Dec 4, 2026 — the remote main head read this run).
   (Low 55), ported from the template — the android trunk
   carries neither id — same divergence class as the step-16
   port. New blob
-  `ef3f1502e571d497dbbe075f07d1ac5876f7bd49`.
+  `ef3f1502e571d497dbbe075f07d1ac5876f7bd49`. The blob moved
+  again Dec 8, 2026 (M6 step 121): the file now also carries
+  `Msg.EventInfoRequest` (Low 179) / `Msg.EventInfoReply`
+  (Low 180), ported from the template — the android trunk
+  carries neither id — same divergence class as the step-16
+  port. New blob
+  `df4ef8fb4304b1b1c0b592942dd30734dc36c4da`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -619,7 +625,17 @@ Dec 4, 2026 — the remote main head read this run).
   carries no builder for it and parses no inbound
   ParcelInfoReply — same divergence class as the step-16
   port. New blob
-  `b0d5da79bd278d869dc83aa084bc120659717fc4`.
+  `b0d5da79bd278d869dc83aa084bc120659717fc4`. The blob moved
+  again Dec 8, 2026 (M6 step 121): the file now also carries
+  `eventInfoRequest` (Low 179) + `Incoming.EventInfoReply` +
+  its decode arm, ported field-for-field from the template
+  (message_template.msg, verified against the SL wiki layouts,
+  linkpoint-agy's generated protocol and Lumiya's message
+  classes — the base carries no EventInfoRequest / Reply
+  surface) — the android trunk carries no builder for it and
+  parses no inbound EventInfoReply — same divergence class as
+  the step-16 port. New blob
+  `178e2037a920053727f107bee2c570b7e4110401`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

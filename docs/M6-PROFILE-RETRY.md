@@ -109,5 +109,5 @@ request, not a new shape). The Android compile + NDK compile
 + host probes + M2 verify ride `verify.sh`, as usual. First
 run on a Quest is still owed.
 
-Landed Dec 7, 2026 (remote `PENDING`). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `6d353a7740f6c21f27b1d402f10195f1d9604395`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.

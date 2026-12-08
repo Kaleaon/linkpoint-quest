@@ -167,12 +167,22 @@ import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.ObjectInspectEntry
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
 import app.linkpoint.quest.xr.ObjectInspectPanelLayout
 import app.linkpoint.quest.xr.ObjectInspectPanelState
 import app.linkpoint.quest.xr.RECORD_STATUS_LOADING
 import app.linkpoint.quest.xr.RECORD_STATUS_REFRESHING
 import app.linkpoint.quest.xr.recordStatusAfterLanding
+import app.linkpoint.quest.xr.BuyNotice
+import app.linkpoint.quest.xr.ObjectBuyArm
+import app.linkpoint.quest.xr.ObjectBuyTap
+import app.linkpoint.quest.xr.PendingBuy
+import app.linkpoint.quest.xr.buyNoticeLine
+import app.linkpoint.quest.xr.buyRefusal
+import app.linkpoint.quest.xr.buyVisible
+import app.linkpoint.quest.xr.classifyBuyNotice
+import app.linkpoint.quest.xr.validateBuy
 import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
@@ -1007,6 +1017,53 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var paymentNotice: PayNotice = PayNotice.Other
+
+    /**
+     * The one purchase in flight (M6 object buy, step 95 —
+     * docs/M6-OBJECT-BUY.md): the object + owner + price +
+     * name the MoneyBalanceReply's TransactionInfo block must
+     * match (type OBJECT_SALE 5000, source ourselves,
+     * destination the owner) before the wearer is told the
+     * purchase landed. Volatile, like the pending payment:
+     * the loop thread writes it (the BUY tap that sends) and
+     * the region scope reads it (the onMoneyBalance listener
+     * that classifies the reply), one volatile write swapping
+     * the whole record. A fresh login clears it — a new
+     * account never confirms the old one's purchase. A buy
+     * in flight does not block a gift (and a gift in flight
+     * does not block a buy): the two matches key on
+     * different types (5000 vs 5001), so they cannot confuse
+     * each other.
+     */
+    @Volatile
+    private var pendingBuy: PendingBuy? = null
+
+    /**
+     * The last classified purchase notice (M6 object buy,
+     * step 95): the confirmation of our own purchase, or a
+     * failed one — the flat status line composes its text
+     * from this at render time (the pay notice's
+     * discipline). Volatile, like the pending buy: the
+     * region scope writes it (the onMoneyBalance listener),
+     * the loop thread reads it (the status line). Other (no
+     * notice) is the empty state — the line reads "" and the
+     * pay line stands alone. A fresh login clears it.
+     */
+    @Volatile
+    private var buyNotice: BuyNotice = BuyNotice.Other
+
+    /**
+     * The buy arm on the object inspector (M6 object buy,
+     * step 95): whether BUY is latched and which object id
+     * + price is waiting for its confirming second tap.
+     * Loop-thread only, like the inspector flags: the first
+     * BUY tap arms it, the second confirms and sends. BACK,
+     * REFRESH, closing the inspector, opening another
+     * object, or a fresh login disarm it — a refresh re-asks
+     * the listing, so an armed confirm must not outlive the
+     * listing it was armed on.
+     */
+    private var buyArm: ObjectBuyArm = ObjectBuyArm.EMPTY
 
     /**
      * The pay arm on the profile view (M6 pay, step 49):
@@ -3637,6 +3694,13 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = inspectStatus,
                     statusError = inspectStatusError,
+                    // M6 step 95 — the buy arm's price while it
+                    // is pending on this object (the BUY label
+                    // reads "BUY L$ <price>?" then), and whether
+                    // a purchase of this object is in flight
+                    // (BUY dimmed and inert then).
+                    buyPendingPrice = if (buyArm.pendingId == id) buyArm.pendingPrice else null,
+                    buyInFlight = pendingBuy?.objectId == id,
                 )
                 val cached = lastInspectPixels
                 if (cached != null && lastInspectState == state) return cached
@@ -5196,12 +5260,25 @@ class QuestVrActivity : Activity() {
         // the button is dimmed then, so the tap promises
         // nothing (the invite view's in-flight guard).
         if (inspectOpen && keyboardField == null) {
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v)) {
+            val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry))) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
                 ObjectInspectPanelHit.Refresh -> {
                     val id = inspectObjectId
-                    if (id != null && !objectInspect.isLoading(id)) refreshObjectInspect()
+                    if (id != null && !objectInspect.isLoading(id)) {
+                        // M6 step 95 — a refresh re-asks the
+                        // listing, so an armed confirm must not
+                        // outlive the listing it was armed on:
+                        // the buy arm disarms with the tap.
+                        buyArm = buyArm.disarm()
+                        refreshObjectInspect()
+                    }
+                }
+                ObjectInspectPanelHit.Buy -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null && buyVisible(entry)) buyFromInspect(id, entry)
                 }
             }
             return
@@ -9565,6 +9642,10 @@ class QuestVrActivity : Activity() {
         inspectOpen = true
         inspectStatus = ""
         inspectStatusError = false
+        // M6 step 95 — a new object is a new arm: the buy
+        // arm never carries a pending confirm into another
+        // object's inspector.
+        buyArm = buyArm.disarm()
         if (panelController?.visible != true) {
             inspectOpenedPanel = true
             panelController?.show()
@@ -9678,11 +9759,88 @@ class QuestVrActivity : Activity() {
         inspectOpen = false
         inspectObjectId = null
         inspectStatus = ""
+        // M6 step 95 — the buy arm goes with the view.
+        buyArm = buyArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         if (inspectOpenedPanel) {
             inspectOpenedPanel = false
             panelController?.hide()
+        }
+    }
+
+    /**
+     * Buys the open inspector's object (M6 object buy, step
+     * 95 — docs/M6-OBJECT-BUY.md) — loop thread. The BUY
+     * button is a two-tap arm (the delete / remove / leave
+     * arms' shape): the first tap arms it and says "BUY L$
+     * N — TAP AGAIN" on the view's status line, the second
+     * tap validates and sends. A purchase already in flight
+     * refuses with "BUY IN FLIGHT" (one buy at a time — the
+     * confirmation match needs it; a gift in flight does not
+     * block a buy — the two matches key on different types).
+     * The validation is the trunk's PaymentValidator on the
+     * listing's price: a refused purchase stays armed, so
+     * the wearer re-taps after the balance lands instead of
+     * starting over. The local id is the current region's:
+     * it resolves fresh from the live world snapshot by the
+     * object's full id at send time — a tap's local id goes
+     * stale on a region crossing — and a snapshot that no
+     * longer carries the object refuses "OBJECT GONE",
+     * sending nothing. A sent purchase records the pending
+     * buy (object + owner + price + name — the confirmation
+     * match), disarms, and says "BUYING L$ N..." — the
+     * confirmation itself arrives asynchronously on the
+     * MoneyBalanceReply and rewrites the status (and the
+     * flat line) from the onMoneyBalance listener. A send
+     * with nowhere to go (not connected) stays armed too.
+     * The send itself rides the circuit's thread-safe
+     * `send`, so the loop thread may call it.
+     */
+    private fun buyFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        if (pendingBuy != null) {
+            inspectStatus = "BUY IN FLIGHT"
+            inspectStatusError = true
+            return
+        }
+        val (arm, tap) = buyArm.tap(objectId, entry.salePrice)
+        buyArm = arm
+        when (tap) {
+            ObjectBuyTap.NotArmed -> return
+            is ObjectBuyTap.FirstTap -> {
+                inspectStatus = "BUY L$ ${tap.price} — TAP AGAIN"
+                inspectStatusError = false
+            }
+            is ObjectBuyTap.Confirm -> {
+                val result = validateBuy(entry, balance.balance, viewerSession?.agentUuid)
+                val refusal = buyRefusal(result)
+                if (refusal != null) {
+                    inspectStatus = refusal
+                    inspectStatusError = true
+                    return
+                }
+                val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+                    ?.firstOrNull { it.fullId == objectId }?.localId
+                if (localId == null) {
+                    inspectStatus = "OBJECT GONE"
+                    inspectStatusError = true
+                    return
+                }
+                val sent = regionConnect?.buyObject(
+                    localId, entry.saleType, tap.price,
+                    groupId = activeGroup.activeId ?: UUID(0, 0),
+                    categoryId = inventory.rootId ?: UUID(0, 0),
+                ) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                pendingBuy = PendingBuy(objectId, entry.ownerId, tap.price, entry.name)
+                buyArm = buyArm.disarm()
+                inspectStatus = "BUYING L$ ${tap.price}..."
+                inspectStatusError = false
+            }
         }
     }
 
@@ -10448,6 +10606,23 @@ class QuestVrActivity : Activity() {
             regionConnect?.displayNames?.names?.get(id) ?: "Resident"
         } ?: ""
         profileStatusError = error
+    }
+
+    /**
+     * Writes a classified purchase notice onto the object
+     * inspector's status line (M6, step 95) — UI thread
+     * only. Only when the inspector is open on the object
+     * the notice names: a confirmation landing while
+     * another object's inspector is up (or none is) stays
+     * on the flat status line only, never on the wrong
+     * object's view. The name rides the pending buy (the
+     * name as the wearer saw it when they confirmed), so
+     * no lookup is needed.
+     */
+    private fun showBuyOnInspect(notice: BuyNotice, objectId: UUID) {
+        if (!inspectOpen || inspectObjectId != objectId) return
+        inspectStatus = buyNoticeLine(notice) ?: ""
+        inspectStatusError = notice is BuyNotice.Failed
     }
 
     /**
@@ -12195,6 +12370,11 @@ class QuestVrActivity : Activity() {
         inspectObjectId = null
         inspectOpenedPanel = false
         inspectStatus = ""
+        // M6 step 95 — the buy arm goes with the view (a
+        // purchase in flight, already sent, is untouched —
+        // its confirmation still lands on the flat status
+        // line).
+        buyArm = buyArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // The pay arm goes with the profile (M6 step 49) —
@@ -12575,6 +12755,7 @@ class QuestVrActivity : Activity() {
             presenceLine() +
             balanceLine() +
             payLine() +
+            buyLine() +
             chatLine() +
             imLine() +
             groupLine() +
@@ -12775,6 +12956,19 @@ class QuestVrActivity : Activity() {
                 regionConnect?.displayNames?.names?.get(id) ?: "Resident"
             }
         } ?: return ""
+        return " — $line"
+    }
+
+    /**
+     * " — BOUGHT Oak Table" after a purchase confirms, " —
+     * BUY FAILED" after one is refused (M6 object buy, step
+     * 95 — docs/M6-OBJECT-BUY.md), or "" with no purchase
+     * notice — the pay line's discipline: the line stands
+     * until the next notice or a fresh login — a purchase is
+     * account history, not a momentary event.
+     */
+    private fun buyLine(): String {
+        val line = buyNoticeLine(buyNotice) ?: return ""
         return " — $line"
     }
 
@@ -14107,6 +14301,15 @@ class QuestVrActivity : Activity() {
                         payArmed = false
                         payDraft = ""
                         payCursor = 0
+                        // A purchase in flight and its notice go
+                        // with it too (M6 step 95): a new
+                        // account never confirms the old one's
+                        // purchase, and the buy arm disarms with
+                        // the inspector — the inspector itself
+                        // closes with the panel above.
+                        pendingBuy = null
+                        buyNotice = BuyNotice.Other
+                        buyArm = buyArm.disarm()
                         // The lure arm disarms with its draft
                         // too (M6 step 79) — the profile itself
                         // closes with the panel above.
@@ -15268,10 +15471,40 @@ class QuestVrActivity : Activity() {
                                 // reply, notice or not.
                                 onMoneyBalance = { reply ->
                                     balance = balance.withReply(reply)
-                                    val notice = classifyPayNotice(
-                                        reply, viewerSession?.agentUuid, pendingPayment,
+                                    // A purchase is classified first
+                                    // (M6 object buy, step 95 —
+                                    // docs/M6-OBJECT-BUY.md): the
+                                    // reply is classified against
+                                    // the one pending purchase here,
+                                    // on the region scope, and the
+                                    // UI-thread rewrite below carries
+                                    // the notice onto the flat status
+                                    // line (and the inspector's,
+                                    // when the object it names is
+                                    // showing). A reply that is no
+                                    // purchase of ours falls through
+                                    // to the pay classification
+                                    // below — a gift reply while a
+                                    // purchase is pending still
+                                    // surfaces as a received payment,
+                                    // and a sale TO us (we sold an
+                                    // object) reads as one too.
+                                    val buy = classifyBuyNotice(
+                                        reply, viewerSession?.agentUuid, pendingBuy,
                                     )
-                                    runOnUiThread {
+                                    if (buy is BuyNotice.Confirmed || buy is BuyNotice.Failed) {
+                                        val bought = pendingBuy
+                                        pendingBuy = null
+                                        buyNotice = buy
+                                        runOnUiThread {
+                                            if (bought != null) showBuyOnInspect(buy, bought.objectId)
+                                            renderStatus()
+                                        }
+                                    } else {
+                                        val notice = classifyPayNotice(
+                                            reply, viewerSession?.agentUuid, pendingPayment,
+                                        )
+                                        runOnUiThread {
                                         when (notice) {
                                             is PayNotice.Confirmed -> {
                                                 pendingPayment = null
@@ -15315,6 +15548,7 @@ class QuestVrActivity : Activity() {
                                             PayNotice.Other -> {}
                                         }
                                         renderStatus()
+                                    }
                                     }
                                 },
                                 // Teleport progress (M6 teleport, step 19 —

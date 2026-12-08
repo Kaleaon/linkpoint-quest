@@ -67,13 +67,13 @@ were, so no SEAM entry is owed.
   signal next to the button going teal again. A
   confirmation, an instruction, or an error stands, and a
   reply for another subject clears nothing.
-- Buying the object from the inspector: the SALE line names
-  the price and the sale type, but no buy wire rides this
-  step — `ObjectBuy` is in no vendored trunk or
-  linkpoint-base source this run grepped (the Android
-  workstream's remote snapshots carry it, unvendored here
-  and unverified field-for-field), so the buy stays a later
-  chunk with its own three-way verification.
+- Buying the object from the inspector: LANDED as step 95
+  (docs/M6-OBJECT-BUY.md) — a BUY button on the inspector
+  itself, halving the band with REFRESH while the grid
+  lists the object, sending the grid's ObjectBuy (Low 102,
+  verified field-for-field against Lumiya's PackPayload in
+  that step) on a two-tap arm and confirming it the pay
+  flow's way on the MoneyBalanceReply.
 
 ## Verification
 

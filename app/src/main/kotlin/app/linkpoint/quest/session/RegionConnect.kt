@@ -3443,6 +3443,62 @@ class RegionConnect(
     }
 
     /**
+     * Buy the object at [localId] for [salePrice] L$ (M6
+     * object buy, step 95 — docs/M6-OBJECT-BUY.md): a
+     * reliable ObjectBuy (Low 102) carrying our agent +
+     * session ids, the active group id ([groupId], the
+     * zero UUID when no group is active) and the
+     * inventory root folder id ([categoryId], the zero
+     * UUID when the inventory never loaded) — Lumiya's
+     * `BuyObject` fills both the same way — then one
+     * ObjectData block: the local id, the sale type and
+     * the price. The trunk's builder is verified
+     * field-for-field against Lumiya's `ObjectBuy.java`
+     * PackPayload this step (AgentData AgentID /
+     * SessionID / GroupID / CategoryID, count 1,
+     * ObjectLocalID / SaleType / SalePrice — 74 body
+     * bytes), so no SEAM entry is owed. The request is
+     * sent exactly once, never retried — the base's
+     * money-safety contract: a retry cannot tell a lost
+     * request from a lost confirmation, and guessing
+     * wrong pays twice. The confirmation arrives
+     * asynchronously as a MoneyBalanceReply carrying a
+     * TransactionInfo block, on the [onMoneyBalance]
+     * listener (the activity's pending-buy match — type
+     * OBJECT_SALE 5000, source ourselves, destination
+     * the owner, amount the price). Returns false — and
+     * sends nothing — when not CONNECTED, with no
+     * circuit, or when [salePrice] is negative: a L$ 0
+     * price is a free object and sends (ObjectBuy is
+     * not a MoneyTransferRequest, so the transfer rule
+     * that refuses a zero amount does not apply). The
+     * caller owns the purchase state (the activity
+     * records the pending buy only after this returns
+     * true, so a failed send never reads as bought, and
+     * resolves the local id fresh from the live snapshot
+     * before calling — a tap's local id goes stale on a
+     * region crossing).
+     */
+    fun buyObject(
+        localId: Long,
+        saleType: Int,
+        salePrice: Int,
+        groupId: UUID,
+        categoryId: UUID,
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (salePrice < 0) return false
+        c.send(
+            Messages.objectBuy(
+                agentId(), sessionId(), localId, saleType, salePrice,
+                categoryId = categoryId, groupId = groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Mute one object on the grid (M6 step 35 —
      * docs/M6-MUTE.md): a reliable UpdateMuteListEntry
      * (Low 263) with muteType 2 (object — the trunk

@@ -42,6 +42,13 @@ import kotlin.math.max
  * signal, and clearing the status on landing is a later
  * chunk shared with the profile.
  *
+ * Step 95 (docs/M6-OBJECT-BUY.md) adds BUY beside REFRESH
+ * while the grid lists the object: the band halves — REFRESH
+ * the left half, BUY the right — the profile view's edit-band
+ * halving (step 87), so a listed object is bought from the
+ * inspector in two taps and an unlisted one keeps REFRESH
+ * full width, exactly as before.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -61,7 +68,10 @@ import kotlin.math.max
  * (docs/M6-CHAT.md, step 9), so the detail views can never
  * drift — plus BACK on the form's button rect and REFRESH in
  * the free band below it (M6 step 89), so the wearer re-asks
- * without closing and re-tapping. A blank field reads "-" — never a
+ * without closing and re-tapping, and BUY beside REFRESH in
+ * the same band while the grid lists the object (M6 step 95,
+ * docs/M6-OBJECT-BUY.md) — the band halves then, REFRESH on
+ * the left, BUY on the right. A blank field reads "-" — never a
  * blank row, and never an invented value: a blank name is no
  * name, a zero group id is no group (the GROUP row reads "-"
  * for it — the row never claims a group the grid did not
@@ -86,7 +96,11 @@ import kotlin.math.max
  * [loading] while the request is in flight; [failed] when the
  * last request failed. [hover] is the loop thread's live
  * hover. [status] is the one-line confirmation / refusal shown
- * at the bottom.
+ * at the bottom. [buyPendingPrice] is the buy arm's price
+ * while it is pending on this object (M6 step 95 — the BUY
+ * label reads "BUY L$ <price>?" then); [buyInFlight] while a
+ * purchase of this object is in flight (BUY dimmed and inert
+ * then).
  */
 data class ObjectInspectPanelState(
     val entry: ObjectInspectEntry? = null,
@@ -97,9 +111,11 @@ data class ObjectInspectPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val buyPendingPrice: Int? = null,
+    val buyInFlight: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, or REFRESH (M6 step 89). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), or BUY (M6 step 95). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -112,6 +128,15 @@ sealed interface ObjectInspectPanelHit {
      * flight (the invite view's in-flight guard).
      */
     object Refresh : ObjectInspectPanelHit
+    /**
+     * BUY — buys this object at the listing's price (M6
+     * step 95): the first tap arms the two-tap buy arm
+     * (the label gains "?", the button lights), the second
+     * confirms and sends the ObjectBuy. Drawn only while
+     * the grid lists the object ([buyVisible]); dimmed and
+     * inert while a purchase of this object is in flight.
+     */
+    object Buy : ObjectInspectPanelHit
 }
 
 /**
@@ -156,19 +181,56 @@ object ObjectInspectPanelLayout {
      * 0.935, so this row at y 0.8594, h 0.0625, touches
      * neither. A tap re-asks the grid for this object's
      * properties; dimmed while a request is in flight.
+     * While BUY shows (M6 step 95) this rect is not drawn:
+     * [refreshButtonHalf] takes its place, so the band
+     * halves instead of the two buttons overlapping.
      */
     val refreshButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
+
+    /**
+     * REFRESH, halved — the left half of the free band while
+     * BUY shows (M6 step 95): the profile view's edit-band
+     * halving (step 87), the two halves sharing the
+     * composer's 24 px gap, so neither button covers
+     * anything the view already draws. The same row as
+     * [refreshButton], the same draw and dim rules — only
+     * the width changes, so a tap on the left half
+     * refreshes whether or not the object is listed.
+     */
+    val refreshButtonHalf = PanelRect(0.0469f, 0.8594f, 0.4414f, 0.0625f)
+
+    /**
+     * BUY — the right half of the free band while the grid
+     * lists the object (M6 step 95): the same 32 px row as
+     * REFRESH, the same band, the composer's 24 px gap
+     * between the halves. "BUY L$ 250" fits its half at
+     * value type with room for the largest price the wire
+     * carries; the label gains "?" while the arm is
+     * pending. Drawn only while [buyVisible] holds — an
+     * unlisted object leaves the band to REFRESH alone.
+     */
+    val buyButton = PanelRect(0.5117f, 0.8594f, 0.4414f, 0.0625f)
 
     /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK is checked first — the rects do not overlap, so
-     * the order is only a guard. A non-finite UV is no hit, never a
-     * crash.
+     * the order is only a guard. [buyVisible] is the
+     * [buyVisible] rule for the open entry: while BUY shows,
+     * its right-half rect is checked before REFRESH's left
+     * half, so a tap on BUY buys instead of reaching a
+     * REFRESH that is not drawn there; while it hides,
+     * REFRESH keeps its full-width rect, as before. A
+     * non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
+        if (buyVisible) {
+            if (buyButton.contains(u, v)) return ObjectInspectPanelHit.Buy
+            if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
         if (refreshButton.contains(u, v)) return ObjectInspectPanelHit.Refresh
         return null
     }
@@ -318,21 +380,32 @@ fun renderObjectInspectPanelPixels(
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
 
-    // REFRESH (M6 step 89): full width in the free band
-    // between BACK and the status line, the profile view's
-    // edit-band geometry. Teal while idle, dimmed while a
-    // request is in flight — the tap is inert then (the
-    // activity's dispatch guards on the same loading flag),
-    // so the button never promises a send it will not make.
-    // A failed first inspect ("COULD NOT LOAD") still shows
+    // REFRESH (M6 step 89): in the free band between BACK
+    // and the status line, the profile view's edit-band
+    // geometry. Teal while idle, dimmed while a request is
+    // in flight — the tap is inert then (the activity's
+    // dispatch guards on the same loading flag), so the
+    // button never promises a send it will not make. A
+    // failed first inspect ("COULD NOT LOAD") still shows
     // it teal: REFRESH is the retry that needs no reopen.
+    // While BUY shows (M6 step 95) REFRESH takes the left
+    // half of the band and BUY the right — the profile
+    // view's edit-band halving — so the two never overlap;
+    // while BUY hides, REFRESH keeps its full width, as
+    // before.
+    val buyShows = buyVisible(state.entry)
+    val refreshRect = if (buyShows) {
+        ObjectInspectPanelLayout.refreshButtonHalf
+    } else {
+        ObjectInspectPanelLayout.refreshButton
+    }
     val (rx, ry, rw, rh) = intArrayOf(
-        (ObjectInspectPanelLayout.refreshButton.x * width).toInt(),
-        (ObjectInspectPanelLayout.refreshButton.y * height).toInt(),
-        (ObjectInspectPanelLayout.refreshButton.w * width).toInt(),
-        (ObjectInspectPanelLayout.refreshButton.h * height).toInt(),
+        (refreshRect.x * width).toInt(),
+        (refreshRect.y * height).toInt(),
+        (refreshRect.w * width).toInt(),
+        (refreshRect.h * height).toInt(),
     )
-    val refreshHovered = state.hover?.let { ObjectInspectPanelLayout.refreshButton.contains(it.u, it.v) } ?: false
+    val refreshHovered = state.hover?.let { refreshRect.contains(it.u, it.v) } ?: false
     val refreshFill = when {
         state.loading -> BUTTON_FILL_BUSY
         refreshHovered -> BUTTON_FILL_HOVER
@@ -344,6 +417,38 @@ fun renderObjectInspectPanelPixels(
     }
     val refreshY = ry + (rh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
+
+    // BUY (M6 step 95): the right half of the band, drawn
+    // only while the grid lists the object. Teal while idle,
+    // lit while the arm is pending (the inventory arms' rule
+    // — the wearer sees the arm is live before tapping it to
+    // confirm), dimmed while a purchase of this object is in
+    // flight — the tap is inert then (the activity's dispatch
+    // guards on the same in-flight flag), so the button never
+    // promises a send it will not make. The label carries the
+    // listing's price, and "?" while the arm is pending, so
+    // the confirm's price is the price on the button.
+    if (buyShows) {
+        val label = buyLabel(state.entry, state.buyPendingPrice) ?: ""
+        val (bx2, by2, bw2, bh2) = intArrayOf(
+            (ObjectInspectPanelLayout.buyButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.buyButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.buyButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.buyButton.h * height).toInt(),
+        )
+        val buyHovered = state.hover?.let { ObjectInspectPanelLayout.buyButton.contains(it.u, it.v) } ?: false
+        val buyFill = when {
+            state.buyInFlight -> BUTTON_FILL_BUSY
+            state.buyPendingPrice != null || buyHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx2, by2, bw2, bh2, buyFill)
+        if (buyHovered && !state.buyInFlight) {
+            drawRectOutline(pixels, width, height, bx2, by2, bw2, bh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val buyY = by2 + (bh2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx2 + bw2 / 2, buyY, BUTTON_TEXT)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

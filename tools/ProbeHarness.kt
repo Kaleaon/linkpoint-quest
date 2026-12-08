@@ -546,6 +546,17 @@ import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.permWords
 import app.linkpoint.quest.xr.saleTypeWord
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
+import app.linkpoint.quest.xr.TRANS_OBJECT_SALE
+import app.linkpoint.quest.xr.BuyNotice
+import app.linkpoint.quest.xr.ObjectBuyArm
+import app.linkpoint.quest.xr.ObjectBuyTap
+import app.linkpoint.quest.xr.PendingBuy
+import app.linkpoint.quest.xr.buyLabel
+import app.linkpoint.quest.xr.buyNoticeLine
+import app.linkpoint.quest.xr.buyRefusal
+import app.linkpoint.quest.xr.buyVisible
+import app.linkpoint.quest.xr.classifyBuyNotice
+import app.linkpoint.quest.xr.validateBuy
 import app.linkpoint.quest.xr.LURE_MAX_ENTRIES
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
@@ -28045,10 +28056,14 @@ fun main(args: Array<String>) {
             ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming())),
             1024, 512,
         )
+        // Step 95 — the hover sits on the left half's centre
+        // now: the fixture is listed, so the band halves and
+        // the old centre point (0.5, 0.8906) is the 24 px gap
+        // between REFRESH and BUY, hovering neither.
         val hovered = renderObjectInspectPanelPixels(
             ObjectInspectPanelState(
                 entry = objectInspectEntryOf(familyIncoming()),
-                hover = LoginFormHover(0.5f, 0.8906f),
+                hover = LoginFormHover(0.25f, 0.8906f),
             ),
             1024, 512,
         )
@@ -28636,6 +28651,233 @@ fun main(args: Array<String>) {
         }
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 149. M6, step 95 — buy the object from the
+    // inspector (docs/M6-OBJECT-BUY.md): the inspector
+    // could tell the wearer what an object costs and what
+    // kind of sale it is, but VR had no way to buy it.
+    // The band halves while the grid lists the object —
+    // REFRESH on the left, BUY on the right — and the buy
+    // is a two-tap arm on the trunk's already-vendored
+    // ObjectBuy (Low 102), verified field-for-field
+    // against Lumiya's PackPayload this step, confirmed
+    // the pay flow's way by the MoneyBalanceReply's
+    // TransactionInfo block (type OBJECT_SALE 5000).
+    val buyGroupId = UUID.fromString("88888888-8888-8888-8888-888888888888")
+    val buyCategoryId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+    fun buyReply(
+        type: Int = TRANS_OBJECT_SALE,
+        source: UUID = paySelfId,
+        dest: UUID = inspectOwnerId,
+        amount: Int = 250,
+        success: Boolean = true,
+        balance: Int = 934,
+    ) = Incoming.MoneyBalance(
+        balance, success, "", moneyTxId, type, source, dest, amount, "",
+    )
+    check("buyVisible shows BUY exactly while the grid lists the object") {
+        val listed = objectInspectEntryOf(familyIncoming())
+        buyVisible(listed) &&
+            buyVisible(listed.copy(saleType = 1)) &&
+            buyVisible(listed.copy(saleType = 3)) &&
+            !buyVisible(listed.copy(saleType = 0)) &&
+            !buyVisible(listed.copy(saleType = 4)) &&
+            !buyVisible(null)
+    }
+    check("buyLabel names the price, and the armed price with ?") {
+        val listed = objectInspectEntryOf(familyIncoming())
+        buyLabel(listed, null) == "BUY L$ 250" &&
+            buyLabel(listed, 250) == "BUY L$ 250?" &&
+            buyLabel(listed.copy(saleType = 0), null) == null &&
+            buyLabel(null, null) == null
+    }
+    check("validateBuy refuses our own object, an unknown balance, and a short balance; accepts within it") {
+        val listed = objectInspectEntryOf(familyIncoming())
+        validateBuy(listed, 100, inspectOwnerId) ==
+            PaymentValidationResult.SelfTransferNotAllowed &&
+            validateBuy(listed, null, paySelfId) ==
+            PaymentValidationResult.BalanceUnavailable &&
+            validateBuy(listed, 100, paySelfId) ==
+            PaymentValidationResult.InsufficientBalance(100, 250) &&
+            validateBuy(listed, 250, paySelfId) ==
+            PaymentValidationResult.Valid(250)
+    }
+    check("validateBuy treats a free listing as valid with no balance at all") {
+        val free = objectInspectEntryOf(familyIncoming()).copy(salePrice = 0)
+        validateBuy(free, null, paySelfId) == PaymentValidationResult.Valid(0) &&
+            validateBuy(free, 0, paySelfId) == PaymentValidationResult.Valid(0)
+    }
+    check("buyRefusal names each refusal and null for a valid purchase") {
+        buyRefusal(PaymentValidationResult.BalanceUnavailable) == "BALANCE UNKNOWN" &&
+            buyRefusal(PaymentValidationResult.InsufficientBalance(100, 250)) ==
+            "NOT ENOUGH L$ — HAVE 100" &&
+            buyRefusal(PaymentValidationResult.SelfTransferNotAllowed) ==
+            "CANNOT BUY YOUR OWN" &&
+            buyRefusal(PaymentValidationResult.Valid(250)) == null
+    }
+    check("ObjectBuyArm arms on the first tap and confirms on the second at the armed price") {
+        val (armed, first) = ObjectBuyArm.EMPTY.tap(inspectObjectId, 250)
+        val (same, confirm) = armed.tap(inspectObjectId, 250)
+        first == ObjectBuyTap.FirstTap(inspectObjectId, 250) &&
+            confirm == ObjectBuyTap.Confirm(inspectObjectId, 250) &&
+            same == armed && armed.pendingPrice == 250
+    }
+    check("ObjectBuyArm re-targets a different object and disarms outright") {
+        val otherId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val (armed, _) = ObjectBuyArm.EMPTY.tap(inspectObjectId, 250)
+        val (retargeted, retap) = armed.tap(otherId, 500)
+        val cleared = armed.clearPending()
+        retap == ObjectBuyTap.FirstTap(otherId, 500) &&
+            retargeted.pendingId == otherId && retargeted.pendingPrice == 500 &&
+            armed.disarm() == ObjectBuyArm.EMPTY &&
+            cleared == ObjectBuyArm.EMPTY
+    }
+    check("objectBuy is a reliable Low 102 with Lumiya's field order, 74 body bytes") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.objectBuy(
+            agent, session, 7, 2, 250,
+            categoryId = buyCategoryId, groupId = buyGroupId,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.ObjectBuy && out.reliable && out.body.size == 74 &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == buyGroupId && r.uuid() == buyCategoryId &&
+            r.u8() == 1 && r.u32() == 7L && r.u8() == 2 && r.s32() == 250 &&
+            r.remaining == 0
+    }
+    check("objectBuy defaults the group and category to the zero UUID, Lumiya's no-group / no-inventory shape") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.objectBuy(agent, session, 7, 2, 250)
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid()
+        r.uuid() == UUID(0, 0) && r.uuid() == UUID(0, 0) && out.body.size == 74
+    }
+    check("buyObject sends a reliable ObjectBuy and returns true; before connect false; a negative price false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.buyObject(7, 2, 250, buyGroupId, buyCategoryId)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.ObjectBuy }
+        val r = msg?.let { WireReader(it.body) }
+        val before = created[0].sent.count { it.id == Msg.ObjectBuy }
+        val negative = rc.buyObject(7, 2, -1, buyGroupId, buyCategoryId)
+        val after = created[0].sent.count { it.id == Msg.ObjectBuy }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 74 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == buyGroupId && r?.uuid() == buyCategoryId &&
+            r?.u8() == 1 && r?.u32() == 7L && r?.u8() == 2 && r?.s32() == 250 &&
+            r?.remaining == 0 && !negative && before == after
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.buyObject(7, 2, 250, buyGroupId, buyCategoryId)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("classifyBuyNotice confirms the pending purchase and reports a failed one") {
+        val pending = PendingBuy(inspectObjectId, inspectOwnerId, 250, "Oak Table")
+        classifyBuyNotice(buyReply(), paySelfId, pending) ==
+            BuyNotice.Confirmed(inspectObjectId, 250, "Oak Table") &&
+            classifyBuyNotice(buyReply(success = false), paySelfId, pending) ==
+            BuyNotice.Failed(inspectObjectId, 250, "Oak Table")
+    }
+    check("classifyBuyNotice ignores a mismatch, a gift, and a plain balance answer") {
+        val pending = PendingBuy(inspectObjectId, inspectOwnerId, 250, "Oak Table")
+        classifyBuyNotice(buyReply(dest = payOtherId), paySelfId, pending) ==
+            BuyNotice.Other &&
+            classifyBuyNotice(buyReply(amount = 251), paySelfId, pending) ==
+            BuyNotice.Other &&
+            classifyBuyNotice(buyReply(source = payOtherId), paySelfId, pending) ==
+            BuyNotice.Other &&
+            classifyBuyNotice(buyReply(type = PaymentValidator.TRANS_GIFT), paySelfId, pending) ==
+            BuyNotice.Other &&
+            classifyBuyNotice(buyReply(type = 0), paySelfId, pending) ==
+            BuyNotice.Other &&
+            classifyBuyNotice(buyReply(), paySelfId, null) == BuyNotice.Other
+    }
+    check("classifyBuyNotice ignores a sale to us — the pay flow reads that as a received payment") {
+        val pending = PendingBuy(inspectObjectId, inspectOwnerId, 250, "Oak Table")
+        // Someone bought OUR object while our own purchase
+        // was pending: the destination is ourselves, not the
+        // pending owner, so the buy match refuses it.
+        classifyBuyNotice(buyReply(dest = paySelfId, source = payOtherId), paySelfId, pending) ==
+            BuyNotice.Other
+    }
+    check("buyNoticeLine names the bought object and the failure") {
+        buyNoticeLine(BuyNotice.Confirmed(inspectObjectId, 250, "Oak Table")) ==
+            "BOUGHT Oak Table" &&
+            buyNoticeLine(BuyNotice.Confirmed(inspectObjectId, 0, "")) ==
+            "BOUGHT OBJECT" &&
+            buyNoticeLine(BuyNotice.Failed(inspectObjectId, 250, "Oak Table")) ==
+            "BUY FAILED" &&
+            buyNoticeLine(BuyNotice.Other) == null
+    }
+    check("inspector layout: BUY hits the right half while it shows, REFRESH the left; the gap is a miss") {
+        val buy = ObjectInspectPanelLayout.buyButton
+        val half = ObjectInspectPanelLayout.refreshButtonHalf
+        ObjectInspectPanelLayout.hitAt(buy.x + buy.w / 2, buy.y + buy.h / 2, true) ==
+            ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(half.x + half.w / 2, half.y + half.h / 2, true) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(0.05f, half.y + half.h / 2, true) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(0.95f, half.y + half.h / 2, true) ==
+            ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(0.5f, half.y + half.h / 2, true) == null &&
+            ObjectInspectPanelLayout.hitAt(Float.NaN, half.y + half.h / 2, true) == null
+    }
+    check("inspector layout: REFRESH keeps its full width while BUY hides") {
+        val refresh = ObjectInspectPanelLayout.refreshButton
+        ObjectInspectPanelLayout.hitAt(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(0.5f, refresh.y + refresh.h / 2) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(0.95f, refresh.y + refresh.h / 2) ==
+            ObjectInspectPanelHit.Refresh &&
+            refresh.x == 0.0469f && refresh.w == 0.9062f
+    }
+    check("inspector render: BUY is teal on the right half while listed, and the band stays whole while unlisted") {
+        val listed = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming())),
+            1024, 512,
+        )
+        val unlisted = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()).copy(saleType = 0),
+            ),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ObjectInspectPanelLayout.buyButton, 1024, 512)
+        // (512, 442) is the 24 px gap between the halves:
+        // background while BUY shows, REFRESH teal while it
+        // hides and the band stays whole.
+        formIs(formPx(listed, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            !formIs(formPx(listed, 1024, 512, 442), 45, 212, 191) &&
+            formIs(formPx(unlisted, 1024, 512, 442), 45, 212, 191) &&
+            !listed.contentEquals(unlisted)
+    }
+    check("inspector render: BUY is lit while the arm is pending and dimmed while a purchase is in flight") {
+        val pending = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()), buyPendingPrice = 250,
+            ),
+            1024, 512,
+        )
+        val inFlight = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()), buyInFlight = true,
+            ),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ObjectInspectPanelLayout.buyButton, 1024, 512)
+        formIs(formPx(pending, 1024, bx + 3, by + 2), 94, 234, 212) &&
+            formIs(formPx(inFlight, 1024, bx + 3, by + 2), 24, 90, 84) &&
+            !pending.contentEquals(inFlight)
     }
 
     println()

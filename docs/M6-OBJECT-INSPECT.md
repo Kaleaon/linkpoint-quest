@@ -133,6 +133,13 @@ sale state answer it.
   while the refresh is in flight, so a sale or a perm change
   after the first inspect lands on the panel instead of
   waiting for a fresh login.
+- Buying the object from the inspector: LANDED as step 95
+  (docs/M6-OBJECT-BUY.md) — a BUY button halving the band
+  with REFRESH while the grid lists the object, sending
+  the grid's ObjectBuy (Low 102, verified field-for-field
+  against Lumiya's PackPayload in that step) on a two-tap
+  arm and confirming it the pay flow's way on the
+  MoneyBalanceReply.
 
 ## Verification
 

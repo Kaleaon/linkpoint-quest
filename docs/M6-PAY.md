@@ -119,6 +119,13 @@ our own payment, its failure, or a payment someone sent us.
   balance still updates (the step-48 record), the notice
   itself is not surfaced. A self-to-self notice reads as
   no notice at all.
+- Buying an object reuses this discipline (step 95,
+  docs/M6-OBJECT-BUY.md): the purchase confirms on the
+  same reply shape, matched on type OBJECT_SALE 5000 +
+  source ourselves + destination the pending owner +
+  amount the pending price — a gift in flight never
+  blocks a buy, and a sale TO us surfaces here as a
+  received payment, the seller side needing no new code.
 
 ## Still owed
 

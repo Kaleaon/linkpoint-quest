@@ -1,6 +1,6 @@
 # M6, step 107 — a memo on the resident payment from VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 8, 2026 (remote `134b7c8329bac17a5f778ebb6a69b497de37e856`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The base's `payResident` takes a description and the trunk's
@@ -101,4 +101,4 @@ as usual. First run on a Quest is still owed.
 
 ## Remote sha
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `134b7c8329bac17a5f778ebb6a69b497de37e856`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.

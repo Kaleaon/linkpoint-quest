@@ -1,6 +1,6 @@
 # M6, step 111 — a group dividend, named (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `c62529bcd07450c430a1adafff88be66c9959361`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 110 named an object paying us, but the same class of gap
 stood for groups: when a group pays the wearer a dividend — a

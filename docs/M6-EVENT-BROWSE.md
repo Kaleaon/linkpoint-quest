@@ -149,11 +149,13 @@ query id before it is stashed, never applied.
 
 ## What is NOT here
 
-- Browse-all with an empty places query — the same rule:
-  the shell still refuses a blank draft, and the
-  PLACES_ESTATE_EMPTY bit the step-127 doc now surfaces
-  is the grid's half of that conversation. A deliberate
-  empty-query browse is the next run's piece.
+- Browse-all with an empty places query — landed as step
+  129 (docs/M6-PLACE-BROWSE.md): the same rule, the second
+  PLACES tap with a blank draft sending the deliberate
+  empty-query browse (a reliable DirPlacesQuery, Low 33,
+  61 body bytes); the shell no longer refuses a blank
+  draft, and the PLACES_ESTATE_EMPTY bit the step-127 doc
+  now surfaces is the grid's half of that conversation.
 - Carrying blank-named events (the vendored decode's
   skip vs the base's keep) — the step-126 doc's later
   chunk, still open.

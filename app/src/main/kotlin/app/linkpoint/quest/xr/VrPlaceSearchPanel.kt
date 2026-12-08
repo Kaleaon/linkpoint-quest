@@ -35,8 +35,9 @@ import kotlin.math.max
  * replaces the rows at once, and a detail whose place left
  * the answer falls back to the list, never a dead detail.
  * The empty states are the search's own: "SEARCHING..."
- * while the reply is out, "NO PLACES FOUND" when the grid
- * answered with none.
+ * while the reply is out ("BROWSING..." for a browse,
+ * whose title reads "BROWSE PLACES"), "NO PLACES FOUND"
+ * when the grid answered with none.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -69,6 +70,13 @@ data class PlaceSearchPanelState(
     val statusError: Boolean = false,
     /** True while the grid's answer to the search is out — the rows area reads "SEARCHING...". */
     val searching: Boolean = false,
+    /**
+     * True while the in-flight ask is a browse (M6 step
+     * 129) — the title reads "BROWSE PLACES" and the rows
+     * area reads "BROWSING..." instead of the search's
+     * words, so the wearer sees which ask is running.
+     */
+    val browsing: Boolean = false,
     /** The open place's detail, or null while the list is showing. */
     val detail: PlaceSearchDetail? = null,
     /** True while the parcel-info ask for the open detail's teleport is out — the TELEPORT button draws dimmed. */
@@ -155,11 +163,12 @@ object PlaceSearchPanelLayout {
  *
  * The list: one row per result — its name with its dwell —
  * or the empty hint when the grid answered with none ("NO
- * PLACES FOUND"), or "SEARCHING..." while the reply is out.
- * The title carries the page ("SEARCH PLACES (2/3)") when
- * there is more than one. A row longer than the list area
- * clips to its prefix; a status longer than the panel clips
- * to its centred prefix.
+ * PLACES FOUND"), or "SEARCHING..." while the reply is out
+ * ("BROWSING..." for a browse, whose title reads "BROWSE
+ * PLACES"). The title carries the page ("SEARCH PLACES
+ * (2/3)") when there is more than one. A row longer than
+ * the list area clips to its prefix; a status longer than
+ * the panel clips to its centred prefix.
  *
  * The detail: the place's NAME / FOR SALE / AUCTION / DWELL,
  * one line each in the detail area, with TELEPORT in the free
@@ -225,11 +234,14 @@ fun renderPlaceSearchPanelPixels(
     } else {
         // Title, centred — with the page when there is more
         // than one, because the status line belongs to the
-        // search result, not the paging.
+        // search result, not the paging. A browse titles
+        // itself "BROWSE PLACES" (M6 step 129), so the
+        // wearer sees which ask the list answers.
+        val titleVerb = if (state.browsing) "BROWSE PLACES" else "SEARCH PLACES"
         val title = if (state.pageCount > 1) {
-            "SEARCH PLACES (${state.page + 1}/${state.pageCount})"
+            "$titleVerb (${state.page + 1}/${state.pageCount})"
         } else {
-            "SEARCH PLACES"
+            titleVerb
         }
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
@@ -249,7 +261,7 @@ fun renderPlaceSearchPanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.searching) {
             drawTextCentred(
-                pixels, width, height, "SEARCHING...", lineScale,
+                pixels, width, height, if (state.browsing) "BROWSING..." else "SEARCHING...", lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else if (state.rows.isEmpty()) {

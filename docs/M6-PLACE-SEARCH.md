@@ -153,10 +153,13 @@ or an open detail can never fire later by surprise.
   ParcelInfoReply (Low 55) template port + the TELEPORT button on
   the detail, asking the dataserver for the parcel's position and
   teleporting to it when the reply lands.
-- Browse-all with an empty query — the shell refuses a blank draft like the other
-  searches; the base allows an empty text, and the grid's PLACES_ESTATE_EMPTY
-  status bit is the empty-estate note. A deliberate empty-query browse is a later
-  chunk.
+- Browse-all with an empty query — landed as step 129
+  (docs/M6-PLACE-BROWSE.md): the second PLACES tap with a
+  blank draft sends the deliberate empty-query browse (a
+  reliable DirPlacesQuery, Low 33, 61 body bytes) instead
+  of refusing "TYPE A NAME"; the view titles itself
+  "BROWSE PLACES" and reads "BROWSING..." while the reply
+  is out. The shell no longer refuses a blank draft.
 - The reply's StatusData (BANNED_WORD and the rest) — landed as step 127
   (docs/M6-PLACE-STATUS.md): the vendored decode now reads the block the
   base's way, and the view names a refusal on its status line in red.

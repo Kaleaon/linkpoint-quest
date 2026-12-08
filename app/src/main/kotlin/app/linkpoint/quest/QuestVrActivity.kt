@@ -457,6 +457,7 @@ import app.linkpoint.quest.xr.EventTeleportFetch
 import app.linkpoint.quest.xr.eventTeleportTarget
 import app.linkpoint.quest.xr.eventTeleportTimedOut
 import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_FINDING
@@ -470,13 +471,13 @@ import app.linkpoint.quest.xr.PlaceSearchReply
 import app.linkpoint.quest.xr.PlaceSearchRow
 import app.linkpoint.quest.xr.PlaceSearchSearch
 import app.linkpoint.quest.xr.PlaceTeleportFetch
+import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
 import app.linkpoint.quest.xr.placeSearchStatusIsError
 import app.linkpoint.quest.xr.placeSearchStatusLine
-import app.linkpoint.quest.xr.placeSearchTextValid
 import app.linkpoint.quest.xr.placeSearchTimedOut
 import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
@@ -1552,7 +1553,9 @@ class QuestVrActivity : Activity() {
      * PLACES tap latches the arm and opens the keyboard on
      * PLACE_SEARCH_NAME for the text (the draft starts
      * blank); DONE returns with the draft standing; the
-     * second PLACES tap sends the places-directory search.
+     * second PLACES tap sends the places-directory search —
+     * or the browse, when the draft is blank (M6 step 129:
+     * a deliberate empty-query browse).
      * A result-row tap opens that place's detail (the
      * parcel's id — the reply carries the whole hit, and
      * the detail resolves it from the live results each
@@ -6059,6 +6062,7 @@ class QuestVrActivity : Activity() {
                 status = placeSearchStatus,
                 statusError = placeSearchStatusError,
                 searching = searching,
+                browsing = search?.browse == true,
                 detail = detail,
                 findingPlace = placeTeleportFetch != null,
             )
@@ -9551,8 +9555,10 @@ class QuestVrActivity : Activity() {
                     // opens the keyboard on PLACE_SEARCH_NAME for
                     // the text (the draft starts blank); DONE
                     // returns with the draft standing; the second
-                    // tap sends the places-directory search. A
-                    // search in flight makes the tap inert — the
+                    // tap sends the places-directory search — or
+                    // the browse, when the draft is blank (M6
+                    // step 129: a deliberate empty-query browse).
+                    // A search in flight makes the tap inert — the
                     // wearer waits for the grid, never queues a
                     // second search behind the first.
                     if (placeSearchSearch != null) return
@@ -9562,7 +9568,7 @@ class QuestVrActivity : Activity() {
                         placeSearchCursor = 0
                         this.keyboardField = LoginFormField.PLACE_SEARCH_NAME
                         keyboard.reset()
-                        teleportStatus = "TYPE A NAME"
+                        teleportStatus = "TYPE A NAME OR TAP PLACES TO BROWSE"
                         teleportStatusError = false
                     } else {
                         searchPlacesByName()
@@ -10208,13 +10214,15 @@ class QuestVrActivity : Activity() {
                         // to the teleport view with the draft
                         // standing: the status names the text to
                         // search for, so the wearer sees the text
-                        // before tapping PLACES — or the refusal, when
-                        // the draft cannot be searched.
+                        // before tapping PLACES — or the browse, when
+                        // the draft is blank (M6 step 129: a blank
+                        // draft browses all places, and the status
+                        // says so before the send).
                         teleportStatus = when {
-                            !placeSearchTextValid(placeSearchDraft) -> "TYPE A NAME"
+                            isPlaceSearchBrowse(placeSearchDraft) -> "BROWSE ALL PLACES"
                             else -> "SEARCH ${placeSearchDraft.trim()}"
                         }
-                        teleportStatusError = !placeSearchTextValid(placeSearchDraft)
+                        teleportStatusError = false
                     }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
@@ -13517,10 +13525,14 @@ class QuestVrActivity : Activity() {
 
     /**
      * Sends the places-directory search for the typed text
-     * (M6 step 119 — docs/M6-PLACE-SEARCH.md) — loop
-     * thread, the second PLACES tap. A blank draft refuses
-     * with "TYPE A NAME" and stays armed, so the wearer
-     * types the text instead of searching nothing; a search
+     * (M6 step 119 — docs/M6-PLACE-SEARCH.md; the browse,
+     * step 129 — docs/M6-PLACE-BROWSE.md) — loop thread,
+     * the second PLACES tap. A blank draft is a deliberate
+     * browse, not a refusal: it sends the empty query and
+     * the view reads "BROWSING..." until the grid answers —
+     * a grid that requires a query answers with a status
+     * the shell already surfaces (M6 step 127),
+     * SHORT_STRING reading "QUERY TOO SHORT". A search
      * already in flight makes the tap inert (the button
      * stays lit while it runs). Otherwise the search goes
      * out (a reliable DirPlacesQuery, Low 33, the trimmed
@@ -13533,15 +13545,12 @@ class QuestVrActivity : Activity() {
      * a search that went out disarms and clears the draft —
      * the text rides in the pending search now — opens the
      * search view over the teleport view, and says
-     * "SEARCHING..." until the grid answers.
+     * "SEARCHING..." ("BROWSING..." for a browse) until the
+     * grid answers.
      */
     private fun searchPlacesByName() {
         val text = placeSearchDraft.trim()
-        if (!placeSearchTextValid(text)) {
-            teleportStatus = "TYPE A NAME"
-            teleportStatusError = true
-            return
-        }
+        val browse = isPlaceSearchBrowse(text)
         if (placeSearchSearch != null) return
         val queryId = regionConnect?.searchPlacesByName(text)
         if (queryId == null) {
@@ -13549,7 +13558,7 @@ class QuestVrActivity : Activity() {
             teleportStatusError = true
             return
         }
-        placeSearchSearch = PlaceSearchSearch(queryId, text, System.currentTimeMillis())
+        placeSearchSearch = PlaceSearchSearch(queryId, text, System.currentTimeMillis(), browse)
         placeSearchArmed = false
         placeSearchDraft = ""
         placeSearchCursor = 0
@@ -13557,7 +13566,7 @@ class QuestVrActivity : Activity() {
         placeSearchResults = emptyList()
         placeSearchPage = 0
         placeSearchDetailId = null
-        placeSearchStatus = PLACE_SEARCH_STATUS_SEARCHING
+        placeSearchStatus = if (browse) PLACE_SEARCH_STATUS_BROWSING else PLACE_SEARCH_STATUS_SEARCHING
         placeSearchStatusError = false
     }
 

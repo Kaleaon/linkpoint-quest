@@ -44,19 +44,23 @@ import java.util.UUID
  * figure, shown verbatim on the row and in the detail.
  *
  * Honesty rules, all harness-checked:
- * - A blank text searches nothing — the shell refuses it
- *   like the other searches, even though the base's
- *   `searchPlaces` allows an empty text (the viewer's
- *   places panel opens with an all-Linden-places query
- *   that has none). A deliberate empty-query browse is a
- *   later chunk, not a silent default: the wearer types a
- *   name and searches for it. The keyboard caps the draft
- *   at 64 characters as it is typed, so the text the
- *   wearer sees is the text the grid gets. The 64 is the
- *   shell's cap, not the grid's: the query text must fit
- *   the wire's str1 (255), and 64 keeps the typed text
- *   readable on the panel; the places query has no wiki
- *   maximum the way a group name does (35).
+ * - A blank text is a deliberate browse, not a search —
+ *   the wearer who arms the search, leaves the text
+ *   blank, and taps PLACES again asks to browse all
+ *   places; the base allows an empty text, and the grid
+ *   answers either with rows or with a status the shell
+ *   already surfaces (step 127) — SHORT_STRING reads
+ *   "QUERY TOO SHORT" — so a browse the grid refuses is
+ *   named, never silent. A browse is deliberate — the
+ *   second tap sends it — never a silent default: the
+ *   first tap still opens the keyboard for a text, and
+ *   DONE names the browse before the send. The keyboard
+ *   caps the draft at 64 characters as it is typed, so
+ *   the text the wearer sees is the text the grid gets.
+ *   The 64 is the shell's cap, not the grid's: the query
+ *   text must fit the wire's str1 (255), and 64 keeps the
+ *   typed text readable on the panel; the places query
+ *   has no wiki maximum the way a group name does (35).
  * - A search that never answers names the miss ("NO
  *   ANSWER") past the base's 15 s, and the pending search
  *   clears — a reply landing late for a cleared search is
@@ -182,31 +186,43 @@ fun placeSearchStatusIsError(status: Int): Boolean =
 /** The status line while a place search is in flight. */
 const val PLACE_SEARCH_STATUS_SEARCHING: String = "SEARCHING..."
 
+/** The status line while a place browse is in flight — the browse is a search with no text, so it names itself. */
+const val PLACE_SEARCH_STATUS_BROWSING: String = "BROWSING..."
+
 /** The status line when a place search's reply never came — an error, the reply-failure name beside "NOT CONNECTED"'s send-failure name. */
 const val PLACE_SEARCH_STATUS_NO_ANSWER: String = "NO ANSWER"
 
 /**
- * A typed text is searchable when it is not blank — the
- * shell refuses a blank draft like the other searches, so
- * a blank draft never sends a query. The base's
- * `searchPlaces` would allow an empty text (a browse);
- * that browse is a later chunk, not this step's default.
+ * True when a typed [text] is a browse, not a search —
+ * blank after trim. The wearer who arms the search,
+ * leaves the text blank, and taps PLACES again asks to
+ * browse all places; the base allows an empty text, and
+ * the grid answers either with rows or with a status the
+ * shell already surfaces (step 127). A browse is
+ * deliberate — the second tap sends it — never a silent
+ * default: the first tap still opens the keyboard for a
+ * text, and DONE names the browse before the send.
  */
-fun placeSearchTextValid(text: String): Boolean = text.trim().isNotBlank()
+fun isPlaceSearchBrowse(text: String): Boolean = text.trim().isBlank()
 
 /**
  * One place search in flight: the query id the grid
  * answers under, the typed text it carries, and when it
- * went out. Immutable value — the activity holds it in
- * one @Volatile var across the region scope (which clears
- * it when the reply lands) and the loop thread (which
- * writes it when the search goes out and reads it on the
- * frame tick).
+ * went out. [browse] is true when the search went out
+ * with a blank text — the deliberate browse (M6 step
+ * 129): the view titles itself "BROWSE PLACES" and the
+ * rows area reads "BROWSING..." while it is out, so the
+ * wearer sees which ask is running. Immutable value —
+ * the activity holds it in one @Volatile var across the
+ * region scope (which clears it when the reply lands)
+ * and the loop thread (which writes it when the search
+ * goes out and reads it on the frame tick).
  */
 data class PlaceSearchSearch(
     val queryId: UUID,
     val text: String,
     val sentAtMs: Long,
+    val browse: Boolean = false,
 )
 
 /**

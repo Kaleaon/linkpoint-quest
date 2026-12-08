@@ -3871,24 +3871,25 @@ class RegionConnect(
      * `dirPlacesQuery` builder (its body is field-for-field
      * the base's; only its default flags differ — the shell
      * passes the base's flags explicitly, so the default
-     * never rides). The reply arrives as `Incoming
-     * .DirPlacesReply` on the [onPlaceSearchResults]
-     * listener; the caller owns the match (the activity
-     * takes the reply's rows as the grid ordered them, in
-     * the grid's order). Returns the query id the search
-     * went out under, or null — and sends nothing — when
-     * not CONNECTED, with no circuit, or when the text is
-     * blank: a search before the movement completes, or
-     * after a disconnect, has nowhere to go, and the shell
-     * refuses a blank text like the other searches (the
-     * base would allow an empty text — a browse — which is
-     * a later chunk, not this step's default).
+     * never rides). A blank text is a browse: the base
+     * allows an empty text, so it goes out like any search
+     * — a grid that requires a query answers with a status
+     * the shell already surfaces (M6 step 127),
+     * SHORT_STRING reading "QUERY TOO SHORT", so a browse
+     * the grid refuses is named, never silent. The reply
+     * arrives as `Incoming.DirPlacesReply` on the
+     * [onPlaceSearchResults] listener; the caller owns
+     * the match (the activity takes the reply's rows as
+     * the grid ordered them, in the grid's order).
+     * Returns the query id the search went out under, or
+     * null — and sends nothing — when not CONNECTED or
+     * with no circuit: a search before the movement
+     * completes, or after a disconnect, has nowhere to go.
      */
     fun searchPlacesByName(text: String): UUID? {
         val c = circuit ?: return null
         if (state != RegionConnectState.CONNECTED) return null
         val trimmed = text.trim()
-        if (trimmed.isBlank()) return null
         val queryId = UUID.randomUUID()
         c.send(
             Messages.dirPlacesQuery(

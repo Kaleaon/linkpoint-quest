@@ -834,6 +834,7 @@ import app.linkpoint.quest.xr.DIR_FIND_FLAGS_INCLUDE_ALL_MATURITIES
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PLACES
 import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.PLACE_SEARCH_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
@@ -851,6 +852,7 @@ import app.linkpoint.quest.xr.PlaceSearchSearch
 import app.linkpoint.quest.xr.PlaceSearchStatus
 import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.formatDwell
+import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
@@ -858,7 +860,6 @@ import app.linkpoint.quest.xr.placeSearchRowText
 import app.linkpoint.quest.xr.placeSearchStatusIsError
 import app.linkpoint.quest.xr.placeSearchStatusLine
 import app.linkpoint.quest.xr.placeSearchStatusWords
-import app.linkpoint.quest.xr.placeSearchTextValid
 import app.linkpoint.quest.xr.placeSearchTimedOut
 import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
@@ -32339,8 +32340,8 @@ fun main(args: Array<String>) {
     // rides this step: the reply carries a parcel id, not a
     // region handle or a position, and the base carries no
     // parcel-id → position surface.
-    check("placeSearchTextValid refuses a blank text and accepts a typed one") {
-        !placeSearchTextValid("") && !placeSearchTextValid("   ") && placeSearchTextValid("park")
+    check("isPlaceSearchBrowse names a blank text a browse and a typed one a search") {
+        isPlaceSearchBrowse("") && isPlaceSearchBrowse("   ") && !isPlaceSearchBrowse("park")
     }
     check("place search text cap is the shell's 64 characters") {
         PLACE_SEARCH_TEXT_MAX_LENGTH == 64
@@ -32359,8 +32360,8 @@ fun main(args: Array<String>) {
             !placeSearchTimedOut(null, 1_000L + PLACE_SEARCH_TIMEOUT_MS + 1) &&
             PLACE_SEARCH_TIMEOUT_MS == 15_000L
     }
-    check("place search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
-        PLACE_SEARCH_STATUS_SEARCHING == "SEARCHING..." && PLACE_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
+    check("place search status lines are SEARCHING... in flight, BROWSING... for a browse, and NO ANSWER past the timeout") {
+        PLACE_SEARCH_STATUS_SEARCHING == "SEARCHING..." && PLACE_SEARCH_STATUS_BROWSING == "BROWSING..." && PLACE_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
     }
     check("formatDwell prints the grid's traffic figure, dropping a whole number's .0") {
         formatDwell(12.5f) == "12.5" && formatDwell(12.0f) == "12" &&
@@ -32443,19 +32444,27 @@ fun main(args: Array<String>) {
         rc.disconnect(); scope.cancel()
         ok
     }
-    check("searchPlacesByName before connect and for a blank text sends nothing") {
+    check("searchPlacesByName before connect sends nothing, and a blank text sends the browse") {
         val created = mutableListOf<FakeRegionCircuit>()
         val scope = connectScope()
         val rc = RegionConnect(feedSession(), scope, connectFactory(created))
         val result = runBlocking { rc.connect(connectFacts()) }
-        val blank = rc.searchPlacesByName("   ")
-        val noQuery = created[0].sent.none { it.id == Msg.DirPlacesQuery }
+        val queryId = rc.searchPlacesByName("   ")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirPlacesQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 61 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "" &&
+            r?.u32() == 117441536L && r?.u8() == 255 && r?.str1() == "" &&
+            r?.s32() == 0 && r?.remaining == 0
         rc.disconnect(); scope.cancel()
         val coldCreated = mutableListOf<FakeRegionCircuit>()
         val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
-        val coldOk = cold.searchPlacesByName("park") == null && coldCreated.isEmpty()
+        val coldOk = cold.searchPlacesByName("park") == null && cold.searchPlacesByName("   ") == null && coldCreated.isEmpty()
         cold.disconnect()
-        result is RegionConnectResult.Connected && blank == null && noQuery && coldOk
+        ok && coldOk
     }
     check("region connect delivers DirPlacesReply to its listener, and a null listener drops it") {
         val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
@@ -34000,9 +34009,11 @@ fun main(args: Array<String>) {
     // so the wearer sees which ask is running. A grid that
     // requires a query answers EVENTS_NO_QUERY, surfaced as
     // "NO QUERY" (step 126) — a browse the grid refuses is
-    // named, never silent. The places browse stays the next
-    // run's piece: the places search still refuses a blank
-    // text.
+    // named, never silent. The places browse landed as step
+    // 129 (docs/M6-PLACE-BROWSE.md): the same rule, the
+    // second PLACES tap with a blank draft sending the
+    // deliberate empty-query browse (a reliable
+    // DirPlacesQuery, Low 33, 61 body bytes).
     check("packEventSearchText packs a blank text as the browse u|0|") {
         packEventSearchText("") == "u|0|" && packEventSearchText("   ") == "u|0|"
     }
@@ -34085,6 +34096,107 @@ fun main(args: Array<String>) {
         )
         val searchDetail = renderEventSearchPanelPixels(
             EventSearchPanelState(detail = detail), 1024, 512,
+        )
+        browseDetail.contentEquals(searchDetail)
+    }
+
+    // --- 183. M6, step 129 — browse-all with an empty places
+    // query from VR (docs/M6-PLACE-BROWSE.md): the step-119 /
+    // step-127 doc's named later chunk — the second PLACES tap
+    // with a blank draft sends the deliberate empty-query
+    // browse (a reliable DirPlacesQuery, Low 33, flags
+    // DWELL_SORT = 1024 plus all maturities, 61 body bytes)
+    // instead of refusing "TYPE A NAME"; the view titles
+    // itself "BROWSE PLACES" and reads "BROWSING..." while
+    // the reply is out, so the wearer sees which ask is
+    // running. A grid that requires a query answers with a
+    // status the shell already surfaces (step 127),
+    // SHORT_STRING reading "QUERY TOO SHORT" — a browse the
+    // grid refuses is named, never silent. The directory
+    // searches now all browse as well as search.
+    check("dirPlacesQuery builds a reliable 61-byte DirPlacesQuery for the browse") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.dirPlacesQuery(
+            agent, session, queryId, "",
+            DIR_FIND_FLAGS_PLACES.toLong(), PLACE_SEARCH_CATEGORY_ANY, "", 0,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.DirPlacesQuery && out.reliable && out.body.size == 61 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == queryId &&
+            r.str1() == "" && r.u32() == 117441536L && r.u8() == 255 &&
+            r.str1() == "" && r.s32() == 0 && r.remaining == 0
+    }
+    check("searchPlacesByName sends the browse for an empty string, 61 bytes on the wire") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val queryId = rc.searchPlacesByName("")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirPlacesQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 61 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "" &&
+            r?.u32() == 117441536L && r?.u8() == 255 && r?.str1() == "" &&
+            r?.s32() == 0 && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("placeSearchTimedOut ages a browse out the same fifteen seconds as a search") {
+        val browse = PlaceSearchSearch(UUID.randomUUID(), "", 1_000L, browse = true)
+        !placeSearchTimedOut(browse, 1_000L + PLACE_SEARCH_TIMEOUT_MS - 1) &&
+            placeSearchTimedOut(browse, 1_000L + PLACE_SEARCH_TIMEOUT_MS)
+    }
+    check("PlaceSearchSearch carries the browse flag, defaulting to a search") {
+        val id = UUID.randomUUID()
+        !PlaceSearchSearch(id, "park", 1_000L).browse &&
+            PlaceSearchSearch(id, "", 1_000L, browse = true).browse &&
+            PlaceSearchSearch(id, "", 1_000L).browse == false
+    }
+    check("place search browse render titles BROWSE PLACES and reads BROWSING... while out") {
+        val browsing = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = true, browsing = true), 1024, 512,
+        )
+        val searching = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = true), 1024, 512,
+        )
+        val paged = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = true, browsing = true, page = 1, pageCount = 3), 1024, 512,
+        )
+        val pagedSearch = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = true, page = 1, pageCount = 3), 1024, 512,
+        )
+        !browsing.contentEquals(searching) && !paged.contentEquals(pagedSearch) &&
+            !browsing.contentEquals(paged)
+    }
+    check("place search browse render lists rows under the browse title, never BROWSING...") {
+        val rows = listOf(PlaceSearchRow(dialogId(7), "Sunny Park", 12.5f))
+        val browseRows = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(rows = rows, browsing = true), 1024, 512,
+        )
+        val searchRows = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(rows = rows), 1024, 512,
+        )
+        val browseOut = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = true, browsing = true), 1024, 512,
+        )
+        val browseEmpty = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(browsing = true), 1024, 512,
+        )
+        !browseRows.contentEquals(searchRows) && !browseRows.contentEquals(browseOut) &&
+            !browseRows.contentEquals(browseEmpty)
+    }
+    check("place search detail render ignores the browse flag — the detail is the place's, not the ask's") {
+        val detail = PlaceSearchDetail("Sunny Park", true, false, 12.5f)
+        val browseDetail = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(detail = detail, browsing = true), 1024, 512,
+        )
+        val searchDetail = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(detail = detail), 1024, 512,
         )
         browseDetail.contentEquals(searchDetail)
     }

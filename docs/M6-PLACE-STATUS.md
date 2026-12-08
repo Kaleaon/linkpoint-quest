@@ -169,8 +169,10 @@ owed.
 ## Still owed
 
 - First run on a Quest.
-- Browse-all with an empty event query.
-- Browse-all with an empty places query.
+- Browse-all with an empty event query — landed as step
+  128 (docs/M6-EVENT-BROWSE.md).
+- Browse-all with an empty places query — landed as step
+  129 (docs/M6-PLACE-BROWSE.md).
 - Carrying blank-named places (the vendored decode's
   skip vs the base's keep).
 

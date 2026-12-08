@@ -1,6 +1,6 @@
 # M6 step 127 — the DirPlacesReply StatusData from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 119
+Dec 8, 2026 (remote ba20ada2ed061726d21123544513ae82ae836b7f). The named later chunk from step 119
 (docs/M6-PLACE-SEARCH.md): "The reply's StatusData (BANNED_WORD
 and the rest) — the vendored decode drops it; carrying it is a
 later chunk." The places search now reads the grid's status

@@ -283,6 +283,24 @@ object Msg {
     val GroupRoleDataRequest = low(371)
     val GroupRoleDataReply = low(372)
     /**
+     * GroupTitlesRequest (Low 375) +
+     * GroupTitlesReply (Low 376) + GroupTitleUpdate (Low
+     * 377): which of our roles' titles we show in a group
+     * — ported from linkpoint-base Dec 8, 2026 (M6 step
+     * 134, docs/M6-GROUP-TITLE.md); the android trunk
+     * carries none of the three ids, so this file diverges
+     * from the trunk pin by those three lines until a trunk
+     * re-vendor brings them in. The numbers follow
+     * GroupRoleDataReply (372) in the template's group
+     * run, and the SL wiki's GroupTitlesRequest layout
+     * (AgentData + GroupData / GroupID + RequestData /
+     * RequestID) matches the base's builder
+     * field-for-field.
+     */
+    val GroupTitlesRequest = low(375)
+    val GroupTitlesReply = low(376)
+    val GroupTitleUpdate = low(377)
+    /**
      * GroupRoleChanges (Low 342): add members to / remove
      * members from roles — ported from linkpoint-base Dec 7,
      * 2026 (M6 step 72, docs/M6-GROUP-ROLE-ASSIGN.md); the

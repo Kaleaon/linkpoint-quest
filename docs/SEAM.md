@@ -61,7 +61,12 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   memberCount), ported from linkpoint-base — the android trunk
   carries no group-role model — same divergence class as the
   step-16 port. New blob
-  `9a1c5bf79019c4395c3a908ea9b26f688067a7f5`.
+  `9a1c5bf79019c4395c3a908ea9b26f688067a7f5`. The blob moved
+  again Dec 8, 2026 (M6 step 134): the file now also carries
+  `GroupTitleChoice` (title, roleId, selected), ported from
+  linkpoint-base — the android trunk carries no titles model —
+  same divergence class as the step-16 port. New blob
+  `00a2b75a266314a274ab33774ddc4537661eda10`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
   — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
   (`Http` interface + `UrlConnectionHttp` over `java.net`)
@@ -478,7 +483,13 @@ Dec 4, 2026 — the remote main head read this run).
   (Low 180), ported from the template — the android trunk
   carries neither id — same divergence class as the step-16
   port. New blob
-  `df4ef8fb4304b1b1c0b592942dd30734dc36c4da`.
+  `df4ef8fb4304b1b1c0b592942dd30734dc36c4da`. The blob moved
+  again Dec 8, 2026 (M6 step 134): the file now also carries
+  `Msg.GroupTitlesRequest` (Low 375) / `Msg.GroupTitlesReply`
+  (Low 376) / `Msg.GroupTitleUpdate` (Low 377), ported from
+  linkpoint-base — the android trunk carries none of the three
+  ids — same divergence class as the step-16 port. New blob
+  `62c83ff8c9805d40df17459160aa677d38954912`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -695,7 +706,15 @@ Dec 4, 2026 — the remote main head read this run).
   trunk's decode skips them, so this file diverges from the
   trunk pin by that carry until a trunk re-vendor brings it
   in. New blob
-  `34501a8373a1648310db11b075ad1db644983043`.
+  `34501a8373a1648310db11b075ad1db644983043`. The blob moved
+  again Dec 8, 2026 (M6 step 134): the file now also carries
+  `Incoming.GroupTitlesData` + the `GroupTitlesReply` decode
+  arm + the `groupTitlesRequest` / `groupTitleUpdate`
+  builders, ported field-for-field from linkpoint-base — the
+  android trunk parses no inbound `GroupTitlesReply` and
+  carries no builder for either — same divergence class as
+  the step-16 port. New blob
+  `571df63a5a8fe1ef0dc89f9fffb1f08ff26a35cf`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

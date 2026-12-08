@@ -15,6 +15,7 @@ import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.GroupRole
+import app.linkpoint.core.model.GroupTitleChoice
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.ObjectInspectInfo
 import app.linkpoint.core.model.ParcelAccessEntry
@@ -367,6 +368,8 @@ sealed class Incoming {
     data class GroupMembersData(val groupId: UUID, val requestId: UUID, val memberCount: Int, val members: List<GroupMember>) : Incoming()
     /** A group's role list (GroupRoleDataReply, Low 372). */
     data class GroupRolesData(val groupId: UUID, val requestId: UUID, val roleCount: Int, val roles: List<GroupRole>) : Incoming()
+    /** Our titles in one group (GroupTitlesReply, Low 376); the selected one is the title we show. */
+    data class GroupTitlesData(val groupId: UUID, val requestId: UUID, val titles: List<GroupTitleChoice>) : Incoming()
     data class GroupNoticesListReply(val groupId: UUID, val notices: List<GroupNoticeSummary>) : Incoming()
     data class LeaveGroupReply(val groupId: UUID, val success: Boolean) : Incoming()
     /** The dataserver's answer to a join (JoinGroupReply, Low 344). */
@@ -2186,6 +2189,36 @@ object Messages {
         true,
     )
 
+    /**
+     * Ask which of a group's titles are ours and which is
+     * selected (GroupTitlesRequest, Low 375) — ported from
+     * linkpoint-base Dec 8, 2026 (M6 step 134,
+     * docs/M6-GROUP-TITLE.md); the android trunk carries
+     * no builder for it. The request id is the caller's
+     * fresh UUID, so a reply can be matched to its request
+     * — the base sends `Uuid.random()` the same way.
+     */
+    fun groupTitlesRequest(agentId: UUID, sessionId: UUID, groupId: UUID, requestId: UUID): Outgoing = Outgoing(
+        Msg.GroupTitlesRequest,
+        agentData(agentId, sessionId).uuid(groupId).uuid(requestId).toByteArray(),
+        true,
+    )
+
+    /**
+     * Choose which of our roles' titles we show in a group
+     * (GroupTitleUpdate, Low 377) — ported from
+     * linkpoint-base Dec 8, 2026 (M6 step 134,
+     * docs/M6-GROUP-TITLE.md); the android trunk carries
+     * no builder for it. AgentData + the group id + the
+     * role whose title shows, reliable. The base's
+     * `ViewerSession.setGroupTitleRole` sends exactly this.
+     */
+    fun groupTitleUpdate(agentId: UUID, sessionId: UUID, groupId: UUID, titleRoleId: UUID): Outgoing = Outgoing(
+        Msg.GroupTitleUpdate,
+        agentData(agentId, sessionId).uuid(groupId).uuid(titleRoleId).toByteArray(),
+        true,
+    )
+
     fun groupNoticesListRequest(agentId: UUID, sessionId: UUID, groupId: UUID): Outgoing = Outgoing(
         Msg.GroupNoticesListRequest,
         agentData(agentId, sessionId).uuid(groupId).toByteArray(),
@@ -2819,6 +2852,21 @@ object Messages {
                     GroupRole(r.uuid(), r.str1(), r.str1(), r.str1(), r.u64(), r.u32().toInt())
                 }
                 Incoming.GroupRolesData(group, request, count, roles)
+            }
+            Msg.GroupTitlesReply -> {
+                // Our titles in one group (GroupTitlesReply,
+                // Low 376) — ported from linkpoint-base Dec 8,
+                // 2026 (M6 step 134, docs/M6-GROUP-TITLE.md);
+                // the android trunk parses no inbound
+                // GroupTitlesReply. One choice per title the
+                // wearer holds in the group: the title string,
+                // the role it belongs to, and whether it is the
+                // title currently shown.
+                r.uuid() // AgentData
+                val group = r.uuid()
+                val request = r.uuid()
+                val titles = List(r.u8()) { GroupTitleChoice(r.str1(), r.uuid(), r.bool()) }
+                Incoming.GroupTitlesData(group, request, titles)
             }
             Msg.GroupNoticesListReply -> {
                 r.uuid() // AgentID

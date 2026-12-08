@@ -546,6 +546,14 @@ import app.linkpoint.quest.xr.validateRolePowers
 import app.linkpoint.quest.xr.validateRoleRename
 import app.linkpoint.quest.xr.validateRoleTitle
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
+import app.linkpoint.quest.xr.GroupTitlePanelHit
+import app.linkpoint.quest.xr.GroupTitlePanelLayout
+import app.linkpoint.quest.xr.GroupTitlePanelState
+import app.linkpoint.quest.xr.GroupTitleRow
+import app.linkpoint.quest.xr.VrGroupTitles
+import app.linkpoint.quest.xr.renderGroupTitlePanelPixels
+import app.linkpoint.quest.xr.titlesPageCount
+import app.linkpoint.quest.xr.titlesPageRows
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
 import app.linkpoint.quest.xr.GroupNoticesDetailLayout
@@ -1972,6 +1980,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupRoles: VrGroupRoles = VrGroupRoles.EMPTY
+
+    /**
+     * The group titles this login (M6, step 134 —
+     * docs/M6-GROUP-TITLE.md): the title lists per group
+     * from GroupTitlesReply + the grid's selected mark per
+     * group, fed by the region connect's onGroupTitles
+     * listener. Volatile, like groupRoles: the region
+     * scope writes it while the UI thread reads it (the
+     * status line) and the loop thread reads it too (the
+     * pixels provider), and the model is an immutable value,
+     * so one volatile write swaps the whole store — no torn
+     * reads. A fresh login starts empty (a new region is a
+     * new titles store); a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var groupTitles: VrGroupTitles = VrGroupTitles.EMPTY
 
     /**
      * The role assignments this login made (M6, step 72 —
@@ -3706,6 +3731,37 @@ class QuestVrActivity : Activity() {
     private var rolesStatusError: Boolean = false
 
     /**
+     * The titles view (M6, step 134): open while the wearer
+     * reads one group's titles (the loop thread, a panel
+     * click) and closed by the fresh-login clear (the UI
+     * thread) — the view's own state (the open group, the
+     * page) is stepped on the loop thread (panel clicks) and
+     * read on the loop thread (the pixels provider) — the
+     * same thread, so no cross-thread write races it. The
+     * store itself ([groupTitles]) is the region scope's
+     * volatile swap.
+     */
+    @Volatile
+    var groupTitlesOpen: Boolean = false
+        private set
+
+    /**
+     * The group the titles view shows, or null when it is
+     * closed (M6, step 134) — loop-thread only, like
+     * [groupTitlesOpen].
+     */
+    @Volatile
+    var titlesGroupId: UUID? = null
+        private set
+
+    /** The titles list's page (M6, step 134) — loop-thread only, like the view flags above. */
+    private var titlesPage: Int = 0
+
+    /** The titles view's status line (M6, step 134) — loop-thread only, like the view flags above. */
+    private var titlesStatus: String = ""
+    private var titlesStatusError: Boolean = false
+
+    /**
      * The role-delete arm (M6, step 73) — whether DELETE is
      * latched, and which group id + role id wait for their
      * confirming second tap. Loop-thread only, like the view
@@ -3794,6 +3850,18 @@ class QuestVrActivity : Activity() {
     private var rolesListsRequested: Set<UUID> = emptySet()
 
     /**
+     * The groups with a titles-list request out (M6, step
+     * 134) — the dedup, so opening the view twice never
+     * re-asks for the same group's list: the list is asked
+     * for once per view-open for a group with no list, and
+     * a request that never went out un-marks the group, so
+     * opening the view again retries it (the group-profile
+     * discipline, docs/M6-GROUP-PROFILE.md). Loop-thread
+     * only, like the view flags above.
+     */
+    private var titlesListsRequested: Set<UUID> = emptySet()
+
+    /**
      * The last roles pixels rendered for the panel + the
      * state they were rendered from (M6, step 70) —
      * loop-thread only, the roles half of the membership's
@@ -3801,6 +3869,15 @@ class QuestVrActivity : Activity() {
      */
     private var lastGroupRolesPixels: ByteArray? = null
     private var lastGroupRolesState: GroupRolesPanelState? = null
+
+    /**
+     * The last titles pixels rendered for the panel + the
+     * state they were rendered from (M6, step 134) —
+     * loop-thread only, the titles half of the membership's
+     * cache above.
+     */
+    private var lastGroupTitlesPixels: ByteArray? = null
+    private var lastGroupTitlesState: GroupTitlePanelState? = null
 
     /**
      * Writes a teleport result (M6 step 21) to the view that
@@ -5098,6 +5175,44 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (groupTitlesOpen) {
+            // The titles view (M6, step 134): our titles for
+            // one group — read from the live store each frame,
+            // so a reply landing while the view is open fills
+            // the list the same frame. A view whose group left
+            // the membership falls back to the membership
+            // list, never a dead view.
+            val groupId = titlesGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                groupTitlesOpen = false
+                titlesGroupId = null
+                titlesPage = 0
+                titlesStatus = ""
+            } else {
+                val listed = groupTitles.listedTitles(groupId)
+                val count = titlesPageCount(listed)
+                val page = titlesPage.coerceIn(0, count - 1)
+                val state = GroupTitlePanelState(
+                    groupName = entry.displayName(),
+                    rows = titlesPageRows(listed, page),
+                    page = page,
+                    pageCount = count,
+                    hover = hover,
+                    status = titlesStatus,
+                    statusError = titlesStatusError,
+                    hasList = groupTitles.hasList(groupId),
+                )
+                val cached = lastGroupTitlesPixels
+                if (cached != null && lastGroupTitlesState == state) return cached
+                val pixels = renderGroupTitlePanelPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastGroupTitlesPixels = pixels
+                lastGroupTitlesState = state
+                return pixels
+            }
+        }
         if (groupRolesOpen) {
             // The roles view (M6, step 70): the role list
             // for one group, or one role when one is open —
@@ -5444,6 +5559,14 @@ class QuestVrActivity : Activity() {
                     // membership's word, read the same frame.
                     noticesToggleLabel = if (entry.acceptNotices) "NOTICES: ON" else "NOTICES: OFF",
                     noticesToggleOn = entry.acceptNotices,
+                    // TITLE (M6 step 134): the detail's
+                    // full-width button under the four detail
+                    // lines — "TITLE: <title>" naming the
+                    // title currently shown in this group,
+                    // "TITLE: —" while no titles list ever
+                    // landed; the label is the titles store's
+                    // word, read the same frame.
+                    titleLabel = "TITLE: " + groupTitles.selectedTitleLabel(entry.id),
                     // PAY (M6 step 59): the detail's third
                     // composer-row button — the group's gift,
                     // lit while the pay arm is live, its label
@@ -8072,6 +8195,47 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        if (groupTitlesOpen && keyboardField == null) {
+            val groupId = titlesGroupId
+            val entry = groupId?.let { groupMembership.member(it) }
+            if (groupId == null || entry == null) {
+                // The group left the membership under the view
+                // — fall back to the membership list, never a
+                // dead view.
+                groupTitlesOpen = false
+                titlesGroupId = null
+                titlesPage = 0
+                titlesStatus = ""
+            } else when (val hit = GroupTitlePanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                GroupTitlePanelHit.Back -> {
+                    // BACK to the membership detail — the page
+                    // goes with it, so reopening starts at the
+                    // first page; the status goes with it, so a
+                    // stale confirmation never reads on the
+                    // detail.
+                    groupTitlesOpen = false
+                    titlesGroupId = null
+                    titlesPage = 0
+                    titlesStatus = ""
+                }
+                GroupTitlePanelHit.Prev -> {
+                    if (titlesPage > 0) titlesPage--
+                }
+                GroupTitlePanelHit.Next -> {
+                    val listed = groupTitles.listedTitles(groupId)
+                    val count = titlesPageCount(listed)
+                    if (titlesPage < count - 1) titlesPage++
+                }
+                is GroupTitlePanelHit.Row -> {
+                    val listed = groupTitles.listedTitles(groupId)
+                    val rows = titlesPageRows(listed, titlesPage)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    setGroupTitleFromPicker(groupId, row)
+                }
+            }
+            return
+        }
         if (groupRolesOpen && keyboardField == null) {
             val groupId = rolesGroupId
             val entry = groupId?.let { groupMembership.member(it) }
@@ -8687,6 +8851,17 @@ class QuestVrActivity : Activity() {
                             // independent.
                             openGroupRoles(entry)
                         }
+                        MembershipDetailHit.Title -> {
+                            // TITLE (M6 step 134): the group's
+                            // title picker opens — the membership
+                            // view stays open underneath, and the
+                            // list is asked for when the group has
+                            // none. A tap while the leave arm is
+                            // live for this group leaves the arm
+                            // alone: the two buttons are
+                            // independent.
+                            openGroupTitles(entry)
+                        }
                         MembershipDetailHit.ToggleNotices -> {
                             // TOGGLE NOTICES (M6 step 64): one
                             // tap flips whether this group's
@@ -8791,6 +8966,12 @@ class QuestVrActivity : Activity() {
                     val row = rows.getOrNull(hit.index) ?: return
                     membershipGroupId = row.id
                     membershipStatus = ""
+                    // The detail's TITLE button names the title
+                    // currently shown (M6 step 134) — the titles
+                    // are asked for when the detail opens, so the
+                    // button reads true the same frame the
+                    // picker does.
+                    requestGroupTitlesFor(row.id)
                 }
             }
             return
@@ -12975,6 +13156,74 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens the titles view for one group (M6, step 134 —
+     * docs/M6-GROUP-TITLE.md) — loop thread, from the
+     * membership detail's TITLE button. The membership view
+     * stays open underneath (its detail is what the titles
+     * view backs onto), and the list is asked for when the
+     * group has none: a group with a list opens straight
+     * onto it, so re-opening never re-asks. A send with
+     * nowhere to go (not connected) un-marks the group and
+     * says so on the view's status line, so opening the view
+     * again retries it — a request that never went out never
+     * reads as a list still coming.
+     */
+    private fun openGroupTitles(entry: MembershipEntry) {
+        titlesGroupId = entry.id
+        titlesPage = 0
+        titlesStatus = ""
+        titlesStatusError = false
+        groupTitlesOpen = true
+        requestGroupTitlesFor(entry.id)
+    }
+
+    /**
+     * Asks for one group's title list (M6, step 134) — loop
+     * thread or region scope. A group with a list, or with a
+     * request already out, is never re-asked: the
+     * [titlesListsRequested] set is the dedup. The UDP
+     * GroupTitlesRequest goes out and the reply lands
+     * through the listener. A failed ask un-marks the group
+     * and says so on the view's status line, so opening the
+     * view again retries it — a request that never went out
+     * never reads as a list still coming.
+     */
+    private fun requestGroupTitlesFor(groupId: UUID) {
+        if (groupTitles.hasList(groupId) || groupId in titlesListsRequested) return
+        titlesListsRequested = titlesListsRequested + groupId
+        if (regionConnect?.requestGroupTitles(groupId) != true) {
+            titlesListsRequested = titlesListsRequested - groupId
+            titlesStatus = "COULD NOT LOAD"
+            titlesStatusError = true
+        }
+    }
+
+    /**
+     * Sets the title from a picker tap (M6, step 134) —
+     * loop thread, from the titles view's row tap. A tap on
+     * the title already shown sends nothing (the row is dim
+     * and the mark already says it is the title, the offer
+     * detail's answered-button idiom); any other tap sends
+     * the GroupTitleUpdate and records the selection when
+     * the send went out (the step-38 delete rule — the
+     * record follows the send, and the grid's next
+     * GroupTitlesReply confirms it). A send with nowhere to
+     * go (not connected) says so on the view's status line
+     * and records nothing.
+     */
+    private fun setGroupTitleFromPicker(groupId: UUID, row: GroupTitleRow) {
+        if (row.selected) return
+        if (regionConnect?.setGroupTitle(groupId, row.roleId) != true) {
+            titlesStatus = "NOT CONNECTED"
+            titlesStatusError = true
+            return
+        }
+        groupTitles = groupTitles.withSelected(groupId, row.roleId)
+        titlesStatus = "TITLE SET - ${row.title.ifBlank { "(NO TITLE)" }}"
+        titlesStatusError = false
+    }
+
+    /**
      * Asks for one notice's full text (M6, step 57) — loop
      * thread. A notice with a body, or with a request
      * already out, is never re-asked: the
@@ -16730,6 +16979,15 @@ class QuestVrActivity : Activity() {
         rolesGroupId = null
         rolesRoleId = null
         rolesPage = 0
+        // The group-titles view goes with it too (M6, step
+        // 134) — it is a sub-view of the membership detail, so
+        // it closes with the chat panel; the titles store
+        // stands, and the wearer opens it again from the
+        // detail's TITLE button. The status stands across a
+        // panel close for the teardown (M6 step 115).
+        groupTitlesOpen = false
+        titlesGroupId = null
+        titlesPage = 0
         // The role's powers view goes with it too (M6, step
         // 71) — it opened over the role detail, and the panel
         // is down.
@@ -18604,6 +18862,19 @@ class QuestVrActivity : Activity() {
                         rolesStatus = ""
                         rolesStatusError = false
                         rolesListsRequested = emptySet()
+                        // The group titles go with it too (M6,
+                        // step 134): same fresh-conversation rule
+                        // — a title list from the old region is
+                        // not this region's list. The view closes
+                        // with it, and a list request in flight
+                        // dies with the store.
+                        groupTitles = VrGroupTitles.EMPTY
+                        groupTitlesOpen = false
+                        titlesGroupId = null
+                        titlesPage = 0
+                        titlesStatus = ""
+                        titlesStatusError = false
+                        titlesListsRequested = emptySet()
                         // The composer goes with it too (M6,
                         // step 61): a draft for the old login's
                         // group has nowhere to go on the new one.
@@ -19899,6 +20170,23 @@ class QuestVrActivity : Activity() {
                                                 rolePowersDraftRoleId = null
                                                 rolesStatus = ""
                                             }
+                                            // The titles view goes
+                                            // with it too (M6 step
+                                            // 134): a left group has
+                                            // no titles to read, and
+                                            // its view falls back to
+                                            // the membership list
+                                            // with the detail. The
+                                            // store keeps the list,
+                                            // like the roles store
+                                            // — the fresh-login
+                                            // clear drops it.
+                                            if (titlesGroupId == leftId) {
+                                                groupTitlesOpen = false
+                                                titlesGroupId = null
+                                                titlesPage = 0
+                                                titlesStatus = ""
+                                            }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"
                                             groupStatus = "LEFT $name"
@@ -20307,6 +20595,20 @@ class QuestVrActivity : Activity() {
                                 // UI thread.
                                 onGroupRoles = { reply ->
                                     groupRoles = groupRoles.withRoles(reply)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Our titles in a group (M6 group
+                                // titles, step 134): the reply
+                                // replaces that group's list
+                                // wholesale — the reply is the grid's
+                                // latest list. No name lookup rides
+                                // here: a title's role comes on the
+                                // wire, never from GetDisplayNames.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to the
+                                // UI thread.
+                                onGroupTitles = { reply ->
+                                    groupTitles = groupTitles.withTitles(reply)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // A group notice as an instant

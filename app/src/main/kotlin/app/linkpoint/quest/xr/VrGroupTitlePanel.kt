@@ -1,0 +1,231 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 134 — the group-title picker view
+ * (docs/M6-GROUP-TITLE.md).
+ *
+ * Pure Kotlin, no Android imports: the titles picker the
+ * membership detail's TITLE button opens — our titles in
+ * that group, nine rows a page, the shown one marked
+ * "(TITLE)" and dim, a tap on any other setting it
+ * through GroupTitleUpdate (Low 377). The picker is the
+ * role picker's shape (M6 step 72): the list layout's
+ * rows + PREV / BACK / NEXT footer, the same quad
+ * swapchain, the same panel geometry, the same laser +
+ * trigger-click pointer as the form, the keyboard, the
+ * capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view and the inventory
+ * view — no native change rides this step.
+ *
+ * The picker opens over the membership detail, and BACK
+ * returns to it — the membership view stays open
+ * underneath, like the roles view. A group with no list
+ * yet reads "LOADING..." while the request is out; a
+ * reply that landed empty reads "NO TITLES YET" — a
+ * group whose titles the grid never names is empty, never
+ * broken. A tap on the already-shown title sends nothing:
+ * the row is dim and the mark already says it is the
+ * title, the offer detail's answered-button idiom.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One snapshot of the title picker, as the panel draws
+ * it. [rows] is the visible slice of the group's titles,
+ * by title — [titlesPageRows] paged at
+ * [GROUP_TITLES_PANEL_VISIBLE_ROWS]. [groupName] is the
+ * group's display name, so the title says whose titles
+ * these are. [hasList] is false while the reply is still
+ * on its way — the picker reads "LOADING..." then, never
+ * an empty list. [page] / [pageCount] drive the PREV /
+ * NEXT dimming. [hover] is the loop thread's live hover.
+ * [status] is the one-line confirmation / refusal shown
+ * at the bottom.
+ */
+data class GroupTitlePanelState(
+    val groupName: String,
+    val rows: List<GroupTitleRow> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+    val hasList: Boolean = false,
+)
+
+/** One hit of the title picker — a title row (by visible index) or a footer button. */
+sealed interface GroupTitlePanelHit {
+    /** A tap on the [index]-th visible row — sets that title. */
+    data class Row(val index: Int) : GroupTitlePanelHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : GroupTitlePanelHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : GroupTitlePanelHit
+    /** BACK — returns to the membership detail. */
+    object Back : GroupTitlePanelHit
+}
+
+/**
+ * The title picker's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests.
+ * The panel is 1024×512 by default
+ * (VrPanelGeometry.DEFAULT); the fractions are the
+ * 1024×512 pixel layout (the rows at y 48..300 — the IM
+ * thread list's area, nine rows at 28 px pitch — PREV /
+ * BACK / NEXT at y 392..436, the form's button rect, the
+ * status line at y 478), so the layout survives any panel
+ * size.
+ */
+object GroupTitlePanelLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float): GroupTitlePanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return GroupTitlePanelHit.Back
+        if (prevButton.contains(u, v)) return GroupTitlePanelHit.Prev
+        if (nextButton.contains(u, v)) return GroupTitlePanelHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return GroupTitlePanelHit.Row(row)
+    }
+}
+
+/**
+ * The picker's title: whose titles these are, with the
+ * page when there is more than one — so a long list never
+ * reads as one page.
+ */
+fun groupTitlesTitle(groupName: String, page: Int, pageCount: Int): String {
+    val base = "TITLES FOR ${groupName.uppercase()}"
+    return if (pageCount > 1) "$base (${page + 1}/$pageCount)" else base
+}
+
+/**
+ * Renders the title picker into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view, the inventory
+ * view and the mute-list view, so the upload swizzles R↔B
+ * for a BGRA runtime exactly like the copy does. [width]
+ * / [height] must be positive (a programming error throws);
+ * any size works — the layout is fractional, the font scales
+ * with the height.
+ *
+ * One row per title — the shown one marked " (TITLE)" and
+ * dim (LABEL_TEXT), because tapping it sends nothing; the
+ * rest bright (VALUE_TEXT), because every one of them sets
+ * the title. "LOADING..." while the reply is still on its
+ * way, "NO TITLES YET" when the reply landed empty. A row
+ * longer than the list area clips to its prefix; a status
+ * longer than the panel clips to its centred prefix.
+ */
+fun renderGroupTitlePanelPixels(
+    state: GroupTitlePanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred — with the page when there is more
+    // than one, so a long list never reads as one page.
+    val title = groupTitlesTitle(state.groupName, state.page, state.pageCount)
+    val maxTitleChars = max(1, width / (6 * titleScale))
+    drawTextCentred(
+        pixels, width, height, title.take(maxTitleChars), titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The titles: one row each — or "LOADING..." while the
+    // reply is still on its way, "NO TITLES YET" when the
+    // reply landed empty.
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    if (!state.hasList) {
+        drawTextCentred(
+            pixels, width, height, "LOADING...", lineScale,
+            lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else if (state.rows.isEmpty()) {
+        drawTextCentred(
+            pixels, width, height, "NO TITLES YET", lineScale,
+            lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        val maxChars = max(1, lw / (6 * lineScale))
+        val shown = state.rows.take(GROUP_TITLES_PANEL_VISIBLE_ROWS)
+        shown.forEachIndexed { i, row ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, row.rowLine().take(maxChars),
+                lineScale, lx, y, if (row.selected) LABEL_TEXT else VALUE_TEXT,
+            )
+        }
+    }
+
+    // The footer: PREV / BACK / NEXT. A button past its
+    // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+    // view's dimmed-button idiom); a hovered live button
+    // wears the hover fill + outline.
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+        val (bx, by, bw, bh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx, by, bw, bh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+    }
+    drawFooterButton(GroupTitlePanelLayout.prevButton, "PREV", state.page <= 0)
+    drawFooterButton(GroupTitlePanelLayout.backButton, "BACK", false)
+    drawFooterButton(GroupTitlePanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

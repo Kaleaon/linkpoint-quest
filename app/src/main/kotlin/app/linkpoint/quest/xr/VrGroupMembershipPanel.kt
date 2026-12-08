@@ -148,6 +148,10 @@ enum class MembershipPanelMode {
  * the profile view's label idiom, M6 step 59).
  * [searchArmed] says the group-search arm is live, so the SEARCH
  * button draws lit (M6 step 117 — docs/M6-GROUP-SEARCH.md).
+ * [titleLabel] is the detail's TITLE button label (M6 step
+ * 134 — docs/M6-GROUP-TITLE.md) — "TITLE: <title>" naming
+ * the title currently shown in this group, "TITLE: —"
+ * while no titles list ever landed; null draws nothing.
  */
 data class MembershipPanelState(
     val mode: MembershipPanelMode,
@@ -170,6 +174,7 @@ data class MembershipPanelState(
     val payArmed: Boolean = false,
     val payDraft: String = "",
     val searchArmed: Boolean = false,
+    val titleLabel: String? = null,
 )
 
 /** One hit of the membership list — a membership row (by visible index) or a footer button. */
@@ -271,6 +276,15 @@ sealed interface MembershipDetailHit {
      */
     object Members : MembershipDetailHit
     /**
+     * TITLE — opens this group's title picker (M6 step
+     * 134): a view, not an answer, so it draws plain teal,
+     * lit only on hover — the NOTICES toggle's shape, on
+     * the full-width band between the four detail lines
+     * and the notices toggle, its label naming the title
+     * currently shown in this group.
+     */
+    object Title : MembershipDetailHit
+    /**
      * ROLES — opens this group's role list (M6 step 70):
      * a view, not an answer, so it draws plain teal, lit
      * only on hover — the MEMBERS button's shape, on the
@@ -290,14 +304,25 @@ sealed interface MembershipDetailHit {
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
  * 48..300 — the chat log's area, four lines at 28 px pitch —
- * MEMBERS / ROLES at y 260..312, halved (M6 step 70),
- * ACTIVATE / NOTICES / PAY / LEAVE at y 320..372, the composer's row, BACK at y
+ * TITLE at y 160..208, full width (M6 step 134), NOTICES
+ * TOGGLE at y 208..260, full width, MEMBERS / ROLES at y
+ * 260..312, halved (M6 step 70), ACTIVATE / NOTICES / PAY /
+ * LEAVE at y 320..372, the composer's row, BACK at y
  * 392..436, the form's button rect, the status line at y
  * 478), so the layout survives any panel size.
  */
 object MembershipDetailLayout {
     /** The membership details' area — four lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * TITLE — full width in the free band below the four
+     * detail lines (M6 step 134): the lines end at y 160
+     * and the notices toggle starts at y 208, so the band
+     * at y 160..208 holds the button that opens this
+     * group's title picker — the notices toggle's shape,
+     * teal, its label naming the title currently shown.
+     */
+    val titleButton = PanelRect(0.0469f, 0.3125f, 0.9062f, 0.0938f)
     /**
      * NOTICES TOGGLE — full width in the free band below
      * the four detail lines (M6 step 64): the lines end
@@ -346,6 +371,7 @@ object MembershipDetailLayout {
     fun hitAt(u: Float, v: Float): MembershipDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return MembershipDetailHit.Back
+        if (titleButton.contains(u, v)) return MembershipDetailHit.Title
         if (noticesToggleButton.contains(u, v)) return MembershipDetailHit.ToggleNotices
         if (membersButton.contains(u, v)) return MembershipDetailHit.Members
         if (rolesButton.contains(u, v)) return MembershipDetailHit.Roles
@@ -443,6 +469,30 @@ fun renderMembershipPanelPixels(
                     pixels, width, height, line.take(maxChars),
                     lineScale, lx, y, VALUE_TEXT,
                 )
+            }
+            // TITLE: teal, full width in the free band below
+            // the four detail lines (M6 step 134) — opening
+            // this group's title picker never arms or clears
+            // anything: it is a view, not an answer, so it
+            // draws plain teal, lit only on hover — the
+            // notices toggle's shape. Its label names the
+            // title currently shown in this group, so the
+            // wearer reads it before tapping.
+            val titleLabel = state.titleLabel
+            if (titleLabel != null) {
+                val (tx, ty, tw, th) = intArrayOf(
+                    (MembershipDetailLayout.titleButton.x * width).toInt(),
+                    (MembershipDetailLayout.titleButton.y * height).toInt(),
+                    (MembershipDetailLayout.titleButton.w * width).toInt(),
+                    (MembershipDetailLayout.titleButton.h * height).toInt(),
+                )
+                val titleHovered = state.hover?.let { MembershipDetailLayout.titleButton.contains(it.u, it.v) } ?: false
+                fillRect(pixels, width, height, tx, ty, tw, th, if (titleHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+                if (titleHovered) {
+                    drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val titleY = ty + (th - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, titleLabel, valueScale, tx + tw / 2, titleY, BUTTON_TEXT)
             }
             // NOTICES TOGGLE: teal while the group's notices
             // reach us, dim while they do not (M6 step 64) —

@@ -17,6 +17,7 @@ import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupRole
+import app.linkpoint.core.model.GroupTitleChoice
 import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
@@ -992,6 +993,15 @@ import app.linkpoint.quest.xr.validateRoleTitle
 import app.linkpoint.quest.xr.unknownPowerBits
 import app.linkpoint.quest.xr.unknownPowerBitsLabel
 import app.linkpoint.quest.xr.renderGroupRolesPanelPixels
+import app.linkpoint.quest.xr.GroupTitlePanelHit
+import app.linkpoint.quest.xr.GroupTitlePanelLayout
+import app.linkpoint.quest.xr.GroupTitlePanelState
+import app.linkpoint.quest.xr.GroupTitleRow
+import app.linkpoint.quest.xr.VrGroupTitles
+import app.linkpoint.quest.xr.groupTitlesTitle
+import app.linkpoint.quest.xr.renderGroupTitlePanelPixels
+import app.linkpoint.quest.xr.titlesPageCount
+import app.linkpoint.quest.xr.titlesPageRows
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -1604,7 +1614,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Models blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==
-            "9a1c5bf79019c4395c3a908ea9b26f688067a7f5"
+            "00a2b75a266314a274ab33774ddc4537661eda10"
     }
     check("build version in sync") {
         QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
@@ -3548,7 +3558,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "df4ef8fb4304b1b1c0b592942dd30734dc36c4da"
+        gitBlobSha(bytes) == "62c83ff8c9805d40df17459160aa677d38954912"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3556,7 +3566,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "34501a8373a1648310db11b075ad1db644983043"
+        gitBlobSha(bytes) == "571df63a5a8fe1ef0dc89f9fffb1f08ff26a35cf"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -24212,7 +24222,12 @@ fun main(args: Array<String>) {
         MembershipDetailLayout.hitAt(0.5f, 0.457f) == MembershipDetailHit.ToggleNotices &&
             MembershipDetailLayout.hitAt(0.05f, 0.457f) == MembershipDetailHit.ToggleNotices &&
             MembershipDetailLayout.hitAt(0.95f, 0.457f) == MembershipDetailHit.ToggleNotices &&
-            MembershipDetailLayout.hitAt(0.5f, 0.35f) == null &&
+            // The TITLE button (M6 step 134) sits at v
+            // 0.3125..0.4063, so the old 0.35 gap probe is
+            // inside it now — the gap above the toggle is
+            // gone, the button fills it, and the probe reads
+            // TITLE instead of nothing.
+            MembershipDetailLayout.hitAt(0.5f, 0.35f) == MembershipDetailHit.Title &&
             // The MEMBERS / ROLES band (M6 step 66, halved by
             // step 70) sits at v 0.5078..0.6094, so the old
             // 0.55 / 0.6055 gap probes are inside it now — the
@@ -34552,6 +34567,287 @@ fun main(args: Array<String>) {
         )
         exactPeopleMatch("ghost resident", results) == null &&
             exactPeopleMatchHasNoId("GHOST RESIDENT", results)
+    }
+
+    // --- 188. M6, step 134 — a group's titles, set from VR
+    // (docs/M6-GROUP-TITLE.md): the step-70 doc's named later
+    // chunk — the group title (which role's title shows in
+    // the group) is a separate step from the tag, and this is
+    // it. The vendored trunk carries none of the three ids,
+    // so the port is the trunk's shape field-for-field from
+    // linkpoint-base: GroupTitlesRequest (Low 375) asks which
+    // of the group's titles are ours and which is selected,
+    // GroupTitlesReply (Low 376) answers with the choices,
+    // GroupTitleUpdate (Low 377) sets one. The picker is
+    // driven by the reply, never by the roles list — the
+    // roles may include ones the wearer does not hold, and
+    // sending an update for an unheld role would be a blind
+    // guess. The membership detail's TITLE button names the
+    // title currently shown, in the free band between the
+    // four detail lines and the notices toggle.
+    fun titlesReplyBody(request: UUID): ByteArray =
+        WireWriter().uuid(chatOwn).uuid(leaveGroupA).uuid(request).u8(2)
+            .str1("Officer").uuid(roleA).bool(true)
+            .str1("").uuid(roleB).bool(false)
+            .toByteArray()
+    fun titleList(): List<GroupTitleChoice> = listOf(
+        GroupTitleChoice("Member", roleB, false),
+        GroupTitleChoice("Officer", roleA, true),
+    )
+    check("GroupTitlesRequest is Low 375, GroupTitlesReply Low 376, GroupTitleUpdate Low 377, after GroupRoleDataReply (372)") {
+        (Msg.GroupTitlesRequest and 0xFFFF) == 375 && (Msg.GroupTitlesReply and 0xFFFF) == 376 &&
+            (Msg.GroupTitleUpdate and 0xFFFF) == 377 &&
+            (Msg.GroupRoleDataReply and 0xFFFF) == 372 &&
+            (Msg.GroupTitlesRequest and 0xFFFF) == (Msg.GroupRoleDataReply and 0xFFFF) + 3
+    }
+    check("groupTitlesRequest builds a reliable 64-byte GroupTitlesRequest") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val request = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.groupTitlesRequest(agent, session, leaveGroupA, request)
+        val r = WireReader(out.body)
+        out.id == Msg.GroupTitlesRequest && out.reliable && out.body.size == 64 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.uuid() == request && r.remaining == 0
+    }
+    check("groupTitleUpdate builds a reliable 64-byte GroupTitleUpdate naming the role whose title shows") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.groupTitleUpdate(agent, session, leaveGroupA, roleA)
+        val r = WireReader(out.body)
+        out.id == Msg.GroupTitleUpdate && out.reliable && out.body.size == 64 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.uuid() == roleA && r.remaining == 0
+    }
+    check("GroupTitlesReply decodes the titles with the selected mark and a blank title carried as blank") {
+        val request = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val m = Messages.parse(Msg.GroupTitlesReply, titlesReplyBody(request)) as Incoming.GroupTitlesData
+        val first = m.titles[0]
+        val second = m.titles[1]
+        m.groupId == leaveGroupA && m.requestId == request && m.titles.size == 2 &&
+            first.title == "Officer" && first.roleId == roleA && first.selected &&
+            second.title == "" && second.roleId == roleB && !second.selected
+    }
+    check("VrGroupTitles.withTitles is wholesale per group and listedTitles sorts by title then role id") {
+        val store = VrGroupTitles.EMPTY
+            .withTitles(leaveGroupA, titleList())
+            .withTitles(leaveGroupB, listOf(GroupTitleChoice("Solo", roleA, true)))
+        val listed = store.listedTitles(leaveGroupA)
+        val again = store.withTitles(leaveGroupA, listOf(GroupTitleChoice("Zeta", roleB, true)))
+        store.hasList(leaveGroupA) &&
+            listed.map { it.roleId } == listOf(roleB, roleA) &&
+            listed[0].title == "Member" && listed[1].title == "Officer" &&
+            store.listedTitles(leaveGroupB).map { it.roleId } == listOf(roleA) &&
+            again.listedTitles(leaveGroupA).map { it.title } == listOf("Zeta") &&
+            store.selectedTitle(leaveGroupA) == "Officer"
+    }
+    check("VrGroupTitles reads nothing for a group with no list, and a blank selected title reads as (NO TITLE)") {
+        val store = VrGroupTitles.EMPTY.withTitles(leaveGroupA, titleList())
+        !store.hasList(leaveGroupB) && store.listedTitles(leaveGroupB).isEmpty() &&
+            store.selectedTitle(leaveGroupB) == null &&
+            store.selectedTitleLabel(leaveGroupB) == "—" &&
+            VrGroupTitles.EMPTY.selectedTitleLabel(leaveGroupA) == "—" &&
+            VrGroupTitles.EMPTY.withTitles(leaveGroupA, listOf(GroupTitleChoice("", roleA, true)))
+                .selectedTitleLabel(leaveGroupA) == "(NO TITLE)"
+    }
+    check("VrGroupTitles.withSelected follows the send and is a no-op for an absent group or role") {
+        val store = VrGroupTitles.EMPTY.withTitles(leaveGroupA, titleList())
+        val set = store.withSelected(leaveGroupA, roleB)
+        val same = store.withSelected(leaveGroupA, roleA)
+        val absentGroup = store.withSelected(leaveGroupB, roleA)
+        val absentRole = store.withSelected(leaveGroupA, UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        set.selectedTitle(leaveGroupA) == "Member" &&
+            set.listedTitles(leaveGroupA).count { it.selected } == 1 &&
+            set.listedTitles(leaveGroupA).first { it.roleId == roleA }.selected == false &&
+            same === store && absentGroup === store && absentRole === store
+    }
+    check("VrGroupTitles.withoutGroup drops one group's list, and a group with nothing returns the same store") {
+        val store = VrGroupTitles.EMPTY
+            .withTitles(leaveGroupA, titleList())
+            .withTitles(leaveGroupB, listOf(GroupTitleChoice("Solo", roleA, true)))
+        val dropped = store.withoutGroup(leaveGroupA)
+        val kept = store.withoutGroup(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        !dropped.hasList(leaveGroupA) && dropped.listedTitles(leaveGroupA).isEmpty() &&
+            dropped.hasList(leaveGroupB) && store.hasList(leaveGroupA) && kept === store &&
+            VrGroupTitles.EMPTY.clear() === VrGroupTitles.EMPTY
+    }
+    check("GroupTitleRow reads a blank title as (NO TITLE) and marks the shown one (TITLE)") {
+        GroupTitleRow("", roleA).rowLine() == "(NO TITLE)" &&
+            GroupTitleRow("Officer", roleA).rowLine() == "Officer" &&
+            GroupTitleRow("Officer", roleA, true).rowLine() == "Officer (TITLE)" &&
+            GroupTitleRow("", roleA, true).rowLine() == "(NO TITLE) (TITLE)"
+    }
+    check("titlesPageCount is at least one and titlesPageRows clamps a stale page into range") {
+        val rows = (0 until 10).map { GroupTitleRow("Title $it", dialogId(it)) }
+        titlesPageCount(emptyList()) == 1 && titlesPageCount(rows) == 2 &&
+            titlesPageRows(rows, 0).size == 9 && titlesPageRows(rows, 1).size == 1 &&
+            titlesPageRows(rows, 5).size == 1 && titlesPageRows(rows, -1).size == 9 &&
+            titlesPageRows(emptyList(), 0).isEmpty()
+    }
+    check("groupTitlesTitle names the group and carries the page when there is more than one") {
+        groupTitlesTitle("Furries of the Grid", 0, 1) == "TITLES FOR FURRIES OF THE GRID" &&
+            groupTitlesTitle("Furries of the Grid", 1, 3) == "TITLES FOR FURRIES OF THE GRID (2/3)"
+    }
+    check("GroupTitlePanelLayout hit-tests rows, footer buttons, and nothing else") {
+        GroupTitlePanelLayout.hitAt(0.5f, 0.12f) == GroupTitlePanelHit.Row(0) &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.56f) == GroupTitlePanelHit.Row(8) &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.8085f) == GroupTitlePanelHit.Back &&
+            GroupTitlePanelLayout.hitAt(0.1641f, 0.8085f) == GroupTitlePanelHit.Prev &&
+            GroupTitlePanelLayout.hitAt(0.836f, 0.8085f) == GroupTitlePanelHit.Next &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.02f) == null &&
+            GroupTitlePanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("MembershipDetailLayout hit-tests TITLE in the free band under the detail lines") {
+        MembershipDetailLayout.hitAt(0.5f, 0.3594f) == MembershipDetailHit.Title &&
+            MembershipDetailLayout.hitAt(0.1485f, 0.3594f) == MembershipDetailHit.Title &&
+            MembershipDetailLayout.hitAt(0.5f, 0.3f) == null &&
+            MembershipDetailLayout.titleButton.contains(0.5f, 0.3594f)
+    }
+    check("titles picker render shows LOADING before the reply, NO TITLES YET for an empty list, and rows for a full one") {
+        val loading = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = "Furries of the Grid"), 1024, 512,
+        )
+        val empty = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = "Furries of the Grid", hasList = true), 1024, 512,
+        )
+        val listed = VrGroupTitles.EMPTY.withTitles(leaveGroupA, titleList()).listedTitles(leaveGroupA)
+        val full = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", rows = listed,
+                page = 0, pageCount = 1, hasList = true,
+            ), 1024, 512,
+        )
+        val paged = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", rows = listed,
+                page = 1, pageCount = 3, hasList = true,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        loading.size == 1024 * 512 * 4 &&
+            formCount(loading, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            !loading.contentEquals(empty) && !empty.contentEquals(full) &&
+            !full.contentEquals(paged)
+    }
+    check("titles picker render draws the shown title dim and the rest bright") {
+        val onlyShown = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid",
+                rows = listOf(GroupTitleRow("Officer", roleA, true)),
+                hasList = true,
+            ), 1024, 512,
+        )
+        val onlyPlain = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid",
+                rows = listOf(GroupTitleRow("Officer", roleA, false)),
+                hasList = true,
+            ), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(onlyShown, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(onlyShown, 1024, lx, ly, lw, lh, 235, 240, 245) == 0 &&
+            formCount(onlyPlain, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(onlyPlain, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            !onlyShown.contentEquals(onlyPlain)
+    }
+    check("membership detail render draws TITLE teal under the detail lines, and nothing when the label is null") {
+        val row = MembershipRow(leaveGroupA, "Furries of the Grid", hasSession = true)
+        val withTitle = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE", titleLabel = "TITLE: Officer",
+            ), 1024, 512,
+        )
+        val without = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                leaveLabel = "LEAVE",
+            ), 1024, 512,
+        )
+        withTitle.size == 1024 * 512 * 4 &&
+            formIs(formPx(withTitle, 1024, 56, 184), 45, 212, 191) &&
+            formIs(formPx(withTitle, 1024, 968, 184), 45, 212, 191) &&
+            !formIs(formPx(without, 1024, 56, 184), 45, 212, 191) &&
+            !withTitle.contentEquals(without)
+    }
+    check("requestGroupTitles sends a reliable GroupTitlesRequest with the ids") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestGroupTitles(leaveGroupA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupTitlesRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 64 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA &&
+            r?.uuid() != UUID(0L, 0L) && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestGroupTitles before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val ok = !rc.requestGroupTitles(leaveGroupA) && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("setGroupTitle sends a reliable GroupTitleUpdate naming the role, and before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val before = !rc.setGroupTitle(leaveGroupA, roleA) && created.isEmpty()
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.setGroupTitle(leaveGroupA, roleA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.GroupTitleUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = before && result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 64 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.uuid() == roleA && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("region connect delivers GroupTitlesData to its listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.GroupTitlesData>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupTitles = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val request = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        created[0].emitReceived(Msg.GroupTitlesReply, titlesReplyBody(request))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].groupId == leaveGroupA &&
+            seen[0].titles.size == 2 && seen[0].titles[0].title == "Officer" &&
+            seen[0].titles[0].selected
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onGroupTitles drops the reply silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.GroupTitlesReply,
+            titlesReplyBody(UUID.fromString("33333333-3333-3333-3333-333333333333")),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

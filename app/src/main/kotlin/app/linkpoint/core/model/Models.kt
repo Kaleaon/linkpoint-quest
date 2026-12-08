@@ -304,6 +304,18 @@ data class GroupRole(
     val memberCount: Int,
 )
 
+/**
+ * One of our titles in a group (GroupTitlesReply, Low
+ * 376) — ported from linkpoint-base Dec 8, 2026 (M6 step
+ * 134, docs/M6-GROUP-TITLE.md): the title string, the
+ * role it belongs to, and whether it is the title we
+ * currently show in that group. The android trunk carries
+ * no titles model, so this file diverges from the trunk
+ * pin by these lines until a trunk re-vendor brings them
+ * in.
+ */
+data class GroupTitleChoice(val title: String, val roleId: UUID, val selected: Boolean)
+
 data class ParcelInfo(
     val localId: Int, val name: String, val description: String, val areaSqm: Int, val ownerId: UUID?,
     val maxPrims: Int?, val totalPrims: Int?, val musicUrl: String, val mediaUrl: String,

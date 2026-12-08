@@ -936,6 +936,22 @@ class RegionConnect(
      */
     private val onGroupRoles: ((Incoming.GroupRolesData) -> Unit)? = null,
     /**
+     * Called with our titles in one group (M6 group titles,
+     * step 134 — docs/M6-GROUP-TITLE.md): the decoded
+     * `Incoming.GroupTitlesData` (GroupTitlesReply, Low
+     * 376), as the circuit delivers it. The simulator sends
+     * it in answer to the [requestGroupTitles] this connect
+     * makes — the listener's model replaces that group's
+     * list wholesale, and a reply for a group nobody asked
+     * about replaces its list all the same (the grid only
+     * answers a request, so an unasked reply cannot arrive).
+     * Null means nobody listens: the reply is dropped, the
+     * connect itself is unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onGroupTitles: ((Incoming.GroupTitlesData) -> Unit)? = null,
+    /**
      * Called with a group notice as an instant message (M6
      * group notices, step 57 — docs/M6-GROUP-NOTICES.md):
      * the decoded `Incoming.InstantMessage` with dialog
@@ -2126,6 +2142,15 @@ class RegionConnect(
                 // own, and a missing listener drops the reply
                 // without affecting the connection.
                 onGroupRoles?.invoke(m)
+            }
+            is Incoming.GroupTitlesData -> {
+                // Our titles in a group (M6 group titles, step
+                // 134 — docs/M6-GROUP-TITLE.md): the reply goes
+                // to the listener (the activity's titles store);
+                // the connect itself never answers a list on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onGroupTitles?.invoke(m)
             }
             is Incoming.DirPeopleReply -> {
                 // A people-directory reply (M6 friend-add by
@@ -3740,6 +3765,59 @@ class RegionConnect(
                 agentId(), sessionId(), groupId, UUID.randomUUID(),
             ),
         )
+        return true
+    }
+
+    /**
+     * Ask the dataserver which of one group's titles are
+     * ours and which is selected (M6 group titles, step
+     * 134 — docs/M6-GROUP-TITLE.md): a reliable
+     * GroupTitlesRequest (Low 375) carrying our agent +
+     * session ids, the group id, and a fresh request id
+     * (so the reply can be matched to its request — the
+     * base sends a random UUID the same way). The reply
+     * arrives as `Incoming.GroupTitlesData` on the
+     * [onGroupTitles] listener — the caller owns the store
+     * (the activity asks once per view-open for a group
+     * with no list, and re-asks when a leave or a fresh
+     * login drops it). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: a request
+     * before the movement completes, or after a
+     * disconnect, has nowhere to go.
+     */
+    fun requestGroupTitles(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.groupTitlesRequest(
+                agentId(), sessionId(), groupId, UUID.randomUUID(),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Choose which of our roles' titles we show in a group
+     * (M6 group titles, step 134 —
+     * docs/M6-GROUP-TITLE.md): a reliable GroupTitleUpdate
+     * (Low 377 — the builder ported field-for-field from
+     * linkpoint-base, so no new SEAM divergence beyond the
+     * port itself) carrying the group id + the role whose
+     * title shows. The base's
+     * `ViewerSession.setGroupTitleRole` sends exactly this,
+     * and keeps its local copy in step at send time — the
+     * caller records the selection when this returns true,
+     * and the grid's next GroupTitlesReply confirms it.
+     * There is no reply to the update itself, only the next
+     * reply. Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a title before the
+     * movement completes, or after a disconnect, has
+     * nowhere to go.
+     */
+    fun setGroupTitle(groupId: UUID, titleRoleId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.groupTitleUpdate(agentId(), sessionId(), groupId, titleRoleId))
         return true
     }
 

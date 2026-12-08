@@ -1,0 +1,98 @@
+# M6, step 89 — the manual refresh on the object inspector while it is open (Dec 7, 2026)
+
+Steps 81–84 built the inspector and its reopen refresh — but
+a wearer already reading an object had no way to re-ask
+without closing the view and tapping the object again: the
+refresh rode reopening, not a button. A sale or a perm change
+after the first inspect showed the old record until the
+wearer left and came back. This step closes the gap: a
+REFRESH button on the inspector itself, re-sending the same
+plain request the first inspect sends.
+
+## What landed
+
+- The REFRESH button (`VrObjectInspectPanel`): full width
+  in the free band between BACK and the status line — the
+  profile view's edit-band geometry (step 86's EDIT ABOUT
+  sat full width in this same band before step 87 halved
+  it): `PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)` —
+  BACK ends at y 0.8516, the status line sits at y 0.935, so
+  the row at y 0.8594, h 0.0625, touches neither. The
+  step-84 doc said the panel had no free band for a REFRESH
+  row — true of a row in the log's area, where the next row
+  down would touch BACK; the band below BACK is the room,
+  and the profile view already proved the geometry there.
+  Teal while idle, lit on hover, dimmed while a request is
+  in flight.
+- The re-ask, extracted (`QuestVrActivity.refreshObjectInspect`):
+  the reopen refresh's body — `markLoading` (which keeps
+  the cached entry), "REFRESHING..." / "LOADING..." on the
+  status line, the same plain `requestObjectProperties`
+  (Medium 5, reliable, request flags 0), "NOT CONNECTED" +
+  `markFailed` when the send has nowhere to go — now one
+  function ridden by both the reopen path (step 84) and the
+  REFRESH tap (this step). A failed first inspect retries
+  from the same button: REFRESH stays teal on "COULD NOT
+  LOAD", so it reads as the retry that needs no reopen.
+- The in-flight guard (the activity's REFRESH dispatch): a
+  tap while a request is already in flight is inert — the
+  button is dimmed then, so the tap promises nothing (the
+  invite view's in-flight guard, step 51) — and a refresh
+  can never stack two requests. The reopen path keeps its
+  own rule: a re-tap re-asks by design, even while loading.
+- The panel keeps the record while the refresh is in flight
+  (step 84's rule, unchanged): a refresh changes only the
+  button, teal to dimmed — the record rows are untouched
+  until the reply replaces them.
+
+No new wire, no trunk change — the refresh is the same
+request the first inspect sends, the same reply replaces
+the record, and the panel's rows stand exactly where they
+were, so no SEAM entry is owed.
+
+## What is NOT here
+
+- The group mask: still unrendered — the panel has no free
+  band left for it in the log's area (the next row down
+  would touch BACK), unchanged from step 82. A group line
+  is a later chunk's layout decision, not a squeeze.
+- The base mask: not a permission anyone holds, so it
+  reads nowhere — unchanged from step 82.
+- Clearing the status line when the reply lands: the status
+  still reads REFRESHING... / LOADING... after the refresh
+  lands, until the view closes or reopens — the profile's
+  discipline, shared with the inspector since step 84 (the
+  profile's status behaves the same way). The button going
+  teal again is the live idle signal. Clearing it on landing
+  is a later chunk shared with the profile, not a one-view
+  fix.
+- Buying the object from the inspector: the SALE line names
+  the price and the sale type, but no buy wire rides this
+  step — `ObjectBuy` is in no vendored trunk or
+  linkpoint-base source this run grepped (the Android
+  workstream's remote snapshots carry it, unvendored here
+  and unverified field-for-field), so the buy stays a later
+  chunk with its own three-way verification.
+
+## Verification
+
+ProbeHarness section 143 (6 checks, harness 2101 total):
+the hit test (REFRESH at its centre and edges, BACK first,
+the gap between BACK and REFRESH null, below REFRESH null,
+a non-finite UV null), the geometry (REFRESH below BACK,
+above the status line, full width), the render (teal when
+idle, dimmed while loading, lit on hover), the record
+kept while refreshing (the refreshing panel differs from
+the loaded one only in the button, and is not the
+LOADING... spinner), and the failed first inspect showing
+REFRESH teal — the retry. The pre-existing section-138
+render check was updated, not weakened: the refresh now
+changes only the REFRESH button, so the check compares the
+renders outside the button's rect (and pins a failed
+refresh byte-identical to the loaded panel) instead of
+comparing the whole panels. The Android compile + NDK
+compile + host probes + M2 verify ride `verify.sh`, as
+usual. First run on a Quest is still owed.
+
+Landed Dec 7, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+run on a Quest.

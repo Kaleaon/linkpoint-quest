@@ -57,11 +57,12 @@ exactly where they were, so no SEAM entry is owed.
   layout decision, not a squeeze.
 - The base mask: not a permission anyone holds, so it
   reads nowhere — unchanged from step 82.
-- A manual refresh while the inspector is open: the refresh
-  rides reopening, not a button — BACK is the panel's only
-  hit, and the panel has no free band for a REFRESH row.
-  Re-tapping the object re-asks; a refresh button is a
-  later chunk's layout decision, not a squeeze.
+- A manual refresh while the inspector is open: landed as
+  step 89 (docs/M6-OBJECT-INSPECT-MANUAL-REFRESH.md) — a
+  REFRESH button in the free band between BACK and the
+  status line, the profile view's edit-band geometry. The
+  "no free band" above was true of a row in the log's area;
+  the band below BACK is the room.
 - The profile's cached open: landed as step 85
   (docs/M6-PROFILE-REFRESH.md) — the same refresh shape, a
   re-open re-asks and the old record stays on show while the
@@ -73,11 +74,16 @@ ProbeHarness section 138 (3 checks, harness 2064 total):
 the cache (a refresh keeps the entry while loading, the
 reply replaces it — a changed sale type and price land —
 and a failed refresh keeps the entry) and the panel (an
-entry with loading on, and an entry with failed on, render
-exactly the loaded panel — and neither reads as the
-LOADING... nor the COULD NOT LOAD panel). The Android
-compile + NDK compile + host probes + M2 verify ride
-`verify.sh`, as usual. First run on a Quest is still owed.
+entry with loading on, and an entry with failed on, keep
+the record on show — neither reads as the LOADING... nor
+the COULD NOT LOAD panel). Step 89 (docs/M6-OBJECT-
+INSPECT-MANUAL-REFRESH.md) tightened the panel half: the
+refresh now changes only the REFRESH button (teal to
+dimmed), so the check compares the renders outside the
+button's rect, and a failed refresh renders byte-identical
+to the loaded panel. The Android compile + NDK compile +
+host probes + M2 verify ride `verify.sh`, as usual. First
+run on a Quest is still owed.
 
 Landed Dec 7, 2026 (remote `9619f7007b12a4c016e855ec742e4dddb9299b00`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.

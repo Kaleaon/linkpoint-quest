@@ -27,6 +27,21 @@ import kotlin.math.max
  * reading to a spinner; LOADING... and COULD NOT LOAD are
  * first-inspect states now, when no record exists yet.
  *
+ * Step 89 (docs/M6-OBJECT-INSPECT-MANUAL-REFRESH.md) adds
+ * the manual refresh while the inspector is open — a REFRESH
+ * button in the free band between BACK and the status line,
+ * the profile view's edit-band geometry, full width. A tap
+ * re-sends the same plain request the first inspect sends;
+ * while a request is in flight the button is dimmed and the
+ * tap is inert (the invite view's in-flight guard), so a
+ * refresh can never stack two requests. The status line
+ * still reads REFRESHING... / LOADING... while the request is
+ * out and keeps the last request's word after it lands — the
+ * profile's discipline, shared with the inspector since
+ * step 84; the button going teal again is the live idle
+ * signal, and clearing the status on landing is a later
+ * chunk shared with the profile.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -44,7 +59,9 @@ import kotlin.math.max
  * OWNER / GROUP / PERMS / EVERYONE / NEXT OWNER / SALE — one
  * line each in the log's area, the offer detail's shape
  * (docs/M6-CHAT.md, step 9), so the detail views can never
- * drift — plus BACK on the form's button rect. A blank field reads "-" — never a
+ * drift — plus BACK on the form's button rect and REFRESH in
+ * the free band below it (M6 step 89), so the wearer re-asks
+ * without closing and re-tapping. A blank field reads "-" — never a
  * blank row, and never an invented value: a blank name is no
  * name, a zero group id is no group (the GROUP row reads "-"
  * for it — the row never claims a group the grid did not
@@ -82,10 +99,19 @@ data class ObjectInspectPanelState(
     val statusError: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, and nothing else. */
+/** One hit of the inspector view — BACK, or REFRESH (M6 step 89). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
+    /**
+     * REFRESH — re-asks the grid for this object's
+     * properties (M6 step 89): the same plain request the
+     * first inspect sends, so a sale or a perm change after
+     * the first inspect shows at once without closing and
+     * re-tapping. Dimmed and inert while a request is in
+     * flight (the invite view's in-flight guard).
+     */
+    object Refresh : ObjectInspectPanelHit
 }
 
 /**
@@ -96,8 +122,9 @@ sealed interface ObjectInspectPanelHit {
  * fields at y 52..376 — NAME 52, DESCRIPTION label 84, the
  * wrapped DESCRIPTION lines 116..172, OWNER 188, GROUP 220,
  * PERMS 252, SALE 284, EVERYONE 316, NEXT OWNER 348 — BACK at
- * y 392..436, the form's button rect, the status line at y
- * 478), so the layout survives any panel size. The rows sit
+ * y 392..436, the form's button rect, REFRESH at y 440..472
+ * in the free band between BACK and the status line (M6 step
+ * 89), the status line at y 478), so the layout survives any panel size. The rows sit
  * in the log's area, at the log's 28 px pitch, so the
  * inspector reads as a detail view, not a new shape.
  */
@@ -120,16 +147,29 @@ object ObjectInspectPanelLayout {
     val everyoneRow = PanelRect(0.0469f, 0.6172f, 0.9062f, 0.0547f)
     /** NEXT OWNER — the next-owner mask's words, or "NONE" when it grants nothing. */
     val nextOwnerRow = PanelRect(0.0469f, 0.6797f, 0.9062f, 0.0547f)
+    /**
+     * REFRESH — the manual refresh (M6 step 89): full width
+     * in the free band between BACK and the status line, the
+     * profile view's edit-band geometry (step 86's EDIT ABOUT
+     * sat full width in this same band before step 87 halved
+     * it) — BACK ends at y 0.8516, the status line sits at y
+     * 0.935, so this row at y 0.8594, h 0.0625, touches
+     * neither. A tap re-asks the grid for this object's
+     * properties; dimmed while a request is in flight.
+     */
+    val refreshButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
 
     /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
-     * BACK is the only hit. A non-finite UV is no hit, never a
+     * BACK is checked first — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit, never a
      * crash.
      */
     fun hitAt(u: Float, v: Float): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
+        if (refreshButton.contains(u, v)) return ObjectInspectPanelHit.Refresh
         return null
     }
 }
@@ -277,6 +317,33 @@ fun renderObjectInspectPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // REFRESH (M6 step 89): full width in the free band
+    // between BACK and the status line, the profile view's
+    // edit-band geometry. Teal while idle, dimmed while a
+    // request is in flight — the tap is inert then (the
+    // activity's dispatch guards on the same loading flag),
+    // so the button never promises a send it will not make.
+    // A failed first inspect ("COULD NOT LOAD") still shows
+    // it teal: REFRESH is the retry that needs no reopen.
+    val (rx, ry, rw, rh) = intArrayOf(
+        (ObjectInspectPanelLayout.refreshButton.x * width).toInt(),
+        (ObjectInspectPanelLayout.refreshButton.y * height).toInt(),
+        (ObjectInspectPanelLayout.refreshButton.w * width).toInt(),
+        (ObjectInspectPanelLayout.refreshButton.h * height).toInt(),
+    )
+    val refreshHovered = state.hover?.let { ObjectInspectPanelLayout.refreshButton.contains(it.u, it.v) } ?: false
+    val refreshFill = when {
+        state.loading -> BUTTON_FILL_BUSY
+        refreshHovered -> BUTTON_FILL_HOVER
+        else -> BUTTON_FILL
+    }
+    fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+    if (refreshHovered && !state.loading) {
+        drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val refreshY = ry + (rh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

@@ -27412,7 +27412,28 @@ fun main(args: Array<String>) {
         val failed = renderObjectInspectPanelPixels(
             ObjectInspectPanelState(failed = true), 1024, 512,
         )
-        refreshing.contentEquals(loaded) && failedRefresh.contentEquals(loaded) &&
+        // Step 89 — the refresh changes only the REFRESH
+        // button (teal to dimmed while the request is out):
+        // every pixel outside the button's rect is identical
+        // to the loaded panel, so the record stays on show
+        // while the refresh is in flight or after one that
+        // went nowhere. A failed refresh changes nothing at
+        // all — its button is teal again — while a refresh in
+        // flight still differs from the LOADING... spinner.
+        fun sameOutsideButton(a: ByteArray, b: ByteArray): Boolean {
+            if (a.size != b.size) return false
+            val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.refreshButton, 1024, 512)
+            for (y in 0 until 512) {
+                for (x in 0 until 1024) {
+                    if (x in rx until rx + rw && y in ry until ry + rh) continue
+                    val i = (y * 1024 + x) * 4
+                    if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3]) return false
+                }
+            }
+            return true
+        }
+        sameOutsideButton(refreshing, loaded) && sameOutsideButton(failedRefresh, loaded) &&
+            failedRefresh.contentEquals(loaded) && !refreshing.contentEquals(loaded) &&
             !refreshing.contentEquals(loading) && !failedRefresh.contentEquals(failed)
     }
 
@@ -27936,6 +27957,105 @@ fun main(args: Array<String>) {
         formIs(formPx(plain, 1024, 740, 396), 45, 212, 191) &&
             formIs(formPx(armed, 1024, 740, 396), 94, 234, 212) &&
             !plain.contentEquals(armed)
+    }
+
+    // --- 143. M6, step 89 — the manual refresh on the object
+    // inspector while it is open
+    // (docs/M6-OBJECT-INSPECT-MANUAL-REFRESH.md): the named
+    // later chunk from step 84 — a REFRESH button in the free
+    // band between BACK and the status line, the profile
+    // view's edit-band geometry, full width — so a sale or a
+    // perm change after the first inspect shows at once
+    // without closing and re-tapping, and a failed first
+    // inspect retries from the same button. A tap while a
+    // request is in flight is inert (the button is dimmed
+    // then, the invite view's in-flight guard), so a refresh
+    // can never stack two requests. No new wire: the refresh
+    // is the same plain RequestObjectPropertiesFamily the
+    // first inspect sends.
+    check("inspector hitAt maps REFRESH in the free band, BACK first, gaps null") {
+        val back = ImPanelLayout.backButton
+        val refresh = ObjectInspectPanelLayout.refreshButton
+        ObjectInspectPanelLayout.hitAt(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(0.05f, refresh.y + refresh.h / 2) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(0.95f, refresh.y + refresh.h / 2) ==
+            ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(back.x + back.w / 2, back.y + back.h / 2) ==
+            ObjectInspectPanelHit.Back &&
+            ObjectInspectPanelLayout.hitAt(
+                0.5f, back.y + back.h + (refresh.y - (back.y + back.h)) / 2,
+            ) == null &&
+            ObjectInspectPanelLayout.hitAt(0.5f, refresh.y + refresh.h + 0.006f) == null &&
+            ObjectInspectPanelLayout.hitAt(0.5f, 0.1f) == null &&
+            ObjectInspectPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("inspector REFRESH rect sits in the free band: below BACK, above the status line, full width") {
+        val back = ImPanelLayout.backButton
+        val refresh = ObjectInspectPanelLayout.refreshButton
+        refresh.y >= back.y + back.h &&
+            refresh.y + refresh.h <= 0.935f &&
+            refresh.x == 0.0469f && refresh.w == 0.9062f
+    }
+    check("inspector render draws REFRESH teal when idle, dimmed while loading") {
+        val idle = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming())),
+            1024, 512,
+        )
+        val loading = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming()), loading = true),
+            1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.refreshButton, 1024, 512)
+        formIs(formPx(idle, 1024, rx + 3, ry + 2), 45, 212, 191) &&
+            formIs(formPx(loading, 1024, rx + 3, ry + 2), 24, 90, 84) &&
+            !idle.contentEquals(loading)
+    }
+    check("inspector render draws REFRESH lit on hover, plain otherwise") {
+        val plain = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming())),
+            1024, 512,
+        )
+        val hovered = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()),
+                hover = LoginFormHover(0.5f, 0.8906f),
+            ),
+            1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.refreshButton, 1024, 512)
+        formIs(formPx(plain, 1024, rx + 3, ry + 2), 45, 212, 191) &&
+            formIs(formPx(hovered, 1024, rx + 3, ry + 2), 94, 234, 212) &&
+            !plain.contentEquals(hovered)
+    }
+    check("inspector render keeps the record while refreshing and shows the dimmed REFRESH") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+        val loaded = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val refreshing = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders", loading = true,
+            ),
+            1024, 512,
+        )
+        val loading = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(loading = true), 1024, 512,
+        )
+        // The refresh changes only the button (teal to
+        // dimmed), so the refreshing panel differs from the
+        // loaded one — and it is not the LOADING... spinner,
+        // because the record stays on show.
+        !refreshing.contentEquals(loaded) && !refreshing.contentEquals(loading)
+    }
+    check("inspector render shows REFRESH teal after a failed first inspect, so it reads as the retry") {
+        val failed = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(failed = true), 1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.refreshButton, 1024, 512)
+        formIs(formPx(failed, 1024, rx + 3, ry + 2), 45, 212, 191)
     }
 
     println()

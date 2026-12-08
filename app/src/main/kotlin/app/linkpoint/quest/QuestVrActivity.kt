@@ -5149,18 +5149,25 @@ class QuestVrActivity : Activity() {
             }
             return
         }
-        // The object inspector (M6 step 81): BACK is its only
-        // hit — it closes the inspector, returning to the world
-        // (or the chat view underneath it, when Y opened one
-        // while the inspector was up). The inspector is a layer
-        // over the other views, so its branch runs after the
-        // dialog's and the question's: while either is up, no
+        // The object inspector (M6 step 81): BACK closes it and
+        // REFRESH re-asks it (M6 step 89) — returning to the
+        // world (or the chat view underneath it, when Y opened
+        // one while the inspector was up). The inspector is a
+        // layer over the other views, so its branch runs after
+        // the dialog's and the question's: while either is up, no
         // click reaches the inspector underneath it. A click
-        // that lands on no hit sends nothing at all.
+        // that lands on no hit sends nothing at all. A REFRESH
+        // tap while a request is already in flight is inert —
+        // the button is dimmed then, so the tap promises
+        // nothing (the invite view's in-flight guard).
         if (inspectOpen && keyboardField == null) {
             when (ObjectInspectPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
+                ObjectInspectPanelHit.Refresh -> {
+                    val id = inspectObjectId
+                    if (id != null && !objectInspect.isLoading(id)) refreshObjectInspect()
+                }
             }
             return
         }
@@ -9416,6 +9423,39 @@ class QuestVrActivity : Activity() {
             inspectOpenedPanel = true
             panelController?.show()
         }
+        refreshObjectInspect()
+    }
+
+    /**
+     * Re-asks the grid for the open inspector's object
+     * properties (M6 object inspector, steps 84 + 89 —
+     * docs/M6-OBJECT-INSPECT-REFRESH.md,
+     * docs/M6-OBJECT-INSPECT-MANUAL-REFRESH.md) — loop
+     * thread. The same plain `requestObjectProperties`
+     * (Medium 5, reliable, request flags 0) the first inspect
+     * sends, so the reply replaces the cached record when it
+     * lands. Step 84 rides it on reopen (a cached entry
+     * re-asks when the wearer taps the object again); step 89
+     * rides it on the REFRESH button while the inspector is
+     * open — a sale or a perm change after the first inspect
+     * shows at once without closing and re-tapping, and a
+     * failed first inspect retries from the same button. The
+     * status line says "REFRESHING..." while a record is
+     * already on show, and "LOADING..." on a first inspect —
+     * the wearer can tell a refresh from a first load. A
+     * request with nowhere to go (not connected) marks the
+     * entry failed and says "NOT CONNECTED" on the status
+     * line, as before — a failed refresh keeps the cached
+     * record on the panel, with the status line naming the
+     * miss. The send itself rides the circuit's thread-safe
+     * `send`, so the loop thread may call it; the cache write
+     * is one volatile swap, like the region scope's own
+     * merges. Nothing here guards on an in-flight request:
+     * the caller does — the REFRESH dispatch ignores a tap
+     * while loading, and the reopen path re-asks by design.
+     */
+    private fun refreshObjectInspect() {
+        val objectId = inspectObjectId ?: return
         // Step 84 — the refresh: a cached entry re-asks on
         // reopen (markLoading keeps the entry, so the panel
         // shows the old record while the refresh is in
@@ -9424,6 +9464,7 @@ class QuestVrActivity : Activity() {
         val hadEntry = objectInspect.entryFor(objectId) != null
         objectInspect = objectInspect.markLoading(objectId)
         inspectStatus = if (hadEntry) "REFRESHING..." else "LOADING..."
+        inspectStatusError = false
         if (regionConnect?.requestObjectProperties(objectId) != true) {
             objectInspect = objectInspect.markFailed(objectId)
             inspectStatus = "NOT CONNECTED"

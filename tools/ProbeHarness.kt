@@ -643,7 +643,9 @@ import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
 import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
+import app.linkpoint.quest.xr.TRANSACTION_TYPE_OBJECT_PAYS
 import app.linkpoint.quest.xr.classifyPayNotice
+import app.linkpoint.quest.xr.objectPaySourceName
 import app.linkpoint.quest.xr.payApplyLine
 import app.linkpoint.quest.xr.payMemoToSend
 import app.linkpoint.quest.xr.payNoticeLine
@@ -23229,9 +23231,9 @@ fun main(args: Array<String>) {
             PendingPayment(payGroupId, 50).isGroup == false
     }
     check("payNoticeLine names a group gift from the membership resolver") {
-        payNoticeLine(PayNotice.Confirmed(payGroupId, 50, isGroup = true)) { "Furries of the Grid" } ==
+        payNoticeLine(PayNotice.Confirmed(payGroupId, 50, isGroup = true), { "Furries of the Grid" }) ==
             "PAID L\$ 50 TO Furries of the Grid" &&
-            payNoticeLine(PayNotice.Failed(payGroupId, 50, isGroup = true)) { "Furries of the Grid" } ==
+            payNoticeLine(PayNotice.Failed(payGroupId, 50, isGroup = true), { "Furries of the Grid" }) ==
             "PAYMENT FAILED"
     }
     check("membership detail hitAt maps ACTIVATE, NOTICES, PAY and LEAVE on their quarters, BACK first") {
@@ -30931,6 +30933,109 @@ fun main(args: Array<String>) {
             priced.withPayPrice(payPrice(0, listOf(5)))
                 .payPriceFor(inspectObjectId)?.defaultPayPrice == 0 &&
             priced.payPriceFor(payOtherId) == null
+    }
+
+    // --- 164. M6, step 110 — an object paying us, named
+    // (docs/M6-OBJECT-PAYS-US.md): a MoneyBalanceReply of
+    // type OBJECT_PAYS (5009 — the base's
+    // `MoneyTransactionType.OBJECT_PAYS`, the official
+    // viewer's `lltransactiontypes.h` value) carries an
+    // object id as its source, and the old Received branch
+    // resolved every source through the display-name cache,
+    // so a tip jar paying the wearer back read "L$ 50 FROM
+    // Resident". The notice is now tagged as an object
+    // payment at classification, and the flat line names
+    // it from the object's name — the inspect cache's
+    // name when one stands, "Object <first 8 hex>" (the
+    // mute list's fallback discipline) when none does.
+    // No new wire: the activity asks the grid for the
+    // object's properties (the inspector's own request)
+    // when no cached name stands, and the reply merges
+    // into the same cache the line reads from, so the
+    // line renames itself once it lands.
+    check("TRANSACTION_TYPE_OBJECT_PAYS is 5009, the base's MoneyTransactionType.OBJECT_PAYS code") {
+        TRANSACTION_TYPE_OBJECT_PAYS == 5009
+    }
+    check("classifyPayNotice tags a type-5009 notice to us as an object payment") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(
+            objPayReply(
+                type = TRANSACTION_TYPE_OBJECT_PAYS,
+                source = inspectObjectId,
+                dest = paySelfId,
+            ),
+            paySelfId, pending,
+        ) == PayNotice.Received(inspectObjectId, 50, true)
+    }
+    check("classifyPayNotice does not confirm a pending gift with a type-5009 notice") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(
+            objPayReply(
+                type = TRANSACTION_TYPE_OBJECT_PAYS,
+                source = inspectObjectId,
+                dest = payPeerId,
+            ),
+            paySelfId, pending,
+        ) == PayNotice.Other
+    }
+    check("classifyPayNotice ignores a failed, self-sourced, or stranger-bound type-5009 notice") {
+        classifyPayNotice(
+            objPayReply(
+                type = TRANSACTION_TYPE_OBJECT_PAYS,
+                source = inspectObjectId,
+                dest = paySelfId,
+                success = false,
+            ),
+            paySelfId, null,
+        ) == PayNotice.Other &&
+            classifyPayNotice(
+                objPayReply(
+                    type = TRANSACTION_TYPE_OBJECT_PAYS,
+                    source = paySelfId,
+                    dest = paySelfId,
+                ),
+                paySelfId, null,
+            ) == PayNotice.Other &&
+            classifyPayNotice(
+                objPayReply(
+                    type = TRANSACTION_TYPE_OBJECT_PAYS,
+                    source = inspectObjectId,
+                    dest = payOtherId,
+                ),
+                paySelfId, null,
+            ) == PayNotice.Other
+    }
+    check("classifyPayNotice keeps a type-5008 notice to us a resident payment, not an object one") {
+        classifyPayNotice(
+            payReply(type = 5008, source = paySourceId, dest = paySelfId),
+            paySelfId, null,
+        ) == PayNotice.Received(paySourceId, 50, false)
+    }
+    check("objectPaySourceName reads Object plus the first 8 hex of the id") {
+        objectPaySourceName(inspectObjectId) == "Object ${inspectObjectId.toString().take(8)}" &&
+            objectPaySourceName(
+                UUID.fromString("abcdefab-1111-2222-3333-444455556666"),
+            ) == "Object abcdefab"
+    }
+    check("payNoticeLine names an object payment from the object resolver, a resident one from the display names") {
+        val names = mapOf(payPeerId to "Pyn", paySourceId to "Sen")
+        val nameOf: (UUID) -> String = { id -> names[id] ?: "Resident" }
+        val objectOf: (UUID) -> String = { id ->
+            if (id == inspectObjectId) "Tip Jar" else objectPaySourceName(id)
+        }
+        payNoticeLine(PayNotice.Received(inspectObjectId, 50, true), nameOf, objectOf) ==
+            "L\$ 50 FROM Tip Jar" &&
+            payNoticeLine(PayNotice.Received(paySourceId, 50), nameOf, objectOf) ==
+            "L\$ 50 FROM Sen" &&
+            payNoticeLine(PayNotice.Confirmed(payPeerId, 50), nameOf, objectOf) ==
+            "PAID L\$ 50 TO Pyn" &&
+            payNoticeLine(PayNotice.Failed(payPeerId, 50), nameOf, objectOf) ==
+            "PAYMENT FAILED"
+    }
+    check("payNoticeLine defaults an object payment to the Object-hex fallback") {
+        val nameOf: (UUID) -> String = { "Resident" }
+        payNoticeLine(PayNotice.Received(inspectObjectId, 50, true), nameOf) ==
+            "L\$ 50 FROM Object ${inspectObjectId.toString().take(8)}"
     }
 
     println()

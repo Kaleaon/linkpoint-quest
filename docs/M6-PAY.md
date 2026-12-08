@@ -139,6 +139,12 @@ our own payment, its failure, or a payment someone sent us.
   default price, and the second tap sends the
   MoneyTransferRequest TRANS_PAY_OBJECT 5008. Paying a
   group landed as step 59 (docs/M6-PAY-GROUP.md).
+- An object paying us landed as step 110
+  (docs/M6-OBJECT-PAYS-US.md): a type-5009 OBJECT_PAYS
+  notice to us names the object on the flat status line
+  — the inspect cache's name when one stands, "Object
+  <first 8 hex>" when none does — instead of reading
+  "Resident".
 - A manual balance refresh from VR landed as step 106
   (docs/M6-BALANCE-REFRESH.md): the chat view's BALANCE
   button re-asks the balance on demand.

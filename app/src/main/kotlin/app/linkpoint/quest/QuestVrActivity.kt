@@ -164,6 +164,7 @@ import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
 import app.linkpoint.quest.xr.classifyPayNotice
+import app.linkpoint.quest.xr.objectPaySourceName
 import app.linkpoint.quest.xr.payApplyLine
 import app.linkpoint.quest.xr.payMemoToSend
 import app.linkpoint.quest.xr.payNoticeLine
@@ -12248,9 +12249,9 @@ class QuestVrActivity : Activity() {
      */
     private fun showPaymentOnProfile(notice: PayNotice, peerId: UUID, error: Boolean) {
         if (!profileOpen || profilePeer != peerId) return
-        profileStatus = payNoticeLine(notice) { id ->
+        profileStatus = payNoticeLine(notice, { id ->
             regionConnect?.displayNames?.names?.get(id) ?: "Resident"
-        } ?: ""
+        }) ?: ""
         profileStatusError = error
     }
 
@@ -12306,9 +12307,9 @@ class QuestVrActivity : Activity() {
      */
     private fun showPaymentOnMembership(notice: PayNotice, groupId: UUID, error: Boolean) {
         if (!groupMembershipOpen || membershipGroupId != groupId) return
-        membershipStatus = payNoticeLine(notice) { id ->
+        membershipStatus = payNoticeLine(notice, { id ->
             groupMembership.member(id)?.displayName() ?: "Group chat"
-        } ?: ""
+        }) ?: ""
         membershipStatusError = error
     }
 
@@ -15026,13 +15027,18 @@ class QuestVrActivity : Activity() {
      * never a UUID) — or from the live membership for a
      * group gift's confirmation (M6 step 59 —
      * docs/M6-PAY-GROUP.md), "Group chat" when the group
-     * left the list. The line stands until the next notice
-     * or a fresh login — a payment is account history, not
-     * a momentary event.
+     * left the list. A received payment from an object
+     * (M6 step 110 — docs/M6-OBJECT-PAYS-US.md) names it
+     * from the live inspect cache instead — the object's
+     * name when one stands, "Object <first 8 hex>" when
+     * none does — so a tip jar paying the wearer back
+     * never reads as a resident. The line stands until
+     * the next notice or a fresh login — a payment is
+     * account history, not a momentary event.
      */
     private fun payLine(): String {
         val notice = paymentNotice
-        val line = payNoticeLine(notice) { id ->
+        val line = payNoticeLine(notice, { id ->
             // A group gift's confirmation names the group from
             // the live membership (M6 step 59) — "Group chat"
             // when the group left the list, the list's own
@@ -15044,7 +15050,14 @@ class QuestVrActivity : Activity() {
             } else {
                 regionConnect?.displayNames?.names?.get(id) ?: "Resident"
             }
-        } ?: return ""
+        }, { id ->
+            // An object paying us (M6 step 110): the name from
+            // the live inspect cache when one stands (a blank
+            // name is no name — the inspector reads a blank as
+            // "-"), "Object <first 8 hex>" when none does.
+            objectInspect.entryFor(id)?.name?.takeIf { it.isNotBlank() }
+                ?: objectPaySourceName(id)
+        }) ?: return ""
         return " — $line"
     }
 
@@ -17791,17 +17804,55 @@ class QuestVrActivity : Activity() {
                                                 showPaymentOnProfile(
                                                     notice, notice.sourceId, false,
                                                 )
-                                                // Ask for the payer's name
-                                                // when it is unresolved, so
-                                                // the flat line renames
-                                                // itself once the lookup
-                                                // answers (the friends-list
-                                                // discipline — never a UUID).
-                                                if (regionConnect?.displayNames?.names?.get(notice.sourceId) == null) {
-                                                    regionScope.launch {
-                                                        regionConnect?.resolveDisplayNames(
-                                                            setOf(notice.sourceId),
-                                                        )
+                                                if (notice.isObject) {
+                                                    // An object paying us
+                                                    // (M6 step 110 —
+                                                    // docs/M6-OBJECT-PAYS-US.md):
+                                                    // no display-name lookup
+                                                    // — an object id is not
+                                                    // a resident — and the
+                                                    // pay line reads the
+                                                    // object's name from the
+                                                    // inspect cache, so ask
+                                                    // the grid for its
+                                                    // properties when no
+                                                    // cached name stands
+                                                    // (the inspector's own
+                                                    // request; the reply
+                                                    // merges into the same
+                                                    // cache, so the line
+                                                    // renames itself once it
+                                                    // lands). A request that
+                                                    // goes nowhere marks the
+                                                    // failure, the refresh's
+                                                    // idiom — a later
+                                                    // inspector open re-asks.
+                                                    // The step-91 clock is
+                                                    // not set: this ask is
+                                                    // background name
+                                                    // resolution, not a view
+                                                    // the wearer is watching.
+                                                    if (objectInspect.entryFor(notice.sourceId) == null &&
+                                                        !objectInspect.isLoading(notice.sourceId)
+                                                    ) {
+                                                        objectInspect = objectInspect.markLoading(notice.sourceId)
+                                                        if (regionConnect?.requestObjectProperties(notice.sourceId) != true) {
+                                                            objectInspect = objectInspect.markFailed(notice.sourceId)
+                                                        }
+                                                    }
+                                                } else {
+                                                    // Ask for the payer's name
+                                                    // when it is unresolved, so
+                                                    // the flat line renames
+                                                    // itself once the lookup
+                                                    // answers (the friends-list
+                                                    // discipline — never a UUID).
+                                                    if (regionConnect?.displayNames?.names?.get(notice.sourceId) == null) {
+                                                        regionScope.launch {
+                                                            regionConnect?.resolveDisplayNames(
+                                                                setOf(notice.sourceId),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

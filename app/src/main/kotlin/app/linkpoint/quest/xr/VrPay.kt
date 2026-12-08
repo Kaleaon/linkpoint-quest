@@ -95,6 +95,25 @@ import java.util.UUID
  * no new model function is owed here; the group arm is
  * the second caller of the same memo.
  *
+ * Step 110 (docs/M6-OBJECT-PAYS-US.md) names an object
+ * paying us: a MoneyBalanceReply of type OBJECT_PAYS
+ * (5009 — the base's `MoneyTransactionType.OBJECT_PAYS`,
+ * the official viewer's `lltransactiontypes.h` value)
+ * carries an object id as its source, and the old
+ * Received branch resolved every source through the
+ * display-name cache, so a tip jar paying the wearer back
+ * read "L$ 50 FROM Resident". The notice is now tagged
+ * as an object payment at classification, and the flat
+ * line names the object from the inspect cache when one
+ * stands, falling back to "Object <first 8 hex>" (the
+ * mute list's fallback discipline) — and the activity
+ * asks the grid for the object's properties when no
+ * cached name stands, so the line renames itself once
+ * the reply lands, the friends-list discipline for
+ * objects. No new wire: the properties request is the
+ * inspector's own, and the reply merges into the same
+ * cache the inspector reads.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -144,6 +163,31 @@ fun payMemoToSend(draft: String): String = draft.trim().take(PAY_MEMO_MAX_LENGTH
 const val TRANSACTION_FLAGS_DEST_GROUP = 2
 
 /**
+ * The OBJECT_PAYS type of MoneyBalanceReply's
+ * TransactionInfo block — the base's
+ * `MoneyTransactionType.OBJECT_PAYS`
+ * (`core/money/Money.kt`), the official viewer's
+ * `lltransactiontypes.h` value: the grid's notice that
+ * an object paid us (a tip jar paying back, a vendor's
+ * refund). The trunk's `PaymentValidator` carries only
+ * the two types a viewer *sends* (GIFT 5001, PAY_OBJECT
+ * 5008), so this receive-side type lives here beside
+ * [TRANSACTION_FLAGS_DEST_GROUP] — the shell's own
+ * constant, never a trunk change.
+ */
+const val TRANSACTION_TYPE_OBJECT_PAYS = 5009
+
+/**
+ * The name an object source reads as when no inspected
+ * name stands for it — "Object <first 8 hex>", the mute
+ * list's fallback discipline (docs/M6-MUTE-LIST.md),
+ * never a UUID. The activity's pay line prefers the
+ * inspect cache's name when one stands and falls back
+ * to this.
+ */
+fun objectPaySourceName(id: UUID): String = "Object ${id.toString().take(8)}"
+
+/**
  * One payment in flight — the destination and amount the
  * confirmation notice must match. The transaction id is
  * the grid's, never ours: the request carries no id the
@@ -163,8 +207,8 @@ sealed interface PayNotice {
     data class Confirmed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
     /** Our pending gift refused (the reply said it failed). */
     data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
-    /** Someone else paid us — the source and the amount. */
-    data class Received(val sourceId: UUID, val amount: Int) : PayNotice
+    /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. */
+    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false) : PayNotice
     /** No payment in this reply — a plain balance answer or someone else's money. */
     data object Other : PayNotice
 }
@@ -253,7 +297,16 @@ fun payApplyLine(amount: Int, displayName: String, memo: String = ""): String =
  * successful notice whose destination is ourselves, from
  * someone else, is a received payment; anything else —
  * a notice to someone else, a self-to-self notice, a
- * notice of another type — is not ours.
+ * notice of another type — is not ours. A received
+ * payment of type OBJECT_PAYS (5009) is tagged as an
+ * object payment ([PayNotice.Received.isObject]) — its
+ * source is an object id, and the line names it from the
+ * object's name, never from the display-name cache
+ * (M6 step 110 — docs/M6-OBJECT-PAYS-US.md). Every
+ * other received type keeps the resident rule: a sale
+ * TO us (type 5000, the buyer a resident) still reads
+ * as a received payment from that resident, and a
+ * type-5008 notice to us still reads as one too.
  */
 fun classifyPayNotice(
     reply: Incoming.MoneyBalance,
@@ -275,7 +328,11 @@ fun classifyPayNotice(
     if (selfId != null && reply.success &&
         reply.destId == selfId && reply.sourceId != selfId
     ) {
-        return PayNotice.Received(reply.sourceId, reply.amount)
+        return PayNotice.Received(
+            reply.sourceId,
+            reply.amount,
+            reply.transactionType == TRANSACTION_TYPE_OBJECT_PAYS,
+        )
     }
     return PayNotice.Other
 }
@@ -288,10 +345,20 @@ fun classifyPayNotice(
  * confirmation names the peer the wearer paid; a received
  * payment names the payer; a failed payment names no one
  * (the failure is the news, and the balance is unchanged).
+ * A received payment from an object ([PayNotice.Received.isObject])
+ * names it through [objectName] instead — the inspect
+ * cache's name when one stands, "Object <first 8 hex>"
+ * ([objectPaySourceName]) when none does — so a tip jar
+ * paying the wearer back never reads as a resident.
  */
-fun payNoticeLine(notice: PayNotice, displayName: (UUID) -> String): String? = when (notice) {
+fun payNoticeLine(
+    notice: PayNotice,
+    displayName: (UUID) -> String,
+    objectName: (UUID) -> String = ::objectPaySourceName,
+): String? = when (notice) {
     is PayNotice.Confirmed -> "PAID L\$ ${notice.amount} TO ${displayName(notice.destId)}"
     is PayNotice.Failed -> "PAYMENT FAILED"
-    is PayNotice.Received -> "L\$ ${notice.amount} FROM ${displayName(notice.sourceId)}"
+    is PayNotice.Received -> "L\$ ${notice.amount} FROM " +
+        if (notice.isObject) objectName(notice.sourceId) else displayName(notice.sourceId)
     PayNotice.Other -> null
 }

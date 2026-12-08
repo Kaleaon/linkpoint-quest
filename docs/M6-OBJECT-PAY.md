@@ -122,11 +122,12 @@ MoneyBalanceReply.
   button — the inspector is where the wearer meets the
   object (one tap, one object, no ambiguity), the same
   rule step 80 set for ADD FRIEND.
-- An object paying us (type 5009): out of scope — the
-  Received branch names any non-resident source
-  "Resident"; a sale TO us still surfaces as a received
-  payment (step 95), but a tip jar paying us back is a
-  known gap, not this step's fix.
+- An object paying us (type 5009): landed as step 110
+  (docs/M6-OBJECT-PAYS-US.md) — the Received branch tags
+  a 5009 notice as an object payment and the flat line
+  names the object from the inspect cache, "Object <first
+  8 hex>" when no name stands; a sale TO us still
+  surfaces as a received payment (step 95).
 - A pay history view: the confirmation stands on the
   flat status line until the next notice, the pay line's
   discipline — no ledger of past payments is kept.

@@ -85,10 +85,11 @@ rows stand exactly where they were, so no SEAM entry is owed.
   from step 87.
 - Retrying a timed-out request without closing the view:
   the inspector's REFRESH button already retries from the
-  same button (step 89); the profile has no manual refresh
-  button, so a timed-out profile re-asks only on reopen —
-  the same later chunk as the manual refresh above, not
-  this one.
+  same button (step 89); the profile now has the same button
+  — RETRY in the edit band, exactly while the profile has no
+  record and has failed — landed as M6 step 93
+  (docs/M6-PROFILE-RETRY.md). A failed refresh with a record
+  on show still retries on reopen only.
 
 ## Verification
 

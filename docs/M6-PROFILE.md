@@ -78,7 +78,9 @@ on a panel one tap past the conversation.
   (a cached profile re-asks on reopen — step 85,
   docs/M6-PROFILE-REFRESH.md, the old record staying on show
   while the refresh is in flight; a failed profile retries on
-  reopen; a request with nowhere to go marks the profile
+  reopen, or from the view's RETRY button when it has no
+  record — step 93, docs/M6-PROFILE-RETRY.md; a request with
+  nowhere to go marks the profile
   failed and says "NOT CONNECTED" on the view's status
   line). The PROFILE rect is checked before
   `ChatPanelLayout.itemAt` in the thread branch — `itemAt`

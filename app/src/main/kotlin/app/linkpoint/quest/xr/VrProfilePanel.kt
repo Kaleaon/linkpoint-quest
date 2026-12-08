@@ -42,7 +42,13 @@ import kotlin.math.max
  * profile stays on show while its refresh is in flight or
  * after one that went nowhere (M6 step 85 —
  * docs/M6-PROFILE-REFRESH.md), so a re-open never loses what
- * the wearer was reading to a spinner.
+ * the wearer was reading to a spinner. A failed request with
+ * no record on show draws RETRY full width in the edit band
+ * (M6 step 93 — docs/M6-PROFILE-RETRY.md), so a timed-out or
+ * refused first request retries without closing the view —
+ * the inspector's REFRESH (M6 step 89) on the profile's
+ * side; the edit halves draw only once a record stands, so
+ * the two never share the band.
  *
  * MUTE (M6 step 53 — docs/M6-MUTE-RESIDENT.md) mutes the
  * peer on the grid (muteType 1) and suppresses their
@@ -115,7 +121,7 @@ data class ProfilePanelState(
     val urlDraft: String = "",
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, or EDIT URL. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, or RETRY. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -179,7 +185,36 @@ sealed interface ProfilePanelHit {
      * an edit.
      */
     object EditUrl : ProfilePanelHit
+    /**
+     * RETRY — re-asks the grid for this profile (M6, step
+     * 93): the same plain AvatarPropertiesRequest the first
+     * open sends, so a timed-out or refused first request
+     * retries without closing the view. The button draws
+     * only while the profile has no record and has failed —
+     * the COULD NOT LOAD state — full width in the edit
+     * band, where the edit halves would sit once a record
+     * stands; the hit still lands on a loaded profile (the
+     * rect is geometry, not state), and the activity
+     * answers it with silence, never with a re-ask it did
+     * not ask for — the dispatch guards on the same failed
+     * flag the renderer draws on.
+     */
+    object Retry : ProfilePanelHit
 }
+
+/**
+ * Whether the profile view shows RETRY in the edit band
+ * (M6 step 93 — docs/M6-PROFILE-RETRY.md): exactly while
+ * the profile has no record on show ([entry] null) and its
+ * last request failed ([failed]) — the COULD NOT LOAD
+ * state, timed out (M6 step 91) or refused at the send
+ * ("NOT CONNECTED"). A cached record never shows it: a
+ * failed refresh keeps the record on show, and its retry
+ * still rides reopening. Loading never shows it either —
+ * the request in flight is the retry already going out.
+ */
+fun profileRetryVisible(entry: ProfileEntry?, failed: Boolean): Boolean =
+    entry == null && failed
 
 /**
  * The profile view's layout in panel fractions — the one
@@ -194,7 +229,10 @@ sealed interface ProfilePanelHit {
  * ABOUT the left half and EDIT URL the right half at y
  * 440..472 in the free band between BACK and the status line
  * (M6, step 86 for ABOUT, step 87 for URL — drawn only while
- * the open profile is our own), the status
+ * the open profile is our own), RETRY full width in that
+ * same band at y 440..472 while the profile has no record
+ * and has failed (M6, step 93 — the inspector's REFRESH
+ * geometry, the two never sharing the band), the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
  * profile reads as a detail view, not a new shape.
@@ -282,19 +320,42 @@ object ProfilePanelLayout {
     val editUrlButton = PanelRect(0.5117f, 0.8594f, 0.4414f, 0.0625f)
 
     /**
+     * RETRY — the profile retry (M6, step 93): full width in
+     * the free band between BACK and the status line, the
+     * inspector's REFRESH geometry (the profile view's
+     * edit-band geometry — EDIT ABOUT sat full width in this
+     * same band before step 87 halved it) — BACK ends at y
+     * 0.8516, the status line sits at y 0.935, so this row
+     * at y 0.8594, h 0.0625, touches neither. It draws only
+     * while the profile has no record and has failed
+     * ([profileRetryVisible]) — the COULD NOT LOAD state —
+     * so a tap re-asks the grid for this profile; dimmed
+     * while a request is in flight.
+     */
+    val retryButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
+
+    /**
      * The profile hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK wins over OFFER TELEPORT, MUTE, PAY and ADD FRIEND — the rects do not
-     * overlap, so the order is only a guard. A non-finite UV
-     * is no hit, never a crash.
+     * overlap, so the order is only a guard. [retryVisible]
+     * is the [profileRetryVisible] rule for the open profile:
+     * while RETRY shows, its full-width rect covers the two
+     * edit halves, so it is checked before them — a tap in
+     * the band retries instead of reaching an edit button
+     * that is not drawn; while it hides, the halves hit as
+     * before. The default (false) is the loaded states the
+     * older checks pin. A non-finite UV is no hit, never a
+     * crash.
      */
-    fun hitAt(u: Float, v: Float): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (offerButton.contains(u, v)) return ProfilePanelHit.OfferTeleport
         if (muteButton.contains(u, v)) return ProfilePanelHit.Mute
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
+        if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
         if (editUrlButton.contains(u, v)) return ProfilePanelHit.EditUrl
         return null
@@ -576,19 +637,50 @@ fun renderProfilePanelPixels(
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
 
-    // EDIT ABOUT / EDIT URL: teal, the two halves of the
-    // free band between BACK and the status line (M6 step 86
-    // for ABOUT, step 87 for URL — the band went to halves
-    // when EDIT URL landed, so neither button covers
-    // anything the view already draws) — drawn only while
-    // the open profile is the wearer's own, so a peer's
-    // profile leaves the band empty, as before. Lit while
-    // the arm is latched (the inventory buttons'
-    // discipline), so the wearer sees the second tap is the
-    // send. Both labels fit their halves at value type:
-    // "EDIT ABOUT" is 10 chars, "EDIT URL" 8, and a half
-    // rect is 452 px at the default panel size.
-    if (state.isOwn) {
+    // RETRY (M6 step 93): full width in the free band
+    // between BACK and the status line, the inspector's
+    // REFRESH geometry. Teal while idle, dimmed while a
+    // request is in flight — the tap is inert then (the
+    // activity's dispatch guards on the same loading flag),
+    // so the button never promises a send it will not make.
+    // It draws exactly while the profile has no record and
+    // has failed — the COULD NOT LOAD state — so a timed-out
+    // or refused first request retries without closing the
+    // view; the edit halves draw only once a record stands,
+    // so the two never share the band. "RETRY" is 5 chars,
+    // so it fits the full-width rect at value type.
+    if (profileRetryVisible(state.entry, state.failed)) {
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.retryButton.x * width).toInt(),
+            (ProfilePanelLayout.retryButton.y * height).toInt(),
+            (ProfilePanelLayout.retryButton.w * width).toInt(),
+            (ProfilePanelLayout.retryButton.h * height).toInt(),
+        )
+        val retryHovered = state.hover?.let { ProfilePanelLayout.retryButton.contains(it.u, it.v) } ?: false
+        val retryFill = when {
+            state.loading -> BUTTON_FILL_BUSY
+            retryHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, retryFill)
+        if (retryHovered && !state.loading) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val retryY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "RETRY", valueScale, rx + rw / 2, retryY, BUTTON_TEXT)
+    } else if (state.isOwn) {
+        // EDIT ABOUT / EDIT URL: teal, the two halves of the
+        // free band between BACK and the status line (M6 step 86
+        // for ABOUT, step 87 for URL — the band went to halves
+        // when EDIT URL landed, so neither button covers
+        // anything the view already draws) — drawn only while
+        // the open profile is the wearer's own, so a peer's
+        // profile leaves the band empty, as before. Lit while
+        // the arm is latched (the inventory buttons'
+        // discipline), so the wearer sees the second tap is the
+        // send. Both labels fit their halves at value type:
+        // "EDIT ABOUT" is 10 chars, "EDIT URL" 8, and a half
+        // rect is 452 px at the default panel size.
         val (ex, ey, ew, eh) = intArrayOf(
             (ProfilePanelLayout.editAboutButton.x * width).toInt(),
             (ProfilePanelLayout.editAboutButton.y * height).toInt(),

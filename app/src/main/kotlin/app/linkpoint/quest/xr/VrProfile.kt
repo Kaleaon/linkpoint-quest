@@ -36,9 +36,12 @@ import java.util.UUID
  * docs/M6-PROFILE-REFRESH.md) — an about text or a partner
  * changed after the first open shows the old record until the
  * refresh lands, and the old record stays on show while the
- * refresh is in flight. A failed request stays failed until
- * the wearer reopens the view — the retry is a fresh request,
- * never a stale error. The request itself is the trunk's
+ * refresh is in flight. A failed request with no record on
+ * show retries from the view's RETRY button (M6 step 93,
+ * docs/M6-PROFILE-RETRY.md) — or on reopen, the same fresh
+ * request either way, never a stale error; a failed refresh
+ * with a record on show still retries on reopen only. The
+ * request itself is the trunk's
  * AvatarPropertiesRequest (Low 169), reliable;
  * the reply is the trunk's AvatarProperties decode, so the
  * shell carries no profile wire of its own — no SEAM entry is
@@ -107,7 +110,8 @@ fun profileEntryOf(props: Incoming.AvatarProperties): ProfileEntry = ProfileEntr
  * provider) and the loop thread writes it too (opening a
  * profile marks it loading) — no torn reads. [loading] is
  * the ids with a request in flight; [failed] the ids whose
- * last request failed (a failed id retries when the wearer
+ * last request failed (a failed id retries from the view's
+ * RETRY button when it has no record, or when the wearer
  * reopens the view — [markLoading] clears the failure, so a
  * retry is never stuck on a stale error). A fresh login
  * starts empty.

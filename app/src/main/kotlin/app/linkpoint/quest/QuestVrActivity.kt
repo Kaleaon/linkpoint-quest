@@ -164,6 +164,7 @@ import app.linkpoint.quest.xr.payRefusal
 import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
 import app.linkpoint.quest.xr.ObjectInspectPanelLayout
@@ -6235,7 +6236,13 @@ class QuestVrActivity : Activity() {
         // view's and the IM view's: while the profile is up,
         // no click reaches the view underneath it.
         if (profileOpen && keyboardField == null) {
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v)) {
+            // M6 step 93 — RETRY shows exactly while the open
+            // profile has no record and has failed, so the hit
+            // test carries the same rule the renderer draws on.
+            val retryPeer = profilePeer
+            val retryVisible = retryPeer != null &&
+                profileRetryVisible(profiles.entryFor(retryPeer), profiles.hasFailed(retryPeer))
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -6285,6 +6292,16 @@ class QuestVrActivity : Activity() {
                 ProfilePanelHit.AddFriend -> offerFriendshipFromProfile()
                 ProfilePanelHit.EditAbout -> editOwnAboutFromProfile()
                 ProfilePanelHit.EditUrl -> editOwnUrlFromProfile()
+                ProfilePanelHit.Retry -> {
+                    // M6 step 93 — RETRY re-asks the grid for
+                    // the open profile without closing the
+                    // view. A tap while a request is already
+                    // in flight is inert — the button is
+                    // dimmed then, so the tap promises nothing
+                    // (the inspector's REFRESH guard).
+                    val id = profilePeer
+                    if (id != null && !profiles.isLoading(id)) refreshProfile()
+                }
             }
             return
         }
@@ -9418,8 +9435,10 @@ class QuestVrActivity : Activity() {
      * the refresh lands, and the old record stays visible
      * while the refresh is in flight, so the wearer never
      * loses what they were reading to a spinner — and a failed
-     * profile retries on reopen (the loading mark clears the
-     * old failure). A request with nowhere to go (not
+     * profile retries on reopen, or from the view's RETRY
+     * button when it has no record (M6 step 93,
+     * docs/M6-PROFILE-RETRY.md) — the loading mark clears the
+     * old failure either way. A request with nowhere to go (not
      * connected) marks the profile failed and says so on the
      * view's status line, so a dead request never reads as a
      * profile still coming; a failed refresh keeps the cached
@@ -9433,6 +9452,38 @@ class QuestVrActivity : Activity() {
         profileOpen = true
         profileStatus = ""
         profileStatusError = false
+        refreshProfile()
+    }
+
+    /**
+     * Re-asks the grid for the open profile (M6 profile view,
+     * steps 46 + 85 + 93 — docs/M6-PROFILE.md,
+     * docs/M6-PROFILE-REFRESH.md, docs/M6-PROFILE-RETRY.md) —
+     * loop thread. The same plain `requestProfile` (Low 169,
+     * reliable) the first open sends, so the reply replaces
+     * the cached record when it lands. Step 85 rides it on
+     * reopen (a cached profile re-asks when the wearer opens
+     * it again); step 93 rides it on the RETRY button while
+     * the profile is open with no record — a timed-out or
+     * refused first request retries without closing and
+     * re-tapping, and a failed first request retries from the
+     * same button. The status line says "REFRESHING..." while
+     * a record is already on show, and "LOADING..." on a
+     * first request — the wearer can tell a refresh from a
+     * first load. A request with nowhere to go (not connected)
+     * marks the entry failed and says "NOT CONNECTED" on the
+     * status line, as before — a failed refresh keeps the
+     * cached record on the panel, with the status line naming
+     * the miss. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it; the
+     * cache write is one volatile swap, like the region
+     * scope's own merges. Nothing here guards on an
+     * in-flight request: the caller does — the RETRY dispatch
+     * ignores a tap while loading, and the reopen path re-asks
+     * by design.
+     */
+    private fun refreshProfile() {
+        val peerId = profilePeer ?: return
         // Step 85 — the refresh: a cached profile re-asks on
         // reopen (markLoading keeps the entry, so the panel
         // shows the old record while the refresh is in
@@ -9441,6 +9492,7 @@ class QuestVrActivity : Activity() {
         val hadEntry = profiles.entryFor(peerId) != null
         profiles = profiles.markLoading(peerId)
         profileStatus = if (hadEntry) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
+        profileStatusError = false
         if (regionConnect?.requestProfile(peerId) != true) {
             profiles = profiles.markFailed(peerId)
             profileStatus = "NOT CONNECTED"

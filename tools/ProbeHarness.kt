@@ -517,6 +517,7 @@ import app.linkpoint.quest.xr.ProfilePanelState
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
@@ -28309,6 +28310,151 @@ fun main(args: Array<String>) {
                 dialogs.all { it == ImDialog.TYPING_START } &&
                 sessions.all { it == Messages.imSessionId(chatOwn, chatOther) } &&
                 texts.all { it == "typing" }
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
+    // --- 147. M6, step 93 — retry a timed-out profile
+    // without closing the view (docs/M6-PROFILE-RETRY.md):
+    // step 91 timed a request that never lands out and the
+    // panel read COULD NOT LOAD beside it, but the profile
+    // had no manual refresh — the wearer had to close and
+    // reopen to re-ask. The edit band now carries RETRY,
+    // full width, exactly while the profile has no record
+    // and has failed — the inspector's REFRESH (step 89) on
+    // the profile's side — and the same plain
+    // AvatarPropertiesRequest the first open sends goes out
+    // again from the same button.
+    check("profile retry shows exactly when no record stands and the request failed") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        profileRetryVisible(null, true) &&
+            !profileRetryVisible(entry, true) &&
+            !profileRetryVisible(null, false) &&
+            !profileRetryVisible(entry, false)
+    }
+    check("profile layout: RETRY hits the whole band while it shows") {
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f, true) == ProfilePanelHit.Retry &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f, true) == ProfilePanelHit.Retry &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f, true) == ProfilePanelHit.Retry &&
+            ProfilePanelLayout.hitAt(0.5f, 0.855f, true) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.93f, true) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.8906f, true) == null
+    }
+    check("profile layout: the edit halves hit while RETRY hides") {
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f, false) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f, false) == ProfilePanelHit.EditUrl &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f, false) == null &&
+            ProfilePanelLayout.hitAt(0.25f, 0.8906f) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f) == ProfilePanelHit.EditUrl
+    }
+    check("profile render: a failed profile with no record differs from loading and from a failed refresh") {
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", loading = true), 1024, 512,
+        )
+        val failed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
+        )
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val failedRefresh = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", failed = true,
+            ),
+            1024, 512,
+        )
+        val loaded = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        loading.size == 1024 * 512 * 4 && failed.size == 1024 * 512 * 4 &&
+            failedRefresh.size == 1024 * 512 * 4 && loaded.size == 1024 * 512 * 4 &&
+            !failed.contentEquals(loading) && !failed.contentEquals(failedRefresh) &&
+            !failed.contentEquals(loaded) && failedRefresh.contentEquals(loaded)
+    }
+    check("profile render: RETRY is teal at the band's gap pixel, where the edit halves leave background") {
+        val failed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
+        )
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val loadedOwn = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        // (512, 442): inside the full-width band, above the
+        // RETRY label's glyphs, and inside the 24 px gap
+        // between the two edit halves — teal on the retry
+        // panel, background on the loaded own profile.
+        formIs(formPx(failed, 1024, 512, 442), 45, 212, 191) &&
+            !formIs(formPx(loadedOwn, 1024, 512, 442), 45, 212, 191)
+    }
+    check("profile render: a failed own profile shows RETRY, not the edit halves") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val failedOwn = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = null, partnerName = "Sen",
+                failed = true, isOwn = true,
+            ),
+            1024, 512,
+        )
+        val loadedOwn = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        val failedPeer = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
+        )
+        !failedOwn.contentEquals(loadedOwn) &&
+            formIs(formPx(failedOwn, 1024, 512, 442), 45, 212, 191) &&
+            failedOwn.contentEquals(failedPeer)
+    }
+    check("profile render: RETRY dims while a request is in flight") {
+        // markLoading clears failed, so the activity never
+        // builds this state — but the renderer dims on the
+        // same loading flag the dispatch guards on, and the
+        // dim is pinned here so the rule cannot drift.
+        val retryLoading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true, loading = true),
+            1024, 512,
+        )
+        formIs(formPx(retryLoading, 1024, 512, 442), 24, 90, 84)
+    }
+    check("a profile retry sends the same AvatarPropertiesRequest the first request sent") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val first = rc.requestProfile(profilePeerId)
+        val retry = rc.requestProfile(profilePeerId)
+        val msgs = created[0].sent.filter { it.id == Msg.AvatarPropertiesRequest }
+        val ok = if (msgs.size != 2) {
+            false
+        } else {
+            // Both bodies read back field-for-field the same
+            // way the section-46 request check does — the
+            // retry is the same request, not a new shape.
+            val bodies = msgs.map { it.body }
+            result is RegionConnectResult.Connected && first && retry &&
+                msgs.all { it.reliable } &&
+                bodies.all { it.size == 48 } &&
+                bodies[0].contentEquals(bodies[1])
         }
         rc.disconnect(); scope.cancel()
         ok

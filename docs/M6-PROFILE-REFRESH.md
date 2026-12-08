@@ -25,7 +25,9 @@ refresh lands.
   line, as before — a failed refresh keeps the cached
   record on the panel, with the status line naming the
   miss. A failed profile still retries on reopen (the
-  loading mark clears the old failure).
+  loading mark clears the old failure) — and a failed
+  profile with no record on show retries from the view's
+  RETRY button too, step 93, docs/M6-PROFILE-RETRY.md.
 - The panel keeps the record while the refresh is in flight
   (`VrProfilePanel.renderProfilePanelPixels`): a cached
   entry now wins over loading and failed — the `when`

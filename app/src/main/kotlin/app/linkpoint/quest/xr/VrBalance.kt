@@ -37,6 +37,21 @@ import app.linkpoint.core.net.Incoming
  * lets a later payment-notice chunk read the fields without a
  * re-vendor.
  *
+ * The manual refresh (M6 step 106 — docs/M6-BALANCE-REFRESH.md)
+ * re-asks the balance from VR: the wearer taps BALANCE on the
+ * chat view and the shell sends the same MoneyBalanceRequest the
+ * connect sends — the base's `refreshBalance()`. The request
+ * narrates itself on the chat view's status line ("ASKING
+ * BALANCE...") until a successful reply lands — the balance is
+ * fresh then, so the narration clears — or 30 s pass without
+ * one, when the line names the miss ("NO ANSWER", the record
+ * timeout's discipline, docs/M6-RECORD-TIMEOUT.md). A failed
+ * reply answers nothing: the narration stands until the timeout,
+ * the same as a reply that never comes. One refresh at a time:
+ * a tap while one is out sends nothing — the button draws
+ * dimmed while the request is outstanding, so the wearer sees
+ * it is already asking.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -75,3 +90,78 @@ data class VrBalance(val balance: Int? = null) {
      */
     fun balanceText(): String = balance?.let { "L$ $it" } ?: "L$ —"
 }
+
+/** The chat view's status line while a manual balance refresh is out. */
+const val BALANCE_STATUS_ASKING: String = "ASKING BALANCE..."
+
+/** The chat view's status line when a manual balance refresh's reply never came — an error, the reply-failure name beside "NOT CONNECTED"'s send-failure name. */
+const val BALANCE_STATUS_NO_ANSWER: String = "NO ANSWER"
+
+/**
+ * How long a manual balance refresh may narrate itself before the
+ * line names the miss (M6 step 106): 30 s — the region connect's
+ * handshake wait is the family's slow-grid bound, the same bound
+ * the record timeout (M6 step 91) uses, and a dataserver round
+ * trip for one balance answers well inside it when the grid is
+ * answering at all.
+ */
+const val BALANCE_REFRESH_TIMEOUT_MS: Long = 30_000L
+
+/**
+ * The chat view's status line after a MoneyBalanceReply lands
+ * while a manual refresh is out: the text and the error flag to
+ * show. When a request is outstanding ([requestedAtMs], 0 meaning
+ * none) and the reply succeeded — the balance is fresh now — and
+ * the line still reads the asking narration
+ * ([BALANCE_STATUS_ASKING] — or the aged-out
+ * [BALANCE_STATUS_NO_ANSWER], the same request's narration when
+ * the reply lands late), the narration clears — the flat status
+ * line already shows the new balance — and the error flag clears
+ * with it (a loading narration never carries an error, and a late
+ * landing answers the timeout's claim). Anything else stands: a
+ * failed reply answers nothing, so the narration stands until the
+ * timeout; another status is a confirmation, an instruction or an
+ * error the landing must not wipe; and with no request out, a
+ * reply — the connect's own, a payment's, or one the simulator
+ * sent unasked — is not this refresh's answer.
+ */
+fun balanceRefreshStatusAfterLanding(
+    currentText: String,
+    currentError: Boolean,
+    requestedAtMs: Long,
+    replySucceeded: Boolean,
+): Pair<String, Boolean> =
+    if (requestedAtMs > 0 && replySucceeded &&
+        (currentText == BALANCE_STATUS_ASKING || currentText == BALANCE_STATUS_NO_ANSWER)
+    ) {
+        "" to false
+    } else {
+        currentText to currentError
+    }
+
+/**
+ * The chat view's status line when a manual balance refresh has
+ * been out too long: the text and the error flag to show. When the
+ * line still reads the asking narration ([BALANCE_STATUS_ASKING])
+ * and the request went out ([requestedAtMs], 0 meaning no request
+ * outstanding) at least [BALANCE_REFRESH_TIMEOUT_MS] ago
+ * ([nowMs]), the line names the miss — [BALANCE_STATUS_NO_ANSWER],
+ * an error — so the wearer stops waiting on a reply that is not
+ * coming. Anything else stands: another status is a confirmation,
+ * an instruction or an error the timeout must not wipe, and a
+ * request still inside its window keeps narrating.
+ */
+fun balanceRefreshStatusAfterTimeout(
+    currentText: String,
+    currentError: Boolean,
+    requestedAtMs: Long,
+    nowMs: Long,
+): Pair<String, Boolean> =
+    if (requestedAtMs > 0 &&
+        currentText == BALANCE_STATUS_ASKING &&
+        nowMs - requestedAtMs >= BALANCE_REFRESH_TIMEOUT_MS
+    ) {
+        BALANCE_STATUS_NO_ANSWER to true
+    } else {
+        currentText to currentError
+    }

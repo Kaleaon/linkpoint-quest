@@ -53,10 +53,12 @@ half waits on the event queue (the next step).
   object feed, so the camera may sit on the sim's word for a tick,
   never on a guess.
 - The chat view's TELEPORT button (`VrChatPanel.kt`): bottom row,
-  right of DONE — the last free slot on the chat view (the top row
-  is full, the bottom row's left half is the inventory's), the same
-  size as DONE and INVENTORY, no badge. The next view lives inside
-  another view.
+  right of DONE — the same size as DONE and INVENTORY, no badge.
+  The step-19 doc called it the last free slot on the chat view;
+  step 106 (docs/M6-BALANCE-REFRESH.md) took the right-hand gap
+  between DONE and TELEPORT for BALANCE, so the bottom row's
+  left-hand gap — between INVENTORY and DONE — is the last free
+  slot now, and the next view lives inside another view.
 - The activity wiring (`QuestVrActivity.kt`): the `teleportOpen` /
   `teleportForm` / `teleportStatus` state, the pixels-provider
   branch, the click dispatch (a field tap opens the VR keyboard on

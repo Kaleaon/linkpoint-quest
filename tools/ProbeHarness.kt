@@ -619,6 +619,11 @@ import app.linkpoint.quest.xr.VrGroupProfiles
 import app.linkpoint.quest.xr.listedInvites
 import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
 import app.linkpoint.quest.xr.VrBalance
+import app.linkpoint.quest.xr.BALANCE_REFRESH_TIMEOUT_MS
+import app.linkpoint.quest.xr.BALANCE_STATUS_ASKING
+import app.linkpoint.quest.xr.BALANCE_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.balanceRefreshStatusAfterLanding
+import app.linkpoint.quest.xr.balanceRefreshStatusAfterTimeout
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
@@ -30260,6 +30265,92 @@ fun main(args: Array<String>) {
     }
     check("friendRequestSentLine keeps the old REQUEST SENT confirmation up front") {
         friendRequestSentLine().startsWith("REQUEST SENT")
+    }
+
+    // --- 160. M6, step 106 — a manual L$ balance refresh
+    // from VR (docs/M6-BALANCE-REFRESH.md): the step-48 owed
+    // item. The balance the pay flow validates against is the
+    // grid's last report — the connect asks once per connect
+    // and a payment's reply refreshes it — and VR had no way
+    // to re-ask it: an unknown balance refused every payment
+    // with "BALANCE UNKNOWN" and a stale one could refuse a
+    // payment the wearer can afford. The chat view's bottom
+    // row gains a BALANCE button in the right-hand gap
+    // between DONE and TELEPORT, sending the same
+    // MoneyBalanceRequest the connect sends, narrating
+    // "ASKING BALANCE..." on the chat view's status line
+    // until a successful reply lands, and timing out to "NO
+    // ANSWER" past 30 s — the record timeout's discipline.
+    check("BALANCE sits in the right-hand gap between DONE and TELEPORT, on their row") {
+        val rect = ChatPanelLayout.balanceButton
+        val done = ChatPanelLayout.doneButton
+        val teleport = ChatPanelLayout.teleportButton
+        rect.x == 0.6172f && rect.y == 0.7656f && rect.w == 0.1016f && rect.h == 0.0859f &&
+            rect.x >= done.x + done.w && rect.x + rect.w <= teleport.x &&
+            rect.y == done.y && rect.h == done.h && rect.y == teleport.y
+    }
+    check("chat panel itemAt hits BALANCE at its centre and the left-hand gap stays free") {
+        val rect = ChatPanelLayout.balanceButton
+        ChatPanelLayout.itemAt(rect.x + rect.w / 2f, rect.y + rect.h / 2f) == ChatPanelItem.BALANCE &&
+            ChatPanelLayout.rect(ChatPanelItem.BALANCE) == rect &&
+            ChatPanelLayout.itemAt(0.332f, 0.8086f) == null
+    }
+    check("BALANCE fits its rect at line type, where it would not at value type") {
+        val (_, _, w, _) = formRectPx(ChatPanelLayout.balanceButton, 1024, 512)
+        val lineWidth = "BALANCE".length * 6 * pxScale(2, 512)
+        val valueWidth = "BALANCE".length * 6 * pxScale(3, 512)
+        lineWidth <= w && valueWidth > w
+    }
+    check("chat panel render draws the BALANCE button label, teal while idle") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.balanceButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("chat panel render dims BALANCE while a refresh is out and still labels it") {
+        val pixels = renderChatPanelPixels(ChatPanelState(balanceRefreshing = true), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.balanceButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 24, 90, 84) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("a successful reply clears the asking narration while a refresh is out") {
+        balanceRefreshStatusAfterLanding(BALANCE_STATUS_ASKING, false, 1000L, true) == ("" to false)
+    }
+    check("a failed reply answers nothing, so the asking narration stands") {
+        balanceRefreshStatusAfterLanding(BALANCE_STATUS_ASKING, false, 1000L, false) ==
+            (BALANCE_STATUS_ASKING to false)
+    }
+    check("a reply with no refresh out clears nothing") {
+        balanceRefreshStatusAfterLanding(BALANCE_STATUS_ASKING, false, 0L, true) ==
+            (BALANCE_STATUS_ASKING to false)
+    }
+    check("a landing never wipes another status") {
+        balanceRefreshStatusAfterLanding("PAYING L$ 50...", false, 1000L, true) ==
+            ("PAYING L$ 50..." to false) &&
+            balanceRefreshStatusAfterLanding("NOT CONNECTED", true, 1000L, true) ==
+            ("NOT CONNECTED" to true)
+    }
+    check("a late successful reply answers the timeout's NO ANSWER") {
+        balanceRefreshStatusAfterLanding(BALANCE_STATUS_NO_ANSWER, true, 1000L, true) == ("" to false)
+    }
+    check("an asking refresh past 30 s reads NO ANSWER, an error") {
+        balanceRefreshStatusAfterTimeout(BALANCE_STATUS_ASKING, false, 1000L, 1000L + 30_000L) ==
+            (BALANCE_STATUS_NO_ANSWER to true)
+    }
+    check("an asking refresh inside its window keeps narrating") {
+        balanceRefreshStatusAfterTimeout(BALANCE_STATUS_ASKING, false, 1000L, 1000L + 29_999L) ==
+            (BALANCE_STATUS_ASKING to false)
+    }
+    check("a timeout with no refresh out names nothing") {
+        balanceRefreshStatusAfterTimeout(BALANCE_STATUS_ASKING, false, 0L, 1000L + 60_000L) ==
+            (BALANCE_STATUS_ASKING to false)
+    }
+    check("a timeout never wipes another status") {
+        balanceRefreshStatusAfterTimeout("PAYING L$ 50...", false, 1000L, 1000L + 60_000L) ==
+            ("PAYING L$ 50..." to false)
+    }
+    check("the balance refresh timeout is the family's 30 s slow-grid bound") {
+        BALANCE_REFRESH_TIMEOUT_MS == 30_000L
     }
 
     println()

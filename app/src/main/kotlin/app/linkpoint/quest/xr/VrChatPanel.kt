@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, or TELEPORT. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, TELEPORT, or BALANCE. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -97,10 +97,26 @@ enum class ChatPanelItem {
      * carries no badge: there is nothing to count in a
      * teleport. It sits on the bottom row, right of DONE: the
      * top row is full and the bottom row's left half is the
-     * inventory's, so this is the last free slot on the chat
-     * view — the next view lives inside another view.
+     * inventory's. The bottom row's left-hand gap — between
+     * INVENTORY and DONE — is the last free slot on the chat
+     * view: BALANCE (M6 step 106) took the right-hand gap
+     * between DONE and TELEPORT, so the next view lives inside
+     * another view.
      */
     TELEPORT,
+    /**
+     * Re-asks the wearer's L$ balance from the grid (M6 step
+     * 106 — docs/M6-BALANCE-REFRESH.md): the same
+     * MoneyBalanceRequest the connect sends once per connect,
+     * on demand. It sits on the bottom row, in the right-hand
+     * gap between DONE and TELEPORT: the balance is what the
+     * pay flow validates against, and the chat view is the hub
+     * the wearer reaches the profile from — every other panel
+     * is full, and the left-hand gap stays free. It draws
+     * dimmed while a refresh is out (the in-flight guard's
+     * idiom), and a tap while one is out sends nothing.
+     */
+    BALANCE,
 }
 
 /**
@@ -164,6 +180,19 @@ object ChatPanelLayout {
      * it, and the log area.
      */
     val teleportButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * BALANCE — bottom row, in the right-hand gap between DONE
+     * and TELEPORT (M6 step 106): re-asks the wearer's L$
+     * balance from the grid. The gap is 0.1016 wide (104 px at
+     * 1024) — the label ("BALANCE", 7 characters) fits at line
+     * type (7 × 6 × 2 px = 84 px at 512 tall) with room, where
+     * it would not at value type (126 px). It sits clear of
+     * DONE (which ends at 0.6172), TELEPORT (which starts at
+     * 0.7188), the composer row above it, and the log area.
+     * The left-hand gap — between INVENTORY and DONE — stays
+     * free: the last free slot on the chat view.
+     */
+    val balanceButton = PanelRect(0.6172f, 0.7656f, 0.1016f, 0.0859f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -176,6 +205,7 @@ object ChatPanelLayout {
         ChatPanelItem.FRIENDS -> friendButton
         ChatPanelItem.INVENTORY -> inventoryButton
         ChatPanelItem.TELEPORT -> teleportButton
+        ChatPanelItem.BALANCE -> balanceButton
     }
 
     /**
@@ -216,6 +246,8 @@ data class ChatPanelState(
     val friendUnanswered: Int = 0,
     /** "Pyn is typing..." — the IM thread view's presence line (M6 step 7); blank when nobody is typing. */
     val typingLine: String = "",
+    /** A manual balance refresh is out (M6 step 106) — the BALANCE button draws dimmed while it is. */
+    val balanceRefreshing: Boolean = false,
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -462,6 +494,34 @@ fun renderChatPanelPixels(
         }
         val teleportY = ty + (th - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "TELEPORT", valueScale, tx + tw / 2, teleportY, BUTTON_TEXT)
+
+        // BALANCE — bottom row, in the right-hand gap between
+        // DONE and TELEPORT, re-asks the wearer's L$ balance
+        // (M6 step 106). The label draws at line type — the
+        // rect is 104 px wide at 1024 and "BALANCE" is 84 px
+        // at line type, where it would not fit at value type.
+        // Dimmed while a refresh is out (the in-flight guard's
+        // idiom), so a tap then sends nothing and the wearer
+        // sees it is already asking. The sub-views hide it:
+        // they are already inside the chat's views.
+        val (bx, by, bw, bh) = intArrayOf(
+            (ChatPanelLayout.balanceButton.x * width).toInt(),
+            (ChatPanelLayout.balanceButton.y * height).toInt(),
+            (ChatPanelLayout.balanceButton.w * width).toInt(),
+            (ChatPanelLayout.balanceButton.h * height).toInt(),
+        )
+        val balanceHovered = state.hover?.let { ChatPanelLayout.balanceButton.contains(it.u, it.v) } ?: false
+        val balanceFill = when {
+            state.balanceRefreshing -> BUTTON_FILL_BUSY
+            balanceHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx, by, bw, bh, balanceFill)
+        if (balanceHovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val balanceY = by + (bh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "BALANCE", lineScale, bx + bw / 2, balanceY, BUTTON_TEXT)
     }
 
     // PROFILE — top-right, the IMS button's rect (M6 step 46):

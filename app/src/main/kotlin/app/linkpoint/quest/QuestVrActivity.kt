@@ -154,6 +154,10 @@ import app.linkpoint.quest.xr.ProfilePanelHit
 import app.linkpoint.quest.xr.ProfilePanelLayout
 import app.linkpoint.quest.xr.ProfilePanelState
 import app.linkpoint.quest.xr.VrBalance
+import app.linkpoint.quest.xr.BALANCE_STATUS_ASKING
+import app.linkpoint.quest.xr.BALANCE_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.balanceRefreshStatusAfterLanding
+import app.linkpoint.quest.xr.balanceRefreshStatusAfterTimeout
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
@@ -1056,6 +1060,21 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var balance: VrBalance = VrBalance.EMPTY
+
+    /**
+     * When the manual balance refresh went out (M6 step 106 —
+     * docs/M6-BALANCE-REFRESH.md), or 0 when none is out: the
+     * clock the frame tick ages out (past 30 s the chat view's
+     * status line reads "NO ANSWER") and the MoneyBalanceReply
+     * listener clears when a successful reply lands. Volatile,
+     * like balance: the loop thread writes it (the BALANCE tap)
+     * and the region scope reads it (the listener, through the
+     * UI-thread post), and the frame tick reads it on the loop
+     * thread. A fresh login clears it with the balance — a new
+     * account never inherits the old one's outstanding refresh.
+     */
+    @Volatile
+    private var balanceRequestedAtMs: Long = 0
 
     /**
      * The one payment in flight (M6 pay, step 49 —
@@ -5416,6 +5435,7 @@ class QuestVrActivity : Activity() {
                 groupUnread = groupLog.totalUnread,
                 offerUnanswered = offerLog.totalUnanswered,
                 friendUnanswered = friendLog.totalUnanswered,
+                balanceRefreshing = balanceRequestedAtMs != 0L,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -7841,6 +7861,9 @@ class QuestVrActivity : Activity() {
                     // The TELEPORT button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
                     ChatPanelItem.TELEPORT -> return
+                    // The BALANCE button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT (M6 step 106).
+                    ChatPanelItem.BALANCE -> return
                 }
                 return
             }
@@ -8090,6 +8113,9 @@ class QuestVrActivity : Activity() {
                     // The TELEPORT button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
                     ChatPanelItem.TELEPORT -> return
+                    // The BALANCE button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT (M6 step 106).
+                    ChatPanelItem.BALANCE -> return
                 }
                 return
             }
@@ -8517,6 +8543,7 @@ class QuestVrActivity : Activity() {
                     teleportStatus = ""
                     teleportStatusError = false
                 }
+                ChatPanelItem.BALANCE -> refreshBalanceFromChat()
             }
             return
         }
@@ -9427,6 +9454,35 @@ class QuestVrActivity : Activity() {
             keyboard.reset()
             captureStatus = ""
         }
+    }
+
+    /**
+     * Re-asks the wearer's L$ balance from the grid (M6 step
+     * 106 — docs/M6-BALANCE-REFRESH.md) — loop thread. The
+     * BALANCE button on the chat view's bottom row sends the
+     * same MoneyBalanceRequest the connect sends once per
+     * connect (the base's `refreshBalance()`), and the chat
+     * view's status line narrates it ("ASKING BALANCE...")
+     * until a successful reply lands — the listener clears
+     * the narration then, and the flat status line already
+     * shows the new balance — or the frame tick ages it out
+     * ("NO ANSWER" past 30 s). One refresh at a time: a tap
+     * while one is out sends nothing — the button draws
+     * dimmed while the request is outstanding, so the wearer
+     * sees it is already asking. A send with nowhere to go
+     * (not connected) says so and sets no clock.
+     */
+    private fun refreshBalanceFromChat() {
+        if (balanceRequestedAtMs != 0L) return
+        val sent = regionConnect?.requestMoneyBalance() ?: false
+        if (!sent) {
+            chatStatus = "NOT CONNECTED"
+            chatStatusError = true
+            return
+        }
+        balanceRequestedAtMs = System.currentTimeMillis()
+        chatStatus = BALANCE_STATUS_ASKING
+        chatStatusError = false
     }
 
     /**
@@ -10419,6 +10475,33 @@ class QuestVrActivity : Activity() {
                 inspectRequestedAtMs = 0
                 inspectObjectId?.let { objectInspect = objectInspect.markFailed(it) }
             }
+        }
+    }
+
+    /**
+     * Applies the manual balance refresh's timeout on the frame
+     * tick (M6 step 106 — docs/M6-BALANCE-REFRESH.md) — loop
+     * thread, riding the frame loop beside
+     * `onRecordRequestTick` (the profile/inspector timeout's
+     * own tick). A refresh whose reply never lands ages out
+     * past 30 s with "NO ANSWER" on the chat view's status
+     * line, and the clock clears so the wearer retries. The
+     * tick runs whether the chat view is up or not — closing
+     * the panel does not cancel the grid's request, and the
+     * narration stands across close, so a refresh out when
+     * the wearer closes still resolves instead of sticking
+     * the clock. A reply landing late still clears the line
+     * through the listener (the aged-out narration is the
+     * same request's narration).
+     */
+    private fun onBalanceRefreshTick() {
+        val (text, error) = balanceRefreshStatusAfterTimeout(
+            chatStatus, chatStatusError, balanceRequestedAtMs, System.currentTimeMillis(),
+        )
+        if (text != chatStatus || error != chatStatusError) {
+            chatStatus = text
+            chatStatusError = error
+            balanceRequestedAtMs = 0
         }
     }
 
@@ -15075,8 +15158,11 @@ class QuestVrActivity : Activity() {
                                         // frame it ages out — and (M6 step
                                         // 92) a live typing episode's start
                                         // is re-sent before the peer's
-                                        // 15-second expiry clears it.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick() },
+                                        // 15-second expiry clears it — and
+                                        // (M6 step 106) a manual balance
+                                        // refresh whose reply never comes
+                                        // times out the same way.
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -15718,8 +15804,14 @@ class QuestVrActivity : Activity() {
                         // account never reads the old one's
                         // balance — the connect re-requests it
                         // and the line reads "L$ —" until the
-                        // answer lands.
+                        // answer lands. A manual refresh's clock
+                        // goes with it too (M6 step 106): a new
+                        // account never inherits the old one's
+                        // outstanding refresh, and the chat
+                        // view's asking narration goes with the
+                        // login's status clears above.
                         balance = VrBalance.EMPTY
+                        balanceRequestedAtMs = 0
                         // A payment in flight and its notice go
                         // with it too (M6 step 49): a new
                         // account never confirms the old one's
@@ -16930,6 +17022,36 @@ class QuestVrActivity : Activity() {
                                 // reply, notice or not.
                                 onMoneyBalance = { reply ->
                                     balance = balance.withReply(reply)
+                                    // A manual balance refresh's
+                                    // answer (M6 step 106 —
+                                    // docs/M6-BALANCE-REFRESH.md):
+                                    // a successful reply is the
+                                    // refresh's answer — the
+                                    // balance is fresh now — so
+                                    // the chat view's asking
+                                    // narration clears on the UI
+                                    // thread (the pay-notice
+                                    // rewrite's shape) and the
+                                    // clock clears with it. A
+                                    // failed reply answers
+                                    // nothing: the narration
+                                    // stands until the frame tick
+                                    // ages it out. An unasked
+                                    // reply with no refresh out
+                                    // clears nothing — the clock
+                                    // is 0, so the rule stands
+                                    // pat.
+                                    runOnUiThread {
+                                        val (text, error) =
+                                            balanceRefreshStatusAfterLanding(
+                                                chatStatus, chatStatusError,
+                                                balanceRequestedAtMs, reply.success,
+                                            )
+                                        chatStatus = text
+                                        chatStatusError = error
+                                        if (reply.success) balanceRequestedAtMs = 0
+                                        renderStatus()
+                                    }
                                     // A purchase is classified first
                                     // (M6 object buy, step 95 —
                                     // docs/M6-OBJECT-BUY.md): the

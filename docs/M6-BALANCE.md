@@ -79,7 +79,7 @@ and the status line reads it.
 - Surfacing payment notices ("L$ 50 from Pyn") on the status
   line — the fields are already in the decoded reply; the
   display is a later chunk.
-- A manual refresh from VR (a BALANCE button or a refresh
-  gesture) — `requestMoneyBalance()` is public and ready for
-  it.
+- A manual refresh from VR landed as step 106
+  (docs/M6-BALANCE-REFRESH.md): the chat view's BALANCE
+  button re-asks the balance on demand.
 - First run on a Quest.

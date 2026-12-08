@@ -72,6 +72,10 @@ the zero UUID.
 - `tools/ProbeHarness.kt`: section 185 (7 checks) + the
   section-172 decode check now pinning the carry + the
   feed Messages blob pin + the new import.
+- `docs/M6-EVENT-SEARCH.md` + `docs/M6-EVENT-STATUS.md`:
+  the two stale blank-name-skip notes corrected (the
+  step-126 doc's "skip stands" and "still skips" lines, and
+  the step-118 doc's harness paragraph).
 - `docs/SEAM.md`: the Messages entry.
 - `hidden_files/verify.sh`: the step-131 header note.
 

@@ -18,7 +18,9 @@ reading block 0. The vendored `DirEventsReply` decode now
 reads it the base's way:
 
 1. The decode reads the results exactly as before (the
-   blank-name skip stands — see below), then reads the
+   blank-name skip stood until M6 step 131, which dropped
+   it — docs/M6-EVENT-BLANK-NAMES.md — so a blank-named
+   event now lists under "UNNAMED"), then reads the
    status as `if (r.remaining >= 1 && r.u8() > 0) r.s32()
    else 0`: block 0's value when the reply carries a
    StatusData block, 0 when it carries none or the block
@@ -66,14 +68,14 @@ base's way), the same divergence class as the step-16
 port; docs/SEAM.md records the new blob
 `241592d1b40a12d813f6c8b051794f8bbbde3183`. `Wire.kt` is
 untouched — no new message id, no number moved — and the
-harness's feed Wire blob pin stands. Two vendored
-imperfections stay, not fixed in the trunk (the family
+harness's feed Wire blob pin stands. One vendored
+imperfection stays, not fixed in the trunk (the family
 rule — corrections live in the shell's docs):
 
-- The vendored decode still skips blank-name hits; the
-  base keeps them. The harness pins the skip (section
-  172), and a blank-named event still never reaches the
-  list. Carrying blank names is a later chunk.
+- The vendored decode carried a blank-name skip until M6
+  step 131 dropped it (docs/M6-EVENT-BLANK-NAMES.md) — the
+  base keeps every hit, and the shell now does too, listing
+  a blank-named event under "UNNAMED".
 - The vendored `Messages.kt` docstring on `dirFindQuery`
   still says events ride "flags 8" — the stale pre-1.21
   form, noted in the step-118 doc. The builder takes the

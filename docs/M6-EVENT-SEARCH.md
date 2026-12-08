@@ -185,7 +185,9 @@ paging at nine — 20 results in 3 pages); the wire (dirFindQuery body
 field-for-field — Low 31 + reliable, AgentData + QueryID + str1 "u|0|Jazz" +
 flags = 117440544 + start = 0, 66 bytes for the packed text — the str1 NUL
 included; the number relations DirFindQuery 31, DirEventsReply == DirPeopleReply
-+ 1; DirEventsReply decode including the blank-name skip); the connect
++ 1; DirEventsReply decode including the blank-name skip
+until M6 step 131 dropped it — the decode now carries a
+blank-name hit, section 172 pins the carry); the connect
 (searchEventsByName sends + returns the query id; null + sends nothing when not
 connected / no circuit / blank; the listener delivery + the null-listener drop);
 the panel (EVENTS hit at the title-row rect, null beside it, the render differing

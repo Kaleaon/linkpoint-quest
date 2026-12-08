@@ -1,6 +1,7 @@
 # M6, step 96 — the profile picture (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote — see below). Still
+Landed Dec 7, 2026 (remote
+7575b2a397fd60d56679cb068ffb1fd124f565ba). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The profile step (step 46, docs/M6-PROFILE.md) kept the

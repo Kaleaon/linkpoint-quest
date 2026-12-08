@@ -1,6 +1,6 @@
 # M6, step 99 — publish-flags toggles on our own profile from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote —). Still
+Landed Dec 7, 2026 (remote a5c3804735b337b025750da10d0e984d9babc9c7). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The Flags word rode the profile record since step 86

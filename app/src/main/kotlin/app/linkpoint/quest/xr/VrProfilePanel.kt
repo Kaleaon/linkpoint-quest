@@ -414,9 +414,9 @@ fun profileEditFirstLifeVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstL
  * first-life tab shows ([showFirstLife]) — the box
  * carries the first-life picture there, and only our own
  * record is ours to re-picture. The profile tab's box
- * never opens it: the profile picture is a separate
- * field (`imageId`), a separate later chunk — and a
- * peer's box never opens it either. RETRY needs no
+ * opens the profile picture picker instead (M6 step 101 —
+ * docs/M6-OWN-PROFILE-PICTURE.md), never this one — and a
+ * peer's box never opens either. RETRY needs no
  * record and REFRESH needs a peer, so the box never
  * shares its tap with them; the edit band's buttons are
  * below it, so it never shares its tap with those
@@ -424,6 +424,23 @@ fun profileEditFirstLifeVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstL
  */
 fun profileEditFirstLifePictureVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstLife: Boolean): Boolean =
     entry != null && isOwn && showFirstLife
+
+/**
+ * Whether the profile view's picture box opens the
+ * profile picture picker (M6 step 101 —
+ * docs/M6-OWN-PROFILE-PICTURE.md): exactly while the
+ * profile has a record on show ([entry] non-null) and is
+ * the wearer's own ([isOwn]) and the profile tab shows
+ * (not [showFirstLife]) — the box carries the profile
+ * picture there, and only our own record is ours to
+ * re-picture. The first-life tab's box opens the
+ * first-life picture picker instead (M6 step 100), never
+ * this one — and a peer's box never opens either. The two
+ * visibility rules are disjoint by tab, so one tap on the
+ * box can never open both pickers.
+ */
+fun profileEditProfilePictureVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstLife: Boolean): Boolean =
+    entry != null && isOwn && !showFirstLife
 
 /**
  * The profile view's layout in panel fractions — the one
@@ -659,10 +676,17 @@ object ProfilePanelLayout {
      * on it opens the texture picker; while it hides, the box
      * is no hit — the box never overlaps another rect, so the
      * check's position is only a guard.
+     * [editProfilePictureVisible] is the
+     * [profileEditProfilePictureVisible] rule for the open
+     * profile: the same box, the same hit, on the profile
+     * tab instead of the first-life one — the two rules are
+     * disjoint by tab, so the box opens one picker or the
+     * other, never both, and the hit reads the same either
+     * way.
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -672,7 +696,7 @@ object ProfilePanelLayout {
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
         if (publishTogglesVisible && publishButton.contains(u, v)) return ProfilePanelHit.TogglePublish
         if (publishTogglesVisible && matureButton.contains(u, v)) return ProfilePanelHit.ToggleMaturePublish
-        if (editFirstLifePictureVisible && pictureBox.contains(u, v)) return ProfilePanelHit.Picture
+        if ((editFirstLifePictureVisible || editProfilePictureVisible) && pictureBox.contains(u, v)) return ProfilePanelHit.Picture
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (editFirstLifeVisible && retryButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
@@ -870,14 +894,15 @@ fun renderProfilePanelPixels(
             )
             val outline = pxScale(2, height)
             drawRectOutline(pixels, width, height, qx, qy, qw, qh, outline, BOX_BORDER)
-            // The picture edit (M6 step 100): the box wears
-            // the hover outline while the first-life picture
+            // The picture edit (M6 steps 100 + 101): the box
+            // wears the hover outline while either picture
             // picker is one tap away — our own first-life tab
-            // — so the wearer sees the picture is tappable
-            // before tapping it. A peer's box, or our own on
-            // the profile tab, never wears it: the box is
+            // or our own profile tab — so the wearer sees
+            // the picture is tappable before tapping it. A
+            // peer's box never wears it: the box is
             // display-only there.
-            val pictureEditable = profileEditFirstLifePictureVisible(entry, state.isOwn, state.showFirstLife)
+            val pictureEditable = profileEditFirstLifePictureVisible(entry, state.isOwn, state.showFirstLife) ||
+                profileEditProfilePictureVisible(entry, state.isOwn, state.showFirstLife)
             val pictureHovered = pictureEditable &&
                 (state.hover?.let { ProfilePanelLayout.pictureBox.contains(it.u, it.v) } ?: false)
             if (pictureHovered) {

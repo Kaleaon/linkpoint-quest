@@ -60,10 +60,10 @@ first-life picture new.
   is the stock viewer's own affordance: tap the picture
   to change it. The box wears the hover outline while
   the picker is one tap away, so the wearer sees it is
-  tappable before tapping it; a peer's box, or our own
-  on the profile tab, never wears it — the box is
-  display-only there, and the profile picture (`imageId`)
-  is a separate later chunk. The box rect overlaps no
+  tappable before tapping it; a peer's box never wears
+  it — the box is display-only there. The profile tab's
+  box opens the profile picture picker instead (M6 step
+  101 — docs/M6-OWN-PROFILE-PICTURE.md). The box rect overlaps no
   other hit, so its position in `hitAt` is only a guard.
 - The activity wiring (`QuestVrActivity.kt`): the
   first-life picture picker state (`firstLifePictureOpen`
@@ -98,9 +98,9 @@ first-life picture new.
 
 ## What is NOT here
 
-- Editing the profile picture (`imageId`): the box on
-  the profile tab stays display-only — the same picker
-  shape, a different field, a later chunk.
+- Editing the profile picture (`imageId`): landed as
+  step 101 (docs/M6-OWN-PROFILE-PICTURE.md) — the same
+  picker shape, a different field.
 - Clearing the first-life picture (back to the zero id):
   the picker lists textures only, so there is no row
   that clears — a later chunk.

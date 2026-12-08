@@ -722,12 +722,20 @@ import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_TITLE
 import app.linkpoint.quest.xr.FirstLifePicturePick
 import app.linkpoint.quest.xr.FirstLifePictureTap
+import app.linkpoint.quest.xr.PROFILE_PICTURE_PICKER_EMPTY_TEXT
+import app.linkpoint.quest.xr.PROFILE_PICTURE_PICKER_TITLE
+import app.linkpoint.quest.xr.ProfilePicturePick
+import app.linkpoint.quest.xr.ProfilePictureTap
 import app.linkpoint.quest.xr.TEXTURES_FOLDER_TYPE
 import app.linkpoint.quest.xr.TEXTURE_ASSET_TYPE
 import app.linkpoint.quest.xr.firstLifePictureRows
 import app.linkpoint.quest.xr.firstLifePictureTap
 import app.linkpoint.quest.xr.profileEditFirstLifePictureVisible
+import app.linkpoint.quest.xr.profileEditProfilePictureVisible
+import app.linkpoint.quest.xr.profilePictureRows
+import app.linkpoint.quest.xr.profilePictureTap
 import app.linkpoint.quest.xr.validateFirstLifePicture
+import app.linkpoint.quest.xr.validateProfilePicture
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.VrGroupNotices
 import app.linkpoint.quest.xr.attachmentTap
@@ -29616,7 +29624,7 @@ fun main(args: Array<String>) {
             ProfilePanelLayout.hitAt(0.14f, 0.06f, firstLifeVisible = true, editFirstLifePictureVisible = true) == ProfilePanelHit.FirstLife &&
             ProfilePanelLayout.hitAt(0.5f, 0.8086f, editFirstLifePictureVisible = true) == ProfilePanelHit.Back
     }
-    check("profile render: the picture box wears the hover outline only on our own first-life tab") {
+    check("profile render: the picture box wears the hover outline on our own first-life tab, never on a peer's") {
         fun rendered(isOwn: Boolean, showFirstLife: Boolean, hover: LoginFormHover?) = renderProfilePanelPixels(
             ProfilePanelState(
                 displayName = "Pyn", entry = firstLifeEntry(),
@@ -29627,7 +29635,112 @@ fun main(args: Array<String>) {
         val boxHover = LoginFormHover(0.8789f, 0.1875f)
         !rendered(true, true, boxHover).contentEquals(rendered(true, true, null)) &&
             rendered(false, true, boxHover).contentEquals(rendered(false, true, null)) &&
-            rendered(true, false, boxHover).contentEquals(rendered(true, false, null))
+            rendered(false, false, boxHover).contentEquals(rendered(false, false, null))
+    }
+
+    // --- 155. M6, step 101 — edit our own profile picture
+    // from VR (docs/M6-OWN-PROFILE-PICTURE.md): the
+    // first-life tab's picture box opened its picker in
+    // step 100, and the profile tab's box stayed
+    // display-only — this step closes that gap, the same
+    // picker shape on the other field. A texture row
+    // pictures that texture through the same
+    // AvatarPropertiesUpdate (Low 174) the text edits ride,
+    // carrying the whole record back with only the profile
+    // picture new. The picker is the move-folder picker's
+    // shape over the open inventory folder, opening at the
+    // Textures system folder when the skeleton knows it;
+    // only folders and textures list, a texture with no
+    // asset id never appears, and the pick is by asset id,
+    // never by name.
+    val pictureNewImage = UUID.fromString("16161616-1616-1616-1616-161616161616")
+    check("PROFILE_PICTURE_PICKER_TITLE reads PROFILE PICTURE") {
+        PROFILE_PICTURE_PICKER_TITLE == "PROFILE PICTURE" &&
+            PROFILE_PICTURE_PICKER_EMPTY_TEXT == "EMPTY FOLDER"
+    }
+    check("profile picture rows list folders first then textures only, in name order, with the inventory view's labels") {
+        val rows = profilePictureRows(pictureInventory(), invRoot)
+        rows.map { it.label } == listOf(
+            "Objects /", "Textures /", "Zebra (Texture)",
+        ) &&
+            rows[0].folderId == invObjects && rows[1].folderId == invTextures &&
+            rows[2].folderId == invItemZebra
+    }
+    check("profile picture rows on an unknown folder, or with no inventory, list nothing") {
+        profilePictureRows(pictureInventory(), UUID.fromString("12121212-1212-1212-1212-121212121212")).isEmpty() &&
+            profilePictureRows(VrInventory.EMPTY, invRoot).isEmpty()
+    }
+    check("profilePictureTap resolves a folder row to Folder, a texture row to Picture with its asset id, and a stale id to Unknown") {
+        val inv = pictureInventory()
+        profilePictureTap(inv, invRoot, invTextures) == ProfilePictureTap.Folder(invTextures) &&
+            profilePictureTap(inv, invRoot, invItemZebra) ==
+            ProfilePictureTap.Picture(ProfilePicturePick(invItemZebra, invItemAsset, "Zebra")) &&
+            profilePictureTap(inv, invRoot, pictureChairId) == ProfilePictureTap.Unknown &&
+            profilePictureTap(inv, invRoot, invItemApple) == ProfilePictureTap.Unknown &&
+            profilePictureTap(inv, invRoot, UUID.fromString("15151515-1515-1515-1515-151515151515")) == ProfilePictureTap.Unknown
+    }
+    check("profilePictureTap reads a blank texture name as its asset-type label") {
+        val renamed = pictureInventory().withRenamed(invItemZebra, "")
+        profilePictureTap(renamed, invRoot, invItemZebra) ==
+            ProfilePictureTap.Picture(ProfilePicturePick(invItemZebra, invItemAsset, "Texture"))
+    }
+    check("validateProfilePicture refuses only the picture the grid already shows") {
+        val entry = firstLifeEntry()
+        validateProfilePicture(entry, profileImageId) == "PICTURE UNCHANGED" &&
+            validateProfilePicture(entry, pictureNewImage) == null
+    }
+    check("region connect sends our profile picture as a reliable AvatarPropertiesUpdate; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            profileFirstLifeId, "First life.", 3L,
+        )
+        val sent = rc.updateOwnProfilePicture(entry, pictureNewImage)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 135 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == pictureNewImage && r?.uuid() == profileFirstLifeId &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.updateOwnProfilePicture(entry, pictureNewImage)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("profileEditProfilePictureVisible shows the box tap exactly on our own profile tab") {
+        profileEditProfilePictureVisible(firstLifeEntry(), true, false) &&
+            !profileEditProfilePictureVisible(firstLifeEntry(), false, false) &&
+            !profileEditProfilePictureVisible(firstLifeEntry(), true, true) &&
+            !profileEditProfilePictureVisible(null, true, false)
+    }
+    check("profile layout: the picture box hits on either tab's picker, and never steals the toggle or BACK") {
+        ProfilePanelLayout.hitAt(0.8789f, 0.1875f, editProfilePictureVisible = true) == ProfilePanelHit.Picture &&
+            ProfilePanelLayout.hitAt(0.8789f, 0.1875f) == null &&
+            ProfilePanelLayout.hitAt(0.8789f, 0.1875f, editFirstLifePictureVisible = true, editProfilePictureVisible = true) == ProfilePanelHit.Picture &&
+            ProfilePanelLayout.hitAt(0.14f, 0.06f, firstLifeVisible = true, editProfilePictureVisible = true) == ProfilePanelHit.FirstLife &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8086f, editProfilePictureVisible = true) == ProfilePanelHit.Back
+    }
+    check("profile render: the picture box wears the hover outline on our own profile tab too, never on a peer's") {
+        fun rendered(isOwn: Boolean, showFirstLife: Boolean, hover: LoginFormHover?) = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = isOwn, showFirstLife = showFirstLife, hover = hover,
+            ),
+            1024, 512,
+        )
+        val boxHover = LoginFormHover(0.8789f, 0.1875f)
+        !rendered(true, false, boxHover).contentEquals(rendered(true, false, null)) &&
+            rendered(false, false, boxHover).contentEquals(rendered(false, false, null)) &&
+            !rendered(true, true, boxHover).contentEquals(rendered(true, true, null))
     }
 
     println()

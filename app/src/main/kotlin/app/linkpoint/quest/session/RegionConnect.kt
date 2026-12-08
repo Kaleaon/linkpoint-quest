@@ -3198,6 +3198,41 @@ class RegionConnect(
     }
 
     /**
+     * Rewrite our own profile picture (M6 own-profile
+     * edit, step 101 — docs/M6-OWN-PROFILE-PICTURE.md):
+     * the first-life picture edit's shape, on the profile
+     * picture instead of the first-life one — a reliable
+     * AvatarPropertiesUpdate (Low 174) carrying the cached
+     * entry's whole record back — its first-life picture,
+     * about text, first-life about text and profile URL
+     * unchanged, the publish flags as the reply's Flags
+     * word read them — with only the profile picture new,
+     * the picked texture's asset id. The dataserver sends
+     * no reply to an update; the caller re-requests the
+     * profile (the step-85 refresh) so the panel shows the
+     * grid's record once it lands — and the caller updates
+     * the cached entry's picture id first, so the box
+     * fetches the new picture the same frame (the step-99
+     * publish-toggle rule). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     */
+    fun updateOwnProfilePicture(entry: ProfileEntry, imageId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarPropertiesUpdate(
+                agentId(), sessionId(),
+                imageId, entry.flImageId,
+                entry.aboutText,
+                entry.flAboutText,
+                allowPublishOf(entry.flags), maturePublishOf(entry.flags),
+                entry.profileUrl,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Ask the simulator for one object's properties (M6
      * object inspector, step 81 —
      * docs/M6-OBJECT-INSPECT.md): a reliable

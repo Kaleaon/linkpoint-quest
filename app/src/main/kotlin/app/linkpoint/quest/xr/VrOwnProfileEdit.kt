@@ -5,7 +5,15 @@ package app.linkpoint.quest.xr
  * from VR (docs/M6-OWN-PROFILE-EDIT.md) — and step 87, the
  * profile URL the same way (docs/M6-OWN-PROFILE-URL.md) —
  * and step 98, the first-life about text the same way
- * (docs/M6-OWN-PROFILE-FIRST-LIFE.md).
+ * (docs/M6-OWN-PROFILE-FIRST-LIFE.md) — and step 99, the
+ * publish flags the same way
+ * (docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the two booleans
+ * the reply's Flags word carries — allow-publish (bit 0) and
+ * mature-publish (bit 1) — become two one-tap toggles
+ * flanking BACK on the profile view, the group-notice
+ * toggle's shape (M6, step 64): one tap flips the flag and
+ * sends the same AvatarPropertiesUpdate carrying the whole
+ * record back, the record following the send.
  *
  * Pure Kotlin, no Android imports: the wearer opens their
  * own profile — a group member list names them like any
@@ -78,6 +86,55 @@ fun allowPublishOf(flags: Long): Boolean = flags and PROFILE_FLAGS_ALLOW_PUBLISH
 
 /** The reply's Flags word as the update's MaturePublish — bit 1, other bits ignored. */
 fun maturePublishOf(flags: Long): Boolean = flags and PROFILE_FLAGS_MATURE_PUBLISH != 0L
+
+/**
+ * The Flags word with allow-publish set or cleared (M6,
+ * step 99): bit 0 follows [allowPublish], every other bit
+ * stands — a toggle of one flag can never flip the other,
+ * or any bit the reply carried that the shell never names.
+ */
+fun flagsWithAllowPublish(flags: Long, allowPublish: Boolean): Long =
+    if (allowPublish) flags or PROFILE_FLAGS_ALLOW_PUBLISH
+    else flags and PROFILE_FLAGS_ALLOW_PUBLISH.inv()
+
+/**
+ * The Flags word with mature-publish set or cleared (M6,
+ * step 99): bit 1 follows [maturePublish], every other bit
+ * stands — the allow bit's mirror.
+ */
+fun flagsWithMaturePublish(flags: Long, maturePublish: Boolean): Long =
+    if (maturePublish) flags or PROFILE_FLAGS_MATURE_PUBLISH
+    else flags and PROFILE_FLAGS_MATURE_PUBLISH.inv()
+
+/**
+ * Whether the profile view shows the publish toggles (M6,
+ * step 99 — docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): exactly
+ * while the profile has a record on show ([entry] non-null)
+ * and is the wearer's own ([isOwn]) — a peer's publish
+ * choices are theirs, never ours to flip, and a profile
+ * with no record has no flags to show. The toggles flank
+ * BACK on the BACK row, so they draw on both tabs — the
+ * flags are the profile's, not the tab's.
+ */
+fun profilePublishTogglesVisible(entry: ProfileEntry?, isOwn: Boolean): Boolean =
+    entry != null && isOwn
+
+/**
+ * The PUBLISH toggle's label (M6, step 99): the flag's
+ * state in words, so the button reads as its own
+ * confirmation — "PUBLISH: ON" is 11 chars, "PUBLISH: OFF"
+ * 12, both fitting the toggle's rect at value type.
+ */
+fun publishToggleLabel(allowPublish: Boolean): String =
+    if (allowPublish) "PUBLISH: ON" else "PUBLISH: OFF"
+
+/**
+ * The MATURE toggle's label (M6, step 99): the flag's
+ * state in words — "MATURE: ON" is 10 chars, "MATURE: OFF"
+ * 11, both fitting the toggle's rect at value type.
+ */
+fun matureToggleLabel(maturePublish: Boolean): String =
+    if (maturePublish) "MATURE: ON" else "MATURE: OFF"
 
 /**
  * Refuse an about edit that changes nothing — the grid's

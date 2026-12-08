@@ -525,6 +525,7 @@ import app.linkpoint.quest.xr.profileEditFirstLifeVisible
 import app.linkpoint.quest.xr.profileFirstLifeVisible
 import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePictureVisible
+import app.linkpoint.quest.xr.profilePublishTogglesVisible
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -532,7 +533,11 @@ import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.flagsWithAllowPublish
+import app.linkpoint.quest.xr.flagsWithMaturePublish
 import app.linkpoint.quest.xr.maturePublishOf
+import app.linkpoint.quest.xr.matureToggleLabel
+import app.linkpoint.quest.xr.publishToggleLabel
 import app.linkpoint.quest.xr.validateOwnAbout
 import app.linkpoint.quest.xr.validateOwnFirstLifeAbout
 import app.linkpoint.quest.xr.validateOwnUrl
@@ -29364,6 +29369,127 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.FIRST_LIFE_ABOUT) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.FIRST_LIFE_ABOUT !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.FIRST_LIFE_ABOUT) == "1ST LIFE"
+    }
+
+    // --- 153. M6, step 99 — the publish flags from VR
+    // (docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the reply's
+    // Flags word — bit 0 allow-publish, bit 1 mature-publish
+    // — becomes two one-tap toggles flanking BACK on the
+    // profile view's BACK row, the group-notice toggle's
+    // shape: one tap flips the flag and sends the same
+    // AvatarPropertiesUpdate (Low 174) carrying the whole
+    // record back, the record following the send. This step
+    // also fixes the step-98 wiring: the activity's profile
+    // dispatch never passed editFirstLifeVisible to the hit
+    // test, so EDIT 1ST LIFE drew but could never fire —
+    // its tap fell through to the halves, silent on the
+    // first-life tab.
+    check("publish flags compose one bit at a time, the other bit standing") {
+        flagsWithAllowPublish(3L, false) == 2L &&
+            flagsWithAllowPublish(2L, true) == 3L &&
+            flagsWithMaturePublish(3L, false) == 1L &&
+            flagsWithMaturePublish(1L, true) == 3L &&
+            flagsWithAllowPublish(0L, false) == 0L &&
+            flagsWithMaturePublish(0L, true) == 2L &&
+            allowPublishOf(flagsWithAllowPublish(2L, true)) &&
+            maturePublishOf(flagsWithMaturePublish(1L, true))
+    }
+    check("publishToggleLabel and matureToggleLabel read the flag's state in words") {
+        publishToggleLabel(true) == "PUBLISH: ON" &&
+            publishToggleLabel(false) == "PUBLISH: OFF" &&
+            matureToggleLabel(true) == "MATURE: ON" &&
+            matureToggleLabel(false) == "MATURE: OFF"
+    }
+    check("profilePublishTogglesVisible shows the toggles exactly on our own record") {
+        profilePublishTogglesVisible(firstLifeEntry(), true) &&
+            !profilePublishTogglesVisible(firstLifeEntry(), false) &&
+            !profilePublishTogglesVisible(null, true) &&
+            !profilePublishTogglesVisible(null, false)
+    }
+    check("avatarPropertiesUpdate carries both publish booleans, the rest of the record unchanged") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val out = Messages.avatarPropertiesUpdate(
+            agentId = agent, sessionId = session,
+            imageId = profileImageId, flImageId = flImage,
+            aboutText = "Builder of small worlds.", flAboutText = "First life.",
+            allowPublish = false, maturePublish = false, profileUrl = "https://example.invalid/pyn",
+        )
+        val r = WireReader(out.body)
+        repeat(4) { r.uuid() }
+        out.id == Msg.AvatarPropertiesUpdate && out.reliable && out.body.size == 135 &&
+            r.str2() == "Builder of small worlds." &&
+            r.str1() == "First life." &&
+            r.bool() == false && r.bool() == false &&
+            r.str1() == "https://example.invalid/pyn" && r.remaining == 0
+    }
+    check("region connect sends our publish-flags flip as a reliable AvatarPropertiesUpdate; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            flImage, "First life.", 3L,
+        )
+        val sent = rc.updateOwnProfilePublishFlags(entry, false, true)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 135 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profileImageId && r?.uuid() == flImage &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life." &&
+            r?.bool() == false && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.updateOwnProfilePublishFlags(entry, false, true)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("profile layout: the publish toggles flank BACK, clear of the composer row and the edit band") {
+        val (px, py, pw, ph) = formRectPx(ProfilePanelLayout.publishButton, 1024, 512)
+        val (nx, _, nw, _) = formRectPx(ProfilePanelLayout.matureButton, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(ImPanelLayout.backButton, 1024, 512)
+        val (_, cy, _, ch) = formRectPx(ProfilePanelLayout.offerButton, 1024, 512)
+        val (_, ey, _, _) = formRectPx(ProfilePanelLayout.editAboutButton, 1024, 512)
+        px == 48 && pw == 320 &&
+            nx == 655 && nw == 320 &&
+            px + pw < bx && bx + bw < nx &&
+            py == by && ph == bh &&
+            py > cy + ch && py + ph < ey
+    }
+    check("profile layout: the toggles hit flanking BACK while visible, BACK still hits, silence while hidden") {
+        ProfilePanelLayout.hitAt(0.2031f, 0.8086f, publishTogglesVisible = true) == ProfilePanelHit.TogglePublish &&
+            ProfilePanelLayout.hitAt(0.7969f, 0.8086f, publishTogglesVisible = true) == ProfilePanelHit.ToggleMaturePublish &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8086f, publishTogglesVisible = true) == ProfilePanelHit.Back &&
+            ProfilePanelLayout.hitAt(0.2031f, 0.8086f) == null &&
+            ProfilePanelLayout.hitAt(0.7969f, 0.8086f) == null
+    }
+    check("profile render: the publish toggles draw only on our own profile, teal idle, dimmed while loading") {
+        val own = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), isOwn = true),
+            1024, 512,
+        )
+        val ownLoading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), isOwn = true, loading = true),
+            1024, 512,
+        )
+        val peer = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry()),
+            1024, 512,
+        )
+        formIs(formPx(own, 1024, 60, 414), 45, 212, 191) &&
+            formIs(formPx(own, 1024, 670, 414), 45, 212, 191) &&
+            formIs(formPx(ownLoading, 1024, 60, 414), 24, 90, 84) &&
+            formIs(formPx(ownLoading, 1024, 670, 414), 24, 90, 84) &&
+            !formIs(formPx(peer, 1024, 60, 414), 45, 212, 191) &&
+            !formIs(formPx(peer, 1024, 670, 414), 45, 212, 191)
     }
 
     println()

@@ -43,7 +43,11 @@ import kotlin.math.max
  * 1ST LIFE full width in that same band, drawn only while the
  * open profile is the wearer's own AND the first-life tab
  * shows (M6, step 98 — docs/M6-OWN-PROFILE-FIRST-LIFE.md),
- * the rewrite of their own first-life about text. A blank field
+ * the rewrite of their own first-life about text — and
+ * PUBLISH / MATURE flanking BACK on the BACK row, drawn only
+ * while the open profile is the wearer's own (M6, step 99 —
+ * docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md), the one-tap flip of
+ * the publish flags the reply's Flags word carries. A blank field
  * reads "-" — never a blank row, and never an invented
  * value: a blank born-on is no date, a zero partner id is
  * no partner (the PARTNER row reads "-" either way — the
@@ -175,7 +179,7 @@ data class ProfilePanelState(
     val showFirstLife: Boolean = false,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, or 1ST LIFE. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, or MATURE. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -297,6 +301,27 @@ sealed interface ProfilePanelHit {
      * the renderer draws on.
      */
     object Refresh : ProfilePanelHit
+    /**
+     * PUBLISH — flips our own allow-publish flag (M6, step
+     * 99): one tap, the group-notice toggle's shape — the
+     * AvatarPropertiesUpdate goes out with the flag flipped
+     * and the record follows the send, so the button reads
+     * its new state the same frame. The button draws only
+     * while the open profile is the wearer's own with a
+     * record on show — the hit still lands on a peer's
+     * profile (the rect is geometry, not state), and the
+     * activity answers it with silence, never with a flip
+     * of someone else's flags — the dispatch guards on the
+     * same own-and-record rule the renderer draws on.
+     */
+    object TogglePublish : ProfilePanelHit
+    /**
+     * MATURE — flips our own mature-publish flag (M6, step
+     * 99): PUBLISH's mirror, on the flag's bit 1 instead of
+     * bit 0 — the same one-tap send, the same draw-only-
+     * while-our-own rule, the same silence on a peer.
+     */
+    object ToggleMaturePublish : ProfilePanelHit
 }
 
 /**
@@ -371,9 +396,13 @@ fun profileEditFirstLifeVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstL
  * wrapped ABOUT lines 176..260, URL 292
  * — OFFER TELEPORT left, MUTE middle and PAY right at y
  * 320..372, the composer row in thirds (M6, steps 47, 53
- * and 49) — BACK at y 392..436, the form's button rect, EDIT
- * ABOUT the left half and EDIT URL the right half at y
- * 440..472 in the free band between BACK and the status line
+ * and 49) — BACK at y 392..436, the form's button rect,
+ * PUBLISH at x 48..368 and MATURE at x 656..976 on the same
+ * row, flanking BACK by the composer's 24 px gap (M6, step
+ * 99 — drawn only while the open profile is our own with a
+ * record on show), EDIT ABOUT the left half and EDIT URL
+ * the right half at y 440..472 in the free band between BACK
+ * and the status line
  * (M6, step 86 for ABOUT, step 87 for URL — drawn only while
  * the open profile is our own), EDIT 1ST LIFE full width in
  * that same band at y 440..472 while the open profile is our
@@ -480,6 +509,36 @@ object ProfilePanelLayout {
     val friendButton = PanelRect(0.7441f, 0.625f, 0.2090f, 0.1016f)
 
     /**
+     * PUBLISH — the allow-publish toggle (M6, step 99 —
+     * docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the left flank
+     * of the BACK row, 320×44 px at the default panel size
+     * (x 48..368, y 392..436) — BACK spans x 392..632 on the
+     * same row, so the toggle clears it by the composer's
+     * 24 px gap, and the composer row ends at y 372 while
+     * the edit band starts at y 440, so it covers nothing
+     * the view already draws. It draws only while the open
+     * profile is the wearer's own with a record on show
+     * ([profilePublishTogglesVisible]) — the flags are the
+     * profile's, not the tab's, so it shows on both tabs.
+     * "PUBLISH: OFF" is 12 chars, so it fits at value type
+     * like the other buttons' labels.
+     */
+    val publishButton = PanelRect(0.0469f, 0.7656f, 0.3125f, 0.0859f)
+
+    /**
+     * MATURE — the mature-publish toggle (M6, step 99 —
+     * docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the right flank
+     * of the BACK row, 320×44 px at the default panel size
+     * (x 656..976, y 392..436) — BACK ends at x 632 on the
+     * same row, so the toggle clears it by the composer's
+     * 24 px gap, the same rule as PUBLISH on the left. It
+     * draws on the same own-and-record rule, on both tabs,
+     * and "MATURE: OFF" is 11 chars, so it fits at value
+     * type like PUBLISH's label.
+     */
+    val matureButton = PanelRect(0.6406f, 0.7656f, 0.3125f, 0.0859f)
+
+    /**
      * EDIT ABOUT — the left half of the free band between
      * BACK and the status line (M6, step 86): the band is 42 px
      * at the default panel size, so one 32 px row fits with
@@ -548,10 +607,16 @@ object ProfilePanelLayout {
      * before them — a tap in the band edits the first-life
      * text instead of reaching an edit button that is not
      * drawn; while it hides, the halves hit as before.
+     * [publishTogglesVisible] is the [profilePublishTogglesVisible]
+     * rule for the open profile: while PUBLISH and MATURE show,
+     * a tap on their rects — flanking BACK on the BACK row,
+     * clear of every other rect — flips the flag; while they
+     * hide, the rects are no hit, and BACK still hits between
+     * them — the toggles never cover BACK.
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -559,6 +624,8 @@ object ProfilePanelLayout {
         if (muteButton.contains(u, v)) return ProfilePanelHit.Mute
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
+        if (publishTogglesVisible && publishButton.contains(u, v)) return ProfilePanelHit.TogglePublish
+        if (publishTogglesVisible && matureButton.contains(u, v)) return ProfilePanelHit.ToggleMaturePublish
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (editFirstLifeVisible && retryButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
@@ -905,6 +972,59 @@ fun renderProfilePanelPixels(
         pixels, width, height, if (state.isFriend) "FRIEND" else "ADD FRIEND",
         composerScale, fx + fw / 2, friendY, BUTTON_TEXT,
     )
+
+    // PUBLISH / MATURE (M6 step 99): teal, flanking BACK on
+    // the BACK row — the left and right flanks of the row
+    // BACK centres. Drawn only while the open profile is the
+    // wearer's own with a record on show, so a peer's profile
+    // leaves the flanks empty and BACK reads centred, as
+    // before — and on both tabs, the flags being the
+    // profile's, not the tab's. The labels read the flags'
+    // state ("PUBLISH: ON" / "MATURE: OFF"), so each button
+    // is its own confirmation; dimmed while a request is in
+    // flight — the tap is inert then (the activity's dispatch
+    // guards on the same loading flag), so the button never
+    // promises a flip it will not make.
+    if (profilePublishTogglesVisible(entry, state.isOwn) && entry != null) {
+        val allowPublish = allowPublishOf(entry.flags)
+        val maturePublish = maturePublishOf(entry.flags)
+        val (tx, ty, tw, th) = intArrayOf(
+            (ProfilePanelLayout.publishButton.x * width).toInt(),
+            (ProfilePanelLayout.publishButton.y * height).toInt(),
+            (ProfilePanelLayout.publishButton.w * width).toInt(),
+            (ProfilePanelLayout.publishButton.h * height).toInt(),
+        )
+        val publishHovered = state.hover?.let { ProfilePanelLayout.publishButton.contains(it.u, it.v) } ?: false
+        val publishFill = when {
+            state.loading -> BUTTON_FILL_BUSY
+            publishHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx, ty, tw, th, publishFill)
+        if (publishHovered && !state.loading) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val publishY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, publishToggleLabel(allowPublish), valueScale, tx + tw / 2, publishY, BUTTON_TEXT)
+        val (nx, ny, nw, nh) = intArrayOf(
+            (ProfilePanelLayout.matureButton.x * width).toInt(),
+            (ProfilePanelLayout.matureButton.y * height).toInt(),
+            (ProfilePanelLayout.matureButton.w * width).toInt(),
+            (ProfilePanelLayout.matureButton.h * height).toInt(),
+        )
+        val matureHovered = state.hover?.let { ProfilePanelLayout.matureButton.contains(it.u, it.v) } ?: false
+        val matureFill = when {
+            state.loading -> BUTTON_FILL_BUSY
+            matureHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, nx, ny, nw, nh, matureFill)
+        if (matureHovered && !state.loading) {
+            drawRectOutline(pixels, width, height, nx, ny, nw, nh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val matureY = ny + (nh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, matureToggleLabel(maturePublish), valueScale, nx + nw / 2, matureY, BUTTON_TEXT)
+    }
 
     // BACK: teal, centred under the rows.
     val (bx, by, bw, bh) = intArrayOf(

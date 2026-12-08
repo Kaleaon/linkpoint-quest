@@ -165,8 +165,10 @@ import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.VrProfilePictures
 import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.profileEditFirstLifeVisible
 import app.linkpoint.quest.xr.profileFirstLifeVisible
 import app.linkpoint.quest.xr.profilePictureIdFor
+import app.linkpoint.quest.xr.profilePublishTogglesVisible
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -358,6 +360,10 @@ import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.validateOwnAbout
 import app.linkpoint.quest.xr.validateOwnFirstLifeAbout
 import app.linkpoint.quest.xr.validateOwnUrl
+import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.maturePublishOf
+import app.linkpoint.quest.xr.flagsWithAllowPublish
+import app.linkpoint.quest.xr.flagsWithMaturePublish
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
 import app.linkpoint.quest.xr.RoleDeleteTap
@@ -6446,7 +6452,31 @@ class QuestVrActivity : Activity() {
             // carries the same rule the renderer draws on.
             val firstLifeVisible = retryPeer != null &&
                 profileFirstLifeVisible(profiles.entryFor(retryPeer))
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible)) {
+            // M6 step 98 — EDIT 1ST LIFE shows exactly while
+            // the open profile is our own AND the first-life
+            // tab shows, so the hit test carries the same rule
+            // the renderer draws on. This was missing until
+            // step 99: the dispatch passed only the first
+            // three flags, so the button drew but its tap
+            // fell through to the halves — silent on the
+            // first-life tab — and the first-life edit could
+            // never fire from the live panel.
+            val editFirstLifeVisible = retryPeer != null &&
+                profileEditFirstLifeVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowFirstLife,
+                )
+            // M6 step 99 — PUBLISH / MATURE show exactly while
+            // the open profile is our own with a record on
+            // show, so the hit test carries the same rule the
+            // renderer draws on.
+            val publishTogglesVisible = retryPeer != null &&
+                profilePublishTogglesVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                )
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -6535,6 +6565,19 @@ class QuestVrActivity : Activity() {
                     // of the wrong text — the mirror of the
                     // step-97 guards above it.
                     if (profileShowFirstLife) editOwnFirstLifeAboutFromProfile()
+                }
+                ProfilePanelHit.TogglePublish -> {
+                    // M6 step 99 — one tap flips our own
+                    // allow-publish flag and sends the update;
+                    // the hit test already gated on our own
+                    // profile with a record, so the toggle
+                    // never flips a peer's flags.
+                    toggleOwnProfilePublishFlag(mature = false)
+                }
+                ProfilePanelHit.ToggleMaturePublish -> {
+                    // M6 step 99 — the allow toggle's mirror,
+                    // on the mature-publish flag instead.
+                    toggleOwnProfilePublishFlag(mature = true)
                 }
                 ProfilePanelHit.Retry -> {
                     // M6 step 93 — RETRY re-asks the grid for
@@ -10647,6 +10690,70 @@ class QuestVrActivity : Activity() {
         ownFirstLifeDraft = ""
         ownFirstLifeCursor = 0
         profileStatus = "1ST LIFE SAVED"
+        profileStatusError = false
+        profiles = profiles.markLoading(peer)
+        regionConnect?.requestProfile(peer)
+    }
+
+    /**
+     * Flips one of our own publish flags (M6, step 99 —
+     * docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md) — loop thread.
+     * The group-notice toggle's shape (M6, step 64), not
+     * the edit arms': one tap flips the flag and sends —
+     * no keyboard, no draft, no second tap. [mature] false
+     * flips allow-publish (bit 0), true flips
+     * mature-publish (bit 1); the other flag rides
+     * unchanged, and the cached entry's whole record rides
+     * back with only the two booleans new. A peer's profile
+     * never reaches here with a flip: the buttons draw only
+     * while the open profile is our own with a record, and
+     * a tap on a peer's flanks returns silently. No entry
+     * (the profile never loaded) refuses with "NO PROFILE
+     * LOADED". A tap while a request is in flight is inert
+     * — the buttons dim then, so the tap promises nothing
+     * (the RETRY / REFRESH guard): a reply landing after
+     * the flip would overwrite the toggled flags with the
+     * pre-toggle record, and the re-ask below would have
+     * to flip them back. A send with nowhere to go (not
+     * connected) says "NOT CONNECTED", red, and sends
+     * nothing, leaving the flags standing. A sent flip
+     * updates the cached entry's flags at once — the record
+     * follows the send, so the button reads its new state
+     * the same frame — says "PUBLISH ON" / "PUBLISH OFF" /
+     * "MATURE ON" / "MATURE OFF", and re-asks the profile,
+     * the edit arms' shape, so the grid's record confirms
+     * it once the reply lands. The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread may
+     * call it.
+     */
+    private fun toggleOwnProfilePublishFlag(mature: Boolean) {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        val entry = profiles.entryFor(peer)
+        if (entry == null) {
+            profileStatus = "NO PROFILE LOADED"
+            profileStatusError = true
+            return
+        }
+        if (profiles.isLoading(peer)) return
+        val nextAllow = if (mature) allowPublishOf(entry.flags) else !allowPublishOf(entry.flags)
+        val nextMature = if (mature) !maturePublishOf(entry.flags) else maturePublishOf(entry.flags)
+        val sent = regionConnect?.updateOwnProfilePublishFlags(entry, nextAllow, nextMature) ?: false
+        if (!sent) {
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+            return
+        }
+        val newFlags = flagsWithMaturePublish(
+            flagsWithAllowPublish(entry.flags, nextAllow), nextMature,
+        )
+        profiles = profiles.withEntry(entry.copy(flags = newFlags))
+        profileStatus = when {
+            mature && nextMature -> "MATURE ON"
+            mature -> "MATURE OFF"
+            nextAllow -> "PUBLISH ON"
+            else -> "PUBLISH OFF"
+        }
         profileStatusError = false
         profiles = profiles.markLoading(peer)
         regionConnect?.requestProfile(peer)

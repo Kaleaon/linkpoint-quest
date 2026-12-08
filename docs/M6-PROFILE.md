@@ -113,12 +113,15 @@ on a panel one tap past the conversation.
   profile sends the AvatarPropertiesUpdate (Low 174) with
   the whole record back, only the about new. Editing the
   profile URL landed as step 87
-  (docs/M6-OWN-PROFILE-URL.md), and the first-life text as
+  (docs/M6-OWN-PROFILE-URL.md), the first-life text as
   step 98 (docs/M6-OWN-PROFILE-FIRST-LIFE.md) — EDIT 1ST
   LIFE full width in the edit band on our own first-life
-  tab, the same update with only the first-life about new.
-  Editing the first-life picture or the publish flags from
-  VR is still a later chunk.
+  tab, the same update with only the first-life about new —
+  and the publish flags as step 99
+  (docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md) — PUBLISH and
+  MATURE toggles flanking BACK on our own profile, one tap
+  flipping one flag bit through the same update. Editing
+  the first-life picture from VR is still a later chunk.
 - Profiles from anywhere but a thread: the radar and the
   friends list both open threads, so the profile is one tap
   past any of them — no second entry point was added.

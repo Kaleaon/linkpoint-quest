@@ -3123,6 +3123,46 @@ class RegionConnect(
     }
 
     /**
+     * Flip our own publish flags (M6 own-profile edit, step
+     * 99 — docs/M6-OWN-PROFILE-PUBLISH-FLAGS.md): the
+     * about / URL / first-life edits' shape, on the Flags
+     * word instead of a text field — a reliable
+     * AvatarPropertiesUpdate (Low 174) carrying the cached
+     * entry's whole record back — its image id, first-life
+     * image id, about text, first-life about text and
+     * profile URL unchanged — with only the two publish
+     * booleans new, the caller's values, never the reply's
+     * Flags word re-read (the caller composed the new word
+     * already). The dataserver sends no reply to an update;
+     * the caller re-requests the profile (the step-85
+     * refresh) so the panel shows the grid's record once it
+     * lands — and the caller updates the cached entry's
+     * flags first, so the toggle flips the same frame (the
+     * step-64 group-notice toggle's rule). Returns false —
+     * and sends nothing — when not CONNECTED or with no
+     * circuit.
+     */
+    fun updateOwnProfilePublishFlags(
+        entry: ProfileEntry,
+        allowPublish: Boolean,
+        maturePublish: Boolean,
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarPropertiesUpdate(
+                agentId(), sessionId(),
+                entry.imageId, entry.flImageId,
+                entry.aboutText,
+                entry.flAboutText,
+                allowPublish, maturePublish,
+                entry.profileUrl,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Ask the simulator for one object's properties (M6
      * object inspector, step 81 —
      * docs/M6-OBJECT-INSPECT.md): a reliable

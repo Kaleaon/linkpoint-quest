@@ -14519,7 +14519,15 @@ class QuestVrActivity : Activity() {
      * resets to the root, and the wearer browses it again from
      * the chat view's INVENTORY button next time. The point
      * picker goes with it too (M6 step 17) — an unworn pick
-     * is not a wear, so it closes with the view.
+     * is not a wear, so it closes with the view. The rest of
+     * the panel views go with it too (M6 step 115 —
+     * docs/M6-REST-EXIT-VR.md): the object-pay view, the mute
+     * list, the membership list with its leave arm, the notices
+     * view with its composer and attachment picker, the members
+     * view with its role-assign picker, and the roles view with
+     * its powers view, powers editor, role create and its delete
+     * / rename / description / title arms — each with its own
+     * close block, in this step's shape, view by view.
      */
     private fun closeChatPanel() {
         chatOpen = false
@@ -14667,6 +14675,148 @@ class QuestVrActivity : Activity() {
         landmarkCursor = 0
         sitOpen = false
         sitStatus = ""
+        // The object-pay view goes with it too (M6, step 109)
+        // — it is a sub-view of the inspector, so it closes
+        // with the chat panel; closePayObjectView is its own
+        // close block (the selection, the draft and the status
+        // clear with the view, so reopening starts from the
+        // price's suggestion again). A payment already sent is
+        // untouched — its confirmation still lands on the
+        // inspector's status line.
+        closePayObjectView()
+        // The mute-list view goes with it too (M6, step 37) —
+        // it is a sub-view of the inventory view, so it closes
+        // with the chat panel; the mute set stands, and the
+        // wearer opens it again from the inventory view's
+        // MUTED button. The status stands across a panel close
+        // (M6 step 115): it names a send that already landed
+        // or failed ("UNMUTED <name>"), and the teardown
+        // clears it — the dialog / question / offer / friend
+        // statuses' rule.
+        muteListOpen = false
+        muteListRowId = null
+        // The membership list goes with it too (M6, step 55) —
+        // it is a sub-view of the group view, so it closes with
+        // the chat panel; the membership stands, and the wearer
+        // opens it again from the group list's MEMBERSHIP
+        // button. The status stands across a panel close for
+        // the teardown (M6 step 115, the send-names rule).
+        groupMembershipOpen = false
+        membershipGroupId = null
+        membershipPage = 0
+        // The leave arm goes with it too (M6, step 54) — a
+        // live confirm never stands while the panel is down
+        // (the FriendRemove arm's rule, M6 step 50: BACK
+        // clears only the pending mark, closing the view
+        // disarms outright — and closeChatPanel closes the
+        // view). The in-flight leave ([leavingGroupId]) is
+        // untouched — the reply still lands. The pay-group
+        // doc's "like the leave arm" aside reads the other
+        // way for this arm; the group-pay arm itself follows
+        // its own explicit rule below and stands across a
+        // panel close instead.
+        groupLeave = GroupLeave.EMPTY
+        // The group-notices view goes with it too (M6, step
+        // 57) — it is a sub-view of the membership detail, so
+        // it closes with the chat panel; the notices store
+        // stands, and the wearer opens it again from the
+        // detail's NOTICES button. The status stands across a
+        // panel close for the teardown (M6 step 115).
+        groupNoticesOpen = false
+        noticesGroupId = null
+        noticesNoticeId = null
+        noticesPage = 0
+        // The notice composer goes with it too (M6, step 61)
+        // — it is a sub-view of the notices view, so it closes
+        // with the chat panel; the DRAFTS stand, across a
+        // panel close and across Exit VR (the step-61 doc's
+        // explicit rule — a long-form draft for a group, and
+        // re-entering VR returns to the same login), clearing
+        // only on a fresh login, a group leave, or a
+        // successful send. Only the view flag closes here.
+        noticeComposeOpen = false
+        // The attachment picker goes with it too (M6, step
+        // 62) — it opened over the composer, so it closes
+        // with it; the picked attachment stands with the
+        // composer's draft (it is part of the notice being
+        // composed), and only the picker's navigation closes
+        // here.
+        noticeAttachOpen = false
+        noticeAttachFolderId = null
+        noticeAttachPage = 0
+        noticeAttachStatus = ""
+        noticeAttachStatusError = false
+        noticeAttachLoadingFolder = null
+        // The group-members view goes with it too (M6, step
+        // 66) — it is a sub-view of the membership detail, so
+        // it closes with the chat panel; the members store
+        // stands, and the wearer opens it again from the
+        // detail's MEMBERS button. The status stands across a
+        // panel close for the teardown (M6 step 115). The
+        // role-assign picker goes with it (M6, step 67): it
+        // opened over the member, and the panel is down.
+        groupMembersOpen = false
+        membersGroupId = null
+        membersMemberId = null
+        membersPage = 0
+        rolesAssignOpen = false
+        rolesAssignPage = 0
+        // The group-roles view goes with it too (M6, step
+        // 70) — it is a sub-view of the membership detail, so
+        // it closes with the chat panel; the roles store
+        // stands, and the wearer opens it again from the
+        // detail's ROLES button. The status stands across a
+        // panel close for the teardown (M6 step 115).
+        groupRolesOpen = false
+        rolesGroupId = null
+        rolesRoleId = null
+        rolesPage = 0
+        // The role's powers view goes with it too (M6, step
+        // 71) — it opened over the role detail, and the panel
+        // is down.
+        rolesPowersOpen = false
+        rolesPowersPage = 0
+        // The role-delete arm goes with it too (M6, step 73)
+        // — a live confirm never stands while the panel is
+        // down (the view-closing disarm, the FriendRemove
+        // arm's rule).
+        roleDelete = RoleDelete.EMPTY
+        // The role-rename draft goes with it too (M6, step
+        // 73) — it clears on the detail closing, so a draft
+        // for a role nobody is looking at anymore never
+        // applies to another one.
+        roleRenameDraft = ""
+        roleRenameCursor = 0
+        roleRenameRoleId = null
+        // The role-description / role-title drafts go with it
+        // too (M6, step 75) — BACK clears the edit state with
+        // the view, and the panel closing is the view closing.
+        roleDescriptionDraft = ""
+        roleDescriptionCursor = 0
+        roleDescriptionRoleId = null
+        roleTitleDraft = ""
+        roleTitleCursor = 0
+        roleTitleRoleId = null
+        // The role-creation composer goes with it too (M6,
+        // step 74) — it opened over the role list, and the
+        // panel is down. The DRAFT stands across a panel close
+        // (the chat draft's rule, the step-74 doc's own words:
+        // it clears on a fresh login, a leave, or a
+        // successful create) and dies in the teardown with the
+        // VR session; only the view flags and the picker's page
+        // close here.
+        roleCreateOpen = false
+        roleCreatePickOpen = false
+        roleCreatePage = 0
+        // The live role's powers editor goes with it too (M6,
+        // step 76) — BACK returns to the powers view with the
+        // draft cleared, so reopening starts on the role's
+        // current mask, and the panel closing is the editor
+        // closing.
+        rolesPowersEditOpen = false
+        rolePowersDraft = RolePowersDraft.EMPTY
+        rolePowersDraftRoleId = null
+        rolesPowersEditPage = 0
         inventoryFolderId = null
         closePointPicker()
         inventoryStatus = ""
@@ -15693,7 +15843,15 @@ class QuestVrActivity : Activity() {
                     // arms and pickers, inspector with its buy
                     // arm, dialog, question, inventory with its
                     // pickers, teleport, lure, group-invite,
-                    // landmark, sit). The teardown used to
+                    // landmark, sit — and, since M6 step 115, the
+                    // object-pay view, the mute list, the
+                    // membership list with its leave arm, the
+                    // notices view with its composer and
+                    // attachment picker, the members view with its
+                    // role-assign picker, and the roles view with
+                    // its powers view, powers editor, role create
+                    // and its delete / rename / description /
+                    // title arms). The teardown used to
                     // duplicate only part of that list, which is
                     // how the dialog, question, inspector, offer,
                     // friend, friends-list, group-invite,
@@ -15782,6 +15940,55 @@ class QuestVrActivity : Activity() {
                     offerStatusError = false
                     friendStatus = ""
                     friendStatusError = false
+                    // The rest of the panel views' statuses go with
+                    // it too (M6 step 115): membership, notices,
+                    // members, roles and the mute list — each names
+                    // a send that already landed or failed ("LEFT
+                    // <name>", "SENT — <subject>", "EJECTED
+                    // <name>", "RENAMED <name>", "UNMUTED <name>",
+                    // or the refusal), and the stores stand, so the
+                    // wearer reads them again from their views next
+                    // time. closeChatPanel keeps them across a panel
+                    // close, but Exit VR ends the session, so they
+                    // die here — the dialog / question / offer /
+                    // friend statuses' rule.
+                    membershipStatus = ""
+                    membershipStatusError = false
+                    noticesStatus = ""
+                    noticesStatusError = false
+                    membersStatus = ""
+                    membersStatusError = false
+                    rolesStatus = ""
+                    rolesStatusError = false
+                    muteListStatus = ""
+                    muteListStatusError = false
+                    // The group-pay arm goes with it too (M6 steps
+                    // 108/109): a standing payment draft can never
+                    // fire later by surprise (the memo doc's rule),
+                    // and the arm is unsent text from the old VR
+                    // session — closeChatPanel leaves it standing
+                    // across a panel close (the step-108 doc's
+                    // explicit rule), but Exit VR ends the session,
+                    // so it dies here. A payment already sent is
+                    // untouched — its confirmation still lands on
+                    // the flat status line.
+                    groupPayArmed = false
+                    groupPayDraft = ""
+                    groupPayCursor = 0
+                    groupPayMemoDraft = ""
+                    groupPayMemoCursor = 0
+                    // The role-creation draft goes with it too (M6,
+                    // step 74): a short draft, the chat draft's rule
+                    // (the step-74 doc's own words) — it stands
+                    // across a panel close and dies with the VR
+                    // session. The notice composer's drafts do NOT
+                    // die here: the step-61 doc says they stand
+                    // across Exit VR, a deliberate exception for a
+                    // long-form draft, and the picked attachment
+                    // stands with them.
+                    roleCreateName = ""
+                    roleCreateCursor = 0
+                    roleCreatePowers = RoleCreatePowers.EMPTY
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall

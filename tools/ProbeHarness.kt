@@ -31425,6 +31425,122 @@ fun main(args: Array<String>) {
         }
     }
 
+    // --- 169. M6, step 115 — the rest of the panel views go
+    // with the panel on Exit VR (docs/M6-REST-EXIT-VR.md):
+    // the object-pay view, the mute list, the membership list,
+    // the notices view, the members view and the roles view
+    // had no close block in closeChatPanel, so they survived
+    // Exit VR (M6 step 114's named gap). The teardown now
+    // closes them through closeChatPanel — and clears the
+    // statuses closeChatPanel keeps across a panel close,
+    // because Exit VR ends the session: a status names a send
+    // that already landed or failed. The teardown assignments
+    // are activity code, so the harness pins the state they
+    // must leave: a set status shows on the status line, and
+    // a cleared one shows nothing, like a view that never
+    // reported. The two drafts the close keeps stand on
+    // purpose — the notice composer's (the step-61 doc's
+    // explicit across-Exit-VR rule) and the role-create
+    // composer's across a panel close (the chat draft's rule,
+    // dying in the teardown) — so the harness pins that a
+    // typed draft shows in its box and a cleared one reads
+    // the hint, like a composer never typed into.
+    check("membership, notices, members, roles, mute-list and object-pay render: a set status shows on the status line, cleared it shows nothing") {
+        val membershipSet = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST, status = "LEFT FURRIES"), 1024, 512,
+        )
+        val membershipCleared = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST), 1024, 512,
+        )
+        val noticesSet = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.LIST, status = "SENT DANCE NIGHT"), 1024, 512,
+        )
+        val noticesCleared = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.LIST), 1024, 512,
+        )
+        val membersSet = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.LIST, status = "EJECTED PYN"), 1024, 512,
+        )
+        val membersCleared = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.LIST), 1024, 512,
+        )
+        val rolesSet = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST, status = "RENAMED ALPHA"), 1024, 512,
+        )
+        val rolesCleared = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST), 1024, 512,
+        )
+        val muteSet = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.LIST, status = "UNMUTED VENDOR 1"), 1024, 512,
+        )
+        val muteCleared = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.LIST), 1024, 512,
+        )
+        val paySet = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice = payPrice(50, listOf(10, 25)), objectName = "Vendor", status = "PAYMENT SENT"), 1024, 512,
+        )
+        val payCleared = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice = payPrice(50, listOf(10, 25)), objectName = "Vendor"), 1024, 512,
+        )
+        // The status line is centred at y 0.935 of the panel
+        // on all six views — STATUS_TEXT while set, nothing
+        // while cleared — and the cleared render differs from
+        // the set one on every view.
+        listOf(
+            membershipSet to membershipCleared,
+            noticesSet to noticesCleared,
+            membersSet to membersCleared,
+            rolesSet to rolesCleared,
+            muteSet to muteCleared,
+            paySet to payCleared,
+        ).all { (set, cleared) ->
+            formCount(set, 1024, 0, 470, 1024, 22, 203, 213, 225) > 0 &&
+                formCount(cleared, 1024, 0, 470, 1024, 22, 203, 213, 225) == 0 &&
+                !set.contentEquals(cleared)
+        }
+    }
+    check("notice composer render: a typed draft shows in the boxes, cleared it reads the hints like a fresh composer") {
+        val typed = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(subject = "Dance night", subjectCursor = 11, body = "Friday at 8pm", bodyCursor = 14, groupName = "Furries of the Grid"), 1024, 512,
+        )
+        val cleared = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(groupName = "Furries of the Grid"), 1024, 512,
+        )
+        val (sx, sy, sw, sh) = formRectPx(GroupNoticeSendLayout.subjectBox, 1024, 512)
+        val (mx, my, mw, mh) = formRectPx(GroupNoticeSendLayout.messageBox, 1024, 512)
+        // The draft draws in VALUE_TEXT inside each box; a
+        // cleared draft draws no VALUE_TEXT there beyond the
+        // caret, and draws the LABEL_TEXT hint instead — which
+        // a typed draft never shows.
+        formCount(typed, 1024, sx, sy, sw, sh, 235, 240, 245) >
+            formCount(cleared, 1024, sx, sy, sw, sh, 235, 240, 245) &&
+            formCount(typed, 1024, mx, my, mw, mh, 235, 240, 245) >
+            formCount(cleared, 1024, mx, my, mw, mh, 235, 240, 245) &&
+            formCount(cleared, 1024, sx, sy, sw, sh, 203, 213, 225) > 0 &&
+            formCount(typed, 1024, sx, sy, sw, sh, 203, 213, 225) == 0 &&
+            formCount(cleared, 1024, mx, my, mw, mh, 203, 213, 225) > 0 &&
+            formCount(typed, 1024, mx, my, mw, mh, 203, 213, 225) == 0 &&
+            !typed.contentEquals(cleared)
+    }
+    check("role-create composer render: a typed name shows in the box, cleared it reads the hint like a fresh composer") {
+        val typed = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.CREATE, groupName = "Furries of the Grid", createName = "Officer", createCursor = 7, createLit = true), 1024, 512,
+        )
+        val cleared = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.CREATE, groupName = "Furries of the Grid"), 1024, 512,
+        )
+        val (nx, ny, nw, nh) = formRectPx(GroupRolesCreateLayout.nameBox, 1024, 512)
+        // The draft draws in VALUE_TEXT inside the box; a
+        // cleared draft draws no VALUE_TEXT there beyond the
+        // caret, and draws the LABEL_TEXT "ROLE NAME - TAP TO
+        // TYPE" hint instead — which a typed draft never shows.
+        formCount(typed, 1024, nx, ny, nw, nh, 235, 240, 245) >
+            formCount(cleared, 1024, nx, ny, nw, nh, 235, 240, 245) &&
+            formCount(cleared, 1024, nx, ny, nw, nh, 203, 213, 225) > 0 &&
+            formCount(typed, 1024, nx, ny, nw, nh, 203, 213, 225) == 0 &&
+            !typed.contentEquals(cleared)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

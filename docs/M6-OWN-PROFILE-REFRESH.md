@@ -1,6 +1,6 @@
 # M6, step 122 — a manual refresh while our own profile is open (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote TBD). Still
+Landed Dec 8, 2026 (remote 69d4ba26aedfe71cf7d43f2f5330a5c7a92bf754). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Steps 46/85 built the profile and its reopen refresh, step

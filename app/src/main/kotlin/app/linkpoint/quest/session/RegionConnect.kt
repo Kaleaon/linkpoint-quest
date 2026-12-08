@@ -28,6 +28,7 @@ import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
 import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
@@ -55,6 +56,7 @@ import app.linkpoint.quest.xr.MuteListFetchResult
 import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.noticeAttachmentBucket
+import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
@@ -532,6 +534,21 @@ class RegionConnect(
      * posts to the UI thread itself.
      */
     private val onGroupSearchResults: ((Incoming.DirGroupsReply) -> Unit)? = null,
+    /**
+     * Called with each events-directory reply (M6, step 118 —
+     * docs/M6-EVENT-SEARCH.md): the decoded `Incoming
+     * .DirEventsReply` (DirEventsReply, Low 37), as the circuit
+     * delivers it — the answer to a [searchEventsByName] the
+     * activity sent, carrying the query id the search went out
+     * under. The connect delivers every reply to the listener
+     * and the listener matches the query id: a reply for a
+     * search that already timed out or closed is dropped
+     * there, never listed on. Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onEventSearchResults: ((Incoming.DirEventsReply) -> Unit)? = null,
     /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
@@ -2059,6 +2076,17 @@ class RegionConnect(
                 // drops the reply without affecting the
                 // connection.
                 onGroupSearchResults?.invoke(m)
+            }
+            is Incoming.DirEventsReply -> {
+                // An events-directory reply (M6 event search,
+                // step 118 — docs/M6-EVENT-SEARCH.md): the
+                // reply goes to the listener (the activity's
+                // event-search flow, which matches the query
+                // id); the connect itself never answers a
+                // search on its own, and a missing listener
+                // drops the reply without affecting the
+                // connection.
+                onEventSearchResults?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -3651,6 +3679,44 @@ class RegionConnect(
             Messages.dirFindQuery(
                 agentId(), sessionId(), queryId, trimmed,
                 DIR_FIND_FLAGS_GROUPS, 0,
+            ),
+        )
+        return queryId
+    }
+
+    /**
+     * Search the events directory for [text] (M6 event
+     * search, step 118 — docs/M6-EVENT-SEARCH.md): a
+     * reliable DirFindQuery (Low 31) carrying our agent +
+     * session ids, a fresh query id (so the reply can be
+     * matched to its search — the base sends a random UUID
+     * the same way), the packed query text
+     * "u|0|<text>" (in-progress and upcoming events, every
+     * category — the base's `ViewerSession.searchEvents`
+     * shape), flags DATE_EVENTS = 32 plus all maturities,
+     * and query start 0 — the same builder the people and
+     * group searches ride, only the flags and the packed
+     * text differ. The reply arrives as `Incoming
+     * .DirEventsReply` on the [onEventSearchResults]
+     * listener; the caller owns the match (the activity
+     * takes the reply's rows as the grid ordered them, in
+     * the grid's order). Returns the query id the search
+     * went out under, or null — and sends nothing — when
+     * not CONNECTED, with no circuit, or when the text is
+     * blank: a search before the movement completes, or
+     * after a disconnect, has nowhere to go, and the base
+     * refuses an empty search text.
+     */
+    fun searchEventsByName(text: String): UUID? {
+        val c = circuit ?: return null
+        if (state != RegionConnectState.CONNECTED) return null
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return null
+        val queryId = UUID.randomUUID()
+        c.send(
+            Messages.dirFindQuery(
+                agentId(), sessionId(), queryId, packEventSearchText(trimmed),
+                DIR_FIND_FLAGS_EVENTS, 0,
             ),
         )
         return queryId

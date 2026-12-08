@@ -1,0 +1,301 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 118 — the events directory search view
+ * (docs/M6-EVENT-SEARCH.md).
+ *
+ * Pure Kotlin, no Android imports: the search view the
+ * teleport view's EVENTS button opens — a sub-view of the
+ * teleport view (the teleport view stays open underneath
+ * it, like the lure view over the teleport view). The view
+ * shows the grid's answer to an events-directory search
+ * (DirFindQuery, Low 31, flags DATE_EVENTS = 32 plus all
+ * maturities): one row per result — the event's name with
+ * the grid's date string — paged at nine rows, the list
+ * layout's nine, with PREV / BACK / NEXT in the footer
+ * band, the membership list's footer shape. A row tap opens
+ * the event's detail — NAME / DATE / HOST / MATURITY — in
+ * the same panel; BACK returns to the list, and BACK from
+ * the list returns to the teleport view. There is no
+ * teleport from a row yet: the reply carries no position,
+ * and the base carries no EventInfo surface to ask for
+ * one, so the detail is read-only this step and the
+ * teleport is a named follow-up.
+ *
+ * The panel is the same quad swapchain, the same panel
+ * geometry, the same laser + trigger-click pointer as the
+ * form, the keyboard, the capture view, the chat view, the
+ * IM view, the group view, the offer view, the friend view
+ * and the inventory view — no native change rides this step.
+ *
+ * Honesty rules: the list is the grid's last answer, read
+ * each frame — a reply landing while the view is open
+ * replaces the rows at once, and a detail whose event left
+ * the answer falls back to the list, never a dead detail.
+ * The empty states are the search's own: "SEARCHING..."
+ * while the reply is out, "NO EVENTS FOUND" when the grid
+ * answered with none.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many search results one page of the list shows — the list layout's nine rows. */
+const val EVENT_SEARCH_PANEL_VISIBLE_ROWS: Int = 9
+
+/** One search-result row, as the panel draws it: the event id, its name, the grid's date string, and its owner's id. */
+data class EventSearchRow(
+    val eventId: Long,
+    val displayName: String,
+    val date: String,
+    val ownerId: java.util.UUID,
+)
+
+/** One event's detail, as the panel draws it: the name, the grid's date string, the host's resolved name, and the maturity word (null when unknown). */
+data class EventSearchDetail(
+    val name: String,
+    val date: String,
+    val hostName: String,
+    val maturity: String?,
+)
+
+/** One snapshot of the event-search view, as the panel draws it. */
+data class EventSearchPanelState(
+    val rows: List<EventSearchRow> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+    /** True while the grid's answer to the search is out — the rows area reads "SEARCHING...". */
+    val searching: Boolean = false,
+    /** The open event's detail, or null while the list is showing. */
+    val detail: EventSearchDetail? = null,
+)
+
+/** One hit of the event-search list — a result row (by visible index) or a footer button. */
+sealed interface EventSearchPanelHit {
+    /** A tap on the [index]-th visible row — opens that event's detail. */
+    data class Row(val index: Int) : EventSearchPanelHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : EventSearchPanelHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : EventSearchPanelHit
+    /** BACK — returns to the list from a detail, or to the teleport view from the list. */
+    object Back : EventSearchPanelHit
+}
+
+/**
+ * The event-search list's layout in panel fractions — the one
+ * definition the rasterizer draws and [hitAt] hit-tests.
+ * The panel is 1024×512 by default (VrPanelGeometry.DEFAULT);
+ * the fractions are the 1024×512 pixel layout (the rows at y
+ * 48..300 — the IM thread list's area, nine rows at 28 px
+ * pitch — PREV / BACK / NEXT at y 392..436, the form's
+ * button rect, the status line at y 478; the detail at y
+ * 48..300 — the member detail's area, four lines at 28 px
+ * pitch — BACK at y 392..436, the form's button rect), so the
+ * layout survives any panel size.
+ */
+object EventSearchPanelLayout {
+    /** PREV — left of BACK in the footer band, the form's button rect. */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ImPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the form's button rect. */
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /** The event details' area — four lines at 28 px pitch, the member detail's area. */
+    val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+
+    /**
+     * The list hit at a click's UV, or null when the click
+     * lands on no hit (title, gaps, status line). While a
+     * detail is open only BACK is a hit — the rows and the
+     * paging belong to the list, and a tap on them while
+     * the detail is up does nothing. The footer buttons win
+     * over a row — the rects do not overlap, so the order is
+     * only a guard. A non-finite UV is no hit, never a crash.
+     */
+    fun hitAt(u: Float, v: Float, detailOpen: Boolean = false): EventSearchPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return EventSearchPanelHit.Back
+        if (detailOpen) return null
+        if (prevButton.contains(u, v)) return EventSearchPanelHit.Prev
+        if (nextButton.contains(u, v)) return EventSearchPanelHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return EventSearchPanelHit.Row(row)
+    }
+}
+
+/**
+ * Renders the event-search view into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard,
+ * the capture view, the chat view, the IM view, the group
+ * view, the offer view, the friend view and the inventory
+ * view, so the upload swizzles R↔B for a BGRA runtime
+ * exactly like the copy does. [width] / [height] must be
+ * positive (a programming error throws); any size works —
+ * the layout is fractional, the font scales with the height.
+ *
+ * The list: one row per result — its name with the grid's
+ * date string — or the empty hint when the grid answered
+ * with none ("NO EVENTS FOUND"), or "SEARCHING..." while
+ * the reply is out. The title carries the page ("SEARCH
+ * EVENTS (2/3)") when there is more than one. A row longer
+ * than the list area clips to its prefix; a status longer
+ * than the panel clips to its centred prefix.
+ *
+ * The detail: the event's NAME / DATE / HOST / MATURITY,
+ * one line each in the detail area, with BACK alone in the
+ * footer — PREV / NEXT belong to the list, so they draw
+ * nothing while the detail is up.
+ */
+fun renderEventSearchPanelPixels(
+    state: EventSearchPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    val detail = state.detail
+    if (detail != null) {
+        // Title, centred — the detail's own title, no page.
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, "EVENT".take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The details: NAME, DATE, HOST, MATURITY — one line
+        // each in the detail area, the member detail's shape.
+        val (lx, ly, lw) = intArrayOf(
+            (EventSearchPanelLayout.detailArea.x * width).toInt(),
+            (EventSearchPanelLayout.detailArea.y * height).toInt(),
+            (EventSearchPanelLayout.detailArea.w * width).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        val maxChars = max(1, lw / (6 * lineScale))
+        val lines = eventSearchDetailLines(
+            detail.name, detail.date, detail.hostName, detail.maturity,
+        )
+        lines.forEachIndexed { i, line ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, line.take(maxChars),
+                lineScale, lx, y, VALUE_TEXT,
+            )
+        }
+
+        // BACK alone in the footer, centred — the form's
+        // button rect, the chat DONE's spot.
+        drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.backButton, "BACK", false)
+    } else {
+        // Title, centred — with the page when there is more
+        // than one, because the status line belongs to the
+        // search result, not the paging.
+        val title = if (state.pageCount > 1) {
+            "SEARCH EVENTS (${state.page + 1}/${state.pageCount})"
+        } else {
+            "SEARCH EVENTS"
+        }
+        val maxTitleChars = max(1, width / (6 * titleScale))
+        drawTextCentred(
+            pixels, width, height, title.take(maxTitleChars), titleScale,
+            width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+        )
+
+        // The results: one row each, by the grid's order — or
+        // the empty hint when the grid answered with none, or
+        // "SEARCHING..." while the reply is out.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ImPanelLayout.threadArea.x * width).toInt(),
+            (ImPanelLayout.threadArea.y * height).toInt(),
+            (ImPanelLayout.threadArea.w * width).toInt(),
+            (ImPanelLayout.threadArea.h * height).toInt(),
+        )
+        val linePitch = pxScale(14, height) * 2
+        if (state.searching) {
+            drawTextCentred(
+                pixels, width, height, "SEARCHING...", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else if (state.rows.isEmpty()) {
+            drawTextCentred(
+                pixels, width, height, "NO EVENTS FOUND", lineScale,
+                lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+            )
+        } else {
+            val maxChars = max(1, lw / (6 * lineScale))
+            val shown = state.rows.take(EVENT_SEARCH_PANEL_VISIBLE_ROWS)
+            shown.forEachIndexed { i, row ->
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                val text = eventSearchRowText(row.displayName, row.date)
+                drawText(
+                    pixels, width, height, text.take(maxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+        }
+
+        // The footer: PREV / BACK / NEXT. A button past its
+        // end draws dimmed ([BUTTON_FILL_BUSY], the offer
+        // view's dimmed-button idiom); a hovered live button
+        // wears the hover fill + outline.
+        drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.prevButton, "PREV", state.page <= 0)
+        drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.backButton, "BACK", false)
+        drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+    }
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}
+
+/** One teal footer button of the event-search view (PREV / BACK / NEXT). */
+private fun drawFooterButton(
+    state: EventSearchPanelState,
+    pixels: ByteArray,
+    width: Int,
+    height: Int,
+    rect: PanelRect,
+    label: String,
+    dimmed: Boolean,
+) {
+    val valueScale = pxScale(3, height)
+    val (bx, by, bw, bh) = intArrayOf(
+        (rect.x * width).toInt(),
+        (rect.y * height).toInt(),
+        (rect.w * width).toInt(),
+        (rect.h * height).toInt(),
+    )
+    val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+    val fill = when {
+        dimmed -> BUTTON_FILL_BUSY
+        hovered -> BUTTON_FILL_HOVER
+        else -> BUTTON_FILL
+    }
+    fillRect(pixels, width, height, bx, by, bw, bh, fill)
+    if (hovered) {
+        drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val labelY = by + (bh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+}

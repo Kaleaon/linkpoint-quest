@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
@@ -403,6 +404,22 @@ import app.linkpoint.quest.xr.groupSearchPageCount
 import app.linkpoint.quest.xr.groupSearchPageRows
 import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
+import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.EventSearchDetail
+import app.linkpoint.quest.xr.EventSearchPanelHit
+import app.linkpoint.quest.xr.EventSearchPanelLayout
+import app.linkpoint.quest.xr.EventSearchPanelState
+import app.linkpoint.quest.xr.EventSearchReply
+import app.linkpoint.quest.xr.EventSearchRow
+import app.linkpoint.quest.xr.EventSearchSearch
+import app.linkpoint.quest.xr.eventMaturityWord
+import app.linkpoint.quest.xr.eventSearchPageCount
+import app.linkpoint.quest.xr.eventSearchPageRows
+import app.linkpoint.quest.xr.eventSearchTextValid
+import app.linkpoint.quest.xr.eventSearchTimedOut
+import app.linkpoint.quest.xr.renderEventSearchPanelPixels
 import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.GroupMembersDetailHit
 import app.linkpoint.quest.xr.GroupMembersDetailLayout
@@ -1384,6 +1401,54 @@ class QuestVrActivity : Activity() {
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastGroupSearchPixels: ByteArray? = null
     private var lastGroupSearchState: GroupSearchPanelState? = null
+
+    /**
+     * The event-search flow on the teleport view (M6
+     * step 118 — docs/M6-EVENT-SEARCH.md): whether EVENTS
+     * is latched and the text draft the VR keyboard types,
+     * plus the search in flight, the reply it stashed, and
+     * the open detail. Loop-thread only, like the
+     * group-search arm — except the search, the reply and
+     * the open flag, which are @Volatile: the region scope
+     * clears the search when the reply lands and stashes
+     * the resolved reply, while the loop thread writes the
+     * search when it goes out and applies the reply (and
+     * ages the search out) on the frame tick, so one write
+     * swaps the whole value — no torn reads. The first
+     * EVENTS tap latches the arm and opens the keyboard on
+     * EVENT_SEARCH_NAME for the text (the draft starts
+     * blank); DONE returns with the draft standing; the
+     * second EVENTS tap sends the events-directory search.
+     * A result-row tap opens that event's detail (the
+     * event's id — the reply carries the whole hit, and
+     * the detail resolves it from the live results each
+     * frame, falling back to the list when the event left
+     * the answer); BACK from the detail returns to the
+     * list, BACK from the list returns to the teleport
+     * view. Closing the teleport view (BACK, or the chat
+     * panel) closes the search view and clears the draft,
+     * the search, the reply and the detail, so a standing
+     * text or a standing arm can never fire later by
+     * surprise; a fresh login clears it too.
+     */
+    private var eventSearchArmed: Boolean = false
+    private var eventSearchDraft: String = ""
+    private var eventSearchCursor: Int = 0
+    @Volatile
+    private var eventSearchSearch: EventSearchSearch? = null
+    @Volatile
+    private var eventSearchReply: EventSearchReply? = null
+    @Volatile
+    private var eventSearchOpen: Boolean = false
+    private var eventSearchResults: List<DirEventResult> = emptyList()
+    private var eventSearchPage: Int = 0
+    private var eventSearchStatus: String = ""
+    private var eventSearchStatusError: Boolean = false
+    private var eventSearchDetailId: Long? = null
+
+    /** The last search-view pixels and the last panel state rendered from them. */
+    private var lastEventSearchPixels: ByteArray? = null
+    private var lastEventSearchState: EventSearchPanelState? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -3936,6 +4001,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
+                    LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
@@ -3968,6 +4034,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
+                    LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
@@ -5631,6 +5698,59 @@ class QuestVrActivity : Activity() {
             lastHistoryState = state
             return pixels
         }
+        if (eventSearchOpen) {
+            // The event-search view (M6, step 118): the grid's
+            // last answer to the events-directory search, read
+            // from the live values each frame, so a reply
+            // landing while the view is open replaces the rows
+            // at once, and a detail whose event left the answer
+            // falls back to the list, never a dead detail. The
+            // search view sits above the teleport view, which
+            // stays open underneath it — this branch is checked
+            // first, so the search view wins while it is open.
+            // The detail's host name resolves live through the
+            // display-name cache ("Resident" while unresolved),
+            // the way the nameplates do.
+            val search = eventSearchSearch
+            val searching = search != null
+            val rows = eventSearchPageRows(eventSearchResults, eventSearchPage).map {
+                EventSearchRow(
+                    eventId = it.eventId,
+                    displayName = it.name,
+                    date = it.date,
+                    ownerId = it.ownerId,
+                )
+            }
+            val detailHit = eventSearchDetailId?.let { id ->
+                eventSearchResults.firstOrNull { it.eventId == id }
+            }
+            val detail = detailHit?.let {
+                EventSearchDetail(
+                    name = it.name,
+                    date = it.date,
+                    hostName = regionConnect?.displayNames?.names?.get(it.ownerId) ?: "Resident",
+                    maturity = eventMaturityWord(it.eventFlags),
+                )
+            }
+            val state = EventSearchPanelState(
+                rows = rows,
+                page = eventSearchPage.coerceIn(0, eventSearchPageCount(eventSearchResults) - 1),
+                pageCount = eventSearchPageCount(eventSearchResults),
+                hover = hover,
+                status = eventSearchStatus,
+                statusError = eventSearchStatusError,
+                searching = searching,
+                detail = detail,
+            )
+            val cached = lastEventSearchPixels
+            if (cached != null && lastEventSearchState == state) return cached
+            val pixels = renderEventSearchPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastEventSearchPixels = pixels
+            lastEventSearchState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -5661,6 +5781,11 @@ class QuestVrActivity : Activity() {
                 // arrival landing while the view is open badges
                 // the button at once.
                 historyCount = teleportHistory.entries.size,
+                // The EVENTS button (M6, step 118): lit while the
+                // events-search arm is live, so the teleport view
+                // says the search flow's state without the status
+                // line.
+                eventSearchArmed = eventSearchArmed,
             )
             val cached = lastTeleportPixels
             if (cached != null && lastTeleportState == state) return cached
@@ -8795,6 +8920,49 @@ class QuestVrActivity : Activity() {
         // 60); BACK returns to
         // the chat view (the form + the status stand, so the
         // wearer can read the last result without retyping).
+        // The event-search view (M6, step 118): a row opens
+        // that event's detail (and asks for its host's name,
+        // the display-name lookup the presence listener
+        // rides — a zero owner id is never looked up, and
+        // the detail reads "Resident" until the cache
+        // answers); PREV / NEXT walk the pages (a no-op past
+        // either end); BACK returns to the list from a detail,
+        // or closes the search view back to the teleport view
+        // from the list. While a detail is open only BACK is
+        // a hit — the rows and the paging belong to the list.
+        if (eventSearchOpen && keyboardField == null) {
+            val detailId = eventSearchDetailId
+            val detailOpen = detailId != null &&
+                eventSearchResults.any { it.eventId == detailId }
+            val hit = EventSearchPanelLayout.hitAt(click.u, click.v, detailOpen) ?: return
+            when (hit) {
+                is EventSearchPanelHit.Row -> {
+                    val rows = eventSearchPageRows(eventSearchResults, eventSearchPage)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    eventSearchDetailId = row.eventId
+                    if (row.ownerId != UUID(0, 0)) {
+                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(row.ownerId)) }
+                    }
+                    eventSearchStatus = ""
+                    eventSearchStatusError = false
+                }
+                EventSearchPanelHit.Prev -> {
+                    eventSearchPage = (eventSearchPage - 1).coerceAtLeast(0)
+                }
+                EventSearchPanelHit.Next -> {
+                    eventSearchPage = (eventSearchPage + 1)
+                        .coerceAtMost(eventSearchPageCount(eventSearchResults) - 1)
+                }
+                EventSearchPanelHit.Back -> {
+                    if (detailOpen) {
+                        eventSearchDetailId = null
+                    } else {
+                        clearEventSearch()
+                    }
+                }
+            }
+            return
+        }
         if (teleportOpen && keyboardField == null) {
             val item = TeleportPanelLayout.itemAt(click.u, click.v) ?: return
             when (item) {
@@ -8847,7 +9015,37 @@ class QuestVrActivity : Activity() {
                     historyOpen = true
                     historyPage = 0
                 }
-                TeleportPanelItem.BACK -> teleportOpen = false
+                TeleportPanelItem.EVENTS -> {
+                    // EVENTS (M6, step 118): opens the events
+                    // search — the first tap latches the arm and
+                    // opens the keyboard on EVENT_SEARCH_NAME for
+                    // the text (the draft starts blank); DONE
+                    // returns with the draft standing; the second
+                    // tap sends the events-directory search. A
+                    // search in flight makes the tap inert — the
+                    // wearer waits for the grid, never queues a
+                    // second search behind the first.
+                    if (eventSearchSearch != null) return
+                    if (!eventSearchArmed) {
+                        eventSearchArmed = true
+                        eventSearchDraft = ""
+                        eventSearchCursor = 0
+                        this.keyboardField = LoginFormField.EVENT_SEARCH_NAME
+                        keyboard.reset()
+                        teleportStatus = "TYPE A NAME"
+                        teleportStatusError = false
+                    } else {
+                        searchEventsByName()
+                    }
+                }
+                TeleportPanelItem.BACK -> {
+                    // BACK to the chat view — the search flow
+                    // goes with the view (M6 step 118): a
+                    // standing text or a standing arm can never
+                    // fire later by surprise.
+                    clearEventSearch()
+                    teleportOpen = false
+                }
             }
             return
         }
@@ -9400,6 +9598,19 @@ class QuestVrActivity : Activity() {
                         }
                         membershipStatusError = !groupSearchNameValid(groupSearchDraft)
                     }
+                    if (keyboardField == LoginFormField.EVENT_SEARCH_NAME) {
+                        // DONE on the event-search-name keyboard returns
+                        // to the teleport view with the draft
+                        // standing: the status names the text to
+                        // search for, so the wearer sees the text
+                        // before tapping EVENTS — or the refusal, when
+                        // the draft cannot be searched.
+                        teleportStatus = when {
+                            !eventSearchTextValid(eventSearchDraft) -> "TYPE A NAME"
+                            else -> "SEARCH ${eventSearchDraft.trim()}"
+                        }
+                        teleportStatusError = !eventSearchTextValid(eventSearchDraft)
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
                         // the profile view with the draft standing
@@ -9856,6 +10067,20 @@ class QuestVrActivity : Activity() {
                         groupSearchCursor = result.cursor.coerceAtMost(groupSearchDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.EVENT_SEARCH_NAME) {
+                        // The event-search-name draft is the same, on the
+                        // EVENT_SEARCH_NAME field (M6 step 118): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the teleport view, not the form. The
+                        // draft is trimmed to the shell's 64-char
+                        // cap as it is typed, so the text the wearer
+                        // sees is the text the grid gets.
+                        val result = applyKeyboardEdit(eventSearchDraft, eventSearchCursor, edit) ?: return
+                        eventSearchDraft = result.text.take(EVENT_SEARCH_TEXT_MAX_LENGTH)
+                        eventSearchCursor = result.cursor.coerceAtMost(eventSearchDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // The own-about draft is the same, on the
                         // PROFILE_ABOUT field (M6 step 86): the edit
@@ -10126,6 +10351,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the membership
                 // list, never from a form tap.
                 LoginFormField.GROUP_SEARCH_NAME -> {}
+                // EVENT SEARCH NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 118):
+                // the keyboard opens on it from the teleport
+                // view, never from a form tap.
+                LoginFormField.EVENT_SEARCH_NAME -> {}
                 // PROFILE ABOUT is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 86):
                 // the keyboard opens on it from the profile
@@ -11348,6 +11578,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the event-search reply and ages the search
+     * out (M6 step 118 — docs/M6-EVENT-SEARCH.md) — loop
+     * thread, on the frame tick, the same shape as
+     * onGroupSearchTick: the region scope stashes the
+     * resolved reply when it lands; this tick picks it up
+     * on the next frame and applies it — the results replace
+     * the rows at once, in the grid's order, and the view
+     * says "NO EVENTS FOUND" when the grid answered with
+     * none — then a search that outlives its fifteen
+     * seconds ages out with "NO ANSWER" and the pending
+     * search clears, so the wearer retries. A reply stashed
+     * while the search view was open applies even though
+     * the tick runs a frame later; closing the view clears
+     * the stash, so a late reply for a closed view never
+     * replaces the rows. The reply's query id is matched to
+     * the pending search first: a reply for a search that
+     * already timed out or closed is dropped, never applied.
+     * A new reply also drops an open detail whose event
+     * left the answer, so the view falls back to the list.
+     */
+    private fun onEventSearchTick() {
+        val reply = eventSearchReply
+        if (reply != null) {
+            eventSearchReply = null
+            val pending = eventSearchSearch
+            if (pending != null && reply.queryId == pending.queryId) {
+                eventSearchSearch = null
+                eventSearchResults = reply.results
+                eventSearchPage = 0
+                val detailId = eventSearchDetailId
+                if (detailId != null && reply.results.none { it.eventId == detailId }) {
+                    eventSearchDetailId = null
+                }
+                eventSearchStatus = if (reply.results.isEmpty()) "NO EVENTS FOUND" else ""
+                eventSearchStatusError = false
+            }
+            return
+        }
+        val pending = eventSearchSearch
+        if (pending != null && eventSearchTimedOut(pending, System.currentTimeMillis())) {
+            eventSearchSearch = null
+            eventSearchStatus = EVENT_SEARCH_STATUS_NO_ANSWER
+            eventSearchStatusError = true
+        }
+    }
+
+    /**
      * Closes the object inspector (M6 step 81) — loop thread.
      * The panel hides with it when the inspector summoned it;
      * when the inspector opened over a panel that was already
@@ -12173,6 +12450,77 @@ class QuestVrActivity : Activity() {
         joiningGroupName = groupName
         groupSearchStatus = "JOINING ${groupName.uppercase()}"
         groupSearchStatusError = false
+    }
+
+    /**
+     * Closes the event-search view (M6 step 118 —
+     * docs/M6-EVENT-SEARCH.md) — loop thread. Called from
+     * every site that closes the teleport view (the search
+     * view's BACK, the teleport view's BACK, the chat panel
+     * closing, a fresh login): a standing text, a standing
+     * arm, or an open detail never survives the view
+     * closing. A reply landing after the close finds no
+     * pending search and drops, and the results stand only
+     * while the view is open.
+     */
+    private fun clearEventSearch() {
+        eventSearchOpen = false
+        eventSearchArmed = false
+        eventSearchDraft = ""
+        eventSearchCursor = 0
+        eventSearchSearch = null
+        eventSearchReply = null
+        eventSearchResults = emptyList()
+        eventSearchPage = 0
+        eventSearchStatus = ""
+        eventSearchStatusError = false
+        eventSearchDetailId = null
+    }
+
+    /**
+     * Sends the events-directory search for the typed text
+     * (M6 step 118 — docs/M6-EVENT-SEARCH.md) — loop
+     * thread, the second EVENTS tap. A blank draft refuses
+     * with "TYPE A NAME" and stays armed, so the wearer
+     * types the text instead of searching nothing; a search
+     * already in flight makes the tap inert (the button
+     * stays lit while it runs). Otherwise the search goes
+     * out (a reliable DirFindQuery, Low 31, the packed
+     * "u|0|<text>" with flags DATE_EVENTS = 32 plus all
+     * maturities) and the reply lands on the
+     * onEventSearchResults listener, which stashes the
+     * reply for the frame tick to apply. A search that
+     * never went out ("NOT CONNECTED") stays armed with
+     * the draft standing, so the wearer retries; a search
+     * that went out disarms and clears the draft — the text
+     * rides in the pending search now — opens the search
+     * view over the teleport view, and says "SEARCHING..."
+     * until the grid answers.
+     */
+    private fun searchEventsByName() {
+        val text = eventSearchDraft.trim()
+        if (!eventSearchTextValid(text)) {
+            teleportStatus = "TYPE A NAME"
+            teleportStatusError = true
+            return
+        }
+        if (eventSearchSearch != null) return
+        val queryId = regionConnect?.searchEventsByName(text)
+        if (queryId == null) {
+            teleportStatus = "NOT CONNECTED"
+            teleportStatusError = true
+            return
+        }
+        eventSearchSearch = EventSearchSearch(queryId, text, System.currentTimeMillis())
+        eventSearchArmed = false
+        eventSearchDraft = ""
+        eventSearchCursor = 0
+        eventSearchOpen = true
+        eventSearchResults = emptyList()
+        eventSearchPage = 0
+        eventSearchDetailId = null
+        eventSearchStatus = EVENT_SEARCH_STATUS_SEARCHING
+        eventSearchStatusError = false
     }
 
     /**
@@ -15027,6 +15375,13 @@ class QuestVrActivity : Activity() {
         questionOpenedPanel = false
         inventoryOpen = false
         teleportOpen = false
+        // The event-search view goes with it too (M6, step
+        // 118) — it is a sub-view of the teleport view, so
+        // it closes with the chat panel; a standing text, a
+        // standing arm, or an open detail never stands
+        // while the panel is down. A reply landing after
+        // the close finds no pending search and drops.
+        clearEventSearch()
         // The teleport-lure view goes with it too (M6, step
         // 47) — it is a sub-view of the teleport view, so it
         // closes with the chat panel; the log stands, and the
@@ -16618,7 +16973,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -16822,6 +17177,12 @@ class QuestVrActivity : Activity() {
                         // flight never carries into the new
                         // region.
                         clearGroupSearch()
+                        // The event-search flow goes with the
+                        // view too (M6 step 118): a standing
+                        // text, a standing arm, or an open
+                        // detail never carries into the new
+                        // region.
+                        clearEventSearch()
                         groupPayMemoDraft = ""
                         groupPayMemoCursor = 0
                         // The offer log goes with it (M6 chat,
@@ -17790,6 +18151,29 @@ class QuestVrActivity : Activity() {
                                     if (pending != null && reply.queryId == pending.queryId) {
                                         groupSearchSearch = null
                                         groupSearchReply = GroupSearchReply(
+                                            pending.queryId, reply.results,
+                                        )
+                                    }
+                                },
+                                // An events-directory reply (M6, step
+                                // 118 — docs/M6-EVENT-SEARCH.md): the
+                                // reply goes to the activity's
+                                // event-search flow — the region scope
+                                // clears the pending search when the
+                                // reply lands and stashes the
+                                // resolved reply for the frame tick
+                                // to apply, and the status line it
+                                // writes, stay loop-thread work. A
+                                // reply for a search that is no
+                                // longer pending (aged out, or
+                                // closed with the search view) drops
+                                // by query id — a late reply never
+                                // replaces the rows.
+                                onEventSearchResults = { reply ->
+                                    val pending = eventSearchSearch
+                                    if (pending != null && reply.queryId == pending.queryId) {
+                                        eventSearchSearch = null
+                                        eventSearchReply = EventSearchReply(
                                             pending.queryId, reply.results,
                                         )
                                     }

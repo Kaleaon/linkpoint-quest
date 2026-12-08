@@ -10,6 +10,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.llsd.LlsdDate
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
 import app.linkpoint.core.model.DirPeopleResult
 import app.linkpoint.core.model.GroupInfo
@@ -764,6 +765,27 @@ import app.linkpoint.quest.xr.groupSearchPageRows
 import app.linkpoint.quest.xr.groupSearchRowText
 import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
+import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_SEARCH_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.EVENT_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.EventSearchDetail
+import app.linkpoint.quest.xr.EventSearchPanelHit
+import app.linkpoint.quest.xr.EventSearchPanelLayout
+import app.linkpoint.quest.xr.EventSearchPanelState
+import app.linkpoint.quest.xr.EventSearchRow
+import app.linkpoint.quest.xr.EventSearchSearch
+import app.linkpoint.quest.xr.eventMaturityWord
+import app.linkpoint.quest.xr.eventSearchDetailLines
+import app.linkpoint.quest.xr.eventSearchPageCount
+import app.linkpoint.quest.xr.eventSearchPageRows
+import app.linkpoint.quest.xr.eventSearchRowText
+import app.linkpoint.quest.xr.eventSearchTextValid
+import app.linkpoint.quest.xr.eventSearchTimedOut
+import app.linkpoint.quest.xr.packEventSearchText
+import app.linkpoint.quest.xr.renderEventSearchPanelPixels
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GROUP_NOTICE_BODY_MAX_LINES
@@ -31946,6 +31968,223 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.GROUP_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.GROUP_SEARCH_NAME !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.GROUP_SEARCH_NAME) == "NAME"
+    }
+
+    // --- 172. M6, step 118 — events directory search from VR
+    // (docs/M6-EVENT-SEARCH.md): the second of the three
+    // directory searches the step-104 doc owed — search for
+    // an event by name from the teleport view and read its
+    // detail. The search rides the same DirFindQuery (Low
+    // 31) the people and group searches ride, flags
+    // DATE_EVENTS = 32 plus all maturities, with the packed
+    // "u|0|<text>" the base's searchEvents sends; the
+    // answer is the already-vendored DirEventsReply (Low
+    // 37). No teleport rides this step: the reply carries no
+    // position and the base carries no EventInfo surface.
+    check("eventSearchTextValid refuses a blank text and accepts a typed one") {
+        !eventSearchTextValid("") && !eventSearchTextValid("   ") && eventSearchTextValid("Jazz")
+    }
+    check("event search text cap is the shell's 64 characters") {
+        EVENT_SEARCH_TEXT_MAX_LENGTH == 64
+    }
+    check("packEventSearchText packs the base's u-day, all-category form, trimming the text") {
+        packEventSearchText("Jazz") == "u|0|Jazz" &&
+            packEventSearchText("  Jazz  ") == "u|0|Jazz" &&
+            packEventSearchText("Jazz", day = "1", category = 20) == "1|20|Jazz"
+    }
+    check("eventSearchTimedOut waits the base's fifteen seconds, and no search never times out") {
+        val search = EventSearchSearch(UUID.randomUUID(), "Jazz", 1_000L)
+        !eventSearchTimedOut(search, 1_000L + EVENT_SEARCH_TIMEOUT_MS - 1) &&
+            eventSearchTimedOut(search, 1_000L + EVENT_SEARCH_TIMEOUT_MS) &&
+            eventSearchTimedOut(search, 1_000L + EVENT_SEARCH_TIMEOUT_MS + 1) &&
+            !eventSearchTimedOut(null, 1_000L + EVENT_SEARCH_TIMEOUT_MS + 1) &&
+            EVENT_SEARCH_TIMEOUT_MS == 15_000L
+    }
+    check("event search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
+        EVENT_SEARCH_STATUS_SEARCHING == "SEARCHING..." && EVENT_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
+    }
+    check("eventSearchRowText names the event with the grid's date string, verbatim") {
+        eventSearchRowText("Jazz Night", "Dec 8, 7:00 PM") == "Jazz Night (Dec 8, 7:00 PM)"
+    }
+    check("eventMaturityWord reads the base's single rating, and nothing for an unknown one") {
+        eventMaturityWord(0L) == "PG" && eventMaturityWord(1L) == "MATURE" &&
+            eventMaturityWord(2L) == "ADULT" && eventMaturityWord(3L) == null &&
+            eventMaturityWord(-1L) == null
+    }
+    check("eventSearchDetailLines read NAME, DATE, HOST and MATURITY, with - for an unknown rating") {
+        eventSearchDetailLines("Jazz Night", "Dec 8, 7:00 PM", "Pyn", "PG") ==
+            listOf("NAME: Jazz Night", "DATE: Dec 8, 7:00 PM", "HOST: Pyn", "MATURITY: PG") &&
+            eventSearchDetailLines("Jazz Night", "Dec 8, 7:00 PM", "Resident", null).last() == "MATURITY: -"
+    }
+    check("eventSearchPageCount and eventSearchPageRows page at nine") {
+        val results = (0 until 20).map {
+            DirEventResult(dialogId(it), "Event $it", it.toLong(), "Dec 8", 1_770_000_000L, 0L)
+        }
+        EVENT_SEARCH_PANEL_VISIBLE_ROWS == 9 &&
+            eventSearchPageCount(results) == 3 &&
+            eventSearchPageRows(results, 0).size == 9 &&
+            eventSearchPageRows(results, 1).size == 9 &&
+            eventSearchPageRows(results, 2).size == 2 &&
+            eventSearchPageRows(results, 2).first().name == "Event 18" &&
+            eventSearchPageCount(emptyList()) == 1 &&
+            eventSearchPageRows(emptyList(), 0).isEmpty()
+    }
+    check("dirFindQuery builds a reliable 66-byte DirFindQuery with the packed events text and flags") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.dirFindQuery(agent, session, queryId, "u|0|Jazz", DIR_FIND_FLAGS_EVENTS, 0)
+        val r = WireReader(out.body)
+        DIR_FIND_FLAGS_EVENTS == 117440544 &&
+            out.id == Msg.DirFindQuery && out.reliable && out.body.size == 66 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == queryId &&
+            r.str1() == "u|0|Jazz" && r.u32() == 117440544L && r.s32() == 0 && r.remaining == 0
+    }
+    check("events numbers sit beside the people numbers: DirFindQuery 31, DirEventsReply 37") {
+        (Msg.DirFindQuery and 0xFFFF) == 31 &&
+            (Msg.DirEventsReply and 0xFFFF) == 37 &&
+            Msg.DirEventsReply == Msg.DirPeopleReply + 1
+    }
+    check("Messages.parse decodes DirEventsReply field-for-field and skips a blank-name hit") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(3)
+            .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
+            .uuid(dialogId(5)).str1("").u32(1002L).str1("Dec 9").u32(1_770_100_000L).u32(1L)
+            .uuid(dialogId(6)).str1("Live Music").u32(1003L).str1("Dec 8, 8:00 PM").u32(1_770_050_000L).u32(2L)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirEventsReply, body)
+        parsed is Incoming.DirEventsReply && parsed.queryId == queryId &&
+            parsed.results.size == 2 &&
+            parsed.results[0].ownerId == chatOther &&
+            parsed.results[0].name == "Jazz Night" && parsed.results[0].eventId == 1001L &&
+            parsed.results[0].date == "Dec 8, 7:00 PM" &&
+            parsed.results[0].unixTime == 1_770_000_000L && parsed.results[0].eventFlags == 0L &&
+            parsed.results[1].ownerId == dialogId(6) &&
+            parsed.results[1].name == "Live Music" && parsed.results[1].eventId == 1003L &&
+            parsed.results[1].eventFlags == 2L
+    }
+    check("searchEventsByName sends a reliable DirFindQuery with the packed text and returns its query id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val queryId = rc.searchEventsByName("Jazz")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirFindQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 66 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "u|0|Jazz" &&
+            r?.u32() == 117440544L && r?.s32() == 0 && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("searchEventsByName before connect and for a blank text sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val blank = rc.searchEventsByName("   ")
+        val noQuery = created[0].sent.none { it.id == Msg.DirFindQuery }
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
+        val coldOk = cold.searchEventsByName("Jazz") == null && coldCreated.isEmpty()
+        cold.disconnect()
+        result is RegionConnectResult.Connected && blank == null && noQuery && coldOk
+    }
+    check("region connect delivers DirEventsReply to its listener, and a null listener drops it") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        fun eventsReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn).uuid(queryId).u8(2)
+                .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
+                .uuid(dialogId(5)).str1("Live Music").u32(1003L).str1("Dec 8, 8:00 PM").u32(1_770_050_000L).u32(2L)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.DirEventsReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onEventSearchResults = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.DirEventsReply, eventsReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].queryId == queryId &&
+            seen[0].results.map { it.name } == listOf("Jazz Night", "Live Music") &&
+            seen[0].results[0].eventId == 1001L && seen[0].results[1].eventFlags == 2L
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.DirEventsReply, eventsReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("teleport view EVENTS button sits top-right in the title row, and the title row beside it is no hit") {
+        TeleportPanelLayout.itemAt(0.85f, 0.06f) == TeleportPanelItem.EVENTS &&
+            TeleportPanelLayout.itemAt(0.70f, 0.06f) == null
+    }
+    check("teleport view render lights the EVENTS button while the events-search flow is armed") {
+        val plain = renderTeleportPanelPixels(TeleportPanelState(), 1024, 512)
+        val armed = renderTeleportPanelPixels(TeleportPanelState(eventSearchArmed = true), 1024, 512)
+        !plain.contentEquals(armed)
+    }
+    check("event search panel hits a row, PREV, NEXT and BACK, and no hit on the title or status line") {
+        EventSearchPanelLayout.hitAt(0.5f, 0.12f) == EventSearchPanelHit.Row(0) &&
+            EventSearchPanelLayout.hitAt(0.16f, 0.81f) == EventSearchPanelHit.Prev &&
+            EventSearchPanelLayout.hitAt(0.84f, 0.81f) == EventSearchPanelHit.Next &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.81f) == EventSearchPanelHit.Back &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.95f) == null
+    }
+    check("event search panel in detail mode takes only BACK, never a row or a page turn") {
+        EventSearchPanelLayout.hitAt(0.5f, 0.12f, detailOpen = true) == null &&
+            EventSearchPanelLayout.hitAt(0.16f, 0.81f, detailOpen = true) == null &&
+            EventSearchPanelLayout.hitAt(0.84f, 0.81f, detailOpen = true) == null &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == EventSearchPanelHit.Back
+    }
+    check("event search render shows SEARCHING... while searching and NO EVENTS FOUND when empty") {
+        val searching = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = true), 1024, 512,
+        )
+        val empty = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = false), 1024, 512,
+        )
+        val oneRow = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                rows = listOf(EventSearchRow(1001L, "Jazz Night", "Dec 8, 7:00 PM", chatOther)),
+            ), 1024, 512,
+        )
+        !searching.contentEquals(empty) && !empty.contentEquals(oneRow) &&
+            !searching.contentEquals(oneRow)
+    }
+    check("event search detail render differs from the list render and from another host's detail") {
+        val list = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                rows = listOf(EventSearchRow(1001L, "Jazz Night", "Dec 8, 7:00 PM", chatOther)),
+            ), 1024, 512,
+        )
+        val detail = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Pyn", "PG"),
+            ), 1024, 512,
+        )
+        val otherHost = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Resident", "PG"),
+            ), 1024, 512,
+        )
+        !list.contentEquals(detail) && !detail.contentEquals(otherHost)
+    }
+    check("EVENT_SEARCH_NAME has no form rect and its label reads NAME") {
+        LoginFormLayout.rect(LoginFormField.EVENT_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.EVENT_SEARCH_NAME !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.EVENT_SEARCH_NAME) == "NAME"
     }
 
     println()

@@ -18,7 +18,9 @@ import kotlin.math.max
  * + LANDMARKS + SIT buttons, LURES (M6, step 47 — the lure
  * view, a sub-view like the landmark picker and the sit
  * view), HISTORY (M6, step 60 — the history picker, a
- * sub-view like the landmark picker), BACK. Tapping a field opens the VR keyboard
+ * sub-view like the landmark picker), EVENTS (M6, step 118 —
+ * the events directory search, a sub-view like the landmark
+ * picker, its button top-right in the title row), BACK. Tapping a field opens the VR keyboard
  * ([VrKeyboard]) with that field as its field
  * ([LoginFormField.TELEPORT_REGION] / TELEPORT_X / TELEPORT_Y /
  * TELEPORT_Z) — the keyboard's edits land on the form, DONE on
@@ -83,6 +85,16 @@ enum class TeleportPanelItem {
      * count while any arrival stands.
      */
     HISTORY,
+    /**
+     * Opens the events directory search (M6, step 118) — the
+     * grid's upcoming events by name, one row each, with a
+     * detail on a tap. The search view is a sub-view of the
+     * teleport view the way the landmark picker is: the
+     * teleport view is the movement hub, and an event is
+     * somewhere to go — the teleport from a row waits on
+     * the EventInfo surface, a later chunk.
+     */
+    EVENTS,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -101,7 +113,11 @@ enum class TeleportPanelItem {
  * the cross-region hint at y 320, HISTORY at y 340..384, full
  * width in the free band between the hint and BACK (M6, step
  * 60), BACK at y 392..436 — the chat DONE's spot, so the close button sits in
- * the same place across views — and the status line at y 478),
+ * the same place across views — EVENTS at y 16..48, top-right
+ * in the title row (M6, step 118: 192×32 px at x 784..976,
+ * the membership SEARCH button's geometry mirrored — the
+ * action row and the bands below it are full, so the search
+ * lives beside the centred title, never over it) — and the status line at y 478),
  * so the layout survives any panel size.
  */
 object TeleportPanelLayout {
@@ -137,6 +153,17 @@ object TeleportPanelLayout {
      * button never covers anything the view already draws.
      */
     val historyButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /**
+     * EVENTS — top-right in the title row, the membership
+     * SEARCH button's geometry mirrored (M6 step 118:
+     * 192×32 px at x 784..976, y 16..48): the action row and
+     * the bands below it are full, so the search lives where
+     * the membership list's SEARCH lives — beside the
+     * centred title, never over it (the title, "TELEPORT",
+     * ends well left of it) — and the hit test checks it
+     * before the fields, which start below the title row.
+     */
+    val eventsButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -151,6 +178,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.SIT -> sitButton
         TeleportPanelItem.LURES -> luresButton
         TeleportPanelItem.HISTORY -> historyButton
+        TeleportPanelItem.EVENTS -> eventsButton
         TeleportPanelItem.BACK -> backButton
     }
 
@@ -186,6 +214,8 @@ data class TeleportPanelState(
     val lureCount: Int = 0,
     /** Arrived-at destinations recorded this login (M6, step 60) — the HISTORY button's badge. */
     val historyCount: Int = 0,
+    /** True while the events-search arm is live, so the EVENTS button draws lit (M6 step 118 — docs/M6-EVENT-SEARCH.md). */
+    val eventSearchArmed: Boolean = false,
 )
 
 /**
@@ -221,6 +251,18 @@ fun renderTeleportPanelPixels(
     drawTextCentred(
         pixels, width, height, "TELEPORT", titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // EVENTS: teal, top-right in the title row — the
+    // membership SEARCH button's geometry mirrored (M6
+    // step 118). Lit while the events-search arm is live
+    // (the name keyboard open, or a search in flight), so
+    // the wearer sees the flow's state without reading the
+    // status line.
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.eventsButton, "EVENTS", valueScale,
+        lit = state.eventSearchArmed,
     )
 
     // The four fields: a label above each box, the box with its
@@ -372,7 +414,7 @@ private fun drawTeleportField(
     fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
 }
 
-/** One teal button of the teleport view (TELEPORT, HOME, LANDMARKS, SIT, BACK). */
+/** One teal button of the teleport view (TELEPORT, HOME, LANDMARKS, SIT, BACK, EVENTS). */
 private fun drawTeleportButton(
     pixels: ByteArray,
     width: Int,
@@ -381,6 +423,7 @@ private fun drawTeleportButton(
     rect: PanelRect,
     label: String,
     valueScale: Int,
+    lit: Boolean = false,
 ) {
     val (x, y, w, h) = intArrayOf(
         (rect.x * width).toInt(),
@@ -389,7 +432,8 @@ private fun drawTeleportButton(
         (rect.h * height).toInt(),
     )
     val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
-    fillRect(pixels, width, height, x, y, w, h, if (hovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    val fill = if (lit || hovered) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, x, y, w, h, fill)
     if (hovered) {
         drawRectOutline(pixels, width, height, x, y, w, h, pxScale(2, height), HOVER_OUTLINE)
     }

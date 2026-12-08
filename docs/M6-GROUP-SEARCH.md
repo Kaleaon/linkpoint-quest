@@ -160,9 +160,13 @@ standing arm, or a join in flight can never fire later by surprise.
 
 ## What is NOT here
 
-- Places / events directory search from VR — the builder rides the same
-  DirFindQuery with different flags (EVENTS = 8, DATE_EVENTS = 32), but no view
-  exposes them yet; this step is the groups leg only.
+- Places / events directory search from VR — events landed as step 118
+  (docs/M6-EVENT-SEARCH.md: DirFindQuery with DATE_EVENTS = 32, the packed
+  "u|0|<text>"); places stay owed, and they do NOT ride DirFindQuery — they
+  ride their own DirPlacesQuery (Low 33), answering DirPlacesReply (Low 35).
+  (Correction Dec 8, 2026: this bullet's "same DirFindQuery with different
+  flags (EVENTS = 8, DATE_EVENTS = 32)" was true for events only, and EVENTS
+  = 8 is the pre-1.21 form.)
 - A join that merges the membership optimistically — the base answers a successful
   join with a system line only; the membership gains the group on the grid's next
   list.

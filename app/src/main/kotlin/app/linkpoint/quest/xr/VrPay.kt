@@ -114,6 +114,23 @@ import java.util.UUID
  * inspector's own, and the reply merges into the same
  * cache the inspector reads.
  *
+ * Step 111 (docs/M6-GROUP-DIVIDEND.md) names a group
+ * dividend the same way: a MoneyBalanceReply of type
+ * GROUP_DIVIDEND (6004 — the base's
+ * `MoneyTransactionType.GROUP_DIVIDEND`) carries a group
+ * id as its source, and the old Received branch resolved
+ * it through the display-name cache too, so a dividend
+ * from the wearer's group read "L$ 50 FROM Resident".
+ * The notice is now tagged as a group dividend at
+ * classification, and the flat line names it from the
+ * group's name — the live membership first (a dividend
+ * comes from a group the wearer belongs to, and the
+ * membership list lands at login), the group-profile
+ * cache second, "Group <first 8 hex>" when neither
+ * names it — and the activity asks the dataserver for
+ * the group's profile when no name stands anywhere, so
+ * the line renames itself once the reply lands.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -178,6 +195,31 @@ const val TRANSACTION_FLAGS_DEST_GROUP = 2
 const val TRANSACTION_TYPE_OBJECT_PAYS = 5009
 
 /**
+ * The GROUP_DIVIDEND type of MoneyBalanceReply's
+ * TransactionInfo block — the base's
+ * `MoneyTransactionType.GROUP_DIVIDEND`
+ * (`core/money/Money.kt`), the official viewer's
+ * `lltransactiontypes.h` value: the grid's notice that
+ * a group paid the wearer a dividend (a share of the
+ * group's income). Like [TRANSACTION_TYPE_OBJECT_PAYS]
+ * it is a receive-side type only, so it lives here
+ * beside it — the shell's own constant, never a trunk
+ * change.
+ */
+const val TRANSACTION_TYPE_GROUP_DIVIDEND = 6004
+
+/**
+ * The name a group-dividend source reads as when no
+ * membership entry or group-profile name stands for it
+ * — "Group <first 8 hex>", the object fallback's
+ * discipline ([objectPaySourceName]) for groups, never
+ * a UUID. The activity's pay line prefers the live
+ * membership, then the group-profile cache, and falls
+ * back to this.
+ */
+fun groupDividendSourceName(id: UUID): String = "Group ${id.toString().take(8)}"
+
+/**
  * The name an object source reads as when no inspected
  * name stands for it — "Object <first 8 hex>", the mute
  * list's fallback discipline (docs/M6-MUTE-LIST.md),
@@ -207,8 +249,8 @@ sealed interface PayNotice {
     data class Confirmed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
     /** Our pending gift refused (the reply said it failed). */
     data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
-    /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. */
-    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false) : PayNotice
+    /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. [isGroupDividend] says the source is a group id (a type-6004 GROUP_DIVIDEND notice, M6 step 111 — docs/M6-GROUP-DIVIDEND.md), not a resident: the line names it from the group's name, never from the display-name cache. The two flags never stand together — one reply carries one type. */
+    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false, val isGroupDividend: Boolean = false) : PayNotice
     /** No payment in this reply — a plain balance answer or someone else's money. */
     data object Other : PayNotice
 }
@@ -302,10 +344,15 @@ fun payApplyLine(amount: Int, displayName: String, memo: String = ""): String =
  * object payment ([PayNotice.Received.isObject]) — its
  * source is an object id, and the line names it from the
  * object's name, never from the display-name cache
- * (M6 step 110 — docs/M6-OBJECT-PAYS-US.md). Every
- * other received type keeps the resident rule: a sale
- * TO us (type 5000, the buyer a resident) still reads
- * as a received payment from that resident, and a
+ * (M6 step 110 — docs/M6-OBJECT-PAYS-US.md). A received
+ * payment of type GROUP_DIVIDEND (6004) is tagged as a
+ * group dividend ([PayNotice.Received.isGroupDividend])
+ * — its source is a group id, and the line names it
+ * from the group's name, never from the display-name
+ * cache (M6 step 111 — docs/M6-GROUP-DIVIDEND.md).
+ * Every other received type keeps the resident rule: a
+ * sale TO us (type 5000, the buyer a resident) still
+ * reads as a received payment from that resident, and a
  * type-5008 notice to us still reads as one too.
  */
 fun classifyPayNotice(
@@ -332,6 +379,7 @@ fun classifyPayNotice(
             reply.sourceId,
             reply.amount,
             reply.transactionType == TRANSACTION_TYPE_OBJECT_PAYS,
+            reply.transactionType == TRANSACTION_TYPE_GROUP_DIVIDEND,
         )
     }
     return PayNotice.Other
@@ -349,16 +397,26 @@ fun classifyPayNotice(
  * names it through [objectName] instead — the inspect
  * cache's name when one stands, "Object <first 8 hex>"
  * ([objectPaySourceName]) when none does — so a tip jar
- * paying the wearer back never reads as a resident.
+ * paying the wearer back never reads as a resident. A
+ * received payment that is a group dividend
+ * ([PayNotice.Received.isGroupDividend]) names it
+ * through [groupName] instead — the live membership,
+ * then the group-profile cache, "Group <first 8 hex>"
+ * ([groupDividendSourceName]) when neither names it —
+ * so a dividend from the wearer's group never reads as
+ * a resident either.
  */
 fun payNoticeLine(
     notice: PayNotice,
     displayName: (UUID) -> String,
     objectName: (UUID) -> String = ::objectPaySourceName,
+    groupName: (UUID) -> String = ::groupDividendSourceName,
 ): String? = when (notice) {
     is PayNotice.Confirmed -> "PAID L\$ ${notice.amount} TO ${displayName(notice.destId)}"
     is PayNotice.Failed -> "PAYMENT FAILED"
     is PayNotice.Received -> "L\$ ${notice.amount} FROM " +
-        if (notice.isObject) objectName(notice.sourceId) else displayName(notice.sourceId)
+        if (notice.isObject) objectName(notice.sourceId)
+        else if (notice.isGroupDividend) groupName(notice.sourceId)
+        else displayName(notice.sourceId)
     PayNotice.Other -> null
 }

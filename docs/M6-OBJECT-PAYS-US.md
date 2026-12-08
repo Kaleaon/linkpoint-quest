@@ -88,9 +88,8 @@ so the line renames itself once the reply lands.
 ## What is NOT here
 
 - Other inbound types still read through the resident
-  rule: a group dividend (type 6004) names its group id
-  "Resident" — the same class of gap, for a later chunk;
-  this step tags only 5009.
+  rule: the group dividend (type 6004) landed as step 111
+  (docs/M6-GROUP-DIVIDEND.md) — this step tags only 5009.
 - No object-pay history view: the confirmation stands
   on the flat status line until the next notice, the pay
   line's discipline — no ledger of past payments is kept.

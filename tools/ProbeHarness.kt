@@ -643,8 +643,10 @@ import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
 import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
+import app.linkpoint.quest.xr.TRANSACTION_TYPE_GROUP_DIVIDEND
 import app.linkpoint.quest.xr.TRANSACTION_TYPE_OBJECT_PAYS
 import app.linkpoint.quest.xr.classifyPayNotice
+import app.linkpoint.quest.xr.groupDividendSourceName
 import app.linkpoint.quest.xr.objectPaySourceName
 import app.linkpoint.quest.xr.payApplyLine
 import app.linkpoint.quest.xr.payMemoToSend
@@ -31036,6 +31038,126 @@ fun main(args: Array<String>) {
         val nameOf: (UUID) -> String = { "Resident" }
         payNoticeLine(PayNotice.Received(inspectObjectId, 50, true), nameOf) ==
             "L\$ 50 FROM Object ${inspectObjectId.toString().take(8)}"
+    }
+
+    // --- 165. M6, step 111 — a group dividend, named
+    // (docs/M6-GROUP-DIVIDEND.md): a MoneyBalanceReply of
+    // type GROUP_DIVIDEND (6004 — the base's
+    // `MoneyTransactionType.GROUP_DIVIDEND`, the official
+    // viewer's `lltransactiontypes.h` value) carries a
+    // group id as its source, and the old Received branch
+    // resolved every source through the display-name cache,
+    // so a dividend from the wearer's group read "L$ 50 FROM
+    // Resident". The notice is now tagged as a group
+    // dividend at classification, and the flat line names
+    // it from the group's name — the live membership
+    // first, the group-profile cache second, "Group <first
+    // 8 hex>" when neither names it. No new wire: the
+    // activity asks the dataserver for the group's profile
+    // (the step-52 request) when no name stands anywhere,
+    // and the reply merges into the same cache the line
+    // reads from, so the line renames itself once it lands.
+    val dividendGroupId = UUID.fromString("15151515-1515-1515-1515-151515151515")
+    check("TRANSACTION_TYPE_GROUP_DIVIDEND is 6004, the base's MoneyTransactionType.GROUP_DIVIDEND code") {
+        TRANSACTION_TYPE_GROUP_DIVIDEND == 6004
+    }
+    check("classifyPayNotice tags a type-6004 notice to us as a group dividend, not an object payment") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(
+            payReply(
+                type = TRANSACTION_TYPE_GROUP_DIVIDEND,
+                source = dividendGroupId,
+                dest = paySelfId,
+            ),
+            paySelfId, pending,
+        ) == PayNotice.Received(dividendGroupId, 50, isGroupDividend = true)
+    }
+    check("classifyPayNotice does not confirm a pending gift with a type-6004 notice") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(
+            payReply(
+                type = TRANSACTION_TYPE_GROUP_DIVIDEND,
+                source = dividendGroupId,
+                dest = payPeerId,
+            ),
+            paySelfId, pending,
+        ) == PayNotice.Other
+    }
+    check("classifyPayNotice ignores a failed, self-sourced, or stranger-bound type-6004 notice") {
+        classifyPayNotice(
+            payReply(
+                type = TRANSACTION_TYPE_GROUP_DIVIDEND,
+                source = dividendGroupId,
+                dest = paySelfId,
+                success = false,
+            ),
+            paySelfId, null,
+        ) == PayNotice.Other &&
+            classifyPayNotice(
+                payReply(
+                    type = TRANSACTION_TYPE_GROUP_DIVIDEND,
+                    source = paySelfId,
+                    dest = paySelfId,
+                ),
+                paySelfId, null,
+            ) == PayNotice.Other &&
+            classifyPayNotice(
+                payReply(
+                    type = TRANSACTION_TYPE_GROUP_DIVIDEND,
+                    source = dividendGroupId,
+                    dest = payOtherId,
+                ),
+                paySelfId, null,
+            ) == PayNotice.Other
+    }
+    check("classifyPayNotice keeps a type-5009 notice an object payment and a resident gift untagged") {
+        classifyPayNotice(
+            payReply(
+                type = TRANSACTION_TYPE_OBJECT_PAYS,
+                source = inspectObjectId,
+                dest = paySelfId,
+            ),
+            paySelfId, null,
+        ) == PayNotice.Received(inspectObjectId, 50, true) &&
+            classifyPayNotice(
+                payReply(source = paySourceId, dest = paySelfId),
+                paySelfId, null,
+            ) == PayNotice.Received(paySourceId, 50)
+    }
+    check("groupDividendSourceName reads Group plus the first 8 hex of the id") {
+        groupDividendSourceName(dividendGroupId) == "Group ${dividendGroupId.toString().take(8)}" &&
+            groupDividendSourceName(
+                UUID.fromString("abcdefab-1111-2222-3333-444455556666"),
+            ) == "Group abcdefab"
+    }
+    check("payNoticeLine names a group dividend from the group resolver, a resident one from the display names") {
+        val names = mapOf(payPeerId to "Pyn", paySourceId to "Sen")
+        val nameOf: (UUID) -> String = { id -> names[id] ?: "Resident" }
+        val objectOf: (UUID) -> String = { id ->
+            if (id == inspectObjectId) "Tip Jar" else objectPaySourceName(id)
+        }
+        val groupOf: (UUID) -> String = { id ->
+            if (id == dividendGroupId) "Builders Guild" else groupDividendSourceName(id)
+        }
+        payNoticeLine(
+            PayNotice.Received(dividendGroupId, 50, isGroupDividend = true),
+            nameOf, objectOf, groupOf,
+        ) == "L\$ 50 FROM Builders Guild" &&
+            payNoticeLine(PayNotice.Received(paySourceId, 50), nameOf, objectOf, groupOf) ==
+            "L\$ 50 FROM Sen" &&
+            payNoticeLine(
+                PayNotice.Received(inspectObjectId, 50, true),
+                nameOf, objectOf, groupOf,
+            ) == "L\$ 50 FROM Tip Jar" &&
+            payNoticeLine(PayNotice.Confirmed(payPeerId, 50), nameOf, objectOf, groupOf) ==
+            "PAID L\$ 50 TO Pyn"
+    }
+    check("payNoticeLine defaults a group dividend to the Group-hex fallback") {
+        val nameOf: (UUID) -> String = { "Resident" }
+        payNoticeLine(
+            PayNotice.Received(dividendGroupId, 50, isGroupDividend = true),
+            nameOf,
+        ) == "L\$ 50 FROM Group ${dividendGroupId.toString().take(8)}"
     }
 
     println()

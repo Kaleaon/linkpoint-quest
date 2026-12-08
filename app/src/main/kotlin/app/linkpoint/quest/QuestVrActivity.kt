@@ -164,6 +164,7 @@ import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
 import app.linkpoint.quest.xr.classifyPayNotice
+import app.linkpoint.quest.xr.groupDividendSourceName
 import app.linkpoint.quest.xr.objectPaySourceName
 import app.linkpoint.quest.xr.payApplyLine
 import app.linkpoint.quest.xr.payMemoToSend
@@ -12298,7 +12299,13 @@ class QuestVrActivity : Activity() {
      * the flat status line only, never on the wrong group's
      * view. The name resolves from the live membership
      * ("Group chat" when the group left the list — the
-     * list's own fallback discipline). The profile view's
+     * list's own fallback discipline). A group dividend
+     * landing while its group's detail is open (M6 step
+     * 111 — docs/M6-GROUP-DIVIDEND.md) names the group
+     * through [groupDividendName] instead — the same
+     * membership-first chain the flat line reads — so the
+     * detail reads "L$ 50 FROM Builders Guild", never
+     * "L$ 50 FROM Resident". The profile view's
      * [showPaymentOnProfile] is called beside this one for
      * every notice — each no-ops unless its own view is
      * open on that id, so a group notice never writes onto
@@ -12309,7 +12316,7 @@ class QuestVrActivity : Activity() {
         if (!groupMembershipOpen || membershipGroupId != groupId) return
         membershipStatus = payNoticeLine(notice, { id ->
             groupMembership.member(id)?.displayName() ?: "Group chat"
-        }) ?: ""
+        }, groupName = ::groupDividendName) ?: ""
         membershipStatusError = error
     }
 
@@ -15032,10 +15039,36 @@ class QuestVrActivity : Activity() {
      * from the live inspect cache instead — the object's
      * name when one stands, "Object <first 8 hex>" when
      * none does — so a tip jar paying the wearer back
-     * never reads as a resident. The line stands until
+     * never reads as a resident. A group dividend (M6
+     * step 111 — docs/M6-GROUP-DIVIDEND.md) names its
+     * group through [groupDividendName] instead — the
+     * live membership, then the group-profile cache,
+     * "Group <first 8 hex>" when neither names it — so
+     * a dividend from the wearer's group never reads as
+     * a resident either. The line stands until
      * the next notice or a fresh login — a payment is
      * account history, not a momentary event.
      */
+    /**
+     * The name a group-dividend source reads as on a pay
+     * line (M6 step 111 — docs/M6-GROUP-DIVIDEND.md) —
+     * the live membership first, the group-profile cache
+     * second, "Group <first 8 hex>" when neither names
+     * it. The membership is the direct source: a dividend
+     * comes from a group the wearer belongs to, and the
+     * list lands at login (AgentGroupDataUpdate, step 55).
+     * The profile cache covers a group the list somehow
+     * lacks (the step-52 lookup, asked for by the
+     * Received branch when no name stands anywhere).
+     * The membership's own fallback ("Group chat" for a
+     * blank name) stands when the group is listed — the
+     * list's discipline, the step-59 confirmation's.
+     */
+    private fun groupDividendName(id: UUID): String =
+        groupMembership.member(id)?.displayName()
+            ?: groupProfiles.nameFor(id)
+            ?: groupDividendSourceName(id)
+
     private fun payLine(): String {
         val notice = paymentNotice
         val line = payNoticeLine(notice, { id ->
@@ -15057,7 +15090,7 @@ class QuestVrActivity : Activity() {
             // "-"), "Object <first 8 hex>" when none does.
             objectInspect.entryFor(id)?.name?.takeIf { it.isNotBlank() }
                 ?: objectPaySourceName(id)
-        }) ?: return ""
+        }, ::groupDividendName) ?: return ""
         return " — $line"
     }
 
@@ -17839,6 +17872,39 @@ class QuestVrActivity : Activity() {
                                                         if (regionConnect?.requestObjectProperties(notice.sourceId) != true) {
                                                             objectInspect = objectInspect.markFailed(notice.sourceId)
                                                         }
+                                                    }
+                                                } else if (notice.isGroupDividend) {
+                                                    // A group dividend (M6 step 111 —
+                                                    // docs/M6-GROUP-DIVIDEND.md): no
+                                                    // display-name lookup — a group id
+                                                    // is not a resident — and the pay
+                                                    // line reads the group's name from
+                                                    // the live membership first, the
+                                                    // group-profile cache second, so
+                                                    // ask the dataserver for the
+                                                    // group's profile when neither
+                                                    // names it (the step-52 request;
+                                                    // the reply merges into the same
+                                                    // cache, so the line renames
+                                                    // itself once it lands). The send
+                                                    // rides the circuit's thread-safe
+                                                    // `send` (the
+                                                    // `requestGroupProfileFor`
+                                                    // contract), and the neighbouring
+                                                    // object arm asks the same way
+                                                    // from this UI-thread context. A
+                                                    // request that goes nowhere
+                                                    // un-marks the group inside
+                                                    // `requestGroupProfileFor`, so a
+                                                    // later dividend re-asks. The
+                                                    // step-91 clock is not set: this
+                                                    // ask is background name
+                                                    // resolution, not a view the
+                                                    // wearer is watching.
+                                                    if (groupProfiles.nameFor(notice.sourceId) == null &&
+                                                        groupMembership.member(notice.sourceId) == null
+                                                    ) {
+                                                        requestGroupProfileFor(notice.sourceId)
                                                     }
                                                 } else {
                                                     // Ask for the payer's name

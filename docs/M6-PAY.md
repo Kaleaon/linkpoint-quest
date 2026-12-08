@@ -145,6 +145,12 @@ our own payment, its failure, or a payment someone sent us.
   — the inspect cache's name when one stands, "Object
   <first 8 hex>" when none does — instead of reading
   "Resident".
+- A group dividend landed as step 111
+  (docs/M6-GROUP-DIVIDEND.md): a type-6004 GROUP_DIVIDEND
+  notice to us names the group on the flat status line
+  — the live membership first, the group-profile cache
+  second, "Group <first 8 hex>" when neither names it —
+  instead of reading "Resident".
 - A manual balance refresh from VR landed as step 106
   (docs/M6-BALANCE-REFRESH.md): the chat view's BALANCE
   button re-asks the balance on demand.

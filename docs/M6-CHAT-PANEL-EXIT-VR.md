@@ -1,6 +1,6 @@
 # M6, step 114 — the chat-panel views go with the panel on Exit VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `144273f1d6bfd58d7df2b17841358762e8b14199`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 113 closed the profile view's hole and named the gap
 itself: the other sub-views' flags still survived Exit VR.

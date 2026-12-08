@@ -191,6 +191,41 @@ data class GroupSearchJoin(
 }
 
 /**
+ * M6 step 132 (docs/M6-GROUP-BLANK-NAMES.md): the name a
+ * search-result row draws under — the grid's own name, or
+ * "UNNAMED" when the grid sent none (blank or
+ * whitespace-only). "UNNAMED" is a label that says the
+ * group has no name, never an invented one: the profile
+ * view's "Resident" for a blank sender and the place
+ * search's "UNNAMED" are the same idiom. A real name
+ * reads verbatim, surrounding spaces kept — the shell
+ * never trims a name the grid gave it.
+ */
+fun groupSearchDisplayName(name: String): String =
+    if (name.isBlank()) "UNNAMED" else name
+
+/** The status line when a join refuses for want of a group id — the grid answered a hit with no id to join. */
+const val GROUP_JOIN_STATUS_NO_GROUP_ID: String = "NO GROUP ID"
+
+/**
+ * M6 step 132 (docs/M6-GROUP-BLANK-NAMES.md): the join
+ * refusal for a carried hit with no id — the zero UUID
+ * refuses with "NO GROUP ID" and nothing else, the pay /
+ * buy / place-teleport refusal idiom, and any real id
+ * never refuses here. A JoinGroupRequest for the zero
+ * UUID would be an ask about nothing, so the activity
+ * names the refusal on the view's status line in red and
+ * sends nothing. A null-id group still lists and still
+ * arms — the row is the affordance, and a tap still
+ * dispatches, so the wearer learns why instead of
+ * tapping a dead button (the place detail's dimmed
+ * TELEPORT idiom, without a button to dim: the row is
+ * the button).
+ */
+fun groupJoinRefusal(groupId: UUID): String? =
+    if (groupId == UUID(0, 0)) GROUP_JOIN_STATUS_NO_GROUP_ID else null
+
+/**
  * One search-result row, as the panel draws it: the
  * group's name with its member count — "Builders (42
  * members)", "Builders (1 member)" — and the mark the

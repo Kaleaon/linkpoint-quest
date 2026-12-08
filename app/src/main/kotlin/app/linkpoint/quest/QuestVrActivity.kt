@@ -426,6 +426,8 @@ import app.linkpoint.quest.xr.GroupSearchPanelState
 import app.linkpoint.quest.xr.GroupSearchReply
 import app.linkpoint.quest.xr.GroupSearchRow
 import app.linkpoint.quest.xr.GroupSearchSearch
+import app.linkpoint.quest.xr.groupSearchDisplayName
+import app.linkpoint.quest.xr.groupJoinRefusal
 import app.linkpoint.quest.xr.groupSearchNameValid
 import app.linkpoint.quest.xr.groupSearchPageCount
 import app.linkpoint.quest.xr.groupSearchPageRows
@@ -5349,7 +5351,7 @@ class QuestVrActivity : Activity() {
             val rows = groupSearchPageRows(groupSearchResults, groupSearchPage).map {
                 GroupSearchRow(
                     id = it.groupId,
-                    displayName = it.groupName,
+                    displayName = groupSearchDisplayName(it.groupName),
                     memberCount = it.members,
                     isMember = groupMembership.member(it.groupId) != null,
                     joinPending = groupSearchJoin.pendingId == it.groupId,
@@ -8564,7 +8566,21 @@ class QuestVrActivity : Activity() {
                         }
                         is GroupSearchJoinTap.Confirm -> {
                             groupSearchJoin = groupSearchJoin.clearPending()
-                            joinGroup(row.groupId, row.groupName)
+                            // M6 step 132 — a carried hit with
+                            // no id refuses its join: a
+                            // JoinGroupRequest for the zero UUID
+                            // is an ask about nothing, so the
+                            // status names it and nothing sends.
+                            // The row still armed on the first
+                            // tap, so the wearer learns why
+                            // instead of tapping a dead row.
+                            val refusal = groupJoinRefusal(row.groupId)
+                            if (refusal != null) {
+                                groupSearchStatus = refusal
+                                groupSearchStatusError = true
+                            } else {
+                                joinGroup(row.groupId, groupSearchDisplayName(row.groupName))
+                            }
                         }
                     }
                 }

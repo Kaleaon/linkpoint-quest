@@ -677,7 +677,17 @@ Dec 4, 2026 — the remote main head read this run).
   trunk's decode skips them, so this file diverges from the
   trunk pin by that carry until a trunk re-vendor brings it
   in. New blob
-  `1960b6dcf71d1af43ad125ec554761c154765973`.
+  `1960b6dcf71d1af43ad125ec554761c154765973`. The blob moved
+  again Dec 8, 2026 (M6 step 132): the `DirGroupsReply`
+  decode now carries every hit in the grid's order — the
+  null-id / blank-name skip is gone (no linkpoint-base
+  decode to compare against: base carries no group
+  directory search at all — the authority is the template's
+  field order, GroupID / Name / Members / SearchOrder, plus
+  the steps 130/131 carry rule) — the android trunk's decode
+  skips them, so this file diverges from the trunk pin by
+  that carry until a trunk re-vendor brings it in. New blob
+  `b484473cd31e05d9722cad4f087c9f930ed7dc0c`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

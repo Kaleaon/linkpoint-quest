@@ -790,6 +790,9 @@ import app.linkpoint.quest.xr.GroupSearchPanelLayout
 import app.linkpoint.quest.xr.GroupSearchPanelState
 import app.linkpoint.quest.xr.GroupSearchRow
 import app.linkpoint.quest.xr.GroupSearchSearch
+import app.linkpoint.quest.xr.groupSearchDisplayName
+import app.linkpoint.quest.xr.GROUP_JOIN_STATUS_NO_GROUP_ID
+import app.linkpoint.quest.xr.groupJoinRefusal
 import app.linkpoint.quest.xr.groupSearchNameValid
 import app.linkpoint.quest.xr.groupSearchPageCount
 import app.linkpoint.quest.xr.groupSearchPageRows
@@ -3550,7 +3553,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "1960b6dcf71d1af43ad125ec554761c154765973"
+        gitBlobSha(bytes) == "b484473cd31e05d9722cad4f087c9f930ed7dc0c"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -31905,7 +31908,7 @@ fun main(args: Array<String>) {
         yes is Incoming.GroupJoined && yes.groupId == groupId && yes.success &&
             no is Incoming.GroupJoined && no.groupId == groupId && !no.success
     }
-    check("Messages.parse decodes DirGroupsReply field-for-field and skips a zero-UUID or blank-name hit") {
+    check("Messages.parse decodes DirGroupsReply field-for-field and carries a zero-UUID and a blank-name hit") {
         val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
         val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(4)
             .uuid(chatOther).str1("Builders").s32(42).f32(1.0f)
@@ -31915,13 +31918,19 @@ fun main(args: Array<String>) {
             .toByteArray()
         val parsed = Messages.parse(Msg.DirGroupsReply, body)
         parsed is Incoming.DirGroupsReply && parsed.queryId == queryId &&
-            parsed.results.size == 2 &&
+            parsed.results.size == 4 &&
             parsed.results[0].groupId == chatOther &&
             parsed.results[0].groupName == "Builders" && parsed.results[0].members == 42 &&
             parsed.results[0].searchOrder == 1.0f &&
-            parsed.results[1].groupId == dialogId(6) &&
-            parsed.results[1].groupName == "Sen's Group" && parsed.results[1].members == 1 &&
-            parsed.results[1].searchOrder == 3.0f
+            parsed.results[1].groupId == UUID(0, 0) &&
+            parsed.results[1].groupName == "Ghost" && parsed.results[1].members == 0 &&
+            parsed.results[1].searchOrder == 0.0f &&
+            parsed.results[2].groupId == dialogId(5) &&
+            parsed.results[2].groupName == "" && parsed.results[2].members == 7 &&
+            parsed.results[2].searchOrder == 2.0f &&
+            parsed.results[3].groupId == dialogId(6) &&
+            parsed.results[3].groupName == "Sen's Group" && parsed.results[3].members == 1 &&
+            parsed.results[3].searchOrder == 3.0f
     }
     check("searchGroupsByName sends a reliable DirFindQuery with flags 16 and returns its query id") {
         val created = mutableListOf<FakeRegionCircuit>()
@@ -34378,6 +34387,93 @@ fun main(args: Array<String>) {
         val named = renderEventSearchPanelPixels(
             EventSearchPanelState(
                 detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Resident", "PG"),
+            ), 1024, 512,
+        )
+        !unnamed.contentEquals(named)
+    }
+
+    // --- 186. M6, step 132 — carry blank-named groups from VR
+    // (docs/M6-GROUP-BLANK-NAMES.md): the step-131 doc's named
+    // later chunk — the vendored DirGroupsReply decode dropped
+    // null-id / blank-name hits the grid answers with. The
+    // decode now carries every hit in the grid's order, a
+    // blank-named group lists as "UNNAMED" — a label, never
+    // an invented name — and a null-id hit refuses its join
+    // with "NO GROUP ID": a JoinGroupRequest for the zero
+    // UUID would be an ask about nothing, the place's "NO
+    // PLACE ID" idiom. Unlike steps 130/131 there is no
+    // linkpoint-base decode to point at — base carries no
+    // group directory search at all — so the authority is
+    // the template's field order (GroupID / Name / Members /
+    // SearchOrder, read whole per hit) plus the family carry
+    // rule. The people decode keeps its null-id skip still
+    // — the last of the four.
+    check("groupSearchDisplayName reads UNNAMED for a blank name and the name verbatim otherwise") {
+        groupSearchDisplayName("") == "UNNAMED" &&
+            groupSearchDisplayName("   ") == "UNNAMED" &&
+            groupSearchDisplayName("Builders") == "Builders" &&
+            groupSearchDisplayName("  Builders  ") == "  Builders  "
+    }
+    check("groupSearchRowText reads UNNAMED through the display name, with its marks") {
+        groupSearchRowText(groupSearchDisplayName(""), 7, false, false, false) == "UNNAMED (7 members)" &&
+            groupSearchRowText(groupSearchDisplayName("Builders"), 42, false, false, false) == "Builders (42 members)" &&
+            groupSearchRowText(groupSearchDisplayName(""), 1, false, true, false) == "UNNAMED (1 member) (JOIN?)" &&
+            groupSearchRowText(groupSearchDisplayName(""), 0, true, false, false) == "UNNAMED (0 members) (MEMBER)"
+    }
+    check("Messages.parse decodes DirGroupsReply carrying a blank-name and a zero-UUID hit, in the grid's order") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(3)
+            .uuid(chatOther).str1("Builders").s32(42).f32(1.0f)
+            .uuid(dialogId(5)).str1("").s32(7).f32(2.0f)
+            .uuid(UUID(0, 0)).str1("Ghost").s32(0).f32(0.0f)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirGroupsReply, body)
+        parsed is Incoming.DirGroupsReply && parsed.queryId == queryId &&
+            parsed.results.size == 3 &&
+            parsed.results[0].groupId == chatOther &&
+            parsed.results[0].groupName == "Builders" && parsed.results[0].members == 42 &&
+            parsed.results[0].searchOrder == 1.0f &&
+            parsed.results[1].groupId == dialogId(5) &&
+            parsed.results[1].groupName == "" && parsed.results[1].members == 7 &&
+            parsed.results[1].searchOrder == 2.0f &&
+            parsed.results[2].groupId == UUID(0, 0) &&
+            parsed.results[2].groupName == "Ghost" && parsed.results[2].members == 0 &&
+            parsed.results[2].searchOrder == 0.0f
+    }
+    check("two blank-named groups list as two rows — the join key is the group id, never the name") {
+        val results = listOf(
+            DirGroupResult(dialogId(5), "", 7, 2.0f),
+            DirGroupResult(chatOther, "Builders", 42, 1.0f),
+            DirGroupResult(dialogId(6), "", 3, 3.0f),
+        )
+        groupSearchPageCount(results) == 1 &&
+            groupSearchPageRows(results, 0).size == 3 &&
+            groupSearchPageRows(results, 0).count { it.groupName.isBlank() } == 2 &&
+            groupSearchPageRows(results, 0).map { it.groupId }.toSet().size == 3
+    }
+    check("groupJoinRefusal refuses the zero UUID with NO GROUP ID and nothing else") {
+        groupJoinRefusal(UUID(0, 0)) == "NO GROUP ID" &&
+            GROUP_JOIN_STATUS_NO_GROUP_ID == "NO GROUP ID" &&
+            groupJoinRefusal(chatOther) == null &&
+            groupJoinRefusal(dialogId(5)) == null
+    }
+    check("a carried blank-named group still joins by its id, never by its name") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.joinGroupRequest(agent, session, dialogId(5))
+        val r = WireReader(out.body)
+        out.id == Msg.JoinGroupRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == dialogId(5) && r.remaining == 0
+    }
+    check("group search render draws an UNNAMED row differently from a named row") {
+        val unnamed = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(dialogId(5), groupSearchDisplayName(""), 7)),
+            ), 1024, 512,
+        )
+        val named = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(chatOther, "Builders", 42)),
             ), 1024, 512,
         )
         !unnamed.contentEquals(named)

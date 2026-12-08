@@ -2634,7 +2634,20 @@ object Messages {
                     val gname = r.str1()
                     val members = r.s32()
                     val order = r.f32()
-                    if (gid != NULL_UUID && gname.isNotBlank()) out += DirGroupResult(gid, gname, members, order)
+                    // M6 step 132 (docs/M6-GROUP-BLANK-NAMES.md):
+                    // the null-id / blank-name skip is gone —
+                    // the decode carries every hit in the
+                    // grid's order, the steps 130/131 carry
+                    // rule (linkpoint-base carries no group
+                    // directory search to compare against — no
+                    // DirGroupsReply decode in base at all — so
+                    // the authority is the template's field
+                    // order, GroupID / Name / Members /
+                    // SearchOrder, which the decode reads whole
+                    // per hit). A blank-named group lists under
+                    // "UNNAMED" and a null-id one refuses its
+                    // join with "NO GROUP ID".
+                    out += DirGroupResult(gid, gname, members, order)
                 }
                 Incoming.DirGroupsReply(qid, out)
             }

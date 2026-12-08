@@ -186,8 +186,8 @@ AgentData + QueryID + str1 + flags = 16 + start = 0, 66 bytes for "Builders" —
 str1 NUL included; joinGroupRequest field-for-field — Low 343 + reliable, 48
 bytes; the number relations JoinGroupRequest == LeaveGroupRequest - 4,
 JoinGroupReply == LeaveGroupReply - 4, DirGroupsReply == DirPeopleReply + 2;
-JoinGroupReply decode true + false; DirGroupsReply decode including the
-zero-UUID and blank-name skips); the connect (searchGroupsByName sends + returns
+JoinGroupReply decode true + false; DirGroupsReply decode now carrying the
+zero-UUID and blank-name hits (step 132, docs/M6-GROUP-BLANK-NAMES.md); the connect (searchGroupsByName sends + returns
 the query id; null + sends nothing when not connected / no circuit / blank;
 joinGroup sends + true, false + sends nothing when not connected; the listener
 deliveries + the null-listener drops); the panel (SEARCH hit at the title-row

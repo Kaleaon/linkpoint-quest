@@ -432,6 +432,7 @@ import app.linkpoint.quest.xr.groupSearchPageRows
 import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.EventSearchDetail
@@ -446,8 +447,8 @@ import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchStatusIsError
 import app.linkpoint.quest.xr.eventSearchStatusLine
-import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
+import app.linkpoint.quest.xr.isEventSearchBrowse
 import app.linkpoint.quest.xr.renderEventSearchPanelPixels
 import app.linkpoint.quest.xr.EVENT_TELEPORT_STATUS_FINDING
 import app.linkpoint.quest.xr.EVENT_TELEPORT_STATUS_NO_ANSWER
@@ -1501,7 +1502,9 @@ class QuestVrActivity : Activity() {
      * EVENTS tap latches the arm and opens the keyboard on
      * EVENT_SEARCH_NAME for the text (the draft starts
      * blank); DONE returns with the draft standing; the
-     * second EVENTS tap sends the events-directory search.
+     * second EVENTS tap sends the events-directory search —
+     * or the browse, when the draft is blank (M6 step 128:
+     * a deliberate empty-query browse, packed "u|0|").
      * A result-row tap opens that event's detail (the
      * event's id — the reply carries the whole hit, and
      * the detail resolves it from the live results each
@@ -6110,6 +6113,7 @@ class QuestVrActivity : Activity() {
                 status = eventSearchStatus,
                 statusError = eventSearchStatusError,
                 searching = searching,
+                browsing = search?.browse == true,
                 detail = detail,
                 findingEvent = eventTeleportFetch != null,
             )
@@ -9570,10 +9574,13 @@ class QuestVrActivity : Activity() {
                     // opens the keyboard on EVENT_SEARCH_NAME for
                     // the text (the draft starts blank); DONE
                     // returns with the draft standing; the second
-                    // tap sends the events-directory search. A
-                    // search in flight makes the tap inert — the
-                    // wearer waits for the grid, never queues a
-                    // second search behind the first.
+                    // tap sends the events-directory search — or
+                    // the browse, when the draft is blank (M6
+                    // step 128: a deliberate empty-query browse,
+                    // packed "u|0|"). A search in flight makes
+                    // the tap inert — the wearer waits for the
+                    // grid, never queues a second search behind
+                    // the first.
                     if (eventSearchSearch != null) return
                     if (!eventSearchArmed) {
                         eventSearchArmed = true
@@ -9581,7 +9588,7 @@ class QuestVrActivity : Activity() {
                         eventSearchCursor = 0
                         this.keyboardField = LoginFormField.EVENT_SEARCH_NAME
                         keyboard.reset()
-                        teleportStatus = "TYPE A NAME"
+                        teleportStatus = "TYPE A NAME OR TAP EVENTS TO BROWSE"
                         teleportStatusError = false
                     } else {
                         searchEventsByName()
@@ -10186,13 +10193,15 @@ class QuestVrActivity : Activity() {
                         // to the teleport view with the draft
                         // standing: the status names the text to
                         // search for, so the wearer sees the text
-                        // before tapping EVENTS — or the refusal, when
-                        // the draft cannot be searched.
+                        // before tapping EVENTS — or the browse, when
+                        // the draft is blank (M6 step 128: a blank
+                        // draft browses all upcoming events, and the
+                        // status says so before the send).
                         teleportStatus = when {
-                            !eventSearchTextValid(eventSearchDraft) -> "TYPE A NAME"
+                            isEventSearchBrowse(eventSearchDraft) -> "BROWSE ALL EVENTS"
                             else -> "SEARCH ${eventSearchDraft.trim()}"
                         }
-                        teleportStatusError = !eventSearchTextValid(eventSearchDraft)
+                        teleportStatusError = false
                     }
                     if (keyboardField == LoginFormField.PLACE_SEARCH_NAME) {
                         // DONE on the place-search-name keyboard returns
@@ -13433,31 +13442,31 @@ class QuestVrActivity : Activity() {
 
     /**
      * Sends the events-directory search for the typed text
-     * (M6 step 118 — docs/M6-EVENT-SEARCH.md) — loop
-     * thread, the second EVENTS tap. A blank draft refuses
-     * with "TYPE A NAME" and stays armed, so the wearer
-     * types the text instead of searching nothing; a search
-     * already in flight makes the tap inert (the button
-     * stays lit while it runs). Otherwise the search goes
-     * out (a reliable DirFindQuery, Low 31, the packed
-     * "u|0|<text>" with flags DATE_EVENTS = 32 plus all
-     * maturities) and the reply lands on the
-     * onEventSearchResults listener, which stashes the
-     * reply for the frame tick to apply. A search that
-     * never went out ("NOT CONNECTED") stays armed with
-     * the draft standing, so the wearer retries; a search
-     * that went out disarms and clears the draft — the text
-     * rides in the pending search now — opens the search
-     * view over the teleport view, and says "SEARCHING..."
+     * (M6 step 118 — docs/M6-EVENT-SEARCH.md; the browse,
+     * step 128 — docs/M6-EVENT-BROWSE.md) — loop thread,
+     * the second EVENTS tap. A blank draft is a deliberate
+     * browse, not a refusal: it sends the empty query
+     * (packed "u|0|") and the view reads "BROWSING..."
+     * until the grid answers — a grid that requires a
+     * query answers EVENTS_NO_QUERY, surfaced as "NO
+     * QUERY" (M6 step 126). A search already in flight
+     * makes the tap inert (the button stays lit while it
+     * runs). Otherwise the search goes out (a reliable
+     * DirFindQuery, Low 31, the packed "u|0|<text>" with
+     * flags DATE_EVENTS = 32 plus all maturities) and the
+     * reply lands on the onEventSearchResults listener,
+     * which stashes the reply for the frame tick to apply.
+     * A search that never went out ("NOT CONNECTED") stays
+     * armed with the draft standing, so the wearer
+     * retries; a search that went out disarms and clears
+     * the draft — the text rides in the pending search
+     * now — opens the search view over the teleport view,
+     * and says "SEARCHING..." ("BROWSING..." for a browse)
      * until the grid answers.
      */
     private fun searchEventsByName() {
         val text = eventSearchDraft.trim()
-        if (!eventSearchTextValid(text)) {
-            teleportStatus = "TYPE A NAME"
-            teleportStatusError = true
-            return
-        }
+        val browse = isEventSearchBrowse(text)
         if (eventSearchSearch != null) return
         val queryId = regionConnect?.searchEventsByName(text)
         if (queryId == null) {
@@ -13465,7 +13474,7 @@ class QuestVrActivity : Activity() {
             teleportStatusError = true
             return
         }
-        eventSearchSearch = EventSearchSearch(queryId, text, System.currentTimeMillis())
+        eventSearchSearch = EventSearchSearch(queryId, text, System.currentTimeMillis(), browse)
         eventSearchArmed = false
         eventSearchDraft = ""
         eventSearchCursor = 0
@@ -13473,7 +13482,7 @@ class QuestVrActivity : Activity() {
         eventSearchResults = emptyList()
         eventSearchPage = 0
         eventSearchDetailId = null
-        eventSearchStatus = EVENT_SEARCH_STATUS_SEARCHING
+        eventSearchStatus = if (browse) EVENT_SEARCH_STATUS_BROWSING else EVENT_SEARCH_STATUS_SEARCHING
         eventSearchStatusError = false
     }
 

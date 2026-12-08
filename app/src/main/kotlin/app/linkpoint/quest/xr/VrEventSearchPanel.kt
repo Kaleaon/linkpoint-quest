@@ -36,7 +36,10 @@ import kotlin.math.max
  * the answer falls back to the list, never a dead detail.
  * The empty states are the search's own: "SEARCHING..."
  * while the reply is out, "NO EVENTS FOUND" when the grid
- * answered with none.
+ * answered with none. A browse (M6 step 128,
+ * docs/M6-EVENT-BROWSE.md) titles itself "BROWSE EVENTS"
+ * and reads "BROWSING..." while its reply is out, so the
+ * wearer sees which ask is running.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -70,6 +73,13 @@ data class EventSearchPanelState(
     val statusError: Boolean = false,
     /** True while the grid's answer to the search is out — the rows area reads "SEARCHING...". */
     val searching: Boolean = false,
+    /**
+     * True while the in-flight ask is a browse (M6 step
+     * 128) — the title reads "BROWSE EVENTS" and the rows
+     * area reads "BROWSING..." instead of the search's
+     * words, so the wearer sees which ask is running.
+     */
+    val browsing: Boolean = false,
     /** The open event's detail, or null while the list is showing. */
     val detail: EventSearchDetail? = null,
     /** True while the event-info ask for the open detail's teleport is out — the TELEPORT button draws dimmed. */
@@ -157,7 +167,8 @@ object EventSearchPanelLayout {
  * The list: one row per result — its name with the grid's
  * date string — or the empty hint when the grid answered
  * with none ("NO EVENTS FOUND"), or "SEARCHING..." while
- * the reply is out. The title carries the page ("SEARCH
+ * the reply is out ("BROWSING..." for a browse, whose title
+ * reads "BROWSE EVENTS"). The title carries the page ("SEARCH
  * EVENTS (2/3)") when there is more than one. A row longer
  * than the list area clips to its prefix; a status longer
  * than the panel clips to its centred prefix.
@@ -220,11 +231,14 @@ fun renderEventSearchPanelPixels(
     } else {
         // Title, centred — with the page when there is more
         // than one, because the status line belongs to the
-        // search result, not the paging.
+        // search result, not the paging. A browse titles
+        // itself "BROWSE EVENTS" (M6 step 128), so the
+        // wearer sees which ask the list answers.
+        val titleVerb = if (state.browsing) "BROWSE EVENTS" else "SEARCH EVENTS"
         val title = if (state.pageCount > 1) {
-            "SEARCH EVENTS (${state.page + 1}/${state.pageCount})"
+            "$titleVerb (${state.page + 1}/${state.pageCount})"
         } else {
-            "SEARCH EVENTS"
+            titleVerb
         }
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
@@ -244,7 +258,7 @@ fun renderEventSearchPanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.searching) {
             drawTextCentred(
-                pixels, width, height, "SEARCHING...", lineScale,
+                pixels, width, height, if (state.browsing) "BROWSING..." else "SEARCHING...", lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else if (state.rows.isEmpty()) {

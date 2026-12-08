@@ -165,10 +165,11 @@ fire later by surprise.
   (EventInfoRequest Low 179 / EventInfoReply Low 180) + the
   TELEPORT button on the event detail, teleporting to the
   reply's global position.
-- Browse-all with an empty query — the shell refuses a blank draft like the other
-  searches; the base allows an empty text, and the grid's EVENTS_NO_QUERY status
-  bit suggests some grids require one. A deliberate empty-query browse is a later
-  chunk.
+- Browse-all with an empty query — landed as step 128
+  (docs/M6-EVENT-BROWSE.md): the second EVENTS tap with a
+  blank draft sends the deliberate empty-query browse
+  (packed "u|0|"), and the view titles itself "BROWSE
+  EVENTS" while it runs.
 - The reply's StatusData (BANNED_WORD and the rest) — closed by M6 step 126
   (docs/M6-EVENT-STATUS.md): the decode reads the block the base's way and the
   view names the grid's note on its status line.

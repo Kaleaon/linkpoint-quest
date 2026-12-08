@@ -141,11 +141,11 @@ before it is stashed, status and all.
   grid's hits, never its status notes. The same shape as
   this step (the QueryData count byte first, then the
   block-0 read), a later chunk.
-- Browse-all with an empty event query — the shell still
-  refuses a blank draft like the other searches; the
-  EVENTS_NO_QUERY bit this step now surfaces is the
-  grid's half of that conversation. A deliberate
-  empty-query browse is a later chunk.
+- Browse-all with an empty event query — landed as step 128
+  (docs/M6-EVENT-BROWSE.md): the second EVENTS tap with a
+  blank draft sends the deliberate empty-query browse
+  (packed "u|0|"), and the view titles itself "BROWSE
+  EVENTS" while it runs.
 - First run on a Quest.
 
 ## Verification
@@ -170,7 +170,11 @@ owed.
 
 - First run on a Quest.
 - The places StatusData (docs/M6-PLACE-SEARCH.md).
-- Browse-all with an empty event query.
+- Browse-all with an empty event query — landed as step 128
+  (docs/M6-EVENT-BROWSE.md): the second EVENTS tap with a
+  blank draft sends the deliberate empty-query browse
+  (packed "u|0|"), and the view titles itself "BROWSE
+  EVENTS" while it runs.
 - Carrying blank-named events (the vendored decode's
   skip vs the base's keep).
 

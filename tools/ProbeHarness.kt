@@ -799,6 +799,7 @@ import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.EVENT_SEARCH_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.EVENT_SEARCH_TIMEOUT_MS
@@ -817,8 +818,8 @@ import app.linkpoint.quest.xr.eventSearchRowText
 import app.linkpoint.quest.xr.eventSearchStatusIsError
 import app.linkpoint.quest.xr.eventSearchStatusLine
 import app.linkpoint.quest.xr.eventSearchStatusWords
-import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
+import app.linkpoint.quest.xr.isEventSearchBrowse
 import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.renderEventSearchPanelPixels
 import app.linkpoint.quest.xr.EVENT_TELEPORT_STATUS_FINDING
@@ -32109,8 +32110,8 @@ fun main(args: Array<String>) {
     // answer is the already-vendored DirEventsReply (Low
     // 37). No teleport rides this step: the reply carries no
     // position and the base carries no EventInfo surface.
-    check("eventSearchTextValid refuses a blank text and accepts a typed one") {
-        !eventSearchTextValid("") && !eventSearchTextValid("   ") && eventSearchTextValid("Jazz")
+    check("isEventSearchBrowse names a blank text a browse and a typed one a search") {
+        isEventSearchBrowse("") && isEventSearchBrowse("   ") && !isEventSearchBrowse("Jazz")
     }
     check("event search text cap is the shell's 64 characters") {
         EVENT_SEARCH_TEXT_MAX_LENGTH == 64
@@ -32128,8 +32129,8 @@ fun main(args: Array<String>) {
             !eventSearchTimedOut(null, 1_000L + EVENT_SEARCH_TIMEOUT_MS + 1) &&
             EVENT_SEARCH_TIMEOUT_MS == 15_000L
     }
-    check("event search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
-        EVENT_SEARCH_STATUS_SEARCHING == "SEARCHING..." && EVENT_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
+    check("event search status lines are SEARCHING... in flight, BROWSING... for a browse, and NO ANSWER past the timeout") {
+        EVENT_SEARCH_STATUS_SEARCHING == "SEARCHING..." && EVENT_SEARCH_STATUS_BROWSING == "BROWSING..." && EVENT_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
     }
     check("eventSearchRowText names the event with the grid's date string, verbatim") {
         eventSearchRowText("Jazz Night", "Dec 8, 7:00 PM") == "Jazz Night (Dec 8, 7:00 PM)"
@@ -32209,19 +32210,26 @@ fun main(args: Array<String>) {
         rc.disconnect(); scope.cancel()
         ok
     }
-    check("searchEventsByName before connect and for a blank text sends nothing") {
+    check("searchEventsByName before connect sends nothing, and a blank text sends the browse") {
         val created = mutableListOf<FakeRegionCircuit>()
         val scope = connectScope()
         val rc = RegionConnect(feedSession(), scope, connectFactory(created))
         val result = runBlocking { rc.connect(connectFacts()) }
-        val blank = rc.searchEventsByName("   ")
-        val noQuery = created[0].sent.none { it.id == Msg.DirFindQuery }
+        val queryId = rc.searchEventsByName("   ")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirFindQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 62 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "u|0|" &&
+            r?.u32() == 117440544L && r?.s32() == 0 && r?.remaining == 0
         rc.disconnect(); scope.cancel()
         val coldCreated = mutableListOf<FakeRegionCircuit>()
         val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
-        val coldOk = cold.searchEventsByName("Jazz") == null && coldCreated.isEmpty()
+        val coldOk = cold.searchEventsByName("Jazz") == null && cold.searchEventsByName("   ") == null && coldCreated.isEmpty()
         cold.disconnect()
-        result is RegionConnectResult.Connected && blank == null && noQuery && coldOk
+        ok && coldOk
     }
     check("region connect delivers DirEventsReply to its listener, and a null listener drops it") {
         val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
@@ -33979,6 +33987,106 @@ fun main(args: Array<String>) {
             PlaceSearchPanelState(), 1024, 512,
         )
         !refused.contentEquals(empty) && !refused.contentEquals(plain)
+    }
+
+    // --- 182. M6, step 128 — browse-all with an empty event
+    // query from VR (docs/M6-EVENT-BROWSE.md): the step-118 /
+    // step-126 doc's named later chunk — the second EVENTS tap
+    // with a blank draft sends the deliberate empty-query
+    // browse (packed "u|0|", a reliable DirFindQuery, Low 31,
+    // flags DATE_EVENTS = 32 plus all maturities) instead of
+    // refusing "TYPE A NAME"; the view titles itself "BROWSE
+    // EVENTS" and reads "BROWSING..." while the reply is out,
+    // so the wearer sees which ask is running. A grid that
+    // requires a query answers EVENTS_NO_QUERY, surfaced as
+    // "NO QUERY" (step 126) — a browse the grid refuses is
+    // named, never silent. The places browse stays the next
+    // run's piece: the places search still refuses a blank
+    // text.
+    check("packEventSearchText packs a blank text as the browse u|0|") {
+        packEventSearchText("") == "u|0|" && packEventSearchText("   ") == "u|0|"
+    }
+    check("EventSearchSearch carries the browse flag, defaulting to a search") {
+        val id = UUID.randomUUID()
+        !EventSearchSearch(id, "Jazz", 1_000L).browse &&
+            EventSearchSearch(id, "", 1_000L, browse = true).browse &&
+            EventSearchSearch(id, "", 1_000L).browse == false
+    }
+    check("dirFindQuery builds a reliable 62-byte DirFindQuery for the browse") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.dirFindQuery(agent, session, queryId, "u|0|", DIR_FIND_FLAGS_EVENTS, 0)
+        val r = WireReader(out.body)
+        DIR_FIND_FLAGS_EVENTS == 117440544 &&
+            out.id == Msg.DirFindQuery && out.reliable && out.body.size == 62 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == queryId &&
+            r.str1() == "u|0|" && r.u32() == 117440544L && r.s32() == 0 && r.remaining == 0
+    }
+    check("searchEventsByName sends the browse for an empty string, 62 bytes on the wire") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val queryId = rc.searchEventsByName("")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirFindQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 62 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "u|0|" &&
+            r?.u32() == 117440544L && r?.s32() == 0 && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("eventSearchTimedOut ages a browse out the same fifteen seconds as a search") {
+        val browse = EventSearchSearch(UUID.randomUUID(), "", 1_000L, browse = true)
+        !eventSearchTimedOut(browse, 1_000L + EVENT_SEARCH_TIMEOUT_MS - 1) &&
+            eventSearchTimedOut(browse, 1_000L + EVENT_SEARCH_TIMEOUT_MS)
+    }
+    check("event search browse render titles BROWSE EVENTS and reads BROWSING... while out") {
+        val browsing = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = true, browsing = true), 1024, 512,
+        )
+        val searching = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = true), 1024, 512,
+        )
+        val paged = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = true, browsing = true, page = 1, pageCount = 3), 1024, 512,
+        )
+        val pagedSearch = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = true, page = 1, pageCount = 3), 1024, 512,
+        )
+        !browsing.contentEquals(searching) && !paged.contentEquals(pagedSearch) &&
+            !browsing.contentEquals(paged)
+    }
+    check("event search browse render lists rows under the browse title, never BROWSING...") {
+        val rows = listOf(EventSearchRow(1001L, "Jazz Night", "Dec 8, 7:00 PM", chatOther))
+        val browseRows = renderEventSearchPanelPixels(
+            EventSearchPanelState(rows = rows, browsing = true), 1024, 512,
+        )
+        val searchRows = renderEventSearchPanelPixels(
+            EventSearchPanelState(rows = rows), 1024, 512,
+        )
+        val browseOut = renderEventSearchPanelPixels(
+            EventSearchPanelState(searching = true, browsing = true), 1024, 512,
+        )
+        val browseEmpty = renderEventSearchPanelPixels(
+            EventSearchPanelState(browsing = true), 1024, 512,
+        )
+        !browseRows.contentEquals(searchRows) && !browseRows.contentEquals(browseOut) &&
+            !browseRows.contentEquals(browseEmpty)
+    }
+    check("event search detail render ignores the browse flag — the detail is the event's, not the ask's") {
+        val detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Pyn", "PG")
+        val browseDetail = renderEventSearchPanelPixels(
+            EventSearchPanelState(detail = detail, browsing = true), 1024, 512,
+        )
+        val searchDetail = renderEventSearchPanelPixels(
+            EventSearchPanelState(detail = detail), 1024, 512,
+        )
+        browseDetail.contentEquals(searchDetail)
     }
 
     println()

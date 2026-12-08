@@ -40,15 +40,21 @@ import java.util.UUID
  * the way the nameplates do.
  *
  * Honesty rules, all harness-checked:
- * - A blank text searches nothing — the base's `searchPeople`
- *   requires non-empty after trim, and the same rule rides
- *   the events search — and the keyboard caps the draft at 64
- *   characters as it is typed, so the text the wearer sees is
- *   the text the grid gets. The 64 is the shell's cap, not the
- *   grid's: the packed text must fit the wire's str1 (255),
- *   and 64 keeps the typed text readable on the panel; the
- *   events query has no wiki maximum the way a group name
- *   does (35).
+ * - A blank text is a deliberate browse, not a search —
+ *   the base's `searchEvents` allows an empty text, and
+ *   the wearer who arms the search, leaves the text
+ *   blank, and taps EVENTS again asks to browse all
+ *   upcoming events (the packed text is "u|0|"). A grid
+ *   that requires a query answers EVENTS_NO_QUERY, which
+ *   the shell surfaces as "NO QUERY" (M6 step 126) — so
+ *   a browse the grid refuses is named, never silent.
+ *   The keyboard caps the draft at 64 characters as it
+ *   is typed, so the text the wearer sees is the text
+ *   the grid gets. The 64 is the shell's cap, not the
+ *   grid's: the packed text must fit the wire's str1
+ *   (255), and 64 keeps the typed text readable on the
+ *   panel; the events query has no wiki maximum the way
+ *   a group name does (35).
  * - A search that never answers names the miss ("NO ANSWER")
  *   past the base's 15 s, and the pending search clears — a
  *   reply landing late for a cleared search is dropped by its
@@ -183,22 +189,33 @@ const val EVENT_SEARCH_CATEGORY_ALL: Int = 0
 /** The status line while an event search is in flight. */
 const val EVENT_SEARCH_STATUS_SEARCHING: String = "SEARCHING..."
 
+/** The status line while an event browse is in flight — the browse is a search with no text, so it names itself. */
+const val EVENT_SEARCH_STATUS_BROWSING: String = "BROWSING..."
+
 /** The status line when an event search's reply never came — an error, the reply-failure name beside "NOT CONNECTED"'s send-failure name. */
 const val EVENT_SEARCH_STATUS_NO_ANSWER: String = "NO ANSWER"
 
 /**
- * A typed text is searchable when it is not blank — the
- * base's `searchPeople` requires non-empty after trim, so
- * a blank draft never sends a query the grid would refuse.
+ * True when a typed [text] is a browse, not a search —
+ * blank after trim. The wearer who arms the search,
+ * leaves the text blank, and taps EVENTS again asks to
+ * browse all upcoming events; the base allows an empty
+ * text, and the grid answers either with rows or with
+ * EVENTS_NO_QUERY (surfaced as "NO QUERY", M6 step 126).
+ * A browse is deliberate — the second tap sends it — never
+ * a silent default: the first tap still opens the keyboard
+ * for a text, and DONE names the browse before the send.
  */
-fun eventSearchTextValid(text: String): Boolean = text.trim().isNotBlank()
+fun isEventSearchBrowse(text: String): Boolean = text.trim().isBlank()
 
 /**
  * The query text the wire carries for an events search —
  * the base's `ViewerSession.searchEvents` packed form:
  * "<day>|<category>|<text>", with the text trimmed. The
  * defaults ask for in-progress and upcoming events of
- * every category, the events panel's browse.
+ * every category, the events panel's browse. A blank text
+ * packs as "u|0|" — the browse, the deliberate empty
+ * query (M6 step 128, docs/M6-EVENT-BROWSE.md).
  */
 fun packEventSearchText(
     text: String,
@@ -209,16 +226,21 @@ fun packEventSearchText(
 /**
  * One event search in flight: the query id the grid
  * answers under, the typed text it carries, and when it
- * went out. Immutable value — the activity holds it in
- * one @Volatile var across the region scope (which clears
- * it when the reply lands) and the loop thread (which
- * writes it when the search goes out and reads it on the
- * frame tick).
+ * went out. [browse] is true when the search went out
+ * with a blank text — the deliberate browse (M6 step
+ * 128): the view titles itself "BROWSE EVENTS" and the
+ * rows area reads "BROWSING..." while it is out, so the
+ * wearer sees which ask is running. Immutable value —
+ * the activity holds it in one @Volatile var across the
+ * region scope (which clears it when the reply lands)
+ * and the loop thread (which writes it when the search
+ * goes out and reads it on the frame tick).
  */
 data class EventSearchSearch(
     val queryId: UUID,
     val text: String,
     val sentAtMs: Long,
+    val browse: Boolean = false,
 )
 
 /**

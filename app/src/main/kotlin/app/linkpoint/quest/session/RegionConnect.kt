@@ -3815,7 +3815,8 @@ class RegionConnect(
 
     /**
      * Search the events directory for [text] (M6 event
-     * search, step 118 — docs/M6-EVENT-SEARCH.md): a
+     * search, step 118 — docs/M6-EVENT-SEARCH.md; the
+     * browse, step 128 — docs/M6-EVENT-BROWSE.md): a
      * reliable DirFindQuery (Low 31) carrying our agent +
      * session ids, a fresh query id (so the reply can be
      * matched to its search — the base sends a random UUID
@@ -3825,22 +3826,25 @@ class RegionConnect(
      * shape), flags DATE_EVENTS = 32 plus all maturities,
      * and query start 0 — the same builder the people and
      * group searches ride, only the flags and the packed
-     * text differ. The reply arrives as `Incoming
-     * .DirEventsReply` on the [onEventSearchResults]
-     * listener; the caller owns the match (the activity
-     * takes the reply's rows as the grid ordered them, in
-     * the grid's order). Returns the query id the search
-     * went out under, or null — and sends nothing — when
-     * not CONNECTED, with no circuit, or when the text is
-     * blank: a search before the movement completes, or
-     * after a disconnect, has nowhere to go, and the base
-     * refuses an empty search text.
+     * text differ. A blank text is a browse: the base
+     * allows an empty text, so it packs as "u|0|" and
+     * goes out like any search — a grid that requires a
+     * query answers EVENTS_NO_QUERY, which the shell
+     * surfaces as "NO QUERY" (M6 step 126), so a browse
+     * the grid refuses is named, never silent. The reply
+     * arrives as `Incoming.DirEventsReply` on the
+     * [onEventSearchResults] listener; the caller owns
+     * the match (the activity takes the reply's rows as
+     * the grid ordered them, in the grid's order).
+     * Returns the query id the search went out under, or
+     * null — and sends nothing — when not CONNECTED or
+     * with no circuit: a search before the movement
+     * completes, or after a disconnect, has nowhere to go.
      */
     fun searchEventsByName(text: String): UUID? {
         val c = circuit ?: return null
         if (state != RegionConnectState.CONNECTED) return null
         val trimmed = text.trim()
-        if (trimmed.isBlank()) return null
         val queryId = UUID.randomUUID()
         c.send(
             Messages.dirFindQuery(

@@ -69,15 +69,13 @@ never a member, so the two refusals never meet.
 
 ## What is NOT here
 
-- The people decode keeps its null-id skip still: the
-  people search drops null-id people (`if (aid !=
-  NULL_UUID)`). Carrying those is the last of the four
-  — a separate later chunk, needing its own display
-  label and its own un-sendable-action rule the way this
-  step's UNNAMED / NO GROUP ID pair works here. (A
-  blank-named person needs no carry: the people decode
-  never skipped on the name — first + last name read
-  verbatim, blank included.)
+- The people decode's null-id skip is carried by M6 step
+  133 (docs/M6-PEOPLE-NULL-ID.md): the people search now
+  carries null-id people, and a name matched only by
+  null-id hits refuses "NO PERSON ID" instead of offering
+  to the zero UUID. (A blank-named person needed no carry:
+  the people decode never skipped on the name — first +
+  last name read verbatim, blank included.)
 - Two null-id groups in one answer share the zero-UUID
   join-arm key: both rows read " (JOIN?)" while the arm
   stands, and a confirm tap on either refuses — no send
@@ -121,8 +119,8 @@ still owed.
 ## Still owed
 
 - First run on a Quest.
-- Carrying null-id people (the last of the four
-  directory decodes).
+- The four directory decodes now all carry the grid's
+  whole answer — places, events, groups, people.
 
 ## Next
 

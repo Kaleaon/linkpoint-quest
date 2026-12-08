@@ -1,6 +1,6 @@
 # M6 step 133 — carry null-id people from VR
 
-Dec 8, 2026. The named later chunk from step 132
+Dec 8, 2026 (remote 5d1f8ec2402c28a749bb4b01cb9ace2ff9a2dec8). The named later chunk from step 132
 (docs/M6-GROUP-BLANK-NAMES.md): "The people decode
 keeps its null-id skip still: the people search drops
 null-id people (`if (aid != NULL_UUID)`). Carrying those

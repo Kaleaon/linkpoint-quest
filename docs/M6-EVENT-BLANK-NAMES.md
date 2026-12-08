@@ -50,11 +50,11 @@ the zero UUID.
 
 ## What is NOT here
 
-- The groups / people decodes carry their own skips still: the
-  groups decode drops null-id / blank-name groups, the people
-  decode drops null-id people. Carrying those is a separate later
-  chunk each — one surface per step, and each needs its own
-  display label and its own un-sendable-action rule the way the
+- The groups / people decodes' skips are carried, one
+  surface per step: groups by step 132
+  (docs/M6-GROUP-BLANK-NAMES.md), people by step 133
+  (docs/M6-PEOPLE-NULL-ID.md) — each with its own display
+  label and its own un-sendable-action rule the way the
   places step's UNNAMED / NO PLACE ID pair works there.
 - An event id of 0 would still ask the dataserver about event 0:
   the grid assigns event ids, and no reply in the harness or the
@@ -102,8 +102,9 @@ usual. First run on a Quest is still owed.
 ## Still owed
 
 - First run on a Quest.
-- Carrying blank-named groups / people (each decode's own
-  skip, each a later chunk).
+- Blank-named groups / null-id people are carried now:
+  groups by step 132 (docs/M6-GROUP-BLANK-NAMES.md),
+  people by step 133 (docs/M6-PEOPLE-NULL-ID.md).
 
 ## Next
 

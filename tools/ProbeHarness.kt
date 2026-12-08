@@ -635,6 +635,17 @@ import app.linkpoint.quest.xr.TeleportRequestPanelMode
 import app.linkpoint.quest.xr.TeleportRequestPanelState
 import app.linkpoint.quest.xr.TeleportRequestSend
 import app.linkpoint.quest.xr.VrTeleportRequestLog
+import app.linkpoint.quest.xr.FOLLOW_ARRIVE_M
+import app.linkpoint.quest.xr.FOLLOW_CONTROL_FLAGS
+import app.linkpoint.quest.xr.FOLLOW_STALE_MS
+import app.linkpoint.quest.xr.FollowState
+import app.linkpoint.quest.xr.FollowStatus
+import app.linkpoint.quest.xr.followButtonLabel
+import app.linkpoint.quest.xr.followButtonLit
+import app.linkpoint.quest.xr.followControlFor
+import app.linkpoint.quest.xr.followLine
+import app.linkpoint.quest.xr.followTick
+import app.linkpoint.quest.xr.startFollow
 import app.linkpoint.quest.xr.listedRequests
 import app.linkpoint.quest.xr.renderTeleportRequestPanelPixels
 import app.linkpoint.quest.xr.requestMessageToSend
@@ -11305,8 +11316,15 @@ fun main(args: Array<String>) {
         var reentered = false
         runBlocking {
             for (i in 0 until 100) {
+                // The poll waits for the listener, not just the
+                // state: connect() sets CONNECTED before
+                // reenterLoop invokes onRegionChanged, so a
+                // state-only poll can read the changes list
+                // before the listener ran — a scheduling flake
+                // under load (two runs failed two different
+                // checks of this family that way).
                 if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
-                    rc.region?.regionHandle == 987654322L
+                    rc.region?.regionHandle == 987654322L && changes.size == 1
                 ) { reentered = true; break }
                 kotlinx.coroutines.delay(50)
             }
@@ -11338,8 +11356,10 @@ fun main(args: Array<String>) {
         var second = false
         runBlocking {
             for (i in 0 until 100) {
+                // The listener, not just the state — see the
+                // single-crossing check above for the race.
                 if (created.size == 2 && rc.state == RegionConnectState.CONNECTED &&
-                    rc.region?.regionHandle == 987654322L
+                    rc.region?.regionHandle == 987654322L && changes.size == 1
                 ) { second = true; break }
                 kotlinx.coroutines.delay(50)
             }
@@ -11354,8 +11374,10 @@ fun main(args: Array<String>) {
         var third = false
         runBlocking {
             for (i in 0 until 100) {
+                // The listener, not just the state — see the
+                // single-crossing check above for the race.
                 if (created.size == 3 && rc.state == RegionConnectState.CONNECTED &&
-                    rc.region?.regionHandle == 987654323L
+                    rc.region?.regionHandle == 987654323L && changes.size == 2
                 ) { third = true; break }
                 kotlinx.coroutines.delay(50)
             }
@@ -11393,7 +11415,13 @@ fun main(args: Array<String>) {
         var failed = false
         runBlocking {
             for (i in 0 until 60) {
-                if (rc.state == RegionConnectState.FAILED) { failed = true; break }
+                // The listener, not just the state — connect()
+                // sets FAILED before reenterLoop invokes
+                // onRegionChanged, so a state-only poll can
+                // read the changes list before it ran.
+                if (rc.state == RegionConnectState.FAILED && changes.size == 1) {
+                    failed = true; break
+                }
                 kotlinx.coroutines.delay(50)
             }
         }
@@ -33437,6 +33465,193 @@ fun main(args: Array<String>) {
             LoginFormField.REQUEST_MESSAGE !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.REQUEST_MESSAGE) == "MESSAGE" &&
             REQUEST_MESSAGE_MAX_LENGTH == 254
+    }
+
+    // Section 178 — M6 step 124: follow a resident from VR (docs/M6-FOLLOW.md).
+    val followUs = Vec3(128f, 128f, 30f)
+    val followPynPos = Vec3(138f, 128f, 30f)
+    val followNowMs = 1_000_000L
+    check("follow start stamps the target and reads FOLLOWING") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        state.status == FollowStatus.FOLLOWING &&
+            state.target?.agentId == chatOther &&
+            state.target?.displayName == "Pyn" &&
+            state.target?.position == followPynPos &&
+            state.target?.updatedAtMs == followNowMs
+    }
+    check("follow tick walks straight ahead when the target is dead ahead") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val tick = followTick(state, followUs, 0f, followPynPos, false, followNowMs)
+        val control = tick.control
+        tick.state.status == FollowStatus.FOLLOWING && control != null &&
+            control.controlFlags == AgentControl.AT_POS &&
+            kotlin.math.abs(control.yawOffsetRadians) < 0.001f && !tick.waiting
+    }
+    check("follow tick turns the body onto a target due north") {
+        val state = startFollow(chatOther, "Pyn", Vec3(128f, 138f, 30f), followNowMs)
+        val tick = followTick(state, followUs, 0f, Vec3(128f, 138f, 30f), false, followNowMs)
+        val control = tick.control
+        tick.state.status == FollowStatus.FOLLOWING && control != null &&
+            control.controlFlags == AgentControl.AT_POS &&
+            kotlin.math.abs(control.yawOffsetRadians - kotlin.math.PI.toFloat() / 2f) < 0.001f
+    }
+    check("follow tick turns the short way round when the target is behind") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        // Facing almost west (3.0 rad) with the target due east:
+        // the offset is -3.0, the short way round, never +3.28.
+        val tick = followTick(state, followUs, 3.0f, followPynPos, false, followNowMs)
+        val control = tick.control
+        tick.state.status == FollowStatus.FOLLOWING && control != null &&
+            kotlin.math.abs(control.yawOffsetRadians - (-3.0f)) < 0.001f
+    }
+    check("follow tick arrives within two metres and stands still") {
+        val state = startFollow(chatOther, "Pyn", Vec3(129.5f, 128f, 30f), followNowMs)
+        val tick = followTick(state, followUs, 0f, Vec3(129.5f, 128f, 30f), false, followNowMs)
+        tick.state.status == FollowStatus.ARRIVED && tick.control == null && !tick.waiting
+    }
+    check("follow tick walks on again when the target moves past two metres") {
+        val arrived = startFollow(chatOther, "Pyn", Vec3(129.5f, 128f, 30f), followNowMs)
+            .let { followTick(it, followUs, 0f, Vec3(129.5f, 128f, 30f), false, followNowMs).state }
+        val tick = followTick(arrived, followUs, 0f, followPynPos, false, followNowMs)
+        tick.state.status == FollowStatus.FOLLOWING && tick.control != null
+    }
+    check("follow tick loses the target at the ten-second stale boundary") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val alive = followTick(state, followUs, 0f, null, false, followNowMs + FOLLOW_STALE_MS)
+        val lost = followTick(state, followUs, 0f, null, false, followNowMs + FOLLOW_STALE_MS + 1)
+        alive.state.status == FollowStatus.FOLLOWING && alive.control != null &&
+            lost.state.status == FollowStatus.LOST && lost.control == null
+    }
+    check("follow tick refreshes the stamp on a position update, then ages out") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val refreshed = followTick(state, followUs, 0f, followPynPos, false, followNowMs + 9_000L)
+        val alive = followTick(refreshed.state, followUs, 0f, null, false, followNowMs + 19_000L)
+        val lost = followTick(refreshed.state, followUs, 0f, null, false, followNowMs + 19_001L)
+        refreshed.state.status == FollowStatus.FOLLOWING &&
+            alive.state.status == FollowStatus.FOLLOWING &&
+            lost.state.status == FollowStatus.LOST && lost.control == null
+    }
+    check("follow tick ends the follow the moment the stick moves") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val tick = followTick(state, followUs, 0f, followPynPos, true, followNowMs)
+        tick.state.status == FollowStatus.IDLE && tick.state.target == null && tick.control == null
+    }
+    check("follow tick waits without a solved pose and keeps the follow standing") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val tick = followTick(state, followUs, null, followPynPos, false, followNowMs)
+        tick.state.status == FollowStatus.FOLLOWING && tick.control == null && tick.waiting
+    }
+    check("follow tick waits without a region position and keeps the follow standing") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val tick = followTick(state, null, 0f, followPynPos, false, followNowMs)
+        tick.state.status == FollowStatus.FOLLOWING && tick.control == null && tick.waiting
+    }
+    check("a lost follow stays lost when the target reappears") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val lost = followTick(state, followUs, 0f, null, false, followNowMs + FOLLOW_STALE_MS + 1).state
+        val tick = followTick(lost, followUs, 0f, followPynPos, false, followNowMs + FOLLOW_STALE_MS + 2)
+        tick.state.status == FollowStatus.LOST && tick.control == null
+    }
+    check("follow steers with AT_POS only — walk, never run") {
+        FOLLOW_CONTROL_FLAGS == AgentControl.AT_POS &&
+            (FOLLOW_CONTROL_FLAGS and AgentControl.FAST_AT) == 0L &&
+            FOLLOW_ARRIVE_M == 2f && FOLLOW_STALE_MS == 10_000L
+    }
+    check("follow line names the follow, the arrival, the loss, and the wait") {
+        val following = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val arrived = followTick(following, followUs, 0f, Vec3(129.5f, 128f, 30f), false, followNowMs).state
+        val lost = followTick(following, followUs, 0f, null, false, followNowMs + FOLLOW_STALE_MS + 1).state
+        followLine(FollowState.IDLE) == "" &&
+            followLine(following) == " — Following Pyn" &&
+            followLine(following, waiting = true) == " — Following Pyn (waiting)" &&
+            followLine(arrived) == " — Arrived at Pyn" &&
+            followLine(lost) == " — Follow lost: Pyn"
+    }
+    check("follow button reads STOP lit for its peer and FOLLOW for anyone else") {
+        val following = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val arrived = followTick(following, followUs, 0f, Vec3(129.5f, 128f, 30f), false, followNowMs).state
+        followButtonLabel(following, chatOther) == "STOP" && followButtonLit(following, chatOther) &&
+            followButtonLabel(following, imSen) == "FOLLOW" && !followButtonLit(following, imSen) &&
+            followButtonLabel(arrived, chatOther) == "STOP" && followButtonLit(arrived, chatOther) &&
+            followButtonLabel(FollowState.IDLE, chatOther) == "FOLLOW" &&
+            !followButtonLit(FollowState.IDLE, chatOther)
+    }
+    check("im thread render draws FOLLOW teal at the INVENTORY rect and STOP lit while following") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = log.thread(chatOther)!!
+        val idle = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines(),
+                followLabel = "FOLLOW", followLit = false,
+            ),
+            1024, 512,
+        )
+        val live = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines(),
+                followLabel = "STOP", followLit = true,
+            ),
+            1024, 512,
+        )
+        val plain = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines()),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.inventoryButton, 1024, 512)
+        // The button's centre is teal idle, lit while following —
+        // and the plain thread view carries no button there at all.
+        formIs(formPx(idle, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formIs(formPx(live, 1024, x + 3, y + 2), 94, 234, 212) &&
+            !formIs(formPx(plain, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(plain, 1024, x, y, w, h, 45, 212, 191) == 0
+    }
+    check("follow button rect sits inside the panel and clear of DONE, composer and SEND") {
+        val button = ChatPanelLayout.inventoryButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.doneButton, ChatPanelLayout.composerBox, ChatPanelLayout.sendButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        inside && !overlap
+    }
+    check("follow button draws only inside its own rect on the thread view") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = log.thread(chatOther)!!
+        val withFollow = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines(),
+                followLabel = "FOLLOW", followLit = false,
+            ),
+            1024, 512,
+        )
+        val without = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines()),
+            1024, 512,
+        )
+        val (fx, fy, fw, fh) = formRectPx(ChatPanelLayout.inventoryButton, 1024, 512)
+        // Every pixel outside the button's rect is identical —
+        // the FOLLOW draw touches nothing else on the view.
+        var outsideDiffers = 0
+        for (py in 0 until 512) {
+            for (px in 0 until 1024) {
+                if (px in fx until fx + fw && py in fy until fy + fh) continue
+                val i = (py * 1024 + px) * 4
+                if (withFollow[i] != without[i] || withFollow[i + 1] != without[i + 1] ||
+                    withFollow[i + 2] != without[i + 2] || withFollow[i + 3] != without[i + 3]
+                ) {
+                    outsideDiffers++
+                }
+            }
+        }
+        outsideDiffers == 0 && !withFollow.contentEquals(without)
     }
 
     println()

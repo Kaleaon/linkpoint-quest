@@ -73,6 +73,7 @@ import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
+import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionChange
 import app.linkpoint.quest.session.RegionConnect
 import app.linkpoint.quest.session.RegionConnectResult
@@ -242,6 +243,14 @@ import app.linkpoint.quest.xr.TeleportRequestPanelState
 import app.linkpoint.quest.xr.VrTeleportRequestLog
 import app.linkpoint.quest.xr.listedRequests
 import app.linkpoint.quest.xr.renderTeleportRequestPanelPixels
+import app.linkpoint.quest.xr.FollowControl
+import app.linkpoint.quest.xr.FollowState
+import app.linkpoint.quest.xr.FollowStatus
+import app.linkpoint.quest.xr.followButtonLabel
+import app.linkpoint.quest.xr.followButtonLit
+import app.linkpoint.quest.xr.followLine
+import app.linkpoint.quest.xr.followTick
+import app.linkpoint.quest.xr.startFollow
 import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
 import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
 import app.linkpoint.quest.xr.friendRequestMessageToSend
@@ -1830,6 +1839,33 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var teleportRequestLog: VrTeleportRequestLog = VrTeleportRequestLog.EMPTY
+
+    /**
+     * The follow autopilot (M6, step 124 —
+     * docs/M6-FOLLOW.md): the resident the avatar is walking
+     * after, or IDLE. Volatile, like lureLog: the frame loop
+     * writes it (the follow tick) while the UI thread reads
+     * it (the status line) and the region scope reads the
+     * steering, and the state is an immutable value, so one
+     * volatile write swaps the whole follow — no torn reads.
+     * A fresh login starts a fresh follow; Exit VR ends it;
+     * a region change ends it (the target is in another
+     * region then). [followControl] is the tick's steering
+     * for this frame — the control flags + the yaw offset
+     * the posed update carries — read by the locomotion
+     * source's merge and by the scene's yaw-offset provider,
+     * so the grid and the local body turn together. Null
+     * while not walking (idle, arrived, lost, waiting).
+     */
+    @Volatile
+    private var followState: FollowState = FollowState.IDLE
+
+    @Volatile
+    private var followControl: FollowControl? = null
+
+    /** Whether the follow tick is waiting for a steerable fix (no solved pose or no region position yet) — the flat line's "(waiting)". */
+    @Volatile
+    private var followWaiting: Boolean = false
 
     /**
      * The group-invitation log (M6, step 51 —
@@ -5574,6 +5610,12 @@ class QuestVrActivity : Activity() {
                     status = imStatus,
                     statusError = imStatusError,
                     typingLine = liveTyping.typingLine(peer, nowMs) ?: "",
+                    // FOLLOW (M6 step 124): the thread view's
+                    // bottom-left button follows this peer — or
+                    // stops following them, lit while the
+                    // autopilot is live for them.
+                    followLabel = followButtonLabel(followState, thread.peerId),
+                    followLit = followButtonLit(followState, thread.peerId),
                 )
             } else {
                 ImPanelState(
@@ -8993,6 +9035,15 @@ class QuestVrActivity : Activity() {
                     openProfile(peer)
                     return
                 }
+                // FOLLOW (M6 step 124) — bottom-left, the chat
+                // view's INVENTORY rect: the thread view hides
+                // INVENTORY, so the rect is free. Checked before
+                // itemAt, which would read the rect as INVENTORY
+                // (ignored below) — the follow toggles instead.
+                if (ChatPanelLayout.inventoryButton.contains(click.u, click.v)) {
+                    toggleFollowFromThread(peer)
+                    return
+                }
                 // One thread: the chat view's shape — the log,
                 // the composer, SEND, and BACK (its DONE slot).
                 val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
@@ -11764,6 +11815,112 @@ class QuestVrActivity : Activity() {
         if (!episode.resendDue(nowMs)) return
         val target = episode.target ?: return
         if (sendTypingAction(target, true)) typingSend = episode.withResent(nowMs)
+    }
+
+    /**
+     * The follow autopilot's tick (M6, step 124 —
+     * docs/M6-FOLLOW.md) — loop thread, once per frame
+     * iteration through the frame loop's `onFrameTick` hook
+     * beside the typing re-send tick. Our position is the
+     * region connect's avatar position; our yaw is the solved
+     * pose's torso yaw plus the snap-turn offset plus the
+     * calibration — the body yaw the posed update would carry
+     * without follow — so the model's offset turns it onto
+     * the target's bearing exactly; the target's position is
+     * the feeds' latest for them, presence first, coarse
+     * second. A deflected left thumbstick ends the follow
+     * here — the wearer takes the avatar back. Idle is a
+     * no-op that also clears a lingering control, so a
+     * stopped follow never steers one frame more.
+     */
+    private fun onFollowTick(nowMs: Long = System.currentTimeMillis()) {
+        val state = followState
+        if (state.status == FollowStatus.IDLE) {
+            if (followControl != null) followControl = null
+            if (followWaiting) followWaiting = false
+            return
+        }
+        val ourPos = regionConnect?.avatarPosition()?.let { a ->
+            if (a.size == 3) Vec3(a[0], a[1], a[2]) else null
+        }
+        val pose = frameLoop?.lastSolved?.pose
+        val ourYaw = pose?.let { PoseAgentUpdate.bodyYawOf(it) }?.let { raw ->
+            raw + (frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f) +
+                poseCalibration.yawOffsetRadians
+        }
+        val target = state.target
+        val targetPos = target?.let { followTargetPosition(it.agentId) }
+        val stickMoving = (frameLoop?.lastLocomotion?.moveMagnitude ?: 0f) > 0f
+        val tick = followTick(state, ourPos, ourYaw, targetPos, stickMoving, nowMs)
+        followState = tick.state
+        followControl = tick.control
+        followWaiting = tick.waiting
+    }
+
+    /**
+     * The follow target's latest known region position: the
+     * presence snapshot inside 32 m first, the coarse feed
+     * region-wide second — the radar's two sources, so a
+     * resident anywhere in the region is followable, not only
+     * a nearby one. Null while neither feed carries them (the
+     * tick's stamp ages then, and the follow is lost at
+     * [FOLLOW_STALE_MS]).
+     */
+    private fun followTargetPosition(agentId: UUID): Vec3? {
+        lastPresence?.residents?.firstOrNull { it.agentId == agentId }?.let { return it.position }
+        lastCoarseNearby.entries.firstOrNull { it.agentId == agentId }?.let {
+            return Vec3(it.xM.toFloat(), it.yM.toFloat(), it.zM.toFloat())
+        }
+        return null
+    }
+
+    /**
+     * Toggle following the open thread's peer (M6, step 124
+     * — docs/M6-FOLLOW.md) — loop thread, from the thread
+     * view's FOLLOW button. A tap while following — or
+     * arrived at — this very peer stops the autopilot; a tap
+     * otherwise starts it, from the feeds' latest position
+     * for them (presence first, coarse second). A peer with
+     * no known position refuses — "NO POSITION" on the
+     * thread's status line — instead of starting a follow
+     * that would go lost at once; the wearer taps again when
+     * the feeds land them. Ourselves never follow (a thread
+     * peer is never us, but the guard stands). The outcome
+     * names itself on the thread view's status line, and the
+     * flat line re-renders on the UI thread with the follow
+     * part.
+     */
+    private fun toggleFollowFromThread(peer: UUID) {
+        val current = followState
+        val name = imLog.thread(peer)?.peerName ?: "Resident"
+        if ((current.status == FollowStatus.FOLLOWING || current.status == FollowStatus.ARRIVED) &&
+            current.target?.agentId == peer
+        ) {
+            followState = FollowState.IDLE
+            followControl = null
+            followWaiting = false
+            imStatus = "STOPPED FOLLOWING $name"
+            imStatusError = false
+            runOnUiThread { renderStatus() }
+            return
+        }
+        if (peer == viewerSession?.agentUuid) {
+            imStatus = "CANNOT FOLLOW YOURSELF"
+            imStatusError = true
+            return
+        }
+        val position = followTargetPosition(peer)
+        if (position == null) {
+            imStatus = "NO POSITION — $name"
+            imStatusError = true
+            return
+        }
+        followState = startFollow(peer, name, position, System.currentTimeMillis())
+        followControl = null
+        followWaiting = false
+        imStatus = "FOLLOWING $name"
+        imStatusError = false
+        runOnUiThread { renderStatus() }
     }
 
     private fun sendImDraft() {
@@ -16912,6 +17069,7 @@ class QuestVrActivity : Activity() {
             friendAnswerLine() +
             lureLine() +
             requestLine() +
+            followLine() +
             groupInviteLine() +
             groupNoticeLine() +
             dialogLine() +
@@ -17333,6 +17491,19 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * " — Following Pyn" while the autopilot walks, " —
+     * Arrived at Pyn" on arrival, " — Follow lost: Pyn"
+     * when the target goes unseen, or "" while idle — the
+     * follow's own line (M6 step 124), beside the lure and
+     * request lines, so the wearer sees the autopilot live
+     * on the flat status line with the panel closed. The
+     * "(waiting)" suffix says the tick waits for a steerable
+     * fix (no solved pose or no region position yet) — the
+     * follow stands, not walks, meanwhile.
+     */
+    private fun followLine(): String = followLine(followState, followWaiting)
+
+    /**
      * " — Group invite: Pyn" while any group invitation is
      * logged, or "" before the first invitation arrives —
      * plus " (2 unanswered)" while invitations wait for an
@@ -17559,6 +17730,12 @@ class QuestVrActivity : Activity() {
                     // face the avatar wrong. The wearer
                     // re-calibrates after re-entering VR.
                     poseCalibration = PoseCalibration.NONE
+                    // The follow dies with the VR session (M6,
+                    // step 124): no frame loop, no steering — the
+                    // wearer taps FOLLOW again after re-entering.
+                    followState = FollowState.IDLE
+                    followControl = null
+                    followWaiting = false
                     frameLoopThread = null
                     frameDriver = null
                     val spaces = session.destroyFrameSpaces()
@@ -17817,7 +17994,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { currentRigPlacement()?.frameOffsetRadians ?: 0f }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -17980,7 +18157,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -18225,6 +18402,15 @@ class QuestVrActivity : Activity() {
                         requestFromId = null
                         requestStatus = ""
                         requestStatusError = false
+                        // The follow goes with it (M6, step 124):
+                        // same fresh-conversation rule — a follow
+                        // after a resident in the old region is not
+                        // a follow in the new one. The steering dies
+                        // with it, so a re-login never walks at the
+                        // old target.
+                        followState = FollowState.IDLE
+                        followControl = null
+                        followWaiting = false
                         // The teleport history goes with it (M6,
                         // step 60): same fresh-conversation rule
                         // — an arrival from the old region is not
@@ -18826,7 +19012,37 @@ class QuestVrActivity : Activity() {
                                 viewerSession!!, regionScope,
                                 http = UrlConnectionHttp(),
                                 poseSource = { frameLoop?.lastSolved },
-                                locomotionSource = { frameLoop?.lastLocomotion },
+                                // The locomotion source is the loop's
+                                // latest intent (null until Enter VR) —
+                                // M4 Touch locomotion: the idle update
+                                // carries the thumbstick control flags
+                                // + the snap-turn yaw offset
+                                // (docs/M4-TOUCH-LOCOMOTION.md) —
+                                // merged with the follow autopilot's
+                                // steering (M6 step 124,
+                                // docs/M6-FOLLOW.md): while following
+                                // and the stick is centred, the
+                                // follow's AT_POS + yaw offset ride the
+                                // same intent, so the grid sees one body
+                                // turning toward the target and walking;
+                                // a deflected stick wins outright (the
+                                // tick ends the follow, and the merge
+                                // refuses a live stick too, so a frame
+                                // between the deflection and the tick
+                                // never steers against the wearer's
+                                // hand).
+                                locomotionSource = {
+                                    val base = frameLoop?.lastLocomotion
+                                    val follow = followControl
+                                    if (base == null || follow == null || base.moveMagnitude > 0f) {
+                                        base
+                                    } else {
+                                        base.copy(
+                                            controlFlags = base.controlFlags or follow.controlFlags,
+                                            yawOffsetRadians = base.yawOffsetRadians + follow.yawOffsetRadians,
+                                        )
+                                    }
+                                },
                                 calibrationSource = { poseCalibration },
                                 // The status line follows crossings
                                 // (docs/M2-REGION-CROSSING.md): a
@@ -18838,6 +19054,10 @@ class QuestVrActivity : Activity() {
                                 // fires on the region scope, so the
                                 // rewrite posts to the UI thread.
                                 onRegionChanged = { change ->
+                                    // A region change ends the follow (M6 step 124): the target is in the old region, and the new region's feeds have no fix for them — the wearer taps FOLLOW again there. The flat line's follow part goes quiet with it; the region-change line names the move.
+                                    followState = FollowState.IDLE
+                                    followControl = null
+                                    followWaiting = false
                                     runOnUiThread {
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
@@ -20337,6 +20557,10 @@ class QuestVrActivity : Activity() {
                                 // on the region scope, so the rewrite
                                 // posts to the UI thread.
                                 onTeleportArrived = { region ->
+                                    // A cross-region teleport's arrival ends the follow (M6 step 124): the target is in the old region — the wearer taps FOLLOW again here. The flat line's follow part goes quiet with it; the arrival line names the move.
+                                    followState = FollowState.IDLE
+                                    followControl = null
+                                    followWaiting = false
                                     // The arrival joins the teleport
                                     // history (M6 step 60): a
                                     // cross-region landing is a real

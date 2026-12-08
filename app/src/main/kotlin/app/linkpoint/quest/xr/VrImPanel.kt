@@ -85,6 +85,17 @@ data class ImPanelState(
     val typingLine: String = "",
     val showFriendsButton: Boolean = false,
     val friendsOnline: Int = 0,
+    /**
+     * The FOLLOW button on the thread view (M6 step 124):
+     * "FOLLOW" — or "STOP" while following this thread's peer
+     * — drawn at the chat view's INVENTORY rect, which the
+     * thread view hides. Null draws nothing: the list view
+     * never shows it (the FRIENDS button owns that rect
+     * there). [followLit] says the autopilot is live for this
+     * peer.
+     */
+    val followLabel: String? = null,
+    val followLit: Boolean = false,
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -235,6 +246,11 @@ fun renderImPanelPixels(
             // IMS button, so the top-right rect is free — it
             // opens this peer's profile.
             showProfileButton = true,
+            // FOLLOW (M6 step 124): the thread view hides the
+            // INVENTORY button, so the bottom-left rect is free
+            // — it follows this peer, or stops following them.
+            followLabel = state.followLabel,
+            followLit = state.followLit,
         )
     }
     val pixels = ByteArray(width * height * 4)

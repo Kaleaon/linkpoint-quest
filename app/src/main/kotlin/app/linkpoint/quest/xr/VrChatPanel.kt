@@ -354,6 +354,21 @@ fun renderChatPanelPixels(
      */
     muteLabel: String? = null,
     muteDimmed: Boolean = false,
+    /**
+     * The FOLLOW button's label (M6 follow a resident, step
+     * 124 — docs/M6-FOLLOW.md): the IM thread view passes
+     * "FOLLOW" — the thread view hides the INVENTORY button,
+     * so the bottom-left rect is free, and FOLLOW starts
+     * following the thread's peer — or "STOP" while following
+     * them. Null draws nothing: the chat view, the group
+     * session view and every other caller leave it null — the
+     * rect is the INVENTORY button's there, or the view has no
+     * peer to follow. [followLit] says the autopilot is live
+     * — the button draws lit, so the wearer sees it before
+     * tapping STOP.
+     */
+    followLabel: String? = null,
+    followLit: Boolean = false,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -599,6 +614,32 @@ fun renderChatPanelPixels(
         }
         val muteY = my + (mh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, muteLabel, lineScale, mx + mw / 2, muteY, BUTTON_TEXT)
+    }
+
+    // FOLLOW — bottom-left, the INVENTORY button's rect (M6
+    // step 124): the thread view hides INVENTORY, so the rect
+    // is free — FOLLOW starts following the thread's peer, STOP
+    // stops. Drawn only when the caller asks (the IM thread
+    // view): the chat view, the group session view and every
+    // other caller leave it null — the rect is INVENTORY's
+    // there, or the view has no peer to follow. Lit while the
+    // autopilot is live, the LEAVE arm's idiom, so the wearer
+    // sees it before tapping STOP.
+    if (followLabel != null) {
+        val (fx, fy, fw, fh) = intArrayOf(
+            (ChatPanelLayout.inventoryButton.x * width).toInt(),
+            (ChatPanelLayout.inventoryButton.y * height).toInt(),
+            (ChatPanelLayout.inventoryButton.w * width).toInt(),
+            (ChatPanelLayout.inventoryButton.h * height).toInt(),
+        )
+        val followHovered = state.hover?.let { ChatPanelLayout.inventoryButton.contains(it.u, it.v) } ?: false
+        val followFill = if (followLit) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, fx, fy, fw, fh, if (followHovered) BUTTON_FILL_HOVER else followFill)
+        if (followHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val followY = fy + (fh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, followLabel, valueScale, fx + fw / 2, followY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

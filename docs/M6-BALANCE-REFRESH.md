@@ -1,6 +1,6 @@
 # M6, step 106 — a manual L$ balance refresh from VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 8, 2026 (remote `9d80caa795e027e1aae9153cb80b6ee29c0dbe0f`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.
 
 The balance the pay flow validates against is the grid's last

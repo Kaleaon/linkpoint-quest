@@ -255,6 +255,11 @@ import app.linkpoint.quest.xr.followButtonLit
 import app.linkpoint.quest.xr.followLine
 import app.linkpoint.quest.xr.followTick
 import app.linkpoint.quest.xr.startFollow
+import app.linkpoint.quest.xr.TELEPORT_TO_RESIDENT_LABEL
+import app.linkpoint.quest.xr.residentTeleportTarget
+import app.linkpoint.quest.xr.teleportToResidentArrivedLine
+import app.linkpoint.quest.xr.teleportToResidentRefusal
+import app.linkpoint.quest.xr.teleportToResidentTeleportingLine
 import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
 import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
 import app.linkpoint.quest.xr.friendRequestMessageToSend
@@ -1965,6 +1970,24 @@ class QuestVrActivity : Activity() {
     /** Whether the follow tick is running this frame (past [FOLLOW_RUN_M]) — the flat line's "(running)". */
     @Volatile
     private var followRunning: Boolean = false
+
+    /**
+     * The resident a teleport-to-resident is in flight for
+     * (M6, step 139 — docs/M6-TELEPORT-TO-RESIDENT.md): the
+     * thread peer the last TELEPORT tap sent for, plus their
+     * name for the arrival line. Volatile: the loop thread
+     * writes it (the send) while the region scope reads it
+     * (the TeleportLocal / TeleportFailed listeners pair the
+     * arrival with the send). A later teleport send clears
+     * it first, so an arrival never names the wrong resident;
+     * a fresh login and Exit VR clear it too, so a pending
+     * teleport can never report into a new session.
+     */
+    @Volatile
+    private var teleportToResidentPeer: UUID? = null
+
+    @Volatile
+    private var teleportToResidentName: String? = null
 
     /**
      * The group-invitation log (M6, step 51 —
@@ -5904,6 +5927,9 @@ class QuestVrActivity : Activity() {
                     // autopilot is live for them.
                     followLabel = followButtonLabel(followState, thread.peerId),
                     followLit = followButtonLit(followState, thread.peerId),
+                    // TELEPORT (M6 step 139): the thread view's
+                    // bottom-right button teleports to this peer.
+                    teleportLabel = TELEPORT_TO_RESIDENT_LABEL,
                 )
             } else {
                 ImPanelState(
@@ -9505,6 +9531,16 @@ class QuestVrActivity : Activity() {
                     toggleFollowFromThread(peer)
                     return
                 }
+                // TELEPORT (M6 step 139) — bottom-right, the
+                // chat view's TELEPORT rect: the thread view
+                // hides the teleport view button, so the rect is
+                // free. Checked before itemAt, which would read
+                // the rect as TELEPORT (ignored below) — the
+                // wearer teleports to this peer instead.
+                if (ChatPanelLayout.teleportButton.contains(click.u, click.v)) {
+                    teleportToResidentFromThread(peer)
+                    return
+                }
                 // One thread: the chat view's shape — the log,
                 // the composer, SEND, and BACK (its DONE slot).
                 val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
@@ -12031,6 +12067,17 @@ class QuestVrActivity : Activity() {
                     val sent = regionConnect?.teleportTo(
                         lookup.regionHandle, destination.x, destination.y, destination.z,
                     ) ?: false
+                    // M6 step 139 — a successful send owns the
+                    // next arrival: a standing resident
+                    // teleport's pending clears here, so its
+                    // arrival can never name this teleport's
+                    // landing. A failed send clears nothing —
+                    // nothing went out, so the pending still
+                    // owns the next arrival.
+                    if (sent) {
+                        teleportToResidentPeer = null
+                        teleportToResidentName = null
+                    }
                     if (!sent) {
                         setTeleportStatus("NOT CONNECTED", true)
                     } else if (crossRegion) {
@@ -12068,6 +12115,14 @@ class QuestVrActivity : Activity() {
      */
     private fun sendTeleportHome() {
         val sent = regionConnect?.teleportHome() ?: false
+        // M6 step 139 — a successful send owns the next
+        // arrival: a standing resident teleport's pending
+        // clears here, so its arrival can never name this
+        // teleport's landing. A failed send clears nothing.
+        if (sent) {
+            teleportToResidentPeer = null
+            teleportToResidentName = null
+        }
         if (!sent) {
             setTeleportStatus("NOT CONNECTED", true)
         } else if (regionConnect?.eventQueueRunning == true) {
@@ -12200,6 +12255,14 @@ class QuestVrActivity : Activity() {
      */
     private fun sendTeleportLandmark(entry: LandmarkEntry) {
         val sent = regionConnect?.teleportLandmark(entry.itemId) ?: false
+        // M6 step 139 — a successful send owns the next
+        // arrival: a standing resident teleport's pending
+        // clears here, so its arrival can never name this
+        // teleport's landing. A failed send clears nothing.
+        if (sent) {
+            teleportToResidentPeer = null
+            teleportToResidentName = null
+        }
         if (!sent) {
             setTeleportStatus("NOT CONNECTED", true)
         } else if (regionConnect?.eventQueueRunning == true) {
@@ -12425,6 +12488,62 @@ class QuestVrActivity : Activity() {
         followWaiting = false
         followRunning = false
         imStatus = "FOLLOWING $name"
+        imStatusError = false
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * Teleport to the open thread's peer (M6, step 139 —
+     * docs/M6-TELEPORT-TO-RESIDENT.md) — loop thread, from
+     * the thread view's TELEPORT button. The flat dialog's
+     * Teleport action: the step-19 TeleportLocationRequest
+     * aimed at the peer's feed position in the current region
+     * (presence first, coarse second — the follow's sources),
+     * height included, so a resident on a sky platform is
+     * landed at their height. A peer with no known position
+     * refuses — "NO POSITION — <name>" on the thread's
+     * status line — instead of sending a teleport at a
+     * stale or invented fix; ourselves never teleport (a
+     * thread peer is never us, but the guard stands). The
+     * send records the pending peer, so the TeleportLocal /
+     * TeleportFailed listeners can name the arrival on this
+     * very thread; a send with nowhere to go records
+     * nothing. The outcome names itself on the thread view's
+     * status line, and the flat line re-renders on the UI
+     * thread with the follow part. A teleport while
+     * following the same peer is fine — TeleportLocal does
+     * not cancel a follow, and landing within 2 m reads
+     * ARRIVED on it.
+     */
+    private fun teleportToResidentFromThread(peer: UUID) {
+        val name = imLog.thread(peer)?.peerName ?: "Resident"
+        val position = followTargetPosition(peer)
+        val regionHandle = regionConnect?.region?.regionHandle
+        val refusal = teleportToResidentRefusal(
+            peer, viewerSession?.agentUuid, name, position, regionHandle,
+        )
+        if (refusal != null) {
+            imStatus = refusal
+            imStatusError = true
+            return
+        }
+        // The refusal above is null only with a finite
+        // position and a handle standing.
+        val target = residentTeleportTarget(position!!, regionHandle!!)
+        if (target == null) {
+            imStatus = "NO POSITION — $name"
+            imStatusError = true
+            return
+        }
+        val sent = regionConnect?.teleportTo(target.regionHandle, target.x, target.y, target.z) ?: false
+        if (!sent) {
+            imStatus = "NOT CONNECTED"
+            imStatusError = true
+            return
+        }
+        teleportToResidentPeer = peer
+        teleportToResidentName = name
+        imStatus = teleportToResidentTeleportingLine(name)
         imStatusError = false
         runOnUiThread { renderStatus() }
     }
@@ -12992,6 +13111,14 @@ class QuestVrActivity : Activity() {
                     return
                 }
                 val sent = regionConnect?.teleportTo(target.regionHandle, target.x, target.y, target.z) ?: false
+                // M6 step 139 — a successful send owns the next
+                // arrival: a standing resident teleport's pending
+                // clears here, so its arrival can never name this
+                // teleport's landing. A failed send clears nothing.
+                if (sent) {
+                    teleportToResidentPeer = null
+                    teleportToResidentName = null
+                }
                 if (!sent) {
                     placeSearchStatus = "NOT CONNECTED"
                     placeSearchStatusError = true
@@ -13039,6 +13166,14 @@ class QuestVrActivity : Activity() {
                     return
                 }
                 val sent = regionConnect?.teleportTo(target.regionHandle, target.x, target.y, target.z) ?: false
+                // M6 step 139 — a successful send owns the next
+                // arrival: a standing resident teleport's pending
+                // clears here, so its arrival can never name this
+                // teleport's landing. A failed send clears nothing.
+                if (sent) {
+                    teleportToResidentPeer = null
+                    teleportToResidentName = null
+                }
                 if (!sent) {
                     eventSearchStatus = "NOT CONNECTED"
                     eventSearchStatusError = true
@@ -18491,6 +18626,12 @@ class QuestVrActivity : Activity() {
                     followControl = null
                     followWaiting = false
                     followRunning = false
+                    // The resident teleport's pending dies with
+                    // the VR session (M6, step 139): no panel, no
+                    // thread to name the arrival on — a re-entry
+                    // never reports an old teleport's landing.
+                    teleportToResidentPeer = null
+                    teleportToResidentName = null
                     frameLoopThread = null
                     frameDriver = null
                     val spaces = session.destroyFrameSpaces()
@@ -19167,6 +19308,13 @@ class QuestVrActivity : Activity() {
                         followControl = null
                         followWaiting = false
                         followRunning = false
+                        // The resident teleport's pending goes with
+                        // it (M6, step 139): same rule — an arrival
+                        // in the new region is not the old
+                        // teleport's landing, so it can never name
+                        // the wrong resident.
+                        teleportToResidentPeer = null
+                        teleportToResidentName = null
                         // The teleport history goes with it (M6,
                         // step 60): same fresh-conversation rule
                         // — an arrival from the old region is not
@@ -21371,7 +21519,34 @@ class QuestVrActivity : Activity() {
                                             failed.reason.ifBlank { "UNKNOWN REASON" },
                                         true,
                                     )
-                                    runOnUiThread { renderStatus() }
+                                    // M6 step 139 — a resident
+                                    // teleport's refusal names itself
+                                    // on the open thread, the
+                                    // arrival's shape: the pending
+                                    // peer is consumed here, so a
+                                    // later failure can never name
+                                    // the wrong resident. The write
+                                    // posts to the UI thread, the
+                                    // profile reply's rule — the
+                                    // thread view is already closed
+                                    // or on another peer, the
+                                    // pending just clears.
+                                    val pendingPeer = teleportToResidentPeer
+                                    val pendingName = teleportToResidentName
+                                    teleportToResidentPeer = null
+                                    teleportToResidentName = null
+                                    if (pendingPeer != null && pendingName != null) {
+                                        runOnUiThread {
+                                            if (imPeer == pendingPeer) {
+                                                imStatus = "TELEPORT FAILED: " +
+                                                    failed.reason.ifBlank { "UNKNOWN REASON" }
+                                                imStatusError = true
+                                            }
+                                            renderStatus()
+                                        }
+                                    } else {
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 onTeleportLocal = {
                                     // The arrival joins the teleport
@@ -21388,7 +21563,28 @@ class QuestVrActivity : Activity() {
                                         it.position,
                                     )
                                     setTeleportStatus("ARRIVED", false)
-                                    runOnUiThread { renderStatus() }
+                                    // M6 step 139 — a resident
+                                    // teleport's arrival names itself
+                                    // on the open thread, the
+                                    // failure's shape: the pending
+                                    // peer is consumed here, so a
+                                    // later arrival can never name
+                                    // the wrong resident.
+                                    val pendingPeer = teleportToResidentPeer
+                                    val pendingName = teleportToResidentName
+                                    teleportToResidentPeer = null
+                                    teleportToResidentName = null
+                                    if (pendingPeer != null && pendingName != null) {
+                                        runOnUiThread {
+                                            if (imPeer == pendingPeer) {
+                                                imStatus = teleportToResidentArrivedLine(pendingName)
+                                                imStatusError = false
+                                            }
+                                            renderStatus()
+                                        }
+                                    } else {
+                                        runOnUiThread { renderStatus() }
+                                    }
                                 },
                                 // A cross-region teleport's arrival (M6
                                 // teleport, step 20): the TeleportFinish

@@ -653,6 +653,11 @@ import app.linkpoint.quest.xr.followControlFor
 import app.linkpoint.quest.xr.followLine
 import app.linkpoint.quest.xr.followTick
 import app.linkpoint.quest.xr.startFollow
+import app.linkpoint.quest.xr.TELEPORT_TO_RESIDENT_LABEL
+import app.linkpoint.quest.xr.residentTeleportTarget
+import app.linkpoint.quest.xr.teleportToResidentArrivedLine
+import app.linkpoint.quest.xr.teleportToResidentRefusal
+import app.linkpoint.quest.xr.teleportToResidentTeleportingLine
 import app.linkpoint.quest.xr.listedRequests
 import app.linkpoint.quest.xr.renderTeleportRequestPanelPixels
 import app.linkpoint.quest.xr.requestMessageToSend
@@ -18011,6 +18016,134 @@ fun main(args: Array<String>) {
         pixels.size == 1024 * 512 * 4 &&
             formCount(pixels, 1024, 48, 194, 928, 14, 235, 240, 245) > 0 &&
             formCount(pixels, 1024, 48, 222, 928, 14, 235, 240, 245) == 0
+    }
+
+    // --- 193. M6 teleport to a resident from VR, step 139
+    // (docs/M6-TELEPORT-TO-RESIDENT.md): the flat viewer's
+    // RadarTeleportDialog Teleport action — the fourth and
+    // last of its four actions, Offer / Request / Follow
+    // having landed as steps 112 / 123 / 124. The send is
+    // the step-19 TeleportLocationRequest aimed at the
+    // resident's feed position in the current region
+    // (presence first, coarse second — the follow's sources),
+    // height included, so a resident on a sky platform is
+    // landed at their height. Same-region only: the feeds
+    // carry only the current region, the same bound
+    // Firestorm's teleport-to-avatar carries. The refusals
+    // name the miss — self, no region, no position — and the
+    // thread view's TELEPORT button sits at the chat view's
+    // TELEPORT rect, which the thread view hides.
+    val residentHandle = 0x0001000000010000L
+    val residentPos = Vec3(138f, 128f, 3000f)
+    check("teleport to resident refusal allows a real peer with a position and a handle") {
+        teleportToResidentRefusal(chatOther, chatOwn, "Pyn", residentPos, residentHandle) == null
+    }
+    check("teleport to resident refusal names self before position") {
+        teleportToResidentRefusal(chatOwn, chatOwn, "Pyn", residentPos, residentHandle) ==
+            "CANNOT TELEPORT TO YOURSELF" &&
+            teleportToResidentRefusal(chatOwn, chatOwn, "Pyn", null, residentHandle) ==
+            "CANNOT TELEPORT TO YOURSELF"
+    }
+    check("teleport to resident refusal names a missing region before a missing position") {
+        teleportToResidentRefusal(chatOther, chatOwn, "Pyn", null, null) == "NOT CONNECTED" &&
+            teleportToResidentRefusal(chatOther, chatOwn, "Pyn", residentPos, null) == "NOT CONNECTED"
+    }
+    check("teleport to resident refusal names a missing position with the peer's name") {
+        teleportToResidentRefusal(chatOther, chatOwn, "Pyn", null, residentHandle) ==
+            "NO POSITION — Pyn" &&
+            teleportToResidentRefusal(chatOther, chatOwn, "Pyn", Vec3(Float.NaN, 128f, 30f), residentHandle) ==
+            "NO POSITION — Pyn"
+    }
+    check("teleport to resident target carries the resident's height and the handle verbatim") {
+        val target = residentTeleportTarget(residentPos, residentHandle)
+        target != null && target.regionHandle == residentHandle &&
+            target.x == 138f && target.y == 128f && target.z == 3000f
+    }
+    check("teleport to resident target refuses a non-finite position") {
+        residentTeleportTarget(Vec3(Float.NaN, 128f, 30f), residentHandle) == null &&
+            residentTeleportTarget(Vec3(138f, 128f, Float.POSITIVE_INFINITY), residentHandle) == null
+    }
+    check("teleport to resident status lines name the peer") {
+        teleportToResidentTeleportingLine("Pyn") == "TELEPORTING TO Pyn" &&
+            teleportToResidentArrivedLine("Pyn") == "ARRIVED AT Pyn" &&
+            TELEPORT_TO_RESIDENT_LABEL == "TELEPORT"
+    }
+    check("teleport to resident hit reads TELEPORT at its rect and nothing in the gaps") {
+        ChatPanelLayout.itemAt(0.836f, 0.8086f) == ChatPanelItem.TELEPORT &&
+            ChatPanelLayout.teleportButton.contains(0.836f, 0.8086f) &&
+            !ChatPanelLayout.teleportButton.contains(0.33f, 0.8086f) &&
+            !ChatPanelLayout.teleportButton.contains(0.98f, 0.8086f) &&
+            !ChatPanelLayout.teleportButton.contains(0.5f, 0.8086f)
+    }
+    check("teleport button rect sits inside the panel and clear of DONE, FOLLOW, composer and SEND") {
+        val button = ChatPanelLayout.teleportButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            ChatPanelLayout.doneButton, ChatPanelLayout.inventoryButton,
+            ChatPanelLayout.composerBox, ChatPanelLayout.sendButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        inside && !overlap
+    }
+    check("im thread render draws TELEPORT teal at the TELEPORT rect and none without the label") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = log.thread(chatOther)!!
+        val withButton = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines(),
+                teleportLabel = "TELEPORT",
+            ),
+            1024, 512,
+        )
+        val plain = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines()),
+            1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.teleportButton, 1024, 512)
+        // The button's corner is teal idle — and the plain
+        // thread view carries no teal there at all.
+        withButton.size == 1024 * 512 * 4 &&
+            formIs(formPx(withButton, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(plain, 1024, x, y, w, h, 45, 212, 191) == 0
+    }
+    check("teleport button draws only inside its own rect on the thread view") {
+        val log = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"), chatOwn,
+        )
+        val thread = log.thread(chatOther)!!
+        val withButton = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines(),
+                teleportLabel = "TELEPORT",
+            ),
+            1024, 512,
+        )
+        val without = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.THREAD, peerName = thread.peerName, lines = thread.panelLines()),
+            1024, 512,
+        )
+        val (tx, ty, tw, th) = formRectPx(ChatPanelLayout.teleportButton, 1024, 512)
+        // Every pixel outside the button's rect is identical —
+        // the TELEPORT draw touches nothing else on the view.
+        var outsideDiffers = 0
+        for (py in 0 until 512) {
+            for (px in 0 until 1024) {
+                if (px in tx until tx + tw && py in ty until ty + th) continue
+                val i = (py * 1024 + px) * 4
+                if (withButton[i] != without[i] || withButton[i + 1] != without[i + 1] ||
+                    withButton[i + 2] != without[i + 2] || withButton[i + 3] != without[i + 3]
+                ) {
+                    outsideDiffers++
+                }
+            }
+        }
+        outsideDiffers == 0 && !withButton.contentEquals(without)
     }
 
     // --- 84. M6 script permission requests, step 30

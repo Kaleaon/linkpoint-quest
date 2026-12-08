@@ -369,6 +369,18 @@ fun renderChatPanelPixels(
      */
     followLabel: String? = null,
     followLit: Boolean = false,
+    /**
+     * The TELEPORT button's label (M6 teleport to a
+     * resident, step 139 — docs/M6-TELEPORT-TO-RESIDENT.md):
+     * the IM thread view passes "TELEPORT" — the thread view
+     * hides the teleport view button, so the bottom-right
+     * rect is free, and TELEPORT teleports to the thread's
+     * peer. Null draws nothing: the chat view, the group
+     * session view and every other caller leave it null — the
+     * rect is the teleport view button's there, or the view
+     * has no peer to teleport to.
+     */
+    teleportLabel: String? = null,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -640,6 +652,31 @@ fun renderChatPanelPixels(
         }
         val followY = fy + (fh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, followLabel, valueScale, fx + fw / 2, followY, BUTTON_TEXT)
+    }
+
+    // TELEPORT — bottom-right, the TELEPORT button's rect (M6
+    // step 139): the thread view hides the teleport view
+    // button, so the rect is free — TELEPORT teleports to the
+    // thread's peer. Drawn only when the caller asks (the IM
+    // thread view): the chat view, the group session view and
+    // every other caller leave it null — the rect is the
+    // teleport view button's there, or the view has no peer to
+    // teleport to. One-shot, never lit: the send narrates on
+    // the thread's status line instead.
+    if (teleportLabel != null) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (ChatPanelLayout.teleportButton.x * width).toInt(),
+            (ChatPanelLayout.teleportButton.y * height).toInt(),
+            (ChatPanelLayout.teleportButton.w * width).toInt(),
+            (ChatPanelLayout.teleportButton.h * height).toInt(),
+        )
+        val teleportHovered = state.hover?.let { ChatPanelLayout.teleportButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, tx, ty, tw, th, if (teleportHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (teleportHovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val teleportY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, teleportLabel, valueScale, tx + tw / 2, teleportY, BUTTON_TEXT)
     }
 
     // The log: the newest lines, oldest first, newest at the

@@ -96,6 +96,14 @@ data class ImPanelState(
      */
     val followLabel: String? = null,
     val followLit: Boolean = false,
+    /**
+     * The TELEPORT button on the thread view (M6 step 139):
+     * "TELEPORT" — drawn at the chat view's TELEPORT rect,
+     * which the thread view hides. Null draws nothing: the
+     * list view never shows it (the thread view is where a
+     * peer becomes a teleport destination).
+     */
+    val teleportLabel: String? = null,
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -251,6 +259,10 @@ fun renderImPanelPixels(
             // — it follows this peer, or stops following them.
             followLabel = state.followLabel,
             followLit = state.followLit,
+            // TELEPORT (M6 step 139): the thread view hides the
+            // TELEPORT button, so the bottom-right rect is free
+            // — it teleports to this peer.
+            teleportLabel = state.teleportLabel,
         )
     }
     val pixels = ByteArray(width * height * 4)

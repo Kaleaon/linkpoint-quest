@@ -99,8 +99,9 @@ wearer takes the stick back.
 
 ## What is NOT here
 
-- Running after a resident: walk only (AT_POS). FAST_AT
-  is a later tuning chunk.
+- Running after a resident: closed by M6 step 125
+  (docs/M6-FOLLOW-RUN.md) — past 10 m the follow runs
+  (FAST_AT), inside it walks.
 - Follow from the radar row or the profile: the button
   lives on the thread view only — both other rows are
   full, and the flow (radar row → thread → FOLLOW)

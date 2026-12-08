@@ -1,6 +1,6 @@
 # M6 step 130 — carry blank-named places from VR
 
-Dec 8, 2026. The named later chunk from step 119
+Dec 8, 2026 (remote ee1ccebec5b2a5a9d7c2d05cd66e3e0dcec05a6c). The named later chunk from step 119
 (docs/M6-PLACE-SEARCH.md) and step 127
 (docs/M6-PLACE-STATUS.md): "Carrying blank-named places
 (the vendored decode's skip vs the base's keep)". The

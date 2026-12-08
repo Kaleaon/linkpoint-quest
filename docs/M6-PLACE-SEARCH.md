@@ -1,6 +1,6 @@
 # M6 step 119 — places directory search from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 104
+Dec 8, 2026 (remote ecbc3f2bb65e357d10e3c7bfcdc230a807c04116). The named later chunk from step 104
 (docs/M6-FRIEND-ADD-BY-NAME.md), step 117 (docs/M6-GROUP-SEARCH.md) and step 118
 (docs/M6-EVENT-SEARCH.md): "Group / places / events directory search from VR".
 Groups landed as step 117, events as step 118; places land here, and the trio is

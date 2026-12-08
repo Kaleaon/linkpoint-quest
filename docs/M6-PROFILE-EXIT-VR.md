@@ -1,6 +1,6 @@
 # M6, step 113 — the profile view goes with the panel on Exit VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `9363d368012e354c1cc394f3aa89a3558ee9dccf`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 112 closed the lure arm's hole and named the gap
 itself: the pay and friend-request arms still rode out

@@ -102,10 +102,11 @@ the IM thread; the button never does by mistake.
 
 - No "request a teleport" from a radar row: the flat
   dialog's Request action (asking the resident to offer
-  *us* a teleport) has no Quest send yet — the grid's
-  dialog-23/24 answer shape is the offerer's side, and the
-  flat viewer ignores those; requesting is a later chunk
-  on evidence of the wire the flat viewer rides.
+  *us* a teleport) — LANDED Dec 8, 2026 as M6 step 123
+  (docs/M6-TELEPORT-REQUEST.md): every radar list row
+  carries a REQUEST button at its right end beside OFFER,
+  sending a reliable dialog-26 ImprovedInstantMessage with
+  the null UUID as its session id.
 - No follow from a radar row: the flat dialog's Follow
   action is a separate surface (an autopilot state, not a
   lure) and is still unbuilt in VR.

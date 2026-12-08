@@ -478,7 +478,13 @@ Dec 4, 2026 — the remote main head read this run).
   (Low 180), ported from the template — the android trunk
   carries neither id — same divergence class as the step-16
   port. New blob
-  `df4ef8fb4304b1b1c0b592942dd30734dc36c4da`.
+  `df4ef8fb4304b1b1c0b592942dd30734dc36c4da`. The blob moved
+  again Dec 8, 2026 (M6 step 123): the file now also carries
+  `ImDialog.REQUEST_LURE` (26), ported from linkpoint-base —
+  the vendored `ImDialog` stopped at 24 and the android trunk
+  carries no `ImDialog` object at all — same divergence class
+  as the step-16 port. New blob
+  `fde7bec15028c9dabfd7cab0fd1395fded7e93a0`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -635,7 +641,13 @@ Dec 4, 2026 — the remote main head read this run).
   surface) — the android trunk carries no builder for it and
   parses no inbound EventInfoReply — same divergence class as
   the step-16 port. New blob
-  `178e2037a920053727f107bee2c570b7e4110401`.
+  `178e2037a920053727f107bee2c570b7e4110401`. The blob moved
+  again Dec 8, 2026 (M6 step 123): the file now also carries
+  `ImDialog.REQUEST_LURE` (26), ported from linkpoint-base —
+  the vendored `ImDialog` stopped at 24 and the android trunk
+  carries no `ImDialog` object at all — same divergence class
+  as the step-16 port. New blob
+  `fde7bec15028c9dabfd7cab0fd1395fded7e93a0`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

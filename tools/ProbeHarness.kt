@@ -622,6 +622,22 @@ import app.linkpoint.quest.xr.LurePanelState
 import app.linkpoint.quest.xr.lureMessageToSend
 import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.TELEPORT_REQUEST_MAX_ENTRIES
+import app.linkpoint.quest.xr.REQUEST_MESSAGE_MAX_LENGTH
+import app.linkpoint.quest.xr.TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS
+import app.linkpoint.quest.xr.TeleportRequestAnswerState
+import app.linkpoint.quest.xr.TeleportRequestDetailHit
+import app.linkpoint.quest.xr.TeleportRequestDetailLayout
+import app.linkpoint.quest.xr.TeleportRequestEntry
+import app.linkpoint.quest.xr.TeleportRequestPanelHit
+import app.linkpoint.quest.xr.TeleportRequestPanelLayout
+import app.linkpoint.quest.xr.TeleportRequestPanelMode
+import app.linkpoint.quest.xr.TeleportRequestPanelState
+import app.linkpoint.quest.xr.TeleportRequestSend
+import app.linkpoint.quest.xr.VrTeleportRequestLog
+import app.linkpoint.quest.xr.listedRequests
+import app.linkpoint.quest.xr.renderTeleportRequestPanelPixels
+import app.linkpoint.quest.xr.requestMessageToSend
 import app.linkpoint.quest.xr.GROUP_INVITE_MAX_ENTRIES
 import app.linkpoint.quest.xr.GROUP_INVITE_PANEL_VISIBLE_INVITES
 import app.linkpoint.quest.xr.CHAT_FALLBACK_SENDER
@@ -982,10 +998,12 @@ import app.linkpoint.quest.xr.RadarPanelState
 import app.linkpoint.quest.xr.RadarPanelToggle
 import app.linkpoint.quest.xr.RadarPlot
 import app.linkpoint.quest.xr.RadarRangeMode
+import app.linkpoint.quest.xr.RadarRequestAction
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPlotFor
+import app.linkpoint.quest.xr.radarRequestAction
 import app.linkpoint.quest.xr.radarRowsFor
 import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.xr.PANEL_LASER_MAX_LENGTH_M
@@ -3505,7 +3523,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "178e2037a920053727f107bee2c570b7e4110401"
+        gitBlobSha(bytes) == "fde7bec15028c9dabfd7cab0fd1395fded7e93a0"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -23447,7 +23465,9 @@ fun main(args: Array<String>) {
     }
     check("teleport view hitAt maps HISTORY on its rect and nothing in the gaps around it") {
         TeleportPanelLayout.itemAt(0.5f, 0.7071f) == TeleportPanelItem.HISTORY &&
-            TeleportPanelLayout.itemAt(0.5f, 0.5664f) == TeleportPanelItem.LURES &&
+            TeleportPanelLayout.itemAt(0.2656f, 0.5664f) == TeleportPanelItem.LURES &&
+            TeleportPanelLayout.itemAt(0.7344f, 0.5664f) == TeleportPanelItem.REQUESTS &&
+            TeleportPanelLayout.itemAt(0.5f, 0.5664f) == null &&
             TeleportPanelLayout.itemAt(0.5f, 0.63f) == null &&
             TeleportPanelLayout.itemAt(0.5f, 0.7578f) == null &&
             TeleportPanelLayout.itemAt(0.5f, 0.8086f) == TeleportPanelItem.BACK &&
@@ -31285,27 +31305,37 @@ fun main(args: Array<String>) {
     // never rides to another, because the latch-vs-send
     // decision re-latches whenever the standing arm belongs
     // to the profile or to a different resident.
-    check("radar offer button sits inside its row, at the row's right end") {
+    check("radar offer button sits left of the request button, the request button at the row's right end") {
         val row0 = RadarPanelLayout.rowRect(0)
         val offer0 = RadarPanelLayout.offerButton(0)
+        val request0 = RadarPanelLayout.requestButton(0)
         val row2 = RadarPanelLayout.rowRect(2)
         val offer2 = RadarPanelLayout.offerButton(2)
-        kotlin.math.abs(offer0.x + offer0.w - (row0.x + row0.w)) < 0.0001f &&
+        val request2 = RadarPanelLayout.requestButton(2)
+        kotlin.math.abs(request0.x + request0.w - (row0.x + row0.w)) < 0.0001f &&
+            request0.y == row0.y && request0.h == row0.h &&
+            request0.w == RadarPanelLayout.requestButtonWidth &&
+            kotlin.math.abs(offer0.x + offer0.w + RadarPanelLayout.radarButtonGap - request0.x) < 0.0001f &&
             offer0.y == row0.y && offer0.h == row0.h &&
             offer0.w == RadarPanelLayout.offerButtonWidth &&
-            kotlin.math.abs(offer2.x + offer2.w - (row2.x + row2.w)) < 0.0001f &&
-            offer2.y == row2.y && offer2.h == row2.h &&
+            kotlin.math.abs(request2.x + request2.w - (row2.x + row2.w)) < 0.0001f &&
+            request2.y == row2.y && request2.h == row2.h &&
+            RadarPanelLayout.rect(RadarPanelHit.Request(1)) == RadarPanelLayout.requestButton(1) &&
             RadarPanelLayout.rect(RadarPanelHit.Offer(1)) == RadarPanelLayout.offerButton(1) &&
-            RadarPanelState().offerArmedFor == null
+            RadarPanelState().offerArmedFor == null &&
+            RadarPanelState().requestArmedFor == null
     }
-    check("radar layout: the OFFER button hits before its row, the name part still opens the thread") {
-        val offer0 = RadarPanelLayout.itemAt(0.88f, 0.1992f, 3)
-        val offer2 = RadarPanelLayout.itemAt(0.88f, 0.3086f, 3)
+    check("radar layout: the REQUEST button hits before OFFER, and OFFER before its row, the name part still opens the thread") {
+        val request0 = RadarPanelLayout.itemAt(0.8896f, 0.1992f, 3)
+        val request2 = RadarPanelLayout.itemAt(0.8896f, 0.3086f, 3)
+        val offer0 = RadarPanelLayout.itemAt(0.7695f, 0.1992f, 3)
+        val offer2 = RadarPanelLayout.itemAt(0.7695f, 0.3086f, 3)
         val name0 = RadarPanelLayout.itemAt(0.7149f, 0.1992f, 3)
         val name2 = RadarPanelLayout.itemAt(0.7149f, 0.3086f, 3)
-        val pastList = RadarPanelLayout.itemAt(0.88f, 0.3086f, 2)
+        val pastList = RadarPanelLayout.itemAt(0.8896f, 0.3086f, 2)
         val back = RadarPanelLayout.itemAt(0.7266f, 0.8086f, 3)
-        offer0 == RadarPanelHit.Offer(0) && offer2 == RadarPanelHit.Offer(2) &&
+        request0 == RadarPanelHit.Request(0) && request2 == RadarPanelHit.Request(2) &&
+            offer0 == RadarPanelHit.Offer(0) && offer2 == RadarPanelHit.Offer(2) &&
             name0 == RadarPanelHit.Row(0) && name2 == RadarPanelHit.Row(2) &&
             pastList == null && back == RadarPanelHit.Back
     }
@@ -31331,9 +31361,10 @@ fun main(args: Array<String>) {
         )
         val plot = radarPlotFor(presence, presenceHead)
         val rows = radarRowsFor(plot)
-        // Row 0's button at 1024x512: x 832..975, y 88..115;
-        // the "OFFER" label is centred, so the left edge is
-        // bare fill — teal idle, the lit teal while armed.
+        // Row 0's OFFER button at 1024x512: x 738..838, y
+        // 88..115; the "OFFER" label is centred, so the left
+        // edge is bare fill — teal idle, the lit teal while
+        // armed.
         val idle = renderRadarPanelPixels(
             RadarPanelState(plot = plot, rows = rows, headKnown = true), 1024, 512,
         )
@@ -31349,9 +31380,9 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        formIs(formPx(idle, 1024, 840, 92), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 840, 92), 94, 234, 212) &&
-            formIs(formPx(otherArmed, 1024, 840, 92), 45, 212, 191)
+        formIs(formPx(idle, 1024, 746, 92), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 746, 92), 94, 234, 212) &&
+            formIs(formPx(otherArmed, 1024, 746, 92), 45, 212, 191)
     }
     check("radar render truncates a long name before the OFFER button, never under it") {
         val longId = UUID.fromString("33333333-3333-3333-3333-333333333333")
@@ -31365,11 +31396,14 @@ fun main(args: Array<String>) {
         val pixels = renderRadarPanelPixels(
             RadarPanelState(plot = plot, rows = rows, headKnown = true), 1024, 512,
         )
-        // The button's left edge stays bare teal fill — no
-        // name glyph paints under the button — while the
-        // name still reads in the name area.
-        formIs(formPx(pixels, 1024, 840, 92), 45, 212, 191) &&
-            formCount(pixels, 1024, 488, 88, 340, 28, 235, 240, 245) > 0
+        // The REQUEST button's left edge stays bare teal fill
+        // — no name glyph paints under the buttons — while the
+        // name still reads in the name area (which ends at the
+        // OFFER button's left edge, x 738). The probe sits
+        // above the "REQUEST" label (which starts at y 91), so
+        // it reads the fill, never a glyph.
+        formIs(formPx(pixels, 1024, 854, 89), 45, 212, 191) &&
+            formCount(pixels, 1024, 488, 88, 246, 28, 235, 240, 245) > 0
     }
 
     // --- 167. M6, step 113 — the profile view goes with the
@@ -32978,8 +33012,434 @@ fun main(args: Array<String>) {
             formIs(formPx(failedRefresh, 1024, 829, 442), 45, 212, 191)
     }
 
+    // --- 177. M6, step 123 — teleport requests: ask + answer
+    // (docs/M6-TELEPORT-REQUEST.md): dialog 26 feeds a
+    // per-sender request log, the ask rides a reliable
+    // ImprovedInstantMessage with dialog 26 and the null UUID
+    // as its session id (the official viewer's
+    // `teleport_request_callback`), a YES rides the offer
+    // path (StartLure, Low 70, the flat viewer's "Join me"),
+    // and a NO sends nothing at all — the official viewer's
+    // rule. The request view is a sub-view of the teleport
+    // view (the movement hub), reached from its REQUESTS
+    // button; the ask rides the radar row's REQUEST button
+    // (the step-112 offer's sibling).
+    check("ImDialog names the teleport request 26, the official viewer's IM_TELEPORT_REQUEST") {
+        ImDialog.REQUEST_LURE == 26
+    }
+    check("request dialog 26 appends with the sender and the request text") {
+        val log = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+            chatOwn,
+        )
+        val entry = log.entry(chatOther)
+        log.entries.size == 1 && log.latestFromId == chatOther &&
+            entry?.fromId == chatOther && entry?.fromName == "Pyn" &&
+            entry?.text == "Please let me come" &&
+            entry?.answer == TeleportRequestAnswerState.PENDING && log.totalUnanswered == 1 &&
+            log.latestEntry == entry &&
+            entry?.describe() == "Pyn: Please let me come"
+    }
+    check("request ignores every dialog that is not a request, including the lure's 22") {
+        val requested = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+            chatOwn,
+        )
+        val others = listOf(
+            ImDialog.MESSAGE_FROM_AGENT, ImDialog.SESSION_SEND,
+            ImDialog.INVENTORY_OFFERED, ImDialog.TASK_INVENTORY_OFFERED,
+            ImDialog.TYPING_START, ImDialog.TYPING_STOP,
+            ImDialog.FRIENDSHIP_OFFERED, ImDialog.FRIENDSHIP_ACCEPTED, ImDialog.FRIENDSHIP_DECLINED,
+            ImDialog.LURE_USER, ImDialog.ACCEPT_LURE, ImDialog.DENY_LURE,
+        )
+        val after = others.fold(requested) { log, dialog ->
+            log.appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, dialog, "hello", UUID(0, 0)),
+                chatOwn,
+            )
+        }
+        after == requested && VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello", UUID(0, 0)),
+            chatOwn,
+        ) == VrTeleportRequestLog.EMPTY
+    }
+    check("request ignores our own request") {
+        VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Test Resident", chatOwn, chatOther, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+            chatOwn,
+        ) == VrTeleportRequestLog.EMPTY
+    }
+    check("request blank sender reads Resident and upgrades on a re-request, and a blank name never overwrites a real one") {
+        val log = VrTeleportRequestLog.EMPTY
+            .appendIncoming(
+                friendIncoming("", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+                chatOwn,
+            )
+        log.entries.size == 1 && log.entry(chatOther)?.fromName == "Pyn" &&
+            log.entry(chatOther)?.describe() == "Pyn: Please let me come"
+    }
+    check("request blank text still stands, and the display falls back to the sender alone") {
+        val log = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "   ", UUID(0, 0)),
+            chatOwn,
+        )
+        val entry = log.entry(chatOther)
+        log.entries.size == 1 && entry?.text == "   " &&
+            entry?.describe() == "Pyn" && log.totalUnanswered == 1
+    }
+    check("request re-request of an unanswered sender replaces it, and a re-request of an answered sender is ignored") {
+        val requested = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+            chatOwn,
+        )
+        val refreshed = requested.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Come over", UUID(0, 0)),
+            chatOwn,
+        )
+        val answered = refreshed.markAnswered(chatOther, true)
+        val rerequested = answered.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come again", UUID(0, 0)),
+            chatOwn,
+        )
+        refreshed.entries.size == 1 &&
+            refreshed.entry(chatOther)?.text == "Come over" &&
+            refreshed.entry(chatOther)?.answer == TeleportRequestAnswerState.PENDING &&
+            rerequested == answered &&
+            rerequested.entry(chatOther)?.text == "Come over"
+    }
+    check("request markAnswered offers then a second answer is a no-op, and decline marks DECLINED") {
+        val log = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+            chatOwn,
+        )
+        val offered = log.markAnswered(chatOther, true)
+        val again = offered.markAnswered(chatOther, false)
+        val other = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Sen", imSen, chatOwn, ImDialog.REQUEST_LURE, "Come here", UUID(0, 0)),
+            chatOwn,
+        ).markAnswered(imSen, false)
+        offered.entry(chatOther)?.answer == TeleportRequestAnswerState.OFFERED &&
+            offered.totalUnanswered == 0 &&
+            again === offered &&
+            other.entry(imSen)?.answer == TeleportRequestAnswerState.DECLINED &&
+            other.totalUnanswered == 0
+    }
+    check("request log caps at 20, oldest drops") {
+        var log = VrTeleportRequestLog.EMPTY
+        for (i in 0 until TELEPORT_REQUEST_MAX_ENTRIES + 1) {
+            log = log.appendIncoming(
+                friendIncoming("Pyn", UUID(0, i.toLong()), chatOwn, ImDialog.REQUEST_LURE, "come", UUID(0, 0)),
+                chatOwn,
+            )
+        }
+        log.entries.size == TELEPORT_REQUEST_MAX_ENTRIES &&
+            log.entry(UUID(0, 0)) == null &&
+            log.entry(UUID(0, TELEPORT_REQUEST_MAX_ENTRIES.toLong())) != null &&
+            log.latestFromId == UUID(0, TELEPORT_REQUEST_MAX_ENTRIES.toLong())
+    }
+    check("listedRequests puts the latest first then newest-created first") {
+        val log = VrTeleportRequestLog.EMPTY
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "one", UUID(0, 0)),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Sen", imSen, chatOwn, ImDialog.REQUEST_LURE, "two", UUID(0, 0)),
+                chatOwn,
+            )
+        val listed = log.listedRequests()
+        listed.size == 2 &&
+            listed[0].fromId == imSen && listed[1].fromId == chatOther &&
+            VrTeleportRequestLog.EMPTY.listedRequests().isEmpty()
+    }
+    check("requestMessageToSend keeps the draft as-is, blank stays blank, and caps at 254") {
+        requestMessageToSend("Please let me come") == "Please let me come" &&
+            requestMessageToSend("") == "" &&
+            requestMessageToSend("   ") == "   " &&
+            requestMessageToSend("x".repeat(300)) == "x".repeat(REQUEST_MESSAGE_MAX_LENGTH) &&
+            REQUEST_MESSAGE_MAX_LENGTH == 254
+    }
+    check("TeleportRequestSend is a reliable dialog-26 ImprovedInstantMessage with the null UUID as its session id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = TeleportRequestSend(chatOther, "Please let me come").toOutgoing(agent, session, "Test Resident")
+        val r = WireReader(out.body)
+        out.id == Msg.ImprovedInstantMessage && out.reliable && out.body.size == 145 &&
+            r.uuid() == agent && r.uuid() == session && !r.bool() &&
+            r.uuid() == chatOther && r.u32() == 0L &&
+            r.uuid() == UUID(0, 0) && r.vec3().contentEquals(floatArrayOf(0f, 0f, 0f)) &&
+            r.u8() == 0 && r.u8() == ImDialog.REQUEST_LURE &&
+            r.uuid() == UUID(0, 0) && r.u32() == 0L &&
+            r.str1() == "Test Resident" && r.str2() == "Please let me come" &&
+            r.bin2().isEmpty() && r.u32() == 0L && r.remaining == 0
+    }
+    check("connect delivers a request to onTeleportRequest and onInstantMessage still hears it") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val heardRequest = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val heardIm = java.util.concurrent.CopyOnWriteArrayList<Incoming.InstantMessage>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onInstantMessage = { heardIm += it },
+            onTeleportRequest = { heardRequest += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Pyn", chatOther, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+        )
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Sen", imSen, ImDialog.REQUEST_LURE, "Come here", UUID(0, 0)),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            heardRequest.size == 2 &&
+            heardRequest[0].dialog == ImDialog.REQUEST_LURE &&
+            heardRequest[0].sessionId == UUID(0, 0) &&
+            heardRequest[0].fromAgentId == chatOther &&
+            heardRequest[0].message == "Please let me come" &&
+            heardRequest[1].sessionId == UUID(0, 0) &&
+            heardIm.size == 2 &&
+            VrImLog.EMPTY.appendIncoming(heardRequest[0], chatOwn) == VrImLog.EMPTY &&
+            VrLureLog.EMPTY.appendIncoming(heardRequest[0], chatOwn) == VrLureLog.EMPTY &&
+            VrTeleportRequestLog.EMPTY.appendIncoming(heardRequest[0], chatOwn).entries.size == 1
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("connect without onTeleportRequest drops requests silently") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(
+            Msg.ImprovedInstantMessage,
+            friendBody("Pyn", chatOther, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+        )
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            rc.state == RegionConnectState.CONNECTED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestTeleport sends a reliable dialog-26 IM with the message, and refuses self and a dead circuit") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestTeleport(chatOther, "Please let me come", "Test Resident")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ImprovedInstantMessage }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 145 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.bool() == false && r?.uuid() == chatOther && r?.u32() == 0L &&
+            r?.uuid() == UUID(0, 0) && r?.vec3()?.contentEquals(floatArrayOf(0f, 0f, 0f)) == true &&
+            r?.u8() == 0 && r?.u8() == ImDialog.REQUEST_LURE &&
+            r?.uuid() == UUID(0, 0) && r?.u32() == 0L &&
+            r?.str1() == "Test Resident" && r?.str2() == "Please let me come" &&
+            r?.bin2()?.isEmpty() == true && r?.u32() == 0L && r?.remaining == 0 &&
+            !rc.requestTeleport(chatOwn, "Please let me come", "Test Resident")
+        rc.disconnect(); scope.cancel()
+        val after = rc.requestTeleport(chatOther, "Please let me come", "Test Resident")
+        ok && !after && created[0].sent.count { it.id == Msg.ImprovedInstantMessage } == 1
+    }
+    check("requestTeleport before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val sent = rc.requestTeleport(chatOther, "Please let me come", "Test Resident")
+        val ok = !sent && created.isEmpty()
+        scope.cancel()
+        ok
+    }
+    check("radarRequestAction latches unarmed or for another resident — and sends only for this resident") {
+        val pyn = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val sen = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        radarRequestAction(false, null, pyn) == RadarRequestAction.LATCH &&
+            radarRequestAction(false, sen, pyn) == RadarRequestAction.LATCH &&
+            radarRequestAction(true, sen, pyn) == RadarRequestAction.LATCH &&
+            radarRequestAction(true, pyn, pyn) == RadarRequestAction.SEND &&
+            radarRequestAction(true, null, pyn) == RadarRequestAction.LATCH
+    }
+    check("radar render draws the REQUEST button teal, lit while its resident's arm stands") {
+        val pynId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val senId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val presence = presenceFromSnapshot(
+            presenceSnapshot(
+                avatarObject(1L, pynId, 8f),
+                avatarObject(2L, senId, -8f),
+            ),
+            ownId, presenceHead, mapOf(pynId to "Pyn", senId to "Sen"),
+        )
+        val plot = radarPlotFor(presence, presenceHead)
+        val rows = radarRowsFor(plot)
+        // Row 0's REQUEST button at 1024x512: x 846..976, y
+        // 88..115; the "REQUEST" label is centred, so the
+        // strip above the label is bare fill — teal idle, the
+        // lit teal while armed. The probe sits at y 89, above
+        // the label's first glyph row (y 91), so it reads the
+        // fill, never the "R".
+        val idle = renderRadarPanelPixels(
+            RadarPanelState(plot = plot, rows = rows, headKnown = true), 1024, 512,
+        )
+        val armed = renderRadarPanelPixels(
+            RadarPanelState(
+                plot = plot, rows = rows, headKnown = true, requestArmedFor = pynId,
+            ),
+            1024, 512,
+        )
+        val otherArmed = renderRadarPanelPixels(
+            RadarPanelState(
+                plot = plot, rows = rows, headKnown = true, requestArmedFor = senId,
+            ),
+            1024, 512,
+        )
+        formIs(formPx(idle, 1024, 854, 89), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 854, 89), 94, 234, 212) &&
+            formIs(formPx(otherArmed, 1024, 854, 89), 45, 212, 191)
+    }
+    check("request list hitAt maps rows and BACK, and no hit outside them") {
+        val row = TeleportRequestPanelLayout.hitAt(0.5f, 0.1211f)
+        val back = TeleportRequestPanelLayout.hitAt(0.5f, 0.8086f)
+        row == TeleportRequestPanelHit.RequestRow(0) &&
+            back == TeleportRequestPanelHit.Back &&
+            TeleportRequestPanelLayout.hitAt(0.5f, 0.9f) == null &&
+            TeleportRequestPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            TeleportRequestPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("request detail hitAt maps YES, NO and BACK, and no hit outside them") {
+        val yes = TeleportRequestDetailLayout.hitAt(0.2618f, 0.6758f)
+        val no = TeleportRequestDetailLayout.hitAt(0.7383f, 0.6758f)
+        val back = TeleportRequestDetailLayout.hitAt(0.5f, 0.8086f)
+        yes == TeleportRequestDetailHit.Yes &&
+            no == TeleportRequestDetailHit.No &&
+            back == TeleportRequestDetailHit.Back &&
+            TeleportRequestDetailLayout.hitAt(0.5f, 0.3f) == null &&
+            TeleportRequestDetailLayout.hitAt(0.5f, 0.9f) == null &&
+            TeleportRequestDetailLayout.hitAt(Float.NaN, 0.5f) == null &&
+            TeleportRequestDetailLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("request list render draws the rows, unanswered bright, answered dim") {
+        val log = VrTeleportRequestLog.EMPTY
+            .appendIncoming(
+                friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "one", UUID(0, 0)),
+                chatOwn,
+            )
+            .appendIncoming(
+                friendIncoming("Sen", imSen, chatOwn, ImDialog.REQUEST_LURE, "hey", UUID(0, 0)),
+                chatOwn,
+            )
+            .markAnswered(imSen, true)
+        val pixels = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(mode = TeleportRequestPanelMode.LIST, requests = log.listedRequests()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0
+    }
+    check("request list render shows NO REQUESTS YET for an empty log and not for a full one") {
+        val empty = renderTeleportRequestPanelPixels(TeleportRequestPanelState(mode = TeleportRequestPanelMode.LIST), 1024, 512)
+        val log = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "hello", UUID(0, 0)),
+            chatOwn,
+        )
+        val full = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(mode = TeleportRequestPanelMode.LIST, requests = log.listedRequests()), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(empty, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(full, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+    check("request detail render draws the details and YES / NO, teal while pending") {
+        val log = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Let me come to the beach", UUID(0, 0)),
+            chatOwn,
+        )
+        val entry = log.entry(chatOther)!!
+        val pixels = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(mode = TeleportRequestPanelMode.REQUEST, request = entry), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(TeleportRequestDetailLayout.detailArea, 1024, 512)
+        val (ax, ay, aw, ah) = formRectPx(TeleportRequestDetailLayout.yesButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(TeleportRequestDetailLayout.noButton, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formIs(formPx(pixels, 1024, ax + 3, ay + 2), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0 &&
+            formCount(pixels, 1024, dx, dy, dw, dh, 13, 17, 23) > 0
+    }
+    check("request detail render dims YES / NO once answered, and draws BACK teal") {
+        val log = VrTeleportRequestLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.REQUEST_LURE, "Please let me come", UUID(0, 0)),
+            chatOwn,
+        ).markAnswered(chatOther, true)
+        val entry = log.entry(chatOther)!!
+        val pixels = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(mode = TeleportRequestPanelMode.REQUEST, request = entry), 1024, 512,
+        )
+        val (ax, ay, aw, ah) = formRectPx(TeleportRequestDetailLayout.yesButton, 1024, 512)
+        val (dx, dy, dw, dh) = formRectPx(TeleportRequestDetailLayout.noButton, 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(TeleportRequestDetailLayout.backButton, 1024, 512)
+        formIs(formPx(pixels, 1024, ax + 3, ay + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, dx + 3, dy + 2), 24, 90, 84) &&
+            formIs(formPx(pixels, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, ax, ay, aw, ah, 13, 17, 23) > 0
+    }
+    check("request panel render requires a positive size") {
+        runCatching {
+            renderTeleportRequestPanelPixels(TeleportRequestPanelState(mode = TeleportRequestPanelMode.LIST), 0, 512)
+        }.isFailure &&
+            runCatching {
+                renderTeleportRequestPanelPixels(TeleportRequestPanelState(mode = TeleportRequestPanelMode.LIST), 1024, 0)
+            }.isFailure &&
+            runCatching {
+                renderTeleportRequestPanelPixels(TeleportRequestPanelState(mode = TeleportRequestPanelMode.REQUEST), 0, 512)
+            }.isFailure
+    }
+    check("teleport view draws REQUESTS teal in the free band, badged when requests wait") {
+        val plain = renderTeleportPanelPixels(TeleportPanelState(requestCount = 0), 1024, 512)
+        val badged = renderTeleportPanelPixels(TeleportPanelState(requestCount = 2), 1024, 512)
+        val (x, y, w, h) = formRectPx(TeleportPanelLayout.requestsButton, 1024, 512)
+        formIs(formPx(plain, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(badged, 1024, x, y, w, h, 13, 17, 23) >
+            formCount(plain, 1024, x, y, w, h, 13, 17, 23)
+    }
+    check("teleport itemAt hits the REQUESTS button centre and the button sits clear of the other rects") {
+        val button = TeleportPanelLayout.requestsButton
+        val inside = button.x >= 0f && button.y >= 0f && button.w > 0f && button.h > 0f &&
+            button.x + button.w <= 1f && button.y + button.h <= 1f
+        val others = listOf(
+            TeleportPanelLayout.regionBox, TeleportPanelLayout.xBox,
+            TeleportPanelLayout.yBox, TeleportPanelLayout.zBox,
+            TeleportPanelLayout.teleportButton, TeleportPanelLayout.homeButton,
+            TeleportPanelLayout.landmarksButton, TeleportPanelLayout.sitButton,
+            TeleportPanelLayout.luresButton, TeleportPanelLayout.backButton,
+        )
+        val overlap = others.any { b ->
+            button.x < b.x + b.w && b.x < button.x + button.w &&
+                button.y < b.y + b.h && b.y < button.y + button.h
+        }
+        TeleportPanelLayout.itemAt(button.x + button.w / 2f, button.y + button.h / 2f) == TeleportPanelItem.REQUESTS &&
+            inside && !overlap
+    }
+    check("REQUEST_MESSAGE has no form rect and its label reads MESSAGE") {
+        LoginFormLayout.rect(LoginFormField.REQUEST_MESSAGE) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.REQUEST_MESSAGE !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.REQUEST_MESSAGE) == "MESSAGE" &&
+            REQUEST_MESSAGE_MAX_LENGTH == 254
+    }
+
     println()
-    println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {
         println("Failures:")
         failures.forEach { println("  - $it") }

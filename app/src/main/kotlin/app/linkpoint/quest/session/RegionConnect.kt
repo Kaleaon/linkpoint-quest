@@ -72,6 +72,7 @@ import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TeleportFinishFacts
 import app.linkpoint.quest.xr.TeleportLureEntry
+import app.linkpoint.quest.xr.TeleportRequestSend
 import app.linkpoint.quest.xr.noticeSendText
 import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.VrOutfit
@@ -611,6 +612,22 @@ class RegionConnect(
      * the activity posts to the UI thread itself.
      */
     private val onTeleportLure: ((Incoming.InstantMessage) -> Unit)? = null,
+    /**
+     * Called with each teleport request (M6, step 123 —
+     * docs/M6-TELEPORT-REQUEST.md): the decoded `Incoming
+     * .InstantMessage` with dialog [ImDialog.REQUEST_LURE]
+     * (26), as the circuit delivers it. The connect delivers
+     * every ImprovedInstantMessage to [onInstantMessage] as
+     * well — a request reaches both listeners, and each log
+     * decides what counts (the 1:1 log ignores dialog 26,
+     * the request log ignores everything else). Null means
+     * nobody listens: the request is dropped, the connect
+     * itself is unaffected, and the connect never answers a
+     * request on its own. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onTeleportRequest: ((Incoming.InstantMessage) -> Unit)? = null,
     /**
      * Called with each group invitation (M6, step 51 —
      * docs/M6-GROUP-INVITES.md): the decoded `Incoming
@@ -1858,6 +1875,14 @@ class RegionConnect(
                 if (m.dialog == ImDialog.LURE_USER) {
                     onTeleportLure?.invoke(m)
                 }
+                // Teleport requests (M6, step 123): dialog 26
+                // goes to the request listener too — the 1:1
+                // log ignores it, the request log ignores
+                // everything else, so each listener is the
+                // filter for its own model.
+                if (m.dialog == ImDialog.REQUEST_LURE) {
+                    onTeleportRequest?.invoke(m)
+                }
                 // Group invitations (M6, step 51): dialog 3 goes
                 // to the invite listener too — the 1:1 log ignores
                 // it, the invite log ignores everything else, so
@@ -3081,6 +3106,32 @@ class RegionConnect(
         if (state != RegionConnectState.CONNECTED) return false
         if (toId == agentId()) return false
         c.send(Messages.startLure(agentId(), sessionId(), toId, message))
+        return true
+    }
+
+    /**
+     * Ask [toId] to be teleported to where they are (M6,
+     * step 123 — docs/M6-TELEPORT-REQUEST.md): a reliable
+     * ImprovedInstantMessage with dialog [ImDialog
+     * .REQUEST_LURE] (26) and the null UUID as its session
+     * id, carrying [message] — the official viewer's
+     * `teleport_request_callback` sends exactly that. The
+     * message is the wearer's draft as-is (blank stays
+     * blank — the prompt sends no default); [fromName] is
+     * our display name, the way `sendInstantMessage` takes
+     * it. Returns false — and sends nothing — when not
+     * CONNECTED, with no circuit, or when [toId] is
+     * ourselves: a request before the movement completes, or
+     * after a disconnect, has nowhere to go, and we do not
+     * ask ourselves. The caller owns the request state (the
+     * activity says "REQUEST SENT" only after this returns
+     * true, so a failed send never reads as sent).
+     */
+    fun requestTeleport(toId: UUID, message: String, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (toId == agentId()) return false
+        c.send(TeleportRequestSend(toId, message).toOutgoing(agentId(), sessionId(), fromName))
         return true
     }
 

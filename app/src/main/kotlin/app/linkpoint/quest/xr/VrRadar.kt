@@ -37,7 +37,11 @@ import kotlin.math.sqrt
  * resident a teleport to where we are (M6 step 112,
  * docs/M6-RADAR-OFFER.md — the flat viewer's
  * RadarTeleportDialog offer, from the radar row instead of
- * the profile). The plot itself is read, not pressed: dots
+ * the profile) and the row's REQUEST button asks to be
+ * teleported to where they are (M6 step 123,
+ * docs/M6-TELEPORT-REQUEST.md — the flat viewer's
+ * TeleportRequestPrompt, from the radar row instead of the
+ * profile). The plot itself is read, not pressed: dots
  * are small targets, rows are the tap surface.
  *
  * Distances are horizontal: the plot is top-down, so a
@@ -128,6 +132,31 @@ fun radarOfferAction(
 ): RadarOfferAction =
     if (!armed || !fromRadar || target != rowId) RadarOfferAction.LATCH else RadarOfferAction.SEND
 
+/** Whether the next REQUEST tap on a radar row latches the request arm or sends the request. */
+enum class RadarRequestAction {
+    /** Latch the arm for this row (and open the keyboard for the message). */
+    LATCH,
+
+    /** Send the standing request to this row's resident. */
+    SEND,
+}
+
+/**
+ * The radar request's next step (M6 step 123): latch when no
+ * arm stands or when it belongs to another resident; send
+ * only when the arm stands for this very resident. The offer
+ * rule's shape (minus the profile arm — the profile has no
+ * request arm, its composer row is already full, so this arm
+ * is radar-only), so a message typed for one resident never
+ * rides to another on a first tap.
+ */
+fun radarRequestAction(
+    armed: Boolean,
+    target: UUID?,
+    rowId: UUID,
+): RadarRequestAction =
+    if (!armed || target != rowId) RadarRequestAction.LATCH else RadarRequestAction.SEND
+
 /** One list row: the resident's name as the list shows it, and their horizontal distance. */
 data class RadarRow(
     val agentId: UUID,
@@ -204,7 +233,7 @@ class RadarPanelToggle {
     }
 }
 
-/** One hit on the radar view — BACK, RANGE, one list row (tap-to-IM), or one row's OFFER button. The plot itself is read, not pressed. */
+/** One hit on the radar view — BACK, RANGE, one list row (tap-to-IM), or one row's OFFER / REQUEST button. The plot itself is read, not pressed. */
 sealed interface RadarPanelHit {
     /** BACK — closes the radar view (the panel hides with it, like the chat view's DONE). */
     data object Back : RadarPanelHit
@@ -227,6 +256,17 @@ sealed interface RadarPanelHit {
      * the second tap sends it, the profile arm's shape.
      */
     data class Offer(val index: Int) : RadarPanelHit
+
+    /**
+     * One list row's REQUEST button — asks to be teleported
+     * to where that resident is (M6 step 123,
+     * docs/M6-TELEPORT-REQUEST.md): the first tap latches
+     * the request arm and opens the VR keyboard for the
+     * message, the second tap sends it, the offer arm's
+     * shape — the request arm is radar-only, the profile's
+     * composer row is already full.
+     */
+    data class Request(val index: Int) : RadarPanelHit
 }
 
 /**
@@ -264,20 +304,43 @@ object RadarPanelLayout {
         PanelRect(listArea.x, listArea.y + (index + 1) * rowPitch, listArea.w, rowPitch)
 
     /**
-     * One list row's OFFER button (M6 step 112): the row's
-     * right end — 144 px at 1024 wide, the full row height,
-     * so the button is a thumb target and the name never
-     * paints under it. The label is "OFFER" at the BACK
-     * button's scale, which needs 90 px of the 144.
+     * One list row's OFFER button (M6 step 112): left of the
+     * REQUEST button, with an 8 px gap between them — 100 px
+     * at 1024 wide, the full row height, so the button is a
+     * thumb target and the name never paints under it. The
+     * label is "OFFER" at the BACK button's scale, which
+     * needs 90 px of the 100. (Step 123 shrank it from 144
+     * px to make room for REQUEST — see below.)
      */
-    const val offerButtonWidth: Float = 0.1406f
+    const val offerButtonWidth: Float = 0.0977f
 
-    /** One row's OFFER button rect: the row's right end. */
+    /** One row's OFFER button rect: left of the REQUEST button, with the 8 px gap. */
     fun offerButton(index: Int): PanelRect =
         PanelRect(
-            listArea.x + listArea.w - offerButtonWidth,
+            listArea.x + listArea.w - requestButtonWidth - radarButtonGap - offerButtonWidth,
             listArea.y + (index + 1) * rowPitch,
             offerButtonWidth,
+            rowPitch,
+        )
+
+    /** The gap between a row's OFFER and REQUEST buttons — 8 px at 1024 wide. */
+    const val radarButtonGap: Float = 0.0078f
+
+    /**
+     * One list row's REQUEST button (M6 step 123): the row's
+     * right end — 130 px at 1024 wide, the full row height,
+     * so the button is a thumb target and the name never
+     * paints under it. The label is "REQUEST" at the BACK
+     * button's scale, which needs 126 px of the 130.
+     */
+    const val requestButtonWidth: Float = 0.1270f
+
+    /** One row's REQUEST button rect: the row's right end. */
+    fun requestButton(index: Int): PanelRect =
+        PanelRect(
+            listArea.x + listArea.w - requestButtonWidth,
+            listArea.y + (index + 1) * rowPitch,
+            requestButtonWidth,
             rowPitch,
         )
 
@@ -286,6 +349,7 @@ object RadarPanelLayout {
         RadarPanelHit.Range -> rangeButton
         is RadarPanelHit.Row -> rowRect(hit.index)
         is RadarPanelHit.Offer -> offerButton(hit.index)
+        is RadarPanelHit.Request -> requestButton(hit.index)
     }
 
     /**
@@ -293,16 +357,18 @@ object RadarPanelLayout {
      * no item (title, plot, gaps, status line). A row past the
      * last listed resident is no hit — the click lands on empty
      * list space, never on a resident who is not there. A
-     * non-finite UV is no item, never a crash. The OFFER
-     * button is checked before its row (it sits inside the
-     * row's rect), so a tap on the button offers a teleport
-     * and never opens the thread by mistake.
+     * non-finite UV is no item, never a crash. The REQUEST
+     * button is checked before OFFER, and OFFER before its
+     * row (both sit inside the row's rect), so a tap on a
+     * button asks or offers a teleport and never opens the
+     * thread by mistake.
      */
     fun itemAt(u: Float, v: Float, rowCount: Int): RadarPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return RadarPanelHit.Back
         if (rangeButton.contains(u, v)) return RadarPanelHit.Range
         for (i in 0 until min(rowCount, RADAR_LIST_ROWS)) {
+            if (requestButton(i).contains(u, v)) return RadarPanelHit.Request(i)
             if (offerButton(i).contains(u, v)) return RadarPanelHit.Offer(i)
             if (rowRect(i).contains(u, v)) return RadarPanelHit.Row(i)
         }
@@ -344,6 +410,15 @@ data class RadarPanelState(
      * and its arm never lights a radar row).
      */
     val offerArmedFor: UUID? = null,
+    /**
+     * The resident whose request arm is latched from this
+     * view (M6 step 123) — their row's REQUEST button draws
+     * lit while the arm stands, so the wearer sees whom the
+     * standing message goes to. Null while no radar request
+     * is armed. The request arm is radar-only — the profile
+     * has no request arm — so no profile case reads here.
+     */
+    val requestArmedFor: UUID? = null,
 )
 
 /** The unresolved dot's colour — dim slate, against the resolved dot's teal. */
@@ -475,7 +550,8 @@ fun renderRadarPanelPixels(
     // The list: "N NEARBY" as the header, then one row per
     // resident — "NAME - 12 M", resolved bright, unresolved
     // dim, the hovered row outlined — with an OFFER button
-    // on each row's right end (M6 step 112).
+    // and a REQUEST button on each row's right end (M6 step
+    // 112, step 123).
     val (lx, ly, lw, _) = intArrayOf(
         (RadarPanelLayout.listArea.x * width).toInt(),
         (RadarPanelLayout.listArea.y * height).toInt(),
@@ -490,20 +566,25 @@ fun renderRadarPanelPixels(
     drawText(pixels, width, height, header, lineScale, lx, ly, LABEL_TEXT)
     val rowPitchPx = pxScale(14, height) * 2
     // The name text is capped to the name area — the list
-    // width minus the OFFER button and an 8 px gap — so it
-    // never paints under the button (M6 step 112).
+    // width minus both buttons and an 8 px gap on each side
+    // of them — so it never paints under a button (M6 step
+    // 112, step 123).
     val offerW = (RadarPanelLayout.offerButtonWidth * width).toInt()
-    val maxChars = max(1, (lw - offerW - pxScale(8, height)) / (6 * lineScale))
+    val requestW = (RadarPanelLayout.requestButtonWidth * width).toInt()
+    val maxChars = max(1, (lw - offerW - requestW - 2 * pxScale(8, height)) / (6 * lineScale))
     state.rows.forEachIndexed { i, row ->
         val y = ly + (i + 1) * rowPitchPx + (rowPitchPx - 7 * lineScale) / 2
         val rowRect = RadarPanelLayout.rowRect(i)
         val offerRect = RadarPanelLayout.offerButton(i)
+        val requestRect = RadarPanelLayout.requestButton(i)
         val offerHovered = state.hover?.let { offerRect.contains(it.u, it.v) } ?: false
+        val requestHovered = state.hover?.let { requestRect.contains(it.u, it.v) } ?: false
         // The hover outline follows the part the hand is
-        // actually over — the button, or the name part of
+        // actually over — a button, or the name part of
         // the row — never both at once.
         val rowHovered = state.hover?.let {
-            rowRect.contains(it.u, it.v) && !offerRect.contains(it.u, it.v)
+            rowRect.contains(it.u, it.v) && !offerRect.contains(it.u, it.v) &&
+                !requestRect.contains(it.u, it.v)
         } ?: false
         if (rowHovered) {
             val (rx, ry, rw, rh) = intArrayOf(
@@ -537,6 +618,24 @@ fun renderRadarPanelPixels(
         }
         val offerY = oy + (oh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "OFFER", valueScale, ox + ow / 2, offerY, BUTTON_TEXT)
+        // The row's REQUEST button (M6 step 123): teal, lit
+        // while the request arm stands for this resident — the
+        // offer button's lit idiom — so the wearer sees whom
+        // the standing message goes to.
+        val (qx, qy, qw, qh) = intArrayOf(
+            (requestRect.x * width).toInt(),
+            (requestRect.y * height).toInt(),
+            (requestRect.w * width).toInt(),
+            (requestRect.h * height).toInt(),
+        )
+        val requestFill =
+            if (state.requestArmedFor == row.agentId) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, qx, qy, qw, qh, if (requestHovered) BUTTON_FILL_HOVER else requestFill)
+        if (requestHovered) {
+            drawRectOutline(pixels, width, height, qx, qy, qw, qh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val requestY = qy + (qh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REQUEST", valueScale, qx + qw / 2, requestY, BUTTON_TEXT)
     }
 
     // BACK: teal, under the list.

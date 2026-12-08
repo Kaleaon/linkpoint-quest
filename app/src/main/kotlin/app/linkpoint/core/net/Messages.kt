@@ -41,6 +41,16 @@ object ImDialog {
     const val LURE_USER = 22
     const val ACCEPT_LURE = 23
     const val DENY_LURE = 24
+    /**
+     * A resident asks to be teleported to where we are
+     * (M6 step 123 — docs/M6-TELEPORT-REQUEST.md): the
+     * official viewer's `IM_TELEPORT_REQUEST = 26`
+     * (`indra/llmessage/llinstantmessage.h`; STORM-1917 is
+     * the server change to pass packet type code 26) and
+     * linkpoint-base's `ImDialog.REQUEST_LURE`. The vendored
+     * trunk's pin names only 22/23/24 — see SEAM.md.
+     */
+    const val REQUEST_LURE = 26
     const val GROUP_NOTICE = 32
     const val GROUP_NOTICE_INVENTORY_ACCEPTED = 33
     const val GROUP_NOTICE_INVENTORY_DECLINED = 34

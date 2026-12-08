@@ -247,6 +247,18 @@ enum class LoginFormField {
      */
     LURE_MESSAGE,
     /**
+     * The request-message draft (M6 step 123) — the VR
+     * keyboard's field when it types the message a
+     * teleport request carries. Same discipline as CHAT:
+     * no form rect, opened from the radar view, never
+     * from a form tap. A separate field from LURE_MESSAGE
+     * so the two teleport messages never share state — a
+     * request typed after a lure starts blank, not
+     * prefilled with "Join me" (the request sends no
+     * default, the prompt's rule).
+     */
+    REQUEST_MESSAGE,
+    /**
      * The friend-request draft (M6 step 80) — the VR
      * keyboard's field when it types the message a
      * friendship offer carries. Same discipline as CHAT:
@@ -439,6 +451,7 @@ object LoginFormLayout {
         LoginFormField.NOTICE_BODY -> "MESSAGE"
         LoginFormField.LANDMARK -> "LANDMARK"
         LoginFormField.LURE_MESSAGE -> "MESSAGE"
+        LoginFormField.REQUEST_MESSAGE -> "MESSAGE"
         LoginFormField.FRIEND_MESSAGE -> "MESSAGE"
         LoginFormField.FRIEND_ADD_NAME -> "NAME"
         LoginFormField.GROUP_SEARCH_NAME -> "NAME"
@@ -451,7 +464,7 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, EVENT_SEARCH_NAME, PLACE_SEARCH_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, REQUEST_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, EVENT_SEARCH_NAME, PLACE_SEARCH_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -467,6 +480,7 @@ object LoginFormLayout {
                 it != LoginFormField.ROLE_TITLE &&
                 it != LoginFormField.NEW_FOLDER && it != LoginFormField.LANDMARK &&
                 it != LoginFormField.LURE_MESSAGE &&
+                it != LoginFormField.REQUEST_MESSAGE &&
                 it != LoginFormField.FRIEND_MESSAGE &&
                 it != LoginFormField.FRIEND_ADD_NAME &&
                 it != LoginFormField.GROUP_SEARCH_NAME &&
@@ -579,6 +593,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 79).
         LoginFormField.LURE_MESSAGE -> PanelRect(0f, 0f, 0f, 0f)
+        // REQUEST MESSAGE has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the radar view, M6 step 123).
+        LoginFormField.REQUEST_MESSAGE -> PanelRect(0f, 0f, 0f, 0f)
         // FRIEND MESSAGE has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 80).

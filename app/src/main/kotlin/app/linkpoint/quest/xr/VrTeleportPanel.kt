@@ -42,7 +42,7 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, SIT, LURES, HISTORY, PLACES, EVENTS, or BACK. */
+/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, SIT, LURES, REQUESTS, HISTORY, PLACES, EVENTS, or BACK. */
 enum class TeleportPanelItem {
     /** The region-name field — tapping it opens the VR keyboard on the region. */
     REGION,
@@ -76,9 +76,22 @@ enum class TeleportPanelItem {
      * landmark picker and the sit view are: the teleport
      * view is the movement hub, and a lure is a movement
      * invitation. The label carries the unanswered count
-     * while any lure waits for an answer.
+     * while any lure waits for an answer. Since step 123 it
+     * is the left half of the band it once filled alone —
+     * REQUESTS is its right half.
      */
     LURES,
+    /**
+     * Opens the teleport-request view (M6, step 123) — the
+     * residents asking to be teleported to where we are,
+     * oldest first, with YES / NO on each. The request view
+     * is a sub-view of the teleport view the way the lure
+     * view is: the teleport view is the movement hub, and a
+     * request is a movement invitation in the other
+     * direction. The label carries the unanswered count
+     * while any request waits for an answer.
+     */
+    REQUESTS,
     /**
      * Opens the teleport-history picker (M6, step 60) — the
      * destinations this login already arrived at, newest
@@ -121,8 +134,9 @@ enum class TeleportPanelItem {
  * labels at y 128 with their boxes at y 144..196, TELEPORT +
  * HOME + LANDMARKS + SIT at y 216..268 — quarters, like the
  * X / Y / Z row was thirds before the sit button joined it
- * (M6 step 31) — LURES at y 268..312, full width in the free
- * band between the action row and the hint (M6, step 47),
+ * (M6 step 31) — LURES at y 268..312, the left half of
+ * the free band between the action row and the hint (M6,
+ * step 47; REQUESTS is its right half since step 123),
  * the cross-region hint at y 320, HISTORY at y 340..384, full
  * width in the free band between the hint and BACK (M6, step
  * 60), BACK at y 392..436 — the chat DONE's spot, so the close button sits in
@@ -155,13 +169,23 @@ object TeleportPanelLayout {
     /** SIT — the fourth quarter of the action row (M6 step 31): opens the sit view. */
     val sitButton = PanelRect(0.7501f, 0.4219f, 0.2031f, 0.1016f)
     /**
-     * LURES — full width, in the free band between the action
+     * LURES — the left half of the band between the action
      * row and the cross-region hint (M6, step 47): opens the
      * lure view. The band is empty (the hint sits at y 320,
      * the button ends at y 312), so the button never covers
-     * anything the view already draws.
+     * anything the view already draws. Since step 123 the
+     * band is halves — LURES left, REQUESTS right — with
+     * the quarters' gap between them.
      */
-    val luresButton = PanelRect(0.0469f, 0.5235f, 0.9062f, 0.0859f)
+    val luresButton = PanelRect(0.0469f, 0.5235f, 0.4375f, 0.0859f)
+    /**
+     * REQUESTS — the right half of the same band (M6, step
+     * 123): opens the request view. The same empty band, the
+     * same gap — LURES ends at x 0.4844, REQUESTS starts at
+     * x 0.5157, the action row's quarter gap (0.0313) between
+     * them.
+     */
+    val requestsButton = PanelRect(0.5157f, 0.5235f, 0.4375f, 0.0859f)
     /**
      * HISTORY — full width, in the free band between the
      * cross-region hint and BACK (M6, step 60): opens the
@@ -204,6 +228,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.LANDMARKS -> landmarksButton
         TeleportPanelItem.SIT -> sitButton
         TeleportPanelItem.LURES -> luresButton
+        TeleportPanelItem.REQUESTS -> requestsButton
         TeleportPanelItem.HISTORY -> historyButton
         TeleportPanelItem.EVENTS -> eventsButton
         TeleportPanelItem.PLACES -> placesButton
@@ -240,6 +265,8 @@ data class TeleportPanelState(
     val arrivalHandled: Boolean = false,
     /** Lures waiting for an answer (M6, step 47) — the LURES button's badge. */
     val lureCount: Int = 0,
+    /** Requests waiting for an answer (M6, step 123) — the REQUESTS button's badge. */
+    val requestCount: Int = 0,
     /** Arrived-at destinations recorded this login (M6, step 60) — the HISTORY button's badge. */
     val historyCount: Int = 0,
     /** True while the events-search arm is live, so the EVENTS button draws lit (M6 step 118 — docs/M6-EVENT-SEARCH.md). */
@@ -332,10 +359,12 @@ fun renderTeleportPanelPixels(
         TeleportPanelLayout.sitButton, "SIT", valueScale,
     )
 
-    // LURES: teal, full width in the free band between the
-    // action row and the cross-region hint (M6, step 47) —
-    // badged with the unanswered count while any lure waits,
-    // like the chat view's OFFERS badge (capped at 99+).
+    // LURES: teal, the left half of the free band between
+    // the action row and the cross-region hint (M6, step 47)
+    // — badged with the unanswered count while any lure
+    // waits, like the chat view's OFFERS badge (capped at
+    // 99+). Since step 123 the band is halves, so the label
+    // sits in the left half.
     val lureLabel = if (state.lureCount > 0) {
         "LURES (${minOf(state.lureCount, 99)}${if (state.lureCount > 99) "+" else ""})"
     } else {
@@ -344,6 +373,19 @@ fun renderTeleportPanelPixels(
     drawTeleportButton(
         pixels, width, height, state,
         TeleportPanelLayout.luresButton, lureLabel, valueScale,
+    )
+
+    // REQUESTS: teal, the right half of the same band (M6,
+    // step 123) — badged with the unanswered count while any
+    // request waits, the LURES badge's shape.
+    val requestLabel = if (state.requestCount > 0) {
+        "REQUESTS (${minOf(state.requestCount, 99)}${if (state.requestCount > 99) "+" else ""})"
+    } else {
+        "REQUESTS"
+    }
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.requestsButton, requestLabel, valueScale,
     )
 
     // HISTORY: teal, full width in the free band between the

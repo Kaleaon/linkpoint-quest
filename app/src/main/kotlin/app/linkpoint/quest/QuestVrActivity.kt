@@ -60,12 +60,14 @@ import app.linkpoint.quest.xr.RadarPanelLayout
 import app.linkpoint.quest.xr.RadarPanelState
 import app.linkpoint.quest.xr.RadarPlot
 import app.linkpoint.quest.xr.RadarRangeMode
+import app.linkpoint.quest.xr.RadarRequestAction
 import app.linkpoint.quest.xr.RadarRow
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPlotFor
+import app.linkpoint.quest.xr.radarRequestAction
 import app.linkpoint.quest.xr.radarRowsFor
 import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.render.ZeroCopySession
@@ -227,6 +229,19 @@ import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
 import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
 import app.linkpoint.quest.xr.lureMessageToSend
+import app.linkpoint.quest.xr.REQUEST_MESSAGE_MAX_LENGTH
+import app.linkpoint.quest.xr.TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS
+import app.linkpoint.quest.xr.requestMessageToSend
+import app.linkpoint.quest.xr.TeleportRequestDetailHit
+import app.linkpoint.quest.xr.TeleportRequestDetailLayout
+import app.linkpoint.quest.xr.TeleportRequestEntry
+import app.linkpoint.quest.xr.TeleportRequestPanelHit
+import app.linkpoint.quest.xr.TeleportRequestPanelLayout
+import app.linkpoint.quest.xr.TeleportRequestPanelMode
+import app.linkpoint.quest.xr.TeleportRequestPanelState
+import app.linkpoint.quest.xr.VrTeleportRequestLog
+import app.linkpoint.quest.xr.listedRequests
+import app.linkpoint.quest.xr.renderTeleportRequestPanelPixels
 import app.linkpoint.quest.xr.FRIEND_REQUEST_DEFAULT_MESSAGE
 import app.linkpoint.quest.xr.FRIEND_REQUEST_MAX_LENGTH
 import app.linkpoint.quest.xr.friendRequestMessageToSend
@@ -1333,6 +1348,29 @@ class QuestVrActivity : Activity() {
     private var lureFromRadar: Boolean = false
 
     /**
+     * The teleport-request arm on the radar view (M6
+     * teleport request, step 123): whether REQUEST is
+     * latched and the message draft the VR keyboard types.
+     * Loop-thread only, like the lure arm: the first
+     * REQUEST tap latches the arm and opens the keyboard on
+     * REQUEST_MESSAGE, starting blank (the request sends no
+     * default, the prompt's rule); DONE returns with the
+     * draft standing; the second tap sends the request with
+     * the draft (a blank draft sends blank). The arm is
+     * radar-only — the profile's composer row is already
+     * full, so no profile arm reads here, and `requestTarget`
+     * is always the row the arm latched from. Closing the
+     * radar (BACK, the chat panel, or Exit VR) disarms it
+     * and clears the draft, so a standing draft can never
+     * fire by surprise on re-entry.
+     */
+    private var requestArmed: Boolean = false
+    private var requestDraft: String = ""
+    private var requestCursor: Int = 0
+    private var requestTarget: UUID? = null
+    private var requestTargetName: String = ""
+
+    /**
      * The friend-request arm on the profile view (M6 friend
      * offer, step 80): whether ADD FRIEND is latched and the
      * message draft the VR keyboard types. Loop-thread only,
@@ -1775,6 +1813,23 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var lureLog: VrLureLog = VrLureLog.EMPTY
+
+    /**
+     * The teleport-request log (M6, step 123 —
+     * docs/M6-TELEPORT-REQUEST.md): one entry per teleport
+     * request, fed by the region connect's onTeleportRequest
+     * listener. Volatile, like lureLog: the region scope
+     * writes it while the UI thread reads it (the status
+     * line), and the log is an immutable value, so one
+     * volatile write swaps the whole log — no torn reads. A
+     * fresh login starts a fresh log (a new region is a new
+     * conversation); a disconnect clears it with the
+     * session. The request view (step 123) is the reader that
+     * clears the unanswered count request by request, as the
+     * wearer answers them.
+     */
+    @Volatile
+    private var teleportRequestLog: VrTeleportRequestLog = VrTeleportRequestLog.EMPTY
 
     /**
      * The group-invitation log (M6, step 51 —
@@ -3165,6 +3220,42 @@ class QuestVrActivity : Activity() {
     private var lastLureState: LurePanelState? = null
 
     /**
+     * Whether the teleport-request view is open (M6, step
+     * 123 — docs/M6-TELEPORT-REQUEST.md) — a sub-view of the
+     * teleport view, the way the lure view is. Loop-thread
+     * only, like [lureOpen]: the view opens from the
+     * teleport view's REQUESTS button and closes with BACK,
+     * with the chat panel, or on Exit VR. The log itself
+     * ([teleportRequestLog]) is the region scope's volatile
+     * swap.
+     */
+    @Volatile
+    var requestOpen: Boolean = false
+        private set
+
+    /**
+     * The request the request view shows, or null for the
+     * request list (M6, step 123) — loop-thread only, like
+     * [requestOpen].
+     */
+    @Volatile
+    var requestFromId: UUID? = null
+        private set
+
+    /** The request view's status line (M6, step 123) — loop-thread only, like the view flags above. */
+    private var requestStatus: String = ""
+    private var requestStatusError: Boolean = false
+
+    /**
+     * The last request pixels rendered for the panel + the
+     * state they were rendered from (M6, step 123) —
+     * loop-thread only, the request half of the teleport's
+     * cache above.
+     */
+    private var lastRequestPixels: ByteArray? = null
+    private var lastRequestState: TeleportRequestPanelState? = null
+
+    /**
      * Whether the group-invite view is open (M6, step 51 —
      * docs/M6-GROUP-INVITES.md): the invite list, or one
      * invitation when one is open — a sub-view of the group
@@ -4132,6 +4223,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_PAY_MEMO -> groupPayMemoDraft
                     LoginFormField.PAY_OBJECT_AMOUNT -> payObjectDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
+                    LoginFormField.REQUEST_MESSAGE -> requestDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
@@ -4166,6 +4258,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_PAY_MEMO -> groupPayMemoCursor
                     LoginFormField.PAY_OBJECT_AMOUNT -> payObjectCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
+                    LoginFormField.REQUEST_MESSAGE -> requestCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
@@ -5773,6 +5866,43 @@ class QuestVrActivity : Activity() {
             lastSitState = state
             return pixels
         }
+        if (requestOpen) {
+            // The teleport-request view (M6, step 123): the
+            // request list, or one request when a request is
+            // open — the request is read from the live log
+            // each frame, so an answer landing while the view
+            // is open shows at once (its buttons dim the frame
+            // it is answered). A request whose log cleared
+            // under it falls back to the list, never a dead
+            // view.
+            val fromId = requestFromId
+            val entry = fromId?.let { teleportRequestLog.entry(it) }
+            val state = if (entry != null) {
+                TeleportRequestPanelState(
+                    mode = TeleportRequestPanelMode.REQUEST,
+                    request = entry,
+                    hover = hover,
+                    status = requestStatus,
+                    statusError = requestStatusError,
+                )
+            } else {
+                TeleportRequestPanelState(
+                    mode = TeleportRequestPanelMode.LIST,
+                    requests = teleportRequestLog.listedRequests().take(TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS),
+                    hover = hover,
+                    status = requestStatus,
+                    statusError = requestStatusError,
+                )
+            }
+            val cached = lastRequestPixels
+            if (cached != null && lastRequestState == state) return cached
+            val pixels = renderTeleportRequestPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastRequestPixels = pixels
+            lastRequestState = state
+            return pixels
+        }
         if (lureOpen) {
             // The teleport-lure view (M6, step 47): the lure
             // list, or one lure when a lure is open — the lure
@@ -5967,6 +6097,11 @@ class QuestVrActivity : Activity() {
                 // arriving while the view is open badges the
                 // button at once.
                 lureCount = lureLog.totalUnanswered,
+                // The REQUESTS badge (M6, step 123): the
+                // unanswered request count, read live each
+                // frame so a request arriving while the view is
+                // open badges the button at once.
+                requestCount = teleportRequestLog.totalUnanswered,
                 // The HISTORY badge (M6, step 60): the recorded
                 // arrival count, read live each frame so an
                 // arrival landing while the view is open badges
@@ -6035,6 +6170,11 @@ class QuestVrActivity : Activity() {
                 // row, and the profile view is closed while
                 // the radar is open.
                 offerArmedFor = if (lureArmed && lureFromRadar) lureTarget else null,
+                // The REQUEST button lights only for an arm
+                // latched from this view (M6 step 123) — the
+                // request arm is radar-only, so no profile
+                // case reads here.
+                requestArmedFor = if (requestArmed) requestTarget else null,
             )
             val cached = lastRadarPixels
             if (cached != null && lastRadarState == state) return cached
@@ -7526,6 +7666,14 @@ class QuestVrActivity : Activity() {
                     lureFromRadar = false
                     lureDraft = ""
                     lureCursor = 0
+                    // The request arm goes with it too (M6
+                    // step 123): a standing message can never
+                    // fire later by surprise either.
+                    requestArmed = false
+                    requestTarget = null
+                    requestTargetName = ""
+                    requestDraft = ""
+                    requestCursor = 0
                     // The friend-request arm goes with it too
                     // (M6 step 80): a standing message can
                     // never fire later by surprise either.
@@ -9034,6 +9182,56 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The teleport-request view (M6, step 123): the
+        // request list, or one request's YES / NO — the click
+        // goes to its hits instead, and never to the keyboard
+        // (the request view has no composer, so no keyboard
+        // ever opens from it). A row opens that request; BACK
+        // returns to the teleport view from the list or to the
+        // list from a request; an answer tap sends the answer
+        // and marks the entry only after the send succeeds, so
+        // a failed send never reads as answered — and a tap on
+        // an already-answered request sends nothing at all. A
+        // NO sends no wire message (the official viewer's
+        // rule), so it marks at once.
+        if (requestOpen && keyboardField == null) {
+            val fromId = requestFromId
+            if (fromId != null) {
+                // One request: YES, NO, BACK.
+                when (TeleportRequestDetailLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    TeleportRequestDetailHit.Back -> {
+                        // BACK to the request list — the status
+                        // clears with the view.
+                        requestFromId = null
+                        requestStatus = ""
+                    }
+                    TeleportRequestDetailHit.Yes -> answerTeleportRequest(fromId, true)
+                    TeleportRequestDetailHit.No -> answerTeleportRequest(fromId, false)
+                }
+                return
+            }
+            when (val hit = TeleportRequestPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                TeleportRequestPanelHit.Back -> {
+                    // BACK to the teleport view — the status
+                    // clears with the view.
+                    requestOpen = false
+                    requestFromId = null
+                    requestStatus = ""
+                }
+                is TeleportRequestPanelHit.RequestRow -> {
+                    val requests = teleportRequestLog.listedRequests().take(TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS)
+                    val request = requests.getOrNull(hit.index) ?: return
+                    // Opening a request marks nothing — only an
+                    // answer clears the unanswered count,
+                    // request by request.
+                    requestFromId = request.fromId
+                    requestStatus = ""
+                }
+            }
+            return
+        }
         // The teleport-lure view (M6, step 47): the lure list,
         // or one lure's ACCEPT / DECLINE — the click goes to
         // its hits instead, and never to the keyboard (the lure
@@ -9264,6 +9462,17 @@ class QuestVrActivity : Activity() {
                     lureStatus = ""
                     lureStatusError = false
                 }
+                TeleportPanelItem.REQUESTS -> {
+                    // The request view (M6, step 123) — the
+                    // panel switches from the teleport view to
+                    // the request list; BACK returns here. The
+                    // status clears on open so a stale result
+                    // never reads as this visit's.
+                    requestOpen = true
+                    requestFromId = null
+                    requestStatus = ""
+                    requestStatusError = false
+                }
                 TeleportPanelItem.HISTORY -> {
                     // The history picker (M6, step 60) — the
                     // panel switches from the teleport view to
@@ -9332,9 +9541,11 @@ class QuestVrActivity : Activity() {
             return
         }
         // The radar view (M6 step 27, RANGE in step 28, the
-        // row's OFFER button in step 112): BACK, RANGE, one
-        // list row opening that resident's IM thread, or one
-        // row's OFFER button offering them a teleport — but
+        // row's OFFER button in step 112, the row's REQUEST
+        // button in step 123): BACK, RANGE, one list row
+        // opening that resident's IM thread, or one row's
+        // OFFER button offering them a teleport, or one row's
+        // REQUEST button asking to be teleported to them — but
         // only when the keyboard is not up from it (the
         // keyboard's keys are panel clicks too, and they
         // belong to the keyboard block below, which types the
@@ -9372,6 +9583,10 @@ class QuestVrActivity : Activity() {
                     val row = rows.getOrNull(hit.index) ?: return
                     offerTeleportFromRadar(row)
                 }
+                is RadarPanelHit.Request -> {
+                    val row = rows.getOrNull(hit.index) ?: return
+                    requestTeleportFromRadar(row)
+                }
                 is RadarPanelHit.Row -> {
                     val row = rows.getOrNull(hit.index) ?: return
                     // The radar closes for the thread — and
@@ -9385,6 +9600,14 @@ class QuestVrActivity : Activity() {
                     lureFromRadar = false
                     lureDraft = ""
                     lureCursor = 0
+                    // The request arm goes with it too (M6
+                    // step 123) — the same standing-message
+                    // rule, for the request's draft.
+                    requestArmed = false
+                    requestTarget = null
+                    requestTargetName = ""
+                    requestDraft = ""
+                    requestCursor = 0
                     imLog = imLog.ensureThread(row.agentId, row.name)
                     imOpen = true
                     imPeer = row.agentId
@@ -9836,6 +10059,25 @@ class QuestVrActivity : Activity() {
                             }
                             profileStatusError = peer == null
                         }
+                    }
+                    if (keyboardField == LoginFormField.REQUEST_MESSAGE) {
+                        // DONE on the request-message keyboard
+                        // returns with the draft standing: the
+                        // radar's status names the message to
+                        // send and the resident it goes to, so
+                        // the wearer sees both before the second
+                        // tap — a blank draft sends blank, the
+                        // prompt's rule (the request sends no
+                        // default), so the status names the
+                        // resident alone then. The radar shows
+                        // nine residents, so the name is always
+                        // part of the confirmation.
+                        radarStatus = when {
+                            requestTarget == null -> "NO RESIDENT"
+                            requestDraft.isBlank() -> "REQUEST ${requestTargetName.uppercase()}"
+                            else -> "REQUEST ${requestTargetName.uppercase()}: ${requestMessageToSend(requestDraft)}"
+                        }
+                        radarStatusError = requestTarget == null
                     }
                     if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
                         // DONE on the friend-message keyboard returns
@@ -10319,6 +10561,20 @@ class QuestVrActivity : Activity() {
                         lureCursor = result.cursor.coerceAtMost(lureDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.REQUEST_MESSAGE) {
+                        // The request-message draft is the same, on the
+                        // REQUEST_MESSAGE field (M6 step 123): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the radar view, not the form. The draft
+                        // is trimmed to the wire's 254-char cap as
+                        // it is typed, so the message the wearer sees
+                        // is the message the grid gets.
+                        val result = applyKeyboardEdit(requestDraft, requestCursor, edit) ?: return
+                        requestDraft = result.text.take(REQUEST_MESSAGE_MAX_LENGTH)
+                        requestCursor = result.cursor.coerceAtMost(requestDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
                         // The friend-message draft is the same, on the
                         // FRIEND_MESSAGE field (M6 step 80): the edit
@@ -10645,6 +10901,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.LURE_MESSAGE -> {}
+                // REQUEST MESSAGE is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step
+                // 123): the keyboard opens on it from the radar
+                // view, never from a form tap.
+                LoginFormField.REQUEST_MESSAGE -> {}
                 // FRIEND MESSAGE is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 80):
                 // the keyboard opens on it from the profile
@@ -11123,6 +11384,7 @@ class QuestVrActivity : Activity() {
         }
         for (residentId in addedResidents) {
             lureLog = lureLog.withoutResident(residentId)
+            teleportRequestLog = teleportRequestLog.withoutResident(residentId)
             friendLog = friendLog.withoutResident(residentId)
             offerLog = offerLog.withoutResident(residentId)
             typing = typing.clearFor(residentId)
@@ -12621,6 +12883,69 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Asks to be teleported to a radar row's resident (M6,
+     * step 123 — docs/M6-TELEPORT-REQUEST.md) — loop thread.
+     * The offer arm's shape, on a radar row: the first
+     * REQUEST tap latches the request arm for that resident
+     * and opens the VR keyboard on REQUEST_MESSAGE, starting
+     * blank (the request sends no default, the prompt's
+     * rule); DONE returns to the radar with the draft
+     * standing and the status naming the resident and the
+     * message to send — or the resident alone when the draft
+     * is blank. The second REQUEST tap on the same row sends
+     * the request through the region connect's
+     * `requestTeleport` (a reliable ImprovedInstantMessage,
+     * dialog 26, the null UUID as its session id) with the
+     * draft — a blank draft sends blank, exactly what the
+     * prompt sends. A tap on another row's REQUEST re-targets
+     * the arm (the draft restarts blank — a message typed for
+     * one resident never rides to another by surprise); a
+     * send with nowhere to go (not connected) stays armed, so
+     * the wearer retries instead of starting over; a resident
+     * can never be ourselves — the radar never lists us — but
+     * the connect refuses it all the same and it reads
+     * "CANNOT REQUEST YOURSELF". A sent request disarms,
+     * clears the draft and says "REQUEST SENT TO <name>" —
+     * the wearer sees the request on the radar, which is the
+     * confirmation. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it.
+     */
+    private fun requestTeleportFromRadar(row: RadarRow) {
+        if (radarRequestAction(requestArmed, requestTarget, row.agentId) == RadarRequestAction.LATCH) {
+            requestArmed = true
+            requestTarget = row.agentId
+            requestTargetName = row.name
+            requestDraft = ""
+            requestCursor = 0
+            this.keyboardField = LoginFormField.REQUEST_MESSAGE
+            keyboard.reset()
+            radarStatus = "ENTER MESSAGE"
+            radarStatusError = false
+            return
+        }
+        val message = requestMessageToSend(requestDraft)
+        val sent = regionConnect?.requestTeleport(
+            row.agentId, message, viewerSession?.avatarName ?: "",
+        ) ?: false
+        if (!sent) {
+            radarStatus = if (row.agentId == viewerSession?.agentUuid) {
+                "CANNOT REQUEST YOURSELF"
+            } else {
+                "NOT CONNECTED"
+            }
+            radarStatusError = true
+            return
+        }
+        requestArmed = false
+        requestTarget = null
+        requestTargetName = ""
+        requestDraft = ""
+        requestCursor = 0
+        radarStatus = "REQUEST SENT TO ${row.name.uppercase()}"
+        radarStatusError = false
+    }
+
+    /**
      * Offers the profile's peer friendship (M6, step 80 —
      * docs/M6-FRIEND-OFFER.md) — loop thread. The lure arm's
      * shape, on a friendship offer: the first ADD FRIEND tap
@@ -13617,6 +13942,7 @@ class QuestVrActivity : Activity() {
         mutedObjects = mutedObjects.muteResident(peer)
         mutedResidentNames = mutedResidentNames + (peer to name)
         lureLog = lureLog.withoutResident(peer)
+        teleportRequestLog = teleportRequestLog.withoutResident(peer)
         friendLog = friendLog.withoutResident(peer)
         offerLog = offerLog.withoutResident(peer)
         typing = typing.clearFor(peer)
@@ -14578,6 +14904,47 @@ class QuestVrActivity : Activity() {
         if (accept) {
             setTeleportStatus("ACCEPTED — TELEPORTING...", false)
         }
+    }
+
+    /**
+     * Answers one teleport request (M6, step 123 —
+     * docs/M6-TELEPORT-REQUEST.md) — loop thread. A YES
+     * rides the region connect's `offerTeleport` (a reliable
+     * StartLure, Low 70, with the flat viewer's "Join me") —
+     * the official viewer's notification offers a lure back
+     * on YES, and we are the ones staying put, so there is no
+     * teleport status to write: they teleport to us, and the
+     * move is theirs. A NO sends no wire message — the
+     * official viewer's rule — so the connect reports it
+     * sent without touching the circuit. An unknown sender,
+     * an already-answered request, or a send with nowhere to
+     * go (not connected) sends nothing — the first two say
+     * nothing (the tap was on a dimmed button), the last
+     * says so on the view's status line. A sent answer is
+     * marked at once in the log, so the unanswered count
+     * drops request by request and the buttons dim — the
+     * wearer sees the answer in the request, which is the
+     * confirmation. The send itself rides the circuit's
+     * thread-safe `send` (atomic sequence + channel), so the
+     * loop thread may call it; the log write is one volatile
+     * swap, like the region scope's own appends.
+     */
+    private fun answerTeleportRequest(fromId: UUID, offered: Boolean) {
+        val entry = teleportRequestLog.entry(fromId) ?: return
+        if (entry.isAnswered) return
+        val sent = if (offered) {
+            regionConnect?.offerTeleport(fromId, LURE_OFFER_MESSAGE) ?: false
+        } else {
+            true
+        }
+        if (!sent) {
+            requestStatus = "NOT CONNECTED"
+            requestStatusError = true
+            return
+        }
+        teleportRequestLog = teleportRequestLog.markAnswered(fromId, offered)
+        requestStatus = if (offered) "OFFER SENT" else "DECLINED"
+        requestStatusError = false
     }
 
     /**
@@ -15941,6 +16308,12 @@ class QuestVrActivity : Activity() {
         lureFromRadar = false
         lureDraft = ""
         lureCursor = 0
+        // The request arm goes with it too (M6 step 123).
+        requestArmed = false
+        requestTarget = null
+        requestTargetName = ""
+        requestDraft = ""
+        requestCursor = 0
         // The friend-request arm goes with it too (M6 step 80).
         friendRequestArmed = false
         friendRequestDraft = ""
@@ -15982,6 +16355,14 @@ class QuestVrActivity : Activity() {
         lureOpen = false
         lureSessionId = null
         lureStatus = ""
+        // The teleport-request view goes with it too (M6, step
+        // 123) — it is a sub-view of the teleport view, so it
+        // closes with the chat panel; the log stands, and the
+        // wearer answers a pending request from the teleport
+        // view's REQUESTS button next time.
+        requestOpen = false
+        requestFromId = null
+        requestStatus = ""
         // The group-invite view goes with it too (M6, step 51)
         // — it is a sub-view of the group view, so it closes
         // with the chat panel; the log stands, and the wearer
@@ -16200,6 +16581,14 @@ class QuestVrActivity : Activity() {
             lureFromRadar = false
             lureDraft = ""
             lureCursor = 0
+            // The request arm goes with it too (M6 step 123)
+            // — the same standing-message rule, for the
+            // request's draft.
+            requestArmed = false
+            requestTarget = null
+            requestTargetName = ""
+            requestDraft = ""
+            requestCursor = 0
             radarOpen = false
             chatOpen = true
             keyboardField = null
@@ -16254,6 +16643,14 @@ class QuestVrActivity : Activity() {
         lureFromRadar = false
         lureDraft = ""
         lureCursor = 0
+        // The request arm goes with it too (M6 step 123) —
+        // the same standing-message rule, for the request's
+        // draft and its keyboard.
+        requestArmed = false
+        requestTarget = null
+        requestTargetName = ""
+        requestDraft = ""
+        requestCursor = 0
         keyboardField = null
         keyboard.reset()
         panelController?.hide()
@@ -16514,6 +16911,7 @@ class QuestVrActivity : Activity() {
             friendRemovedLine() +
             friendAnswerLine() +
             lureLine() +
+            requestLine() +
             groupInviteLine() +
             groupNoticeLine() +
             dialogLine() +
@@ -16919,6 +17317,22 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * " — Teleport request: Pyn" while any teleport request
+     * is logged, or "" before the first request arrives —
+     * plus " (2 unanswered)" while requests wait for an
+     * answer (the request view — step 123's panel — clears
+     * the count request by request as the wearer answers
+     * them; the status line is not a reader and never clears
+     * it: a request is not public chat, not a 1:1 IM, and
+     * not a group line).
+     */
+    private fun requestLine(): String {
+        val latest = teleportRequestLog.latestEntry ?: return ""
+        return " — Teleport request: ${latest.describe()}" +
+            if (teleportRequestLog.totalUnanswered > 0) " (${teleportRequestLog.totalUnanswered} unanswered)" else ""
+    }
+
+    /**
      * " — Group invite: Pyn" while any group invitation is
      * logged, or "" before the first invitation arrives —
      * plus " (2 unanswered)" while invitations wait for an
@@ -17173,7 +17587,8 @@ class QuestVrActivity : Activity() {
                     // friend, friends list, profile with its
                     // arms and pickers, inspector with its buy
                     // arm, dialog, question, inventory with its
-                    // pickers, teleport, lure, group-invite,
+                    // pickers, teleport, lure, request,
+                    // group-invite,
                     // landmark, sit — and, since M6 step 115, the
                     // object-pay view, the mute list, the
                     // membership list with its leave arm, the
@@ -17800,6 +18215,16 @@ class QuestVrActivity : Activity() {
                         lureSessionId = null
                         lureStatus = ""
                         lureStatusError = false
+                        // The request log goes with it (M6, step
+                        // 123): same fresh-conversation rule — a
+                        // request from the old region is not
+                        // waiting in the new one. The view closes
+                        // with it.
+                        teleportRequestLog = VrTeleportRequestLog.EMPTY
+                        requestOpen = false
+                        requestFromId = null
+                        requestStatus = ""
+                        requestStatusError = false
                         // The teleport history goes with it (M6,
                         // step 60): same fresh-conversation rule
                         // — an arrival from the old region is not
@@ -18274,6 +18699,14 @@ class QuestVrActivity : Activity() {
                         lureFromRadar = false
                         lureDraft = ""
                         lureCursor = 0
+                        // The request arm disarms with its draft
+                        // too (M6 step 123) — the radar itself
+                        // closes with the panel above.
+                        requestArmed = false
+                        requestTarget = null
+                        requestTargetName = ""
+                        requestDraft = ""
+                        requestCursor = 0
                         // The friend-request arm disarms with its
                         // draft too (M6 step 80) — the profile
                         // itself closes with the panel above.
@@ -18851,6 +19284,29 @@ class QuestVrActivity : Activity() {
                                         !mutedObjects.isResidentMuted(im.fromAgentId)
                                     ) {
                                         lureLog = lureLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // Teleport requests (M6, step 123 —
+                                // docs/M6-TELEPORT-REQUEST.md):
+                                // dialog-26 requests go to the
+                                // request log (the 1:1 log ignores
+                                // them). The status line names the
+                                // latest request meanwhile; the
+                                // request view (step 123) will
+                                // answer them. The callback fires on
+                                // the region scope, so the rewrite
+                                // posts to the UI thread.
+                                onTeleportRequest = { im ->
+                                    // A muted resident's request never
+                                    // enqueues (M6 step 53): a
+                                    // request is an invitation to
+                                    // follow them, and a muted
+                                    // resident's invitations go quiet.
+                                    if (im.fromAgentId == viewerSession?.agentUuid ||
+                                        !mutedObjects.isResidentMuted(im.fromAgentId)
+                                    ) {
+                                        teleportRequestLog = teleportRequestLog.appendIncoming(im, viewerSession?.agentUuid)
                                         runOnUiThread { renderStatus() }
                                     }
                                 },

@@ -75,9 +75,10 @@ ACCEPT / DECLINE, and the offer from the profile view.
   while the lure is unanswered and dimmed once it is
   answered, so an answered lure never reads as answerable.
 - The teleport view's LURES button (`VrTeleportPanel.kt`):
-  full width in the free band between the action row and
-  the cross-region hint (the band is empty — the hint sits
-  at y 320, the button ends at y 312), badged with the
+  the left half of the free band between the action row and
+  the cross-region hint (the right half is REQUESTS since M6
+  step 123, docs/M6-TELEPORT-REQUEST.md; the band is empty
+  — the hint sits at y 320, the button ends at y 312), badged with the
   unanswered count while any lure waits ("LURES (2)",
   capped at 99+ like the chat view's badges). The lure view
   is a sub-view of the teleport view the way the landmark
@@ -135,7 +136,8 @@ the panels (list + detail hit tests, the rows' bright/dim
 draw, the empty hint, the detail's teal-while-pending and
 dim-once-answered ACCEPT / DECLINE, the positive-size
 requirement), the teleport view's LURES button (teal in the
-free band, badged, hit-tested clear of the other rects),
+left half of the free band since step 123, badged,
+hit-tested clear of the other rects),
 and the profile view's OFFER TELEPORT button (teal on the
 composer row, hit-tested). The Android compile + NDK
 compile + host probes + M2 verify ride `verify.sh`, as

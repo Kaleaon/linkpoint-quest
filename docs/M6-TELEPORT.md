@@ -33,7 +33,10 @@ half waits on the event queue (the next step).
   boxes with windowed values + carets, TELEPORT + HOME buttons,
   the cross-region hint, BACK in the chat DONE's spot, the status
   line — sharing the panel palette + 5×7 font with the form
-  (PanelPixels.kt). The layout is the single source of truth for
+  (PanelPixels.kt). The band between the action row and the
+  cross-region hint carries the LURES sub-view button (step 47)
+  and, since step 123, its REQUESTS half — see
+  docs/M6-TELEPORT-LURE.md and docs/M6-TELEPORT-REQUEST.md. The layout is the single source of truth for
   the pixels and the hit test, the same discipline as the other
   views.
 - The region connect (`app/linkpoint/quest/session/RegionConnect.kt`):

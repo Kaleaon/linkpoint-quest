@@ -129,3 +129,8 @@ residents in `ResidentPresence`, inside 32 m of the head.
   shared lure arm for that resident (the profile arm's
   two-tap shape), the row's name part still opening the IM
   thread.
+- Requesting a teleport from a radar row — LANDED Dec 8, 2026
+  as M6 step 123 (docs/M6-TELEPORT-REQUEST.md): each list row
+  also carries a REQUEST button at its right end beside OFFER
+  (the OFFER shrunk to 100 px), asking to be teleported to
+  that resident on the radar-only request arm.

@@ -19,6 +19,7 @@ import android.widget.TextView
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
+import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
@@ -420,6 +421,23 @@ import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
 import app.linkpoint.quest.xr.renderEventSearchPanelPixels
+import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.PlaceSearchDetail
+import app.linkpoint.quest.xr.PlaceSearchPanelHit
+import app.linkpoint.quest.xr.PlaceSearchPanelLayout
+import app.linkpoint.quest.xr.PlaceSearchPanelState
+import app.linkpoint.quest.xr.PlaceSearchReply
+import app.linkpoint.quest.xr.PlaceSearchRow
+import app.linkpoint.quest.xr.PlaceSearchSearch
+import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeSearchPageCount
+import app.linkpoint.quest.xr.placeSearchPageRows
+import app.linkpoint.quest.xr.placeSearchRowText
+import app.linkpoint.quest.xr.placeSearchTextValid
+import app.linkpoint.quest.xr.placeSearchTimedOut
+import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
 import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.GroupMembersDetailHit
 import app.linkpoint.quest.xr.GroupMembersDetailLayout
@@ -1449,6 +1467,54 @@ class QuestVrActivity : Activity() {
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastEventSearchPixels: ByteArray? = null
     private var lastEventSearchState: EventSearchPanelState? = null
+
+    /**
+     * The place-search flow on the teleport view (M6
+     * step 119 — docs/M6-PLACE-SEARCH.md): whether PLACES
+     * is latched and the text draft the VR keyboard types,
+     * plus the search in flight, the reply it stashed, and
+     * the open detail. Loop-thread only, like the
+     * event-search arm — except the search, the reply and
+     * the open flag, which are @Volatile: the region scope
+     * clears the search when the reply lands and stashes
+     * the resolved reply, while the loop thread writes the
+     * search when it goes out and applies the reply (and
+     * ages the search out) on the frame tick, so one write
+     * swaps the whole value — no torn reads. The first
+     * PLACES tap latches the arm and opens the keyboard on
+     * PLACE_SEARCH_NAME for the text (the draft starts
+     * blank); DONE returns with the draft standing; the
+     * second PLACES tap sends the places-directory search.
+     * A result-row tap opens that place's detail (the
+     * parcel's id — the reply carries the whole hit, and
+     * the detail resolves it from the live results each
+     * frame, falling back to the list when the place left
+     * the answer); BACK from the detail returns to the
+     * list, BACK from the list returns to the teleport
+     * view. Closing the teleport view (BACK, or the chat
+     * panel) closes the search view and clears the draft,
+     * the search, the reply and the detail, so a standing
+     * text or a standing arm can never fire later by
+     * surprise; a fresh login clears it too.
+     */
+    private var placeSearchArmed: Boolean = false
+    private var placeSearchDraft: String = ""
+    private var placeSearchCursor: Int = 0
+    @Volatile
+    private var placeSearchSearch: PlaceSearchSearch? = null
+    @Volatile
+    private var placeSearchReply: PlaceSearchReply? = null
+    @Volatile
+    private var placeSearchOpen: Boolean = false
+    private var placeSearchResults: List<DirPlaceResult> = emptyList()
+    private var placeSearchPage: Int = 0
+    private var placeSearchStatus: String = ""
+    private var placeSearchStatusError: Boolean = false
+    private var placeSearchDetailId: UUID? = null
+
+    /** The last search-view pixels and the last panel state rendered from them. */
+    private var lastPlaceSearchPixels: ByteArray? = null
+    private var lastPlaceSearchState: PlaceSearchPanelState? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -4002,6 +4068,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
+                    LoginFormField.PLACE_SEARCH_NAME -> placeSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
@@ -4035,6 +4102,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
+                    LoginFormField.PLACE_SEARCH_NAME -> placeSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
@@ -5698,6 +5766,59 @@ class QuestVrActivity : Activity() {
             lastHistoryState = state
             return pixels
         }
+        if (placeSearchOpen) {
+            // The place-search view (M6, step 119): the grid's
+            // last answer to the places-directory search, read
+            // from the live values each frame, so a reply
+            // landing while the view is open replaces the rows
+            // at once, and a detail whose place left the answer
+            // falls back to the list, never a dead detail. The
+            // search view sits above the teleport view, which
+            // stays open underneath it — this branch is checked
+            // before the event-search branch, so the place view
+            // wins while it is open. The detail needs no name
+            // lookup: the reply carries the place's own name,
+            // for sale / auction and dwell, and nothing else
+            // names it.
+            val search = placeSearchSearch
+            val searching = search != null
+            val rows = placeSearchPageRows(placeSearchResults, placeSearchPage).map {
+                PlaceSearchRow(
+                    parcelId = it.parcelId,
+                    displayName = it.name,
+                    dwell = it.dwell,
+                )
+            }
+            val detailHit = placeSearchDetailId?.let { id ->
+                placeSearchResults.firstOrNull { it.parcelId == id }
+            }
+            val detail = detailHit?.let {
+                PlaceSearchDetail(
+                    name = it.name,
+                    forSale = it.forSale,
+                    auction = it.auction,
+                    dwell = it.dwell,
+                )
+            }
+            val state = PlaceSearchPanelState(
+                rows = rows,
+                page = placeSearchPage.coerceIn(0, placeSearchPageCount(placeSearchResults) - 1),
+                pageCount = placeSearchPageCount(placeSearchResults),
+                hover = hover,
+                status = placeSearchStatus,
+                statusError = placeSearchStatusError,
+                searching = searching,
+                detail = detail,
+            )
+            val cached = lastPlaceSearchPixels
+            if (cached != null && lastPlaceSearchState == state) return cached
+            val pixels = renderPlaceSearchPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastPlaceSearchPixels = pixels
+            lastPlaceSearchState = state
+            return pixels
+        }
         if (eventSearchOpen) {
             // The event-search view (M6, step 118): the grid's
             // last answer to the events-directory search, read
@@ -5786,6 +5907,9 @@ class QuestVrActivity : Activity() {
                 // says the search flow's state without the status
                 // line.
                 eventSearchArmed = eventSearchArmed,
+                // The PLACES button (M6, step 119): lit while the
+                // places-search arm is live, the EVENTS rule.
+                placeSearchArmed = placeSearchArmed,
             )
             val cached = lastTeleportPixels
             if (cached != null && lastTeleportState == state) return cached
@@ -8930,6 +9054,45 @@ class QuestVrActivity : Activity() {
         // or closes the search view back to the teleport view
         // from the list. While a detail is open only BACK is
         // a hit — the rows and the paging belong to the list.
+        // The place-search view (M6, step 119): a row opens
+        // that place's detail (no name lookup is owed — the
+        // reply carries the place's own name, for sale /
+        // auction and dwell); PREV / NEXT walk the pages (a
+        // no-op past either end); BACK returns to the list
+        // from a detail, or closes the search view back to
+        // the teleport view from the list. While a detail is
+        // open only BACK is a hit — the rows and the paging
+        // belong to the list.
+        if (placeSearchOpen && keyboardField == null) {
+            val detailId = placeSearchDetailId
+            val detailOpen = detailId != null &&
+                placeSearchResults.any { it.parcelId == detailId }
+            val hit = PlaceSearchPanelLayout.hitAt(click.u, click.v, detailOpen) ?: return
+            when (hit) {
+                is PlaceSearchPanelHit.Row -> {
+                    val rows = placeSearchPageRows(placeSearchResults, placeSearchPage)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    placeSearchDetailId = row.parcelId
+                    placeSearchStatus = ""
+                    placeSearchStatusError = false
+                }
+                PlaceSearchPanelHit.Prev -> {
+                    placeSearchPage = (placeSearchPage - 1).coerceAtLeast(0)
+                }
+                PlaceSearchPanelHit.Next -> {
+                    placeSearchPage = (placeSearchPage + 1)
+                        .coerceAtMost(placeSearchPageCount(placeSearchResults) - 1)
+                }
+                PlaceSearchPanelHit.Back -> {
+                    if (detailOpen) {
+                        placeSearchDetailId = null
+                    } else {
+                        clearPlaceSearch()
+                    }
+                }
+            }
+            return
+        }
         if (eventSearchOpen && keyboardField == null) {
             val detailId = eventSearchDetailId
             val detailOpen = detailId != null &&
@@ -9015,6 +9178,29 @@ class QuestVrActivity : Activity() {
                     historyOpen = true
                     historyPage = 0
                 }
+                TeleportPanelItem.PLACES -> {
+                    // PLACES (M6, step 119): opens the places
+                    // search — the first tap latches the arm and
+                    // opens the keyboard on PLACE_SEARCH_NAME for
+                    // the text (the draft starts blank); DONE
+                    // returns with the draft standing; the second
+                    // tap sends the places-directory search. A
+                    // search in flight makes the tap inert — the
+                    // wearer waits for the grid, never queues a
+                    // second search behind the first.
+                    if (placeSearchSearch != null) return
+                    if (!placeSearchArmed) {
+                        placeSearchArmed = true
+                        placeSearchDraft = ""
+                        placeSearchCursor = 0
+                        this.keyboardField = LoginFormField.PLACE_SEARCH_NAME
+                        keyboard.reset()
+                        teleportStatus = "TYPE A NAME"
+                        teleportStatusError = false
+                    } else {
+                        searchPlacesByName()
+                    }
+                }
                 TeleportPanelItem.EVENTS -> {
                     // EVENTS (M6, step 118): opens the events
                     // search — the first tap latches the arm and
@@ -9039,11 +9225,12 @@ class QuestVrActivity : Activity() {
                     }
                 }
                 TeleportPanelItem.BACK -> {
-                    // BACK to the chat view — the search flow
-                    // goes with the view (M6 step 118): a
+                    // BACK to the chat view — the search flows
+                    // go with the view (M6 steps 118/119): a
                     // standing text or a standing arm can never
                     // fire later by surprise.
                     clearEventSearch()
+                    clearPlaceSearch()
                     teleportOpen = false
                 }
             }
@@ -9611,6 +9798,19 @@ class QuestVrActivity : Activity() {
                         }
                         teleportStatusError = !eventSearchTextValid(eventSearchDraft)
                     }
+                    if (keyboardField == LoginFormField.PLACE_SEARCH_NAME) {
+                        // DONE on the place-search-name keyboard returns
+                        // to the teleport view with the draft
+                        // standing: the status names the text to
+                        // search for, so the wearer sees the text
+                        // before tapping PLACES — or the refusal, when
+                        // the draft cannot be searched.
+                        teleportStatus = when {
+                            !placeSearchTextValid(placeSearchDraft) -> "TYPE A NAME"
+                            else -> "SEARCH ${placeSearchDraft.trim()}"
+                        }
+                        teleportStatusError = !placeSearchTextValid(placeSearchDraft)
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
                         // the profile view with the draft standing
@@ -10081,6 +10281,20 @@ class QuestVrActivity : Activity() {
                         eventSearchCursor = result.cursor.coerceAtMost(eventSearchDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PLACE_SEARCH_NAME) {
+                        // The place-search-name draft is the same, on the
+                        // PLACE_SEARCH_NAME field (M6 step 119): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the teleport view, not the form. The
+                        // draft is trimmed to the shell's 64-char
+                        // cap as it is typed, so the text the wearer
+                        // sees is the text the grid gets.
+                        val result = applyKeyboardEdit(placeSearchDraft, placeSearchCursor, edit) ?: return
+                        placeSearchDraft = result.text.take(PLACE_SEARCH_TEXT_MAX_LENGTH)
+                        placeSearchCursor = result.cursor.coerceAtMost(placeSearchDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // The own-about draft is the same, on the
                         // PROFILE_ABOUT field (M6 step 86): the edit
@@ -10356,6 +10570,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the teleport
                 // view, never from a form tap.
                 LoginFormField.EVENT_SEARCH_NAME -> {}
+                // PLACE SEARCH NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 119):
+                // the keyboard opens on it from the teleport
+                // view, never from a form tap.
+                LoginFormField.PLACE_SEARCH_NAME -> {}
                 // PROFILE ABOUT is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 86):
                 // the keyboard opens on it from the profile
@@ -11625,6 +11844,43 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the places-directory reply the region scope
+     * stashed, or ages the pending search out (M6, step 119
+     * — docs/M6-PLACE-SEARCH.md) — loop thread, on the frame
+     * tick after [onEventSearchTick]. The reply's query id
+     * is matched to the pending search first: a reply for a
+     * search that already timed out or closed is dropped,
+     * never applied. A new reply also drops an open detail
+     * whose place left the answer, so the view falls back
+     * to the list.
+     */
+    private fun onPlaceSearchTick() {
+        val reply = placeSearchReply
+        if (reply != null) {
+            placeSearchReply = null
+            val pending = placeSearchSearch
+            if (pending != null && reply.queryId == pending.queryId) {
+                placeSearchSearch = null
+                placeSearchResults = reply.results
+                placeSearchPage = 0
+                val detailId = placeSearchDetailId
+                if (detailId != null && reply.results.none { it.parcelId == detailId }) {
+                    placeSearchDetailId = null
+                }
+                placeSearchStatus = if (reply.results.isEmpty()) "NO PLACES FOUND" else ""
+                placeSearchStatusError = false
+            }
+            return
+        }
+        val pending = placeSearchSearch
+        if (pending != null && placeSearchTimedOut(pending, System.currentTimeMillis())) {
+            placeSearchSearch = null
+            placeSearchStatus = PLACE_SEARCH_STATUS_NO_ANSWER
+            placeSearchStatusError = true
+        }
+    }
+
+    /**
      * Closes the object inspector (M6 step 81) — loop thread.
      * The panel hides with it when the inspector summoned it;
      * when the inspector opened over a panel that was already
@@ -12521,6 +12777,76 @@ class QuestVrActivity : Activity() {
         eventSearchDetailId = null
         eventSearchStatus = EVENT_SEARCH_STATUS_SEARCHING
         eventSearchStatusError = false
+    }
+
+    /**
+     * Closes the places-directory search view (M6, step 119
+     * — docs/M6-PLACE-SEARCH.md) — loop thread, beside
+     * [clearEventSearch]. Closing the search view (BACK,
+     * the chat panel closing, a fresh login): a standing
+     * text, a standing arm, or an open detail never survives
+     * the view closing. A reply landing after the close
+     * finds no pending search and drops, and the results
+     * stand only while the view is open.
+     */
+    private fun clearPlaceSearch() {
+        placeSearchOpen = false
+        placeSearchArmed = false
+        placeSearchDraft = ""
+        placeSearchCursor = 0
+        placeSearchSearch = null
+        placeSearchReply = null
+        placeSearchResults = emptyList()
+        placeSearchPage = 0
+        placeSearchStatus = ""
+        placeSearchStatusError = false
+        placeSearchDetailId = null
+    }
+
+    /**
+     * Sends the places-directory search for the typed text
+     * (M6 step 119 — docs/M6-PLACE-SEARCH.md) — loop
+     * thread, the second PLACES tap. A blank draft refuses
+     * with "TYPE A NAME" and stays armed, so the wearer
+     * types the text instead of searching nothing; a search
+     * already in flight makes the tap inert (the button
+     * stays lit while it runs). Otherwise the search goes
+     * out (a reliable DirPlacesQuery, Low 33, the trimmed
+     * text with flags DWELL_SORT = 1024 plus all maturities,
+     * category ANY, an empty SimName, query start 0) and the
+     * reply lands on the onPlaceSearchResults listener,
+     * which stashes the reply for the frame tick to apply.
+     * A search that never went out ("NOT CONNECTED") stays
+     * armed with the draft standing, so the wearer retries;
+     * a search that went out disarms and clears the draft —
+     * the text rides in the pending search now — opens the
+     * search view over the teleport view, and says
+     * "SEARCHING..." until the grid answers.
+     */
+    private fun searchPlacesByName() {
+        val text = placeSearchDraft.trim()
+        if (!placeSearchTextValid(text)) {
+            teleportStatus = "TYPE A NAME"
+            teleportStatusError = true
+            return
+        }
+        if (placeSearchSearch != null) return
+        val queryId = regionConnect?.searchPlacesByName(text)
+        if (queryId == null) {
+            teleportStatus = "NOT CONNECTED"
+            teleportStatusError = true
+            return
+        }
+        placeSearchSearch = PlaceSearchSearch(queryId, text, System.currentTimeMillis())
+        placeSearchArmed = false
+        placeSearchDraft = ""
+        placeSearchCursor = 0
+        placeSearchOpen = true
+        placeSearchResults = emptyList()
+        placeSearchPage = 0
+        placeSearchDetailId = null
+        placeSearchStatus = PLACE_SEARCH_STATUS_SEARCHING
+        placeSearchStatusError = false
     }
 
     /**
@@ -15382,6 +15708,9 @@ class QuestVrActivity : Activity() {
         // while the panel is down. A reply landing after
         // the close finds no pending search and drops.
         clearEventSearch()
+        // The place-search view goes with it too (M6, step
+        // 119) — the same sub-view rule, the same close.
+        clearPlaceSearch()
         // The teleport-lure view goes with it too (M6, step
         // 47) — it is a sub-view of the teleport view, so it
         // closes with the chat panel; the log stands, and the
@@ -16973,7 +17302,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -17183,6 +17512,10 @@ class QuestVrActivity : Activity() {
                         // detail never carries into the new
                         // region.
                         clearEventSearch()
+                        // The place-search flow goes with the
+                        // view too (M6 step 119): the same
+                        // fresh-region rule.
+                        clearPlaceSearch()
                         groupPayMemoDraft = ""
                         groupPayMemoCursor = 0
                         // The offer log goes with it (M6 chat,
@@ -18174,6 +18507,29 @@ class QuestVrActivity : Activity() {
                                     if (pending != null && reply.queryId == pending.queryId) {
                                         eventSearchSearch = null
                                         eventSearchReply = EventSearchReply(
+                                            pending.queryId, reply.results,
+                                        )
+                                    }
+                                },
+                                // Places-directory replies (M6, step
+                                // 119 — docs/M6-PLACE-SEARCH.md): the
+                                // reply goes to the activity's
+                                // place-search flow — the region scope
+                                // clears the pending search when the
+                                // reply lands and stashes the
+                                // resolved reply for the frame tick
+                                // to apply, and the status line it
+                                // writes, stay loop-thread work. A
+                                // reply for a search that is no
+                                // longer pending (aged out, or
+                                // closed with the search view) drops
+                                // by query id — a late reply never
+                                // replaces the rows.
+                                onPlaceSearchResults = { reply ->
+                                    val pending = placeSearchSearch
+                                    if (pending != null && reply.queryId == pending.queryId) {
+                                        placeSearchSearch = null
+                                        placeSearchReply = PlaceSearchReply(
                                             pending.queryId, reply.results,
                                         )
                                     }

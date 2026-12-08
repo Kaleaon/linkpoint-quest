@@ -31,6 +31,7 @@ import app.linkpoint.quest.xr.allowPublishOf
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PLACES
 import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
@@ -57,6 +58,7 @@ import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.noticeAttachmentBucket
 import app.linkpoint.quest.xr.packEventSearchText
+import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
@@ -549,6 +551,21 @@ class RegionConnect(
      * posts to the UI thread itself.
      */
     private val onEventSearchResults: ((Incoming.DirEventsReply) -> Unit)? = null,
+    /**
+     * Called with each places-directory reply (M6, step 119 —
+     * docs/M6-PLACE-SEARCH.md): the decoded `Incoming
+     * .DirPlacesReply` (DirPlacesReply, Low 35), as the circuit
+     * delivers it — the answer to a [searchPlacesByName] the
+     * activity sent, carrying the query id the search went out
+     * under. The connect delivers every reply to the listener
+     * and the listener matches the query id: a reply for a
+     * search that already timed out or closed is dropped
+     * there, never listed on. Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onPlaceSearchResults: ((Incoming.DirPlacesReply) -> Unit)? = null,
     /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
@@ -2087,6 +2104,17 @@ class RegionConnect(
                 // drops the reply without affecting the
                 // connection.
                 onEventSearchResults?.invoke(m)
+            }
+            is Incoming.DirPlacesReply -> {
+                // A places-directory reply (M6 place search,
+                // step 119 — docs/M6-PLACE-SEARCH.md): the
+                // reply goes to the listener (the activity's
+                // place-search flow, which matches the query
+                // id); the connect itself never answers a
+                // search on its own, and a missing listener
+                // drops the reply without affecting the
+                // connection.
+                onPlaceSearchResults?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -3717,6 +3745,50 @@ class RegionConnect(
             Messages.dirFindQuery(
                 agentId(), sessionId(), queryId, packEventSearchText(trimmed),
                 DIR_FIND_FLAGS_EVENTS, 0,
+            ),
+        )
+        return queryId
+    }
+
+    /**
+     * Search the places directory for [text] (M6 place
+     * search, step 119 — docs/M6-PLACE-SEARCH.md): a
+     * reliable DirPlacesQuery (Low 33) carrying our agent +
+     * session ids, a fresh query id (so the reply can be
+     * matched to its search — the base sends a random UUID
+     * the same way), the trimmed text, the base's
+     * `searchPlaces` default flags (DWELL_SORT = 1024 plus
+     * all maturities = 117441536), category ANY (-1, parcels
+     * of every category), an empty SimName (queries by region
+     * name are no longer supported in the official viewer),
+     * and query start 0 — the base's `ViewerSession
+     * .searchPlaces` shape, via the already-vendored
+     * `dirPlacesQuery` builder (its body is field-for-field
+     * the base's; only its default flags differ — the shell
+     * passes the base's flags explicitly, so the default
+     * never rides). The reply arrives as `Incoming
+     * .DirPlacesReply` on the [onPlaceSearchResults]
+     * listener; the caller owns the match (the activity
+     * takes the reply's rows as the grid ordered them, in
+     * the grid's order). Returns the query id the search
+     * went out under, or null — and sends nothing — when
+     * not CONNECTED, with no circuit, or when the text is
+     * blank: a search before the movement completes, or
+     * after a disconnect, has nowhere to go, and the shell
+     * refuses a blank text like the other searches (the
+     * base would allow an empty text — a browse — which is
+     * a later chunk, not this step's default).
+     */
+    fun searchPlacesByName(text: String): UUID? {
+        val c = circuit ?: return null
+        if (state != RegionConnectState.CONNECTED) return null
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return null
+        val queryId = UUID.randomUUID()
+        c.send(
+            Messages.dirPlacesQuery(
+                agentId(), sessionId(), queryId, trimmed,
+                DIR_FIND_FLAGS_PLACES.toLong(), PLACE_SEARCH_CATEGORY_ANY, "", 0,
             ),
         )
         return queryId

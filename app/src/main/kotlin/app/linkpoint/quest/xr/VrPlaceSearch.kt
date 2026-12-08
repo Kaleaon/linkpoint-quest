@@ -1,0 +1,228 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.model.DirPlaceResult
+import java.util.UUID
+
+/**
+ * M6 parity, step 119 — search for a place by name from VR
+ * (docs/M6-PLACE-SEARCH.md).
+ *
+ * Pure Kotlin, no Android imports: the last of the three
+ * directory searches the step-104 doc owed — "Group / places /
+ * events directory search from VR". Groups landed as step 117,
+ * events as step 118; places land here, and the trio is done.
+ *
+ * Places do NOT ride DirFindQuery: they ride their own query
+ * message, DirPlacesQuery (Low 33, with Category S8 + SimName),
+ * and answer DirPlacesReply (Low 35) — the step-118 doc proved
+ * the split, and the base's `ViewerSession.searchPlaces`
+ * sends exactly this shape. The flags are the base's
+ * `searchPlaces` defaults — DWELL_SORT (1024, the traffic
+ * sort the viewer's queryCore always adds) plus all maturity
+ * includes (117440512) = 117441536 — the category is
+ * ParcelCategory.ANY (-1, parcels of every category), the
+ * SimName is empty (queries by region name are no longer
+ * supported in the official viewer, per the base's
+ * `dirPlacesQuery` doc), and the query start is 0. The
+ * answer is the already-vendored `Incoming.DirPlacesReply`
+ * (Low 35, `DirPlaceResult`: the parcel id, its name, for
+ * sale / auction, the dwell as a float). The shell takes the
+ * reply's rows as the grid ordered them — the grid's order
+ * is the search's answer, never re-sorted here — and pages
+ * them nine to a view, the list layout's nine.
+ *
+ * A row tap opens the place's detail — NAME / FOR SALE /
+ * AUCTION / DWELL — on the same quad panel. There is no
+ * teleport from a row yet: the reply carries a parcel id,
+ * not a region handle or a position, and the base carries
+ * no parcel-id → position surface (no ParcelInfoRequest /
+ * ParcelInfoReply in base-seed Wire.kt, Messages.kt or
+ * ViewerSession.kt — only the ParcelInfo model the parcel
+ * properties carry), so the teleport-from-place needs a
+ * fresh template port as a later chunk, and this step never
+ * invents a position. The dwell is the grid's traffic
+ * figure, shown verbatim on the row and in the detail.
+ *
+ * Honesty rules, all harness-checked:
+ * - A blank text searches nothing — the shell refuses it
+ *   like the other searches, even though the base's
+ *   `searchPlaces` allows an empty text (the viewer's
+ *   places panel opens with an all-Linden-places query
+ *   that has none). A deliberate empty-query browse is a
+ *   later chunk, not a silent default: the wearer types a
+ *   name and searches for it. The keyboard caps the draft
+ *   at 64 characters as it is typed, so the text the
+ *   wearer sees is the text the grid gets. The 64 is the
+ *   shell's cap, not the grid's: the query text must fit
+ *   the wire's str1 (255), and 64 keeps the typed text
+ *   readable on the panel; the places query has no wiki
+ *   maximum the way a group name does (35).
+ * - A search that never answers names the miss ("NO
+ *   ANSWER") past the base's 15 s, and the pending search
+ *   clears — a reply landing late for a cleared search is
+ *   dropped by its query id, never applied.
+ * - A search already in flight makes the PLACES tap inert
+ *   (the button stays lit while it runs). Closing the search
+ *   view — BACK, the chat panel closing, a fresh login —
+ *   disarms the arm and clears the draft, the search, the
+ *   results and the reply, so a standing name can never fire
+ *   later by surprise.
+ * - A reply landing while the detail is open replaces the
+ *   rows at once, and a detail whose place left the answer
+ *   falls back to the list, never a dead detail — the same
+ *   fallback the member detail rides.
+ * - The vendored `DirPlacesReply` decode drops the reply's
+ *   StatusData block (the base reads it for BANNED_WORD and
+ *   the rest) and skips null-id / blank-name hits the base
+ *   keeps — the shell never sees the grid's status notes,
+ *   only its hits. Carrying the status is a later chunk.
+ *   The trunk's `dirPlacesQuery` default flags (0x401) are
+ *   NOT the base's `searchPlaces` default (117441536) —
+ *   the shell passes the base's flags explicitly, so the
+ *   default never rides.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The longest text the VR keyboard types for a place search — the shell's cap (see the file doc). */
+const val PLACE_SEARCH_TEXT_MAX_LENGTH: Int = 64
+
+/**
+ * How long a place search may go unanswered before the
+ * line names the miss — the base's `searchPlaces` /
+ * `searchEvents` timeout (15 s), the family's slow-grid
+ * bound for a search.
+ */
+const val PLACE_SEARCH_TIMEOUT_MS: Long = 15_000L
+
+/** The directory-search sort flag — linkpoint-base's `DirFindFlags.DWELL_SORT`, the traffic sort the places search always carries. */
+const val DIR_FIND_FLAGS_DWELL_SORT: Int = 1024
+
+/** The directory-search flags for a places search — DWELL_SORT plus all maturities, the base's `searchPlaces` default. */
+const val DIR_FIND_FLAGS_PLACES: Int = DIR_FIND_FLAGS_DWELL_SORT or DIR_FIND_FLAGS_INCLUDE_ALL_MATURITIES
+
+/** The places category the search asks about — linkpoint-base's `ParcelCategory.ANY`, parcels of every category. */
+const val PLACE_SEARCH_CATEGORY_ANY: Int = -1
+
+/** The status line while a place search is in flight. */
+const val PLACE_SEARCH_STATUS_SEARCHING: String = "SEARCHING..."
+
+/** The status line when a place search's reply never came — an error, the reply-failure name beside "NOT CONNECTED"'s send-failure name. */
+const val PLACE_SEARCH_STATUS_NO_ANSWER: String = "NO ANSWER"
+
+/**
+ * A typed text is searchable when it is not blank — the
+ * shell refuses a blank draft like the other searches, so
+ * a blank draft never sends a query. The base's
+ * `searchPlaces` would allow an empty text (a browse);
+ * that browse is a later chunk, not this step's default.
+ */
+fun placeSearchTextValid(text: String): Boolean = text.trim().isNotBlank()
+
+/**
+ * One place search in flight: the query id the grid
+ * answers under, the typed text it carries, and when it
+ * went out. Immutable value — the activity holds it in
+ * one @Volatile var across the region scope (which clears
+ * it when the reply lands) and the loop thread (which
+ * writes it when the search goes out and reads it on the
+ * frame tick).
+ */
+data class PlaceSearchSearch(
+    val queryId: UUID,
+    val text: String,
+    val sentAtMs: Long,
+)
+
+/**
+ * One place-search reply, as the grid sent it: the query
+ * id it answers under and the result rows, in the grid's
+ * order. The region scope stashes it in one @Volatile var
+ * when the reply lands, and the loop thread's frame tick
+ * applies it — the results and the status line stay
+ * loop-thread work, the way the event-search tick owns
+ * its reply. A reply for a search that is no longer
+ * pending is dropped by its query id before it is
+ * stashed, never applied.
+ */
+data class PlaceSearchReply(
+    val queryId: UUID,
+    val results: List<DirPlaceResult>,
+)
+
+/**
+ * True once a search has gone unanswered past the
+ * timeout: the frame loop's per-frame tick ages the
+ * pending search out at 15 s (the base's `searchPlaces`
+ * timeout), so a reply that never comes names the miss
+ * instead of claiming the search is still running. A
+ * search still inside its window keeps narrating, and no
+ * search never times out.
+ */
+fun placeSearchTimedOut(search: PlaceSearchSearch?, nowMs: Long): Boolean =
+    search != null && nowMs - search.sentAtMs >= PLACE_SEARCH_TIMEOUT_MS
+
+/**
+ * The dwell as the panel draws it — the grid's traffic
+ * figure, verbatim except that a whole number drops its
+ * ".0" ("12" reads better than "12.0" on a row; "12.5"
+ * stays "12.5"). The dwell is a float, so a value the
+ * grid sent with more precision keeps it.
+ */
+fun formatDwell(dwell: Float): String {
+    val text = dwell.toString()
+    return if (text.endsWith(".0")) text.dropLast(2) else text
+}
+
+/**
+ * One search-result row, as the panel draws it: the
+ * place's name with its dwell — "Sunny Park (DWELL 12.5)"
+ * — the dwell verbatim, the way the group row carries the
+ * grid's member count and the event row its date string.
+ * The dwell is the grid's traffic sort, the order the
+ * answer already arrived in.
+ */
+fun placeSearchRowText(displayName: String, dwell: Float): String =
+    "$displayName (DWELL ${formatDwell(dwell)})"
+
+/**
+ * The place detail's lines, as the panel draws them —
+ * NAME / FOR SALE / AUCTION / DWELL, one line each in the
+ * detail area, the member detail's shape. For sale and
+ * auction are the reply's own booleans, YES or NO; the
+ * dwell is the grid's traffic figure, formatted the row's
+ * way.
+ */
+fun placeSearchDetailLines(
+    name: String,
+    forSale: Boolean,
+    auction: Boolean,
+    dwell: Float,
+): List<String> = listOf(
+    "NAME: $name",
+    "FOR SALE: ${if (forSale) "YES" else "NO"}",
+    "AUCTION: ${if (auction) "YES" else "NO"}",
+    "DWELL: ${formatDwell(dwell)}",
+)
+
+/** How many pages the search results need — the list paged at nine rows, the list layout's nine. */
+fun placeSearchPageCount(results: List<DirPlaceResult>): Int {
+    val count = (results.size + PLACE_SEARCH_PANEL_VISIBLE_ROWS - 1) / PLACE_SEARCH_PANEL_VISIBLE_ROWS
+    return maxOf(count, 1)
+}
+
+/**
+ * The results on one page — the page clamped into range,
+ * so a stale page (a view left open across a reply that
+ * shrank the list, or a tap racing a page turn) never
+ * reads past the list. A negative page reads as the
+ * first, one past the end as the last.
+ */
+fun placeSearchPageRows(results: List<DirPlaceResult>, page: Int): List<DirPlaceResult> {
+    val count = placeSearchPageCount(results)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * PLACE_SEARCH_PANEL_VISIBLE_ROWS
+    val to = minOf(from + PLACE_SEARCH_PANEL_VISIBLE_ROWS, results.size)
+    if (from >= results.size) return emptyList()
+    return results.subList(from, to)
+}

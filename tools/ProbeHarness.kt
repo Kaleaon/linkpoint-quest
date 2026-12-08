@@ -13,6 +13,7 @@ import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
 import app.linkpoint.core.model.DirPeopleResult
+import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.model.GroupRole
@@ -786,6 +787,29 @@ import app.linkpoint.quest.xr.eventSearchTextValid
 import app.linkpoint.quest.xr.eventSearchTimedOut
 import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.renderEventSearchPanelPixels
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_DWELL_SORT
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_INCLUDE_ALL_MATURITIES
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PLACES
+import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
+import app.linkpoint.quest.xr.PLACE_SEARCH_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.PLACE_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.PlaceSearchDetail
+import app.linkpoint.quest.xr.PlaceSearchPanelHit
+import app.linkpoint.quest.xr.PlaceSearchPanelLayout
+import app.linkpoint.quest.xr.PlaceSearchPanelState
+import app.linkpoint.quest.xr.PlaceSearchRow
+import app.linkpoint.quest.xr.PlaceSearchSearch
+import app.linkpoint.quest.xr.formatDwell
+import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeSearchPageCount
+import app.linkpoint.quest.xr.placeSearchPageRows
+import app.linkpoint.quest.xr.placeSearchRowText
+import app.linkpoint.quest.xr.placeSearchTextValid
+import app.linkpoint.quest.xr.placeSearchTimedOut
+import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GROUP_NOTICE_BODY_MAX_LINES
@@ -32185,6 +32209,230 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.EVENT_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.EVENT_SEARCH_NAME !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.EVENT_SEARCH_NAME) == "NAME"
+    }
+
+    // --- 173. M6, step 119 — places directory search from VR
+    // (docs/M6-PLACE-SEARCH.md): the last of the three
+    // directory searches the step-104 doc owed — search for
+    // a place by name from the teleport view and read its
+    // detail. Places ride their own query message,
+    // DirPlacesQuery (Low 33, Category S8 + SimName), with
+    // the base's searchPlaces default flags (DWELL_SORT =
+    // 1024 plus all maturities = 117441536), category ANY
+    // (-1) and an empty SimName; the answer is the
+    // already-vendored DirPlacesReply (Low 35). No teleport
+    // rides this step: the reply carries a parcel id, not a
+    // region handle or a position, and the base carries no
+    // parcel-id → position surface.
+    check("placeSearchTextValid refuses a blank text and accepts a typed one") {
+        !placeSearchTextValid("") && !placeSearchTextValid("   ") && placeSearchTextValid("park")
+    }
+    check("place search text cap is the shell's 64 characters") {
+        PLACE_SEARCH_TEXT_MAX_LENGTH == 64
+    }
+    check("places flags are the base's searchPlaces default, and the category is ANY") {
+        DIR_FIND_FLAGS_DWELL_SORT == 1024 &&
+            DIR_FIND_FLAGS_INCLUDE_ALL_MATURITIES == 117440512 &&
+            DIR_FIND_FLAGS_PLACES == 117441536 &&
+            PLACE_SEARCH_CATEGORY_ANY == -1
+    }
+    check("placeSearchTimedOut waits the base's fifteen seconds, and no search never times out") {
+        val search = PlaceSearchSearch(UUID.randomUUID(), "park", 1_000L)
+        !placeSearchTimedOut(search, 1_000L + PLACE_SEARCH_TIMEOUT_MS - 1) &&
+            placeSearchTimedOut(search, 1_000L + PLACE_SEARCH_TIMEOUT_MS) &&
+            placeSearchTimedOut(search, 1_000L + PLACE_SEARCH_TIMEOUT_MS + 1) &&
+            !placeSearchTimedOut(null, 1_000L + PLACE_SEARCH_TIMEOUT_MS + 1) &&
+            PLACE_SEARCH_TIMEOUT_MS == 15_000L
+    }
+    check("place search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
+        PLACE_SEARCH_STATUS_SEARCHING == "SEARCHING..." && PLACE_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
+    }
+    check("formatDwell prints the grid's traffic figure, dropping a whole number's .0") {
+        formatDwell(12.5f) == "12.5" && formatDwell(12.0f) == "12" &&
+            formatDwell(0.0f) == "0" && formatDwell(0.25f) == "0.25"
+    }
+    check("placeSearchRowText names the place with its dwell, verbatim") {
+        placeSearchRowText("Sunny Park", 12.5f) == "Sunny Park (DWELL 12.5)" &&
+            placeSearchRowText("Sunny Park", 12.0f) == "Sunny Park (DWELL 12)"
+    }
+    check("placeSearchDetailLines read NAME, FOR SALE, AUCTION and DWELL") {
+        placeSearchDetailLines("Sunny Park", true, false, 12.5f) ==
+            listOf("NAME: Sunny Park", "FOR SALE: YES", "AUCTION: NO", "DWELL: 12.5") &&
+            placeSearchDetailLines("Sunny Park", false, true, 0.0f).last() == "DWELL: 0"
+    }
+    check("placeSearchPageCount and placeSearchPageRows page at nine") {
+        val results = (0 until 20).map {
+            DirPlaceResult(dialogId(it), "Place $it", it % 2 == 0, false, it.toFloat())
+        }
+        PLACE_SEARCH_PANEL_VISIBLE_ROWS == 9 &&
+            placeSearchPageCount(results) == 3 &&
+            placeSearchPageRows(results, 0).size == 9 &&
+            placeSearchPageRows(results, 1).size == 9 &&
+            placeSearchPageRows(results, 2).size == 2 &&
+            placeSearchPageRows(results, 2).first().name == "Place 18" &&
+            placeSearchPageCount(emptyList()) == 1 &&
+            placeSearchPageRows(emptyList(), 0).isEmpty()
+    }
+    check("dirPlacesQuery builds a reliable 65-byte DirPlacesQuery with the base's flags, category and SimName") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.dirPlacesQuery(
+            agent, session, queryId, "park",
+            DIR_FIND_FLAGS_PLACES.toLong(), PLACE_SEARCH_CATEGORY_ANY, "", 0,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.DirPlacesQuery && out.reliable && out.body.size == 65 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == queryId &&
+            r.str1() == "park" && r.u32() == 117441536L && r.u8() == 255 &&
+            r.str1() == "" && r.s32() == 0 && r.remaining == 0
+    }
+    check("places numbers sit beside the people numbers: DirPlacesQuery 33, DirPlacesReply 35") {
+        (Msg.DirPlacesQuery and 0xFFFF) == 33 &&
+            (Msg.DirPlacesReply and 0xFFFF) == 35 &&
+            Msg.DirPlacesReply == Msg.DirPeopleReply - 1
+    }
+    check("Messages.parse decodes DirPlacesReply field-for-field and skips a blank-name hit") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(3)
+            .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
+            .uuid(dialogId(8)).str1("").bool(false).bool(false).f32(0f)
+            .uuid(dialogId(9)).str1("Old Mall").bool(false).bool(true).f32(3.0f)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirPlacesReply, body)
+        parsed is Incoming.DirPlacesReply && parsed.queryId == queryId &&
+            parsed.results.size == 2 &&
+            parsed.results[0].parcelId == dialogId(7) &&
+            parsed.results[0].name == "Sunny Park" && parsed.results[0].forSale &&
+            !parsed.results[0].auction && parsed.results[0].dwell == 12.5f &&
+            parsed.results[1].parcelId == dialogId(9) &&
+            parsed.results[1].name == "Old Mall" && !parsed.results[1].forSale &&
+            parsed.results[1].auction && parsed.results[1].dwell == 3.0f
+    }
+    check("searchPlacesByName sends a reliable DirPlacesQuery with the base's shape and returns its query id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val queryId = rc.searchPlacesByName("park")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirPlacesQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 65 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "park" &&
+            r?.u32() == 117441536L && r?.u8() == 255 && r?.str1() == "" &&
+            r?.s32() == 0 && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("searchPlacesByName before connect and for a blank text sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val blank = rc.searchPlacesByName("   ")
+        val noQuery = created[0].sent.none { it.id == Msg.DirPlacesQuery }
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
+        val coldOk = cold.searchPlacesByName("park") == null && coldCreated.isEmpty()
+        cold.disconnect()
+        result is RegionConnectResult.Connected && blank == null && noQuery && coldOk
+    }
+    check("region connect delivers DirPlacesReply to its listener, and a null listener drops it") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        fun placesReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(2)
+                .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
+                .uuid(dialogId(9)).str1("Old Mall").bool(false).bool(true).f32(3.0f)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.DirPlacesReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onPlaceSearchResults = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.DirPlacesReply, placesReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].queryId == queryId &&
+            seen[0].results.map { it.name } == listOf("Sunny Park", "Old Mall") &&
+            seen[0].results[0].dwell == 12.5f && seen[0].results[1].auction
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.DirPlacesReply, placesReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("teleport view PLACES button sits top-left in the title row, and the title row beside it is no hit") {
+        TeleportPanelLayout.itemAt(0.14f, 0.06f) == TeleportPanelItem.PLACES &&
+            TeleportPanelLayout.itemAt(0.30f, 0.06f) == null &&
+            TeleportPanelLayout.itemAt(0.85f, 0.06f) == TeleportPanelItem.EVENTS
+    }
+    check("teleport view render lights the PLACES button while the places-search flow is armed") {
+        val plain = renderTeleportPanelPixels(TeleportPanelState(), 1024, 512)
+        val armed = renderTeleportPanelPixels(TeleportPanelState(placeSearchArmed = true), 1024, 512)
+        !plain.contentEquals(armed)
+    }
+    check("place search panel hits a row, PREV, NEXT and BACK, and no hit on the title or status line") {
+        PlaceSearchPanelLayout.hitAt(0.5f, 0.12f) == PlaceSearchPanelHit.Row(0) &&
+            PlaceSearchPanelLayout.hitAt(0.16f, 0.81f) == PlaceSearchPanelHit.Prev &&
+            PlaceSearchPanelLayout.hitAt(0.84f, 0.81f) == PlaceSearchPanelHit.Next &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.81f) == PlaceSearchPanelHit.Back &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.95f) == null
+    }
+    check("place search panel in detail mode takes only BACK, never a row or a page turn") {
+        PlaceSearchPanelLayout.hitAt(0.5f, 0.12f, detailOpen = true) == null &&
+            PlaceSearchPanelLayout.hitAt(0.16f, 0.81f, detailOpen = true) == null &&
+            PlaceSearchPanelLayout.hitAt(0.84f, 0.81f, detailOpen = true) == null &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == PlaceSearchPanelHit.Back
+    }
+    check("place search render shows SEARCHING... while searching and NO PLACES FOUND when empty") {
+        val searching = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = true), 1024, 512,
+        )
+        val empty = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(searching = false), 1024, 512,
+        )
+        val oneRow = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                rows = listOf(PlaceSearchRow(dialogId(7), "Sunny Park", 12.5f)),
+            ), 1024, 512,
+        )
+        !searching.contentEquals(empty) && !empty.contentEquals(oneRow) &&
+            !searching.contentEquals(oneRow)
+    }
+    check("place search detail render differs from the list render and from another for-sale value") {
+        val list = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                rows = listOf(PlaceSearchRow(dialogId(7), "Sunny Park", 12.5f)),
+            ), 1024, 512,
+        )
+        val detail = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                detail = PlaceSearchDetail("Sunny Park", true, false, 12.5f),
+            ), 1024, 512,
+        )
+        val notForSale = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                detail = PlaceSearchDetail("Sunny Park", false, false, 12.5f),
+            ), 1024, 512,
+        )
+        !list.contentEquals(detail) && !detail.contentEquals(notForSale)
+    }
+    check("PLACE_SEARCH_NAME has no form rect and its label reads NAME") {
+        LoginFormLayout.rect(LoginFormField.PLACE_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PLACE_SEARCH_NAME !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PLACE_SEARCH_NAME) == "NAME"
     }
 
     println()

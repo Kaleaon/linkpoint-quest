@@ -20,7 +20,10 @@ import kotlin.math.max
  * view), HISTORY (M6, step 60 — the history picker, a
  * sub-view like the landmark picker), EVENTS (M6, step 118 —
  * the events directory search, a sub-view like the landmark
- * picker, its button top-right in the title row), BACK. Tapping a field opens the VR keyboard
+ * picker, its button top-right in the title row), PLACES (M6,
+ * step 119 — the places directory search, a sub-view like the
+ * landmark picker, its button top-left in the title row),
+ * BACK. Tapping a field opens the VR keyboard
  * ([VrKeyboard]) with that field as its field
  * ([LoginFormField.TELEPORT_REGION] / TELEPORT_X / TELEPORT_Y /
  * TELEPORT_Z) — the keyboard's edits land on the form, DONE on
@@ -39,7 +42,7 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, SIT, LURES, HISTORY, or BACK. */
+/** One clickable item of the teleport view — the four fields, TELEPORT, HOME, LANDMARKS, SIT, LURES, HISTORY, PLACES, EVENTS, or BACK. */
 enum class TeleportPanelItem {
     /** The region-name field — tapping it opens the VR keyboard on the region. */
     REGION,
@@ -95,6 +98,16 @@ enum class TeleportPanelItem {
      * the EventInfo surface, a later chunk.
      */
     EVENTS,
+    /**
+     * Opens the places directory search (M6, step 119) — the
+     * grid's parcels by name, one row each, with a detail
+     * on a tap. The search view is a sub-view of the
+     * teleport view the way the landmark picker is: the
+     * teleport view is the movement hub, and a place is
+     * somewhere to go — the teleport from a row waits on
+     * the parcel-info surface, a later chunk.
+     */
+    PLACES,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -117,7 +130,11 @@ enum class TeleportPanelItem {
  * in the title row (M6, step 118: 192×32 px at x 784..976,
  * the membership SEARCH button's geometry mirrored — the
  * action row and the bands below it are full, so the search
- * lives beside the centred title, never over it) — and the status line at y 478),
+ * lives beside the centred title, never over it) — PLACES at
+ * y 16..48, top-left in the title row (M6, step 119: 192×32
+ * px at x 48..240, the EVENTS geometry mirrored — the title,
+ * "TELEPORT", ends well right of it, so the two searches
+ * flank the title without covering it) — and the status line at y 478),
  * so the layout survives any panel size.
  */
 object TeleportPanelLayout {
@@ -164,6 +181,16 @@ object TeleportPanelLayout {
      * before the fields, which start below the title row.
      */
     val eventsButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
+    /**
+     * PLACES — top-left in the title row, the EVENTS button's
+     * geometry mirrored (M6 step 119: 192×32 px at x 48..240,
+     * y 16..48): the title, "TELEPORT", ends well right of it
+     * (the title spans roughly x 416..608 at the default
+     * panel), so the two searches flank the centred title
+     * without covering it — and the hit test checks both
+     * before the fields, which start below the title row.
+     */
+    val placesButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -179,6 +206,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.LURES -> luresButton
         TeleportPanelItem.HISTORY -> historyButton
         TeleportPanelItem.EVENTS -> eventsButton
+        TeleportPanelItem.PLACES -> placesButton
         TeleportPanelItem.BACK -> backButton
     }
 
@@ -216,6 +244,8 @@ data class TeleportPanelState(
     val historyCount: Int = 0,
     /** True while the events-search arm is live, so the EVENTS button draws lit (M6 step 118 — docs/M6-EVENT-SEARCH.md). */
     val eventSearchArmed: Boolean = false,
+    /** True while the places-search arm is live, so the PLACES button draws lit (M6 step 119 — docs/M6-PLACE-SEARCH.md). */
+    val placeSearchArmed: Boolean = false,
 )
 
 /**
@@ -263,6 +293,15 @@ fun renderTeleportPanelPixels(
         pixels, width, height, state,
         TeleportPanelLayout.eventsButton, "EVENTS", valueScale,
         lit = state.eventSearchArmed,
+    )
+
+    // PLACES: teal, top-left in the title row — the EVENTS
+    // button's geometry mirrored (M6 step 119). Lit while
+    // the places-search arm is live, the EVENTS rule.
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.placesButton, "PLACES", valueScale,
+        lit = state.placeSearchArmed,
     )
 
     // The four fields: a label above each box, the box with its
@@ -414,7 +453,7 @@ private fun drawTeleportField(
     fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
 }
 
-/** One teal button of the teleport view (TELEPORT, HOME, LANDMARKS, SIT, BACK, EVENTS). */
+/** One teal button of the teleport view (TELEPORT, HOME, LANDMARKS, SIT, BACK, EVENTS, PLACES). */
 private fun drawTeleportButton(
     pixels: ByteArray,
     width: Int,

@@ -155,9 +155,10 @@ fire later by surprise.
 
 ## What is NOT here
 
-- Places directory search from VR — the next run's piece: DirPlacesQuery (Low 33)
-  with Category + SimName, answering DirPlacesReply (Low 35); the builder and the
-  decode are already vendored, so it is this step's shape on the other query.
+- Places directory search from VR — landed as step 119 (docs/M6-PLACE-SEARCH.md):
+  DirPlacesQuery (Low 33) with Category + SimName, answering DirPlacesReply (Low
+  35); the builder and the decode were already vendored, so it was this step's
+  shape on the other query.
 - Teleport to an event from its row — the reply carries no position, and the base
   carries no EventInfoRequest / EventInfoReply to ask for one (verified: no
   EventInfo in base-seed Wire.kt, Messages.kt or ViewerSession.kt, nor in the
@@ -195,7 +196,7 @@ usual. First run on a Quest is still owed.
 ## Still owed
 
 - First run on a Quest.
-- Places directory search from VR.
+- Places directory search from VR — landed as step 119 (docs/M6-PLACE-SEARCH.md).
 - Teleport to an event from its row (EventInfo template port first).
 - A manual refresh while our own profile is open (the edit band is full — the
   halves — so it stays a layout decision).

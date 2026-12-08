@@ -1,6 +1,6 @@
 # M6, step 98 — edit our own first-life about text from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote —). Still
+Landed Dec 7, 2026 (remote 30653126b1b76c32ab23107bfe986489ff3b3ab9). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The first-life tab (step 97,

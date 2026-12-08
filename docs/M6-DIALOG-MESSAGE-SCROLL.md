@@ -95,10 +95,10 @@ cap (seven lines at full width, worst case).
   as step 29's — the scroll is a view over the message the
   grid already sent.
 - No scroll on the question view: its permission paragraph
-  clips at seven lines the same way (the step-30 shape) —
-  a later chunk if a fifteen-permission request ever
-  needs it; the paragraph is a comma-joined list, not a
-  prompt to read to the end.
+  does not clip — step 138
+  (docs/M6-QUESTION-PARAGRAPH-BOUND.md) proved the worst
+  case (all fifteen bits) wraps to four lines at the
+  DEFAULT panel, so there is nothing to page.
 - No message-area tap to page: the buttons are visible,
   like every other action on the panel — a hidden gesture
   would leave the wearer guessing how to turn the page.
@@ -133,4 +133,8 @@ is still owed.
 - The wearer's own nameplate showing the active group
   (weak — our own plate is not drawn).
 - The question view's permission paragraph clipping at
-  seven lines (see above — a later chunk, not this step's).
+  seven lines — closed by step 138
+  (docs/M6-QUESTION-PARAGRAPH-BOUND.md): the worst case
+  (all fifteen bits) wraps to four lines at the DEFAULT
+  panel, so the cap never engages and there is nothing to
+  page.

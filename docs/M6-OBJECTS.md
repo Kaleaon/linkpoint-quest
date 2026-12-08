@@ -1,6 +1,6 @@
 # M6, step 141 — the objects list from VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote PENDING). Still
+Landed Dec 8, 2026 (remote 7dc32b79ef0975464513e811f45a32aa49d3c5f9). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The wearer could see every resident around them (the

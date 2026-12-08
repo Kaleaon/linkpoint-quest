@@ -156,6 +156,16 @@ class FrameLoop(
      */
     private val onRadarToggle: (() -> Unit)? = null,
     /**
+     * The M6 step 91 per-frame tick (docs/M6-RECORD-TIMEOUT.md):
+     * called once per iteration, before any sampling, so a record
+     * request whose reply never comes times out on the frame it
+     * ages out — the activity checks its pending profile /
+     * inspector requests against the clock. Null when unwired.
+     * A handler failure never fails the frame: it is counted
+     * ([frameTickFailures]) and the loop continues.
+     */
+    private val onFrameTick: (() -> Unit)? = null,
+    /**
      * The wearer's effective capture toggles (docs/M5-CAPTURE-TOGGLE.md):
      * read once per iteration, so a flip takes effect the same
      * frame it happens. Null means no policy — every output on
@@ -419,6 +429,18 @@ class FrameLoop(
     /** X presses seen so far — the dispatch fires once per new press, never twice for a mirrored state. */
     private var lastSeenRadarTogglePresses: Int = 0
 
+    /** Per-frame ticks delivered to [onFrameTick] so far (M6 step 91). */
+    var frameTicksDelivered: Int = 0
+        private set
+
+    /** Frame-tick handler failures — the frame rendered on, the tick was lost, never a crash. */
+    var frameTickFailures: Int = 0
+        private set
+
+    /** The latest frame-tick handler failure's reason, null when none has failed. */
+    var lastFrameTickFailure: String? = null
+        private set
+
     /** The latest per-frame failure's reason, null when none has failed. */
     var lastFailure: String? = null
         private set
@@ -540,6 +562,24 @@ class FrameLoop(
         // frame: it is counted and the previous pose stands. The
         // drive itself runs after the face sample (6d), so the
         // driven pose uses the fresh face, not last frame's.
+        //
+        // The per-frame tick (M6 step 91,
+        // docs/M6-RECORD-TIMEOUT.md) runs before the sampling, so
+        // a record request whose reply never comes times out on
+        // the frame it ages out, not on the next sample's
+        // schedule. A handler failure never fails the frame: it
+        // is counted and the tick is lost.
+        if (onFrameTick != null) {
+            try {
+                onFrameTick()
+                frameTicksDelivered++
+            } catch (t: Throwable) {
+                frameTickFailures++
+                lastFrameTickFailure =
+                    "frame tick handler failed: " +
+                        (t.message ?: t::class.simpleName)
+            }
+        }
         //
         // The capture toggles (M5 step 4) are read once per
         // iteration, before any sampling, so a flip takes effect

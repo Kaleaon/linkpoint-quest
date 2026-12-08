@@ -27,6 +27,16 @@ package app.linkpoint.quest.xr
  * nothing — the wearer may have a refresh out for one resident
  * while reading another's cached profile.
  *
+ * A request whose reply never comes is the same narration aged
+ * out (M6 step 91, docs/M6-RECORD-TIMEOUT.md): the frame loop
+ * ticks [recordStatusAfterTimeout] once per iteration, and past
+ * [RECORD_REQUEST_TIMEOUT_MS] the line reads "NO ANSWER" — an
+ * error, the reply-failure name beside "NOT CONNECTED"'s
+ * send-failure name — and the entry is marked failed, so the
+ * panel's body reads COULD NOT LOAD beside it. A reply that
+ * lands late still clears the line: the aged-out narration is
+ * the same request's narration, and the record is on show now.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -37,15 +47,31 @@ const val RECORD_STATUS_LOADING: String = "LOADING..."
 const val RECORD_STATUS_REFRESHING: String = "REFRESHING..."
 
 /**
+ * How long a record request may narrate itself before the line
+ * names the miss (M6 step 91): 30 s — the region connect's
+ * handshake wait is the family's slow-grid bound, and a
+ * dataserver round trip for one profile or one object's
+ * properties answers well inside it when the grid is answering
+ * at all.
+ */
+const val RECORD_REQUEST_TIMEOUT_MS: Long = 30_000L
+
+/** The status line when a record request's reply never came — an error, the reply-failure name beside "NOT CONNECTED"'s send-failure name. */
+const val RECORD_STATUS_NO_ANSWER: String = "NO ANSWER"
+
+/**
  * The status line after the requested record lands: the text and the
  * error flag to show. When the reply is for the view's open subject
  * ([forOpenSubject]) and the line still reads a loading narration
- * ([RECORD_STATUS_LOADING] / [RECORD_STATUS_REFRESHING]), the
- * narration clears — the record is on show now — and the error flag
- * clears with it (a loading narration never carries an error).
- * Anything else stands: another status is a confirmation, an
- * instruction or an error the landing must not wipe, and a reply for
- * another subject is not this view's record landing.
+ * ([RECORD_STATUS_LOADING] / [RECORD_STATUS_REFRESHING] — or the
+ * aged-out [RECORD_STATUS_NO_ANSWER], the same request's narration
+ * when the reply lands late), the narration clears — the record is
+ * on show now — and the error flag clears with it (a loading
+ * narration never carries an error, and a late landing answers the
+ * timeout's claim). Anything else stands: another status is a
+ * confirmation, an instruction or an error the landing must not
+ * wipe, and a reply for another subject is not this view's record
+ * landing.
  */
 fun recordStatusAfterLanding(
     currentText: String,
@@ -53,9 +79,39 @@ fun recordStatusAfterLanding(
     forOpenSubject: Boolean,
 ): Pair<String, Boolean> =
     if (forOpenSubject &&
-        (currentText == RECORD_STATUS_LOADING || currentText == RECORD_STATUS_REFRESHING)
+        (currentText == RECORD_STATUS_LOADING ||
+            currentText == RECORD_STATUS_REFRESHING ||
+            currentText == RECORD_STATUS_NO_ANSWER)
     ) {
         "" to false
+    } else {
+        currentText to currentError
+    }
+
+/**
+ * The status line when a record request has been out too long:
+ * the text and the error flag to show. When the line still reads
+ * a loading narration ([RECORD_STATUS_LOADING] /
+ * [RECORD_STATUS_REFRESHING]) and the request went out
+ * ([requestedAtMs], 0 meaning no request outstanding) at least
+ * [RECORD_REQUEST_TIMEOUT_MS] ago ([nowMs]), the line names the
+ * miss — [RECORD_STATUS_NO_ANSWER], an error — so the wearer
+ * stops waiting on a reply that is not coming. Anything else
+ * stands: another status is a confirmation, an instruction or
+ * an error the timeout must not wipe, and a request still inside
+ * its window keeps narrating.
+ */
+fun recordStatusAfterTimeout(
+    currentText: String,
+    currentError: Boolean,
+    requestedAtMs: Long,
+    nowMs: Long,
+): Pair<String, Boolean> =
+    if (requestedAtMs > 0 &&
+        (currentText == RECORD_STATUS_LOADING || currentText == RECORD_STATUS_REFRESHING) &&
+        nowMs - requestedAtMs >= RECORD_REQUEST_TIMEOUT_MS
+    ) {
+        RECORD_STATUS_NO_ANSWER to true
     } else {
         currentText to currentError
     }

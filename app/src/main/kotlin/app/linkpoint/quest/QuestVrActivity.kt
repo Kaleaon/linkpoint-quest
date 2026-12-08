@@ -171,6 +171,7 @@ import app.linkpoint.quest.xr.ObjectInspectPanelState
 import app.linkpoint.quest.xr.RECORD_STATUS_LOADING
 import app.linkpoint.quest.xr.RECORD_STATUS_REFRESHING
 import app.linkpoint.quest.xr.recordStatusAfterLanding
+import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
@@ -1649,6 +1650,17 @@ class QuestVrActivity : Activity() {
     private var profileStatusError: Boolean = false
 
     /**
+     * When the profile view's current request went out, in
+     * wall-clock ms (M6 step 91 — docs/M6-RECORD-TIMEOUT.md) —
+     * 0 when no request is outstanding. The frame loop's tick
+     * reads it once per iteration, so a request whose reply
+     * never comes times out on the frame it ages out. Loop-thread
+     * only, like the status above, except the reply's listener
+     * clearing it from its UI-thread post, the step-90 idiom.
+     */
+    private var profileRequestedAtMs: Long = 0
+
+    /**
      * The last profile pixels rendered for the panel + the
      * state they were rendered from (M6 step 46) —
      * loop-thread only, the profile half of the IM cache
@@ -1695,6 +1707,17 @@ class QuestVrActivity : Activity() {
      * notice's idiom. */
     private var inspectStatus: String = ""
     private var inspectStatusError: Boolean = false
+
+    /**
+     * When the inspector view's current request went out, in
+     * wall-clock ms (M6 step 91 — docs/M6-RECORD-TIMEOUT.md) —
+     * 0 when no request is outstanding. The frame loop's tick
+     * reads it once per iteration, so a request whose reply
+     * never comes times out on the frame it ages out. Loop-thread
+     * only, like the status above, except the reply's listener
+     * clearing it from its UI-thread post, the step-90 idiom.
+     */
+    private var inspectRequestedAtMs: Long = 0
 
     /**
      * The last inspector pixels rendered for the panel + the
@@ -3594,6 +3617,9 @@ class QuestVrActivity : Activity() {
             val id = inspectObjectId
             if (id == null) {
                 inspectOpen = false
+                // Step 91 — no subject, no request: the
+                // timeout's clock clears with the view.
+                inspectRequestedAtMs = 0
             } else {
                 val entry = objectInspect.entryFor(id)
                 val groupId = entry?.groupId
@@ -6215,6 +6241,10 @@ class QuestVrActivity : Activity() {
                     profileOpen = false
                     profilePeer = null
                     profileStatus = ""
+                    // Step 91 — the timeout's clock goes with
+                    // the view, so a closed view can never time
+                    // out a request it no longer shows.
+                    profileRequestedAtMs = 0
                     // The pay arm goes with the profile (M6
                     // step 49): a standing draft can never
                     // fire later by surprise — a payment in
@@ -9393,6 +9423,13 @@ class QuestVrActivity : Activity() {
             profiles = profiles.markFailed(peerId)
             profileStatus = "NOT CONNECTED"
             profileStatusError = true
+        } else {
+            // Step 91 — the timeout: the request went out, so
+            // the frame loop's tick can age it out when the
+            // reply never comes; a request with nowhere to go
+            // sets no timestamp, its "NOT CONNECTED" never
+            // times out.
+            profileRequestedAtMs = System.currentTimeMillis()
         }
     }
 
@@ -9476,6 +9513,53 @@ class QuestVrActivity : Activity() {
             objectInspect = objectInspect.markFailed(objectId)
             inspectStatus = "NOT CONNECTED"
             inspectStatusError = true
+        } else {
+            // Step 91 — the timeout, the profile's rule: the
+            // request went out, so the frame loop's tick can
+            // age it out when the reply never comes.
+            inspectRequestedAtMs = System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * Time out a record request whose reply never came (M6 step
+     * 91 — docs/M6-RECORD-TIMEOUT.md) — loop thread, called once
+     * per frame iteration by the frame loop's tick. Each open
+     * view whose status still reads a loading narration past the
+     * window names the miss — "NO ANSWER", an error — and its
+     * entry is marked failed, the "NOT CONNECTED" failure idiom,
+     * so the panel's body reads COULD NOT LOAD beside it and a
+     * reopen retries. A view whose status is anything else — a
+     * save confirmation, an instruction, an error, or a blank
+     * line — is untouched, and a request still inside its window
+     * keeps narrating; the tick fires once, because after it the
+     * status is no longer a loading narration. The edit arms'
+     * re-ask never sets a timestamp (it never narrates), so it
+     * can never time out a save confirmation.
+     */
+    private fun onRecordRequestTick() {
+        val nowMs = System.currentTimeMillis()
+        if (profileOpen) {
+            val (text, error) = recordStatusAfterTimeout(
+                profileStatus, profileStatusError, profileRequestedAtMs, nowMs,
+            )
+            if (text != profileStatus || error != profileStatusError) {
+                profileStatus = text
+                profileStatusError = error
+                profileRequestedAtMs = 0
+                profilePeer?.let { profiles = profiles.markFailed(it) }
+            }
+        }
+        if (inspectOpen) {
+            val (text, error) = recordStatusAfterTimeout(
+                inspectStatus, inspectStatusError, inspectRequestedAtMs, nowMs,
+            )
+            if (text != inspectStatus || error != inspectStatusError) {
+                inspectStatus = text
+                inspectStatusError = error
+                inspectRequestedAtMs = 0
+                inspectObjectId?.let { objectInspect = objectInspect.markFailed(it) }
+            }
         }
     }
 
@@ -9492,6 +9576,8 @@ class QuestVrActivity : Activity() {
         inspectOpen = false
         inspectObjectId = null
         inspectStatus = ""
+        // Step 91 — the timeout's clock goes with the view.
+        inspectRequestedAtMs = 0
         if (inspectOpenedPanel) {
             inspectOpenedPanel = false
             panelController?.hide()
@@ -11995,6 +12081,8 @@ class QuestVrActivity : Activity() {
         profileOpen = false
         profilePeer = null
         profileStatus = ""
+        // Step 91 — the timeout's clock goes with the view.
+        profileRequestedAtMs = 0
         // The object inspector goes with it too (M6 step 81)
         // — it is a layer over the world a tap opened, so it
         // closes with the chat panel; the cache stands, and
@@ -12005,6 +12093,8 @@ class QuestVrActivity : Activity() {
         inspectObjectId = null
         inspectOpenedPanel = false
         inspectStatus = ""
+        // Step 91 — the timeout's clock goes with the view.
+        inspectRequestedAtMs = 0
         // The pay arm goes with the profile (M6 step 49) —
         // a standing draft can never fire later by surprise.
         // A payment in flight, already sent, is untouched
@@ -13284,6 +13374,11 @@ class QuestVrActivity : Activity() {
                                         // An X press toggles the radar
                                         // panel (M6 step 27).
                                         onRadarToggle = { onRadarToggle() },
+                                        // The per-frame tick (M6 step 91):
+                                        // a record request whose reply
+                                        // never comes times out on the
+                                        // frame it ages out.
+                                        onFrameTick = { onRecordRequestTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -13872,6 +13967,9 @@ class QuestVrActivity : Activity() {
                         profiles = VrProfile.EMPTY
                         profileStatus = ""
                         profileStatusError = false
+                        // Step 91 — the timeout's clock goes
+                        // with the login.
+                        profileRequestedAtMs = 0
                         // The object inspector goes with it (M6
                         // step 81): it closes with the thread
                         // list — and the cache clears, so a new
@@ -13883,6 +13981,9 @@ class QuestVrActivity : Activity() {
                         objectInspect = VrObjectInspect.EMPTY
                         inspectStatus = ""
                         inspectStatusError = false
+                        // Step 91 — the timeout's clock goes
+                        // with the login.
+                        inspectRequestedAtMs = 0
                         // The L$ balance goes with it (M6 step
                         // 48): the record clears, so a new
                         // account never reads the old one's
@@ -14837,6 +14938,15 @@ class QuestVrActivity : Activity() {
                                         )
                                         profileStatus = statusText
                                         profileStatusError = statusError
+                                        // Step 91 — the reply landed,
+                                        // so no request is outstanding
+                                        // for this avatar any more: the
+                                        // timeout's clock clears with
+                                        // the narration, whatever the
+                                        // line read.
+                                        if (profileOpen && props.avatarId == profilePeer) {
+                                            profileRequestedAtMs = 0
+                                        }
                                         renderStatus()
                                     }
                                 },
@@ -14887,6 +14997,15 @@ class QuestVrActivity : Activity() {
                                         )
                                         inspectStatus = statusText
                                         inspectStatusError = statusError
+                                        // Step 91 — the reply landed,
+                                        // so no request is outstanding
+                                        // for this object any more: the
+                                        // timeout's clock clears with
+                                        // the narration, whatever the
+                                        // line read.
+                                        if (inspectOpen && props.objectId == inspectObjectId) {
+                                            inspectRequestedAtMs = 0
+                                        }
                                         renderStatus()
                                     }
                                 },

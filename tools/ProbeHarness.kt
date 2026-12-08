@@ -525,6 +525,9 @@ import app.linkpoint.quest.xr.maturePublishOf
 import app.linkpoint.quest.xr.validateOwnAbout
 import app.linkpoint.quest.xr.validateOwnUrl
 import app.linkpoint.quest.xr.recordStatusAfterLanding
+import app.linkpoint.quest.xr.recordStatusAfterTimeout
+import app.linkpoint.quest.xr.RECORD_REQUEST_TIMEOUT_MS
+import app.linkpoint.quest.xr.RECORD_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.OBJECT_INSPECT_DESCRIPTION_MAX_LINES
 import app.linkpoint.quest.xr.ObjectInspectEntry
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
@@ -28129,6 +28132,87 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         !refreshing.contentEquals(cleared)
+    }
+
+    // --- 145. M6, step 91 — time out a record request whose reply
+    // never comes (docs/M6-RECORD-TIMEOUT.md): the profile and the
+    // inspector narrate a request on their status line — "LOADING..."
+    // on a first request, "REFRESHING..." on a re-ask — and step 90
+    // clears the narration only when the reply lands, so a reply
+    // that never comes left the line claiming the record was still
+    // coming. Past the window the line names the miss — "NO
+    // ANSWER", an error — and the entry is marked failed; a reply
+    // that lands late still clears the line, the aged-out
+    // narration being the same request's narration.
+    check("record timeout fires for LOADING... at exactly the window") {
+        recordStatusAfterTimeout("LOADING...", false, 1_000L, 1_000L + RECORD_REQUEST_TIMEOUT_MS) ==
+            (RECORD_STATUS_NO_ANSWER to true)
+    }
+    check("record timeout fires for REFRESHING... past the window") {
+        recordStatusAfterTimeout("REFRESHING...", false, 1_000L, 1_000L + RECORD_REQUEST_TIMEOUT_MS + 1) ==
+            (RECORD_STATUS_NO_ANSWER to true)
+    }
+    check("record timeout does not fire before the window") {
+        recordStatusAfterTimeout("LOADING...", false, 1_000L, 1_000L + RECORD_REQUEST_TIMEOUT_MS - 1) ==
+            ("LOADING..." to false)
+    }
+    check("record timeout does not fire with no request outstanding") {
+        recordStatusAfterTimeout("LOADING...", false, 0L, 1_000L + RECORD_REQUEST_TIMEOUT_MS) ==
+            ("LOADING..." to false)
+    }
+    check("record timeout does not fire for another status") {
+        recordStatusAfterTimeout("ABOUT SAVED", false, 1_000L, 1_000L + RECORD_REQUEST_TIMEOUT_MS) ==
+            ("ABOUT SAVED" to false) &&
+            recordStatusAfterTimeout("NOT CONNECTED", true, 1_000L, 1_000L + RECORD_REQUEST_TIMEOUT_MS) ==
+                ("NOT CONNECTED" to true) &&
+            recordStatusAfterTimeout("", false, 1_000L, 1_000L + RECORD_REQUEST_TIMEOUT_MS) ==
+                ("" to false)
+    }
+    check("record status clears NO ANSWER on the open subject's late landing") {
+        recordStatusAfterLanding(RECORD_STATUS_NO_ANSWER, true, true) == ("" to false)
+    }
+    check("record status keeps NO ANSWER for a reply about another subject") {
+        recordStatusAfterLanding(RECORD_STATUS_NO_ANSWER, true, false) ==
+            (RECORD_STATUS_NO_ANSWER to true)
+    }
+    check("profile render changes when the request times out") {
+        val fixture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val refreshing = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                status = "REFRESHING...",
+            ),
+            1024, 512,
+        )
+        val timedOut = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                status = RECORD_STATUS_NO_ANSWER, statusError = true,
+            ),
+            1024, 512,
+        )
+        !refreshing.contentEquals(timedOut)
+    }
+    check("inspector render changes when the request times out") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+        val refreshing = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders",
+                status = "REFRESHING...",
+            ),
+            1024, 512,
+        )
+        val timedOut = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders",
+                status = RECORD_STATUS_NO_ANSWER, statusError = true,
+            ),
+            1024, 512,
+        )
+        !refreshing.contentEquals(timedOut)
     }
 
     println()

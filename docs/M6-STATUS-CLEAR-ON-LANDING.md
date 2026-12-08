@@ -84,8 +84,8 @@ no SEAM entry is owed.
 - Timing out a request that never lands: a refresh whose
   reply never arrives still reads "REFRESHING..." until
   the view closes or reopens — the landing clear only
-  fires on a landing. A timeout is a later chunk, not
-  this one.
+  fires on a landing. A timeout landed as step 91
+  (docs/M6-RECORD-TIMEOUT.md), not this one.
 
 ## Verification
 

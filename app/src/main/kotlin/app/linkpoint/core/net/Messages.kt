@@ -2590,7 +2590,14 @@ object Messages {
                     r.str1() // Group
                     val online = r.bool()
                     r.s32() // Reputation
-                    if (aid != NULL_UUID) out += DirPeopleResult(aid, first, last, online)
+                    // M6 step 133 (docs/M6-PEOPLE-NULL-ID.md):
+                    // the null-id skip is gone — the decode
+                    // carries every hit the base's way
+                    // (linkpoint-base reads `List(n) {
+                    // PeopleHit(...) }` with no skip), so a
+                    // hit with no id still stands in the
+                    // answer instead of vanishing from it.
+                    out += DirPeopleResult(aid, first, last, online)
                 }
                 Incoming.DirPeopleReply(qid, out)
             }

@@ -508,9 +508,12 @@ import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
 import app.linkpoint.quest.xr.FRIEND_ADD_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.FRIEND_ADD_SEARCH_TIMEOUT_MS
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_SEARCHING
+import app.linkpoint.quest.xr.FriendAddReply
 import app.linkpoint.quest.xr.FriendAddSearch
 import app.linkpoint.quest.xr.exactPeopleMatch
+import app.linkpoint.quest.xr.exactPeopleMatchHasNoId
 import app.linkpoint.quest.xr.friendAddCachedId
 import app.linkpoint.quest.xr.friendAddNameValid
 import app.linkpoint.quest.xr.friendAddTimedOut
@@ -3553,7 +3556,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "b484473cd31e05d9722cad4f087c9f930ed7dc0c"
+        gitBlobSha(bytes) == "34501a8373a1648310db11b075ad1db644983043"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -30290,7 +30293,7 @@ fun main(args: Array<String>) {
             (Msg.DirEventsReply and 0xFFFF) == 37 && (Msg.DirGroupsReply and 0xFFFF) == 38 &&
             (Msg.DirClassifiedQuery and 0xFFFF) == 39 && (Msg.DirClassifiedReply and 0xFFFF) == 41
     }
-    check("Messages.parse decodes DirPeopleReply field-for-field and skips a zero-UUID hit") {
+    check("Messages.parse decodes DirPeopleReply field-for-field and carries a zero-UUID hit") {
         val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
         val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(3)
             .uuid(chatOther).str1("Pyn").str1("Resident").str1("Pyn's Group").bool(true).s32(42)
@@ -30299,11 +30302,13 @@ fun main(args: Array<String>) {
             .toByteArray()
         val parsed = Messages.parse(Msg.DirPeopleReply, body)
         parsed is Incoming.DirPeopleReply && parsed.queryId == queryId &&
-            parsed.results.size == 2 &&
+            parsed.results.size == 3 &&
             parsed.results[0].agentId == chatOther &&
             parsed.results[0].fullName == "Pyn Resident" && parsed.results[0].online &&
-            parsed.results[1].agentId == dialogId(5) &&
-            parsed.results[1].fullName == "Sen Moon" && !parsed.results[1].online
+            parsed.results[1].agentId == UUID(0, 0) &&
+            parsed.results[1].fullName == "Ghost Resident" && !parsed.results[1].online &&
+            parsed.results[2].agentId == dialogId(5) &&
+            parsed.results[2].fullName == "Sen Moon" && !parsed.results[2].online
     }
     check("searchPeopleByName sends a reliable DirFindQuery and returns its query id") {
         val created = mutableListOf<FakeRegionCircuit>()
@@ -34477,6 +34482,76 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         !unnamed.contentEquals(named)
+    }
+
+    // --- 187. M6, step 133 — carry null-id people from VR
+    // (docs/M6-PEOPLE-NULL-ID.md): the step-132 doc's named
+    // later chunk, the last of the four directory decodes —
+    // the vendored DirPeopleReply decode dropped null-id
+    // hits the grid answers with. The decode now carries
+    // every hit the base's way (linkpoint-base reads
+    // `List(n) { PeopleHit(...) }` with no skip), the exact
+    // match skips null-id hits so no offer ever goes to the
+    // zero UUID, and a name matched only by null-id hits
+    // names itself "NO PERSON ID" on the friends-list
+    // status line instead of "NO MATCH". The by-name flow
+    // never lists hits, so there is no row to label — the
+    // refusal line is the display label, the group step's
+    // UNNAMED / NO GROUP ID pair in one line.
+    check("exactPeopleMatch skips a null-id hit and takes the first real-id hit carrying the name") {
+        val results = listOf(
+            DirPeopleResult(UUID(0, 0), "Ghost", "Resident", false),
+            DirPeopleResult(dialogId(5), "Ghost", "Resident", true),
+            DirPeopleResult(dialogId(6), "Sen", "Moon", false),
+        )
+        exactPeopleMatch("ghost resident", results) == dialogId(5)
+    }
+    check("exactPeopleMatch returns null when the only exact-name hit is null-id") {
+        val results = listOf(
+            DirPeopleResult(UUID(0, 0), "Ghost", "Resident", false),
+            DirPeopleResult(dialogId(5), "Sen", "Moon", false),
+        )
+        exactPeopleMatch("Ghost Resident", results) == null
+    }
+    check("exactPeopleMatchHasNoId is true only when every exact-name hit is null-id") {
+        val ghostOnly = listOf(
+            DirPeopleResult(UUID(0, 0), "Ghost", "Resident", false),
+            DirPeopleResult(dialogId(5), "Sen", "Moon", false),
+        )
+        val ghostAndReal = listOf(
+            DirPeopleResult(UUID(0, 0), "GHOST", "RESIDENT", false),
+            DirPeopleResult(dialogId(5), "Ghost", "Resident", true),
+        )
+        val noGhost = listOf(DirPeopleResult(dialogId(5), "Sen", "Moon", false))
+        exactPeopleMatchHasNoId("Ghost Resident", ghostOnly) &&
+            !exactPeopleMatchHasNoId("Ghost Resident", ghostAndReal) &&
+            !exactPeopleMatchHasNoId("Nobody Here", noGhost) &&
+            !exactPeopleMatchHasNoId("  ", ghostOnly)
+    }
+    check("friendAddCachedId ignores a zero-UUID entry instead of offering to it") {
+        val ghostOnly = mapOf(UUID(0, 0) to "Ghost Resident")
+        val ghostAndReal = mapOf(
+            UUID(0, 0) to "Ghost Resident",
+            dialogId(5) to "Ghost Resident",
+        )
+        friendAddCachedId("Ghost Resident", ghostOnly) == null &&
+            friendAddCachedId("Ghost Resident", ghostAndReal) == dialogId(5)
+    }
+    check("the NO PERSON ID status line names a name the grid answered with no id") {
+        FRIEND_ADD_STATUS_NO_PERSON_ID == "NO PERSON ID"
+    }
+    check("FriendAddReply defaults matchHasNoId to false and carries it when set") {
+        !FriendAddReply("Pyn Resident", chatOther).matchHasNoId &&
+            FriendAddReply("Ghost Resident", null, true).matchHasNoId &&
+            FriendAddReply("Ghost Resident", null).matchId == null
+    }
+    check("a null-id hit never offers, however its name is cased") {
+        val results = listOf(
+            DirPeopleResult(UUID(0, 0), "GHOST", "RESIDENT", false),
+            DirPeopleResult(UUID(0, 0), "Ghost", "Resident", false),
+        )
+        exactPeopleMatch("ghost resident", results) == null &&
+            exactPeopleMatchHasNoId("GHOST RESIDENT", results)
     }
 
     println()

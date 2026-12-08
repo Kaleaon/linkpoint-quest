@@ -55,6 +55,12 @@ import java.util.UUID
  *   ANSWER") past the base's 15 s, and the pending search
  *   clears — a reply landing late for a cleared search is
  *   dropped by its query id, never offered on.
+ * - A name the grid answers with no id behind it names
+ *   the miss "NO PERSON ID" (M6 step 133 —
+ *   docs/M6-PEOPLE-NULL-ID.md): the decode carries the
+ *   null-id hit the base's way, the exact match skips it,
+ *   and no resolution path — search or cache — ever
+ *   offers to the zero UUID.
  * - The offer's guards are the profile arm's: already a
  *   friend refuses "ALREADY FRIENDS", ourselves refuses
  *   "CANNOT ADD YOURSELF", and a send with nowhere to go
@@ -87,6 +93,15 @@ const val FRIEND_ADD_STATUS_SEARCHING: String = "SEARCHING..."
 const val FRIEND_ADD_STATUS_NO_ANSWER: String = "NO ANSWER"
 
 /**
+ * The status line when the typed name matched only a hit
+ * with no id (M6 step 133 — docs/M6-PEOPLE-NULL-ID.md):
+ * the grid answered the name, but with nobody to offer
+ * to — an error, the place / group "NO PLACE ID" /
+ * "NO GROUP ID" refusal idiom.
+ */
+const val FRIEND_ADD_STATUS_NO_PERSON_ID: String = "NO PERSON ID"
+
+/**
  * A typed name is searchable when it is not blank — the
  * base's `searchPeople` requires non-empty after trim, so
  * a blank draft never sends a query the grid would refuse.
@@ -104,13 +119,20 @@ fun friendAddNameValid(name: String): Boolean = name.trim().isNotBlank()
  * nothing — a display name is not unique, and the
  * search's exact legacy-name match decides instead — and
  * no match resolves to nothing. A blank name never
- * resolves: it is not a name, it is an empty draft.
+ * resolves: it is not a name, it is an empty draft. A
+ * zero-UUID entry never resolves (M6 step 133 —
+ * docs/M6-PEOPLE-NULL-ID.md): a name the cache carries
+ * under no id is not a person, so the search decides
+ * instead — the cache keys come from GetDisplayNames
+ * lookups of real ids and cannot hold the zero UUID
+ * today, but the guard closes the class at this path
+ * too, the way the search path skips null-id hits.
  */
 fun friendAddCachedId(name: String, names: Map<UUID, String>): UUID? {
     val trimmed = name.trim()
     if (trimmed.isBlank()) return null
     val matches = names.entries
-        .filter { it.value.equals(trimmed, ignoreCase = true) }
+        .filter { it.key != UUID(0, 0) && it.value.equals(trimmed, ignoreCase = true) }
         .map { it.key }
     return if (matches.size == 1) matches[0] else null
 }
@@ -123,11 +145,38 @@ fun friendAddCachedId(name: String, names: Map<UUID, String>): UUID? {
  * with no exact match offers nobody, however near the
  * hits read: a mistyped name never befriends a stranger,
  * and the wearer retypes. A blank name matches nothing.
+ * A null-id hit never matches (M6 step 133 —
+ * docs/M6-PEOPLE-NULL-ID.md): the grid may answer a name
+ * with no id, and offering to the zero UUID would be an
+ * ask about nothing — the first hit with a real id wins,
+ * and a name carried only by null-id hits matches nothing
+ * here (see [exactPeopleMatchHasNoId]).
  */
 fun exactPeopleMatch(name: String, results: List<DirPeopleResult>): UUID? {
     val trimmed = name.trim()
     if (trimmed.isBlank()) return null
-    return results.firstOrNull { it.fullName.equals(trimmed, ignoreCase = true) }?.agentId
+    return results.firstOrNull {
+        it.agentId != UUID(0, 0) && it.fullName.equals(trimmed, ignoreCase = true)
+    }?.agentId
+}
+
+/**
+ * True when the typed name matched only hits with no id
+ * (M6 step 133 — docs/M6-PEOPLE-NULL-ID.md): at least one
+ * hit carries the name exactly, case-insensitive, and
+ * every such hit is the zero UUID. The reply carries a
+ * name the grid answered with nobody behind it — the
+ * frame tick names it "NO PERSON ID" instead of "NO
+ * MATCH", so the wearer learns the grid answered the
+ * name with no id rather than retyping a name the grid
+ * already gave. False when a real-id hit carries the
+ * name, when no hit carries it, and for a blank name.
+ */
+fun exactPeopleMatchHasNoId(name: String, results: List<DirPeopleResult>): Boolean {
+    val trimmed = name.trim()
+    if (trimmed.isBlank()) return false
+    val matches = results.filter { it.fullName.equals(trimmed, ignoreCase = true) }
+    return matches.isNotEmpty() && matches.all { it.agentId == UUID(0, 0) }
 }
 
 /**
@@ -148,15 +197,19 @@ data class FriendAddSearch(
 /**
  * One people-search reply, resolved: the typed name it
  * answers and the exact match's id, or null when no hit
- * carried the name. The region scope stashes it in one
- * @Volatile var when the reply lands, and the loop
- * thread's frame tick applies it — the offer itself, and
- * the status line it writes, stay loop-thread work, the
- * way the record timeout's tick owns its status line.
+ * carried the name — plus whether the name matched only
+ * null-id hits (M6 step 133), so the tick can name that
+ * miss "NO PERSON ID" instead of "NO MATCH". The region
+ * scope stashes it in one @Volatile var when the reply
+ * lands, and the loop thread's frame tick applies it —
+ * the offer itself, and the status line it writes, stay
+ * loop-thread work, the way the record timeout's tick
+ * owns its status line.
  */
 data class FriendAddReply(
     val name: String,
     val matchId: UUID?,
+    val matchHasNoId: Boolean = false,
 )
 
 /**

@@ -259,10 +259,12 @@ import app.linkpoint.quest.xr.friendRequestSentLine
 import app.linkpoint.quest.xr.friendshipAnswerOf
 import app.linkpoint.quest.xr.FRIEND_ADD_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_SEARCHING
 import app.linkpoint.quest.xr.FriendAddReply
 import app.linkpoint.quest.xr.FriendAddSearch
 import app.linkpoint.quest.xr.exactPeopleMatch
+import app.linkpoint.quest.xr.exactPeopleMatchHasNoId
 import app.linkpoint.quest.xr.friendAddCachedId
 import app.linkpoint.quest.xr.friendAddNameValid
 import app.linkpoint.quest.xr.friendAddTimedOut
@@ -12298,7 +12300,10 @@ class QuestVrActivity : Activity() {
      * own tick). The region scope stashes the resolved reply
      * when it lands; this tick picks it up on the next
      * frame and applies it — a match offers at once, no
-     * match refuses with "NO MATCH FOR <name>" — then a
+     * match refuses with "NO MATCH FOR <name>", a name the
+     * grid answered with no id behind it refuses with "NO
+     * PERSON ID" (M6 step 133 —
+     * docs/M6-PEOPLE-NULL-ID.md) — then a
      * search that outlives its fifteen seconds ages out with
      * "NO ANSWER" and the pending search clears, so the
      * wearer retries. A reply stashed while the friends
@@ -12312,7 +12317,11 @@ class QuestVrActivity : Activity() {
             friendAddReply = null
             val match = reply.matchId
             if (match == null) {
-                friendListStatus = "NO MATCH FOR ${reply.name}"
+                friendListStatus = if (reply.matchHasNoId) {
+                    FRIEND_ADD_STATUS_NO_PERSON_ID
+                } else {
+                    "NO MATCH FOR ${reply.name}"
+                }
                 friendListStatusError = true
             } else {
                 offerFriendshipToId(match)
@@ -19463,7 +19472,9 @@ class QuestVrActivity : Activity() {
                                     if (pending != null && reply.queryId == pending.queryId) {
                                         friendAddSearch = null
                                         friendAddReply = FriendAddReply(
-                                            pending.name, exactPeopleMatch(pending.name, reply.results),
+                                            pending.name,
+                                            exactPeopleMatch(pending.name, reply.results),
+                                            exactPeopleMatchHasNoId(pending.name, reply.results),
                                         )
                                     }
                                 },

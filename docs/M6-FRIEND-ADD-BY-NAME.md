@@ -238,7 +238,8 @@ field-for-field — Low 31 + reliable, AgentData +
 QueryID + str1 + flags = 1 + start = 0, 70 bytes; the
 number relations `DirFindQuery == DirPlacesQuery - 2`
 and `DirPeopleReply == DirPlacesReply + 1`; DirPeopleReply
-decode field-for-field including the zero-UUID skip);
+decode field-for-field now carrying the zero-UUID hit
+(step 133, docs/M6-PEOPLE-NULL-ID.md);
 the connect (searchPeopleByName sends + returns the
 query id; null + sends nothing when not connected / no
 circuit / blank; the listener delivery + the

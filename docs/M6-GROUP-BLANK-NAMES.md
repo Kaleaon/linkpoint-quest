@@ -1,6 +1,6 @@
 # M6 step 132 — carry blank-named groups from VR
 
-Dec 8, 2026. The named later chunk from step 131
+Dec 8, 2026 (remote 39ba091f641db74d0d76463bc7dec6a4ae6152ac). The named later chunk from step 131
 (docs/M6-EVENT-BLANK-NAMES.md): "Carrying blank-named
 groups / people (each decode's own skip, each a later
 chunk)". The vendored `DirGroupsReply` decode dropped

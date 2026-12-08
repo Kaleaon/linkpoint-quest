@@ -1045,6 +1045,13 @@ import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
 import app.linkpoint.quest.xr.ScriptQuestionPanelState
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
+import app.linkpoint.quest.xr.dialogMessagePageCount
+import app.linkpoint.quest.xr.dialogMessagePageDown
+import app.linkpoint.quest.xr.dialogMessagePageLines
+import app.linkpoint.quest.xr.dialogMessagePageUp
+import app.linkpoint.quest.xr.dialogMessagePages
+import app.linkpoint.quest.xr.dialogMessageTitle
+import app.linkpoint.quest.xr.dialogMessageWrapped
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
@@ -17864,6 +17871,89 @@ fun main(args: Array<String>) {
     check("dialog render with no entry draws its empty hint without throwing") {
         val pixels = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = null), 1024, 512)
         pixels.size == 1024 * 512 * 4
+    }
+
+    // --- 191. M6 the button dialog's message scrolls, step 137
+    // (docs/M6-DIALOG-MESSAGE-SCROLL.md): the step-29 later
+    // chunk — a button dialog's message ran past the five
+    // lines the grid leaves room for and its tail clipped,
+    // while llDialog caps a message at 512 bytes and eight
+    // lines at the panel's width covers it. UP / DOWN in the
+    // message area's right gutter page the five visible lines
+    // through the wrapped message, the title names the page
+    // while there is more than one, and the wrap narrows by
+    // the gutter only while the message runs past five lines
+    // — a short message renders exactly as before. A textbox
+    // dialog never pages: its eight lines already cover the
+    // cap.
+    val longMessage = "a".repeat(512)
+    fun scrollEntry(message: String, buttons: List<String> = listOf("Yes", "No")) =
+        VrScriptDialogs.EMPTY.add(dialogIncoming(1, buttons, message = message), 1).current!!
+    check("dialog message pages count five lines a page") {
+        dialogMessagePageCount(emptyList()) == 1 &&
+            dialogMessagePageCount(listOf("one")) == 1 &&
+            dialogMessagePageCount((1..5).map { "line $it" }) == 1 &&
+            dialogMessagePageCount((1..6).map { "line $it" }) == 2 &&
+            dialogMessagePageCount((1..10).map { "line $it" }) == 2 &&
+            dialogMessagePageCount((1..11).map { "line $it" }) == 3
+    }
+    check("dialog message pages window the lines and clamp") {
+        val lines = (1..8).map { "line $it" }
+        dialogMessagePageLines(lines, 0) == (1..5).map { "line $it" } &&
+            dialogMessagePageLines(lines, 1) == (6..8).map { "line $it" } &&
+            dialogMessagePageLines(lines, 9) == (6..8).map { "line $it" } &&
+            dialogMessagePageLines(lines, -1) == (1..5).map { "line $it" }
+    }
+    check("dialog message page up and down clamp at the ends") {
+        dialogMessagePageUp(0) == 0 && dialogMessagePageUp(2) == 1 &&
+            dialogMessagePageDown(0, 2) == 1 && dialogMessagePageDown(1, 2) == 1 &&
+            dialogMessagePageDown(0, 1) == 0
+    }
+    check("dialog message title names the page only past one page") {
+        dialogMessageTitle(0, 1) == "SCRIPT DIALOG" &&
+            dialogMessageTitle(1, 2) == "SCRIPT DIALOG (2/2)" &&
+            dialogMessageTitle(9, 2) == "SCRIPT DIALOG (2/2)" &&
+            dialogMessageTitle(0, 3) == "SCRIPT DIALOG (1/3)"
+    }
+    check("dialog message wrap narrows only past five lines and loses nothing") {
+        val short = scrollEntry("Pick one.")
+        val fitting = scrollEntry("a".repeat(385))
+        val long = scrollEntry(longMessage)
+        dialogMessageWrapped(short, 1024, 512) == listOf("Pick one.") &&
+            dialogMessagePages(short, 1024, 512) == 1 &&
+            dialogMessageWrapped(fitting, 1024, 512).size == 5 &&
+            dialogMessagePages(fitting, 1024, 512) == 1 &&
+            dialogMessageWrapped(long, 1024, 512).size == 8 &&
+            dialogMessagePages(long, 1024, 512) == 2 &&
+            run {
+                val wrapped = dialogMessageWrapped(long, 1024, 512)
+                dialogMessagePageLines(wrapped, 0) + dialogMessagePageLines(wrapped, 1) == wrapped
+            }
+    }
+    check("dialog message scroll never pages a textbox dialog") {
+        val text = scrollEntry(longMessage, emptyList())
+        dialogMessageWrapped(text, 1024, 512).size == 7 &&
+            dialogMessagePages(text, 1024, 512) == 1 &&
+            ScriptDialogPanelLayout.hitAt(0.918f, 0.3516f, text, 1) == null
+    }
+    check("dialog message scroll hits its gutter buttons only past one page") {
+        val long = scrollEntry(longMessage)
+        ScriptDialogPanelLayout.hitAt(0.918f, 0.1953f, long, 2) == ScriptDialogPanelHit.ScrollUp &&
+            ScriptDialogPanelLayout.hitAt(0.918f, 0.3516f, long, 2) == ScriptDialogPanelHit.ScrollDown &&
+            ScriptDialogPanelLayout.hitAt(0.918f, 0.1953f, long, 1) == null &&
+            ScriptDialogPanelLayout.hitAt(0.918f, 0.3516f, long, 1) == null &&
+            ScriptDialogPanelLayout.hitAt(0.194f, 0.5f, long, 2) == ScriptDialogPanelHit.Button(0) &&
+            ScriptDialogPanelLayout.hitAt(0.4f, 0.2f, long, 2) == null
+    }
+    check("dialog render pages the message and dims the scroll button at its end") {
+        val long = scrollEntry(longMessage)
+        val first = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = long, messagePage = 0), 1024, 512)
+        val second = renderScriptDialogPanelPixels(ScriptDialogPanelState(entry = long, messagePage = 1), 1024, 512)
+        !first.contentEquals(second) &&
+            formIs(formPx(first, 1024, 905, 78), 24, 90, 84) &&
+            formIs(formPx(first, 1024, 905, 159), 45, 212, 191) &&
+            formIs(formPx(second, 1024, 905, 78), 45, 212, 191) &&
+            formIs(formPx(second, 1024, 905, 159), 24, 90, 84)
     }
 
     // --- 84. M6 script permission requests, step 30

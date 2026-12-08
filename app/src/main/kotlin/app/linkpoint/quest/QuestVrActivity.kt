@@ -131,6 +131,9 @@ import app.linkpoint.quest.xr.FriendPanelState
 import app.linkpoint.quest.xr.ScriptDialogEntry
 import app.linkpoint.quest.xr.ScriptDialogPanelHit
 import app.linkpoint.quest.xr.ScriptDialogPanelLayout
+import app.linkpoint.quest.xr.dialogMessagePageDown
+import app.linkpoint.quest.xr.dialogMessagePageUp
+import app.linkpoint.quest.xr.dialogMessagePages
 import app.linkpoint.quest.xr.ScriptDialogPanelState
 import app.linkpoint.quest.xr.ScriptQuestionEntry
 import app.linkpoint.quest.xr.ScriptQuestionPanelHit
@@ -2776,6 +2779,18 @@ class QuestVrActivity : Activity() {
     private var dialogDraft: String = ""
     private var dialogCursor: Int = 0
 
+    /**
+     * The button dialog's message page (M6 step 137,
+     * docs/M6-DIALOG-MESSAGE-SCROLL.md) — which five lines
+     * of the wrapped message the panel shows — and the seq
+     * of the dialog it belongs to: a new dialog resets the
+     * page to 0, so the wearer always starts at the top of
+     * a prompt they have not read. Loop-thread only, like
+     * the draft above.
+     */
+    private var dialogMessagePage: Int = 0
+    private var dialogMessagePageSeq: Long = -1
+
     /** The dialog view's status line (M6 step 29) — loop-thread only, like the view flag above. */
     private var dialogStatus: String = ""
     private var dialogStatusError: Boolean = false
@@ -4505,10 +4520,24 @@ class QuestVrActivity : Activity() {
             if (entry == null) {
                 dialogOpen = false
             } else {
+                // A new dialog resets the message page (M6 step
+                // 137): the wearer starts at the top of a prompt
+                // they have not read, and the page clamps to the
+                // pages this dialog has, so a stale page past
+                // the end still reads the tail.
+                if (dialogMessagePageSeq != entry.seq) {
+                    dialogMessagePage = 0
+                    dialogMessagePageSeq = entry.seq
+                }
+                val pages = dialogMessagePages(
+                    entry, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                dialogMessagePage = dialogMessagePage.coerceIn(0, pages - 1)
                 val state = ScriptDialogPanelState(
                     entry = entry,
                     draft = dialogDraft,
                     cursor = dialogCursor,
+                    messagePage = dialogMessagePage,
                     hover = hover,
                     status = dialogStatus,
                     statusError = dialogStatusError,
@@ -6612,7 +6641,10 @@ class QuestVrActivity : Activity() {
         // dismisses it and shows the next queued dialog (or
         // falls back to whatever was open before the dialog
         // arrived), and MUTE (M6 step 35) mutes the dialog's
-        // object and drops its queued dialogs. The dialog is a layer over the other views,
+        // object and drops its queued dialogs. UP / DOWN (M6
+        // step 137) page a button dialog's message while it
+        // runs past the five lines the grid leaves room for.
+        // The dialog is a layer over the other views,
         // so its branch runs first: while a dialog is up, no
         // click reaches the view underneath it. An answer tap
         // sends the answer and removes the dialog from the queue
@@ -6625,10 +6657,14 @@ class QuestVrActivity : Activity() {
                 dialogOpen = false
                 dialogOpenedPanel = false
             } else {
-                when (val hit = ScriptDialogPanelLayout.hitAt(click.u, click.v, entry)) {
+                val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                val pages = dialogMessagePages(entry, geometry.pixelWidth, geometry.pixelHeight)
+                when (val hit = ScriptDialogPanelLayout.hitAt(click.u, click.v, entry, pages)) {
                     null -> return
                     ScriptDialogPanelHit.Ignore -> dismissDialog(entry)
                     ScriptDialogPanelHit.Mute -> muteDialog(entry)
+                    ScriptDialogPanelHit.ScrollUp -> dialogMessagePage = dialogMessagePageUp(dialogMessagePage)
+                    ScriptDialogPanelHit.ScrollDown -> dialogMessagePage = dialogMessagePageDown(dialogMessagePage, pages)
                     is ScriptDialogPanelHit.Button -> answerDialogButton(entry, hit.index)
                     ScriptDialogPanelHit.Composer -> {
                         this.keyboardField = LoginFormField.DIALOG

@@ -1,6 +1,6 @@
 # M6, step 102 — clear our own profile picture / first-life picture from VR (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote PENDING). Still
+Landed Dec 7, 2026 (remote ad0d731d752ab8e9ee7326e4b513817ddf8f49d9). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The picture pickers (steps 100/101) list textures

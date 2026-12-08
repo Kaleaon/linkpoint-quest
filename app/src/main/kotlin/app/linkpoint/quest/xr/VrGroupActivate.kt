@@ -77,3 +77,28 @@ data class GroupActivate(
     /** The record emptied — a fresh login, or the active group leaving. */
     fun clear(): GroupActivate = EMPTY
 }
+
+/**
+ * M6 parity, step 136 — the active group on the flat status
+ * line (docs/M6-ACTIVE-GROUP-STATUS.md).
+ *
+ * The flat status line's active-group part: " — Group: <name>"
+ * while a tag stands, "" otherwise. The name is the
+ * membership's — the grid's name for the group, or
+ * [GROUP_FALLBACK_NAME] while the grid never gave one
+ * ([MembershipEntry.displayName]) — so the line never
+ * invents a name and never prints an id. A tag whose group
+ * is not in the membership reads "" (a stale tag shows
+ * nothing): the activity clears a stale tag when the
+ * wholesale list drops its group, and a tag is only ever
+ * set from the membership detail, so the gap is the one
+ * update between the drop and the clear. The line is by id,
+ * never by name: a group sharing the tag's name does not
+ * stand in for it — two groups sharing a display name stay
+ * distinct tags, the step-56 rule.
+ */
+fun activeGroupStatusLine(active: GroupActivate, membership: VrMembership): String {
+    val id = active.activeId ?: return ""
+    val name = membership.member(id)?.displayName() ?: return ""
+    return " — Group: $name"
+}

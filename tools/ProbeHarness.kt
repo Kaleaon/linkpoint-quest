@@ -496,6 +496,7 @@ import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.GroupActivate
 import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
+import app.linkpoint.quest.xr.activeGroupStatusLine
 import app.linkpoint.quest.xr.GroupLeave
 import app.linkpoint.quest.xr.GroupLeaveTap
 import app.linkpoint.quest.xr.VrFriends
@@ -35030,6 +35031,55 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.PEOPLE_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.PEOPLE_SEARCH_NAME !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.PEOPLE_SEARCH_NAME) == "NAME"
+    }
+
+    // --- 190. M6, step 136 — the active group on the flat
+    // status line (docs/M6-ACTIVE-GROUP-STATUS.md): the
+    // step-56 doc's named later chunk — the membership
+    // detail names the tag, the flat line did not. The line
+    // reads " — Group: <name>" while a tag stands and ""
+    // otherwise, the name the membership's, resolved by id,
+    // never invented; a tag whose group left the membership
+    // reads "" and the activity clears it when the wholesale
+    // list drops the group (the step-56 claim the leave
+    // reply alone never made true).
+    check("activeGroupStatusLine is empty with no tag") {
+        val membership = VrMembership.fromGroupData(memberGroups())
+        activeGroupStatusLine(GroupActivate.EMPTY, membership) == "" &&
+            activeGroupStatusLine(GroupActivate.EMPTY, VrMembership.EMPTY) == ""
+    }
+    check("activeGroupStatusLine names the tag's group, in the flat line's part shape") {
+        val membership = VrMembership.fromGroupData(memberGroups())
+        val line = activeGroupStatusLine(GroupActivate.EMPTY.withActivated(memberA), membership)
+        line == " — Group: alpha" && line.startsWith(" — Group: ")
+    }
+    check("activeGroupStatusLine falls back to Group chat for a blank-named tag") {
+        val membership = VrMembership.fromGroupData(memberGroups())
+        activeGroupStatusLine(GroupActivate.EMPTY.withActivated(memberC), membership) ==
+            " — Group: $GROUP_FALLBACK_NAME"
+    }
+    check("activeGroupStatusLine is empty for a tag whose group left the membership") {
+        val membership = VrMembership.fromGroupData(memberGroups())
+        val stranger = UUID.fromString("d9d9d9d9-d9d9-d9d9-d9d9-d9d9d9d9d9d9")
+        activeGroupStatusLine(GroupActivate.EMPTY.withActivated(stranger), membership) == ""
+    }
+    check("activeGroupStatusLine resolves by id, never by name") {
+        val twin = UUID.fromString("d8d8d8d8-d8d8-d8d8-d8d8-d8d8d8d8d8d8")
+        val membership = VrMembership.fromGroupData(listOf(GroupInfo(twin, "alpha", true)))
+        activeGroupStatusLine(GroupActivate.EMPTY.withActivated(twin), membership) ==
+            " — Group: alpha" &&
+            activeGroupStatusLine(GroupActivate.EMPTY.withActivated(memberA), membership) == ""
+    }
+    check("activeGroupStatusLine follows the tag through activate and deactivate") {
+        val membership = VrMembership.fromGroupData(memberGroups())
+        val active = GroupActivate.EMPTY.withActivated(memberB)
+        activeGroupStatusLine(active, membership) == " — Group: Zeta" &&
+            activeGroupStatusLine(active.deactivated(), membership) == "" &&
+            activeGroupStatusLine(active.clear(), membership) == ""
+    }
+    check("activeGroupStatusLine is empty for a tag on an empty membership") {
+        val group = UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1")
+        activeGroupStatusLine(GroupActivate.EMPTY.withActivated(group), VrMembership.EMPTY) == ""
     }
 
     println()

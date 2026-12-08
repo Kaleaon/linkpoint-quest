@@ -349,6 +349,7 @@ import app.linkpoint.quest.xr.MemberEject
 import app.linkpoint.quest.xr.MemberEjectTap
 import app.linkpoint.quest.xr.GroupActivate
 import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
+import app.linkpoint.quest.xr.activeGroupStatusLine
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
 import app.linkpoint.quest.xr.InventoryRename
@@ -16233,6 +16234,11 @@ class QuestVrActivity : Activity() {
             activeGroup = activeGroup.deactivated()
             membershipStatus = "GROUP TAG OFF"
             membershipStatusError = false
+            // The flat line carries the tag now (M6 step 136):
+            // this runs on the frame loop's thread, so the
+            // re-render posts to the UI thread — the
+            // membership view's own status is already set.
+            runOnUiThread { renderStatus() }
             return
         }
         val sent = regionConnect?.activateGroup(entry.id) ?: false
@@ -16244,6 +16250,7 @@ class QuestVrActivity : Activity() {
         activeGroup = activeGroup.withActivated(entry.id)
         membershipStatus = "ACTIVE $name"
         membershipStatusError = false
+        runOnUiThread { renderStatus() }
     }
 
     /**
@@ -17759,6 +17766,7 @@ class QuestVrActivity : Activity() {
             chatLine() +
             imLine() +
             groupLine() +
+            activeGroupLine() +
             groupLeftLine() +
             memberEjectedLine() +
             offerLine() +
@@ -18071,6 +18079,16 @@ class QuestVrActivity : Activity() {
         return " — Group ${session.displayName()}: ${latest.describe()}" +
             if (groupLog.totalUnread > 0) " (${groupLog.totalUnread} unread)" else ""
     }
+
+    /**
+     * " — Group: Titan Family" while a group is the tag (M6 step 136 —
+     * docs/M6-ACTIVE-GROUP-STATUS.md), or "" with no tag. The
+     * membership detail is where the tag is set; the flat line is
+     * where the wearer reads it without opening a view. The name
+     * is the membership's, resolved by id — never a group sharing
+     * the tag's name standing in for it.
+     */
+    private fun activeGroupLine(): String = activeGroupStatusLine(activeGroup, groupMembership)
 
     /**
      * " — Offer: Pyn: a gift" while any inventory offer is
@@ -19969,6 +19987,22 @@ class QuestVrActivity : Activity() {
                                         // event's flag is not lost
                                         // to a UDP update.
                                         groupMembership = VrMembership.fromGroupData(data.groups, groupMembership)
+                                        // The tag goes with a group the
+                                        // wholesale list drops (M6 step
+                                        // 136): the step-56 doc claims a
+                                        // group that left the list can
+                                        // never be the tag, and the
+                                        // leave reply already cleared
+                                        // it that way — the wholesale
+                                        // rebuild was the hole it never
+                                        // covered, so a stale tag can no
+                                        // longer name a group the wearer
+                                        // left on the flat line. The
+                                        // re-render below already posts.
+                                        val tagged = activeGroup.activeId
+                                        if (tagged != null && groupMembership.member(tagged) == null) {
+                                            activeGroup = activeGroup.deactivated()
+                                        }
                                         runOnUiThread { renderStatus() }
                                     }
                                 },

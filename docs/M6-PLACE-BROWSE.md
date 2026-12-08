@@ -1,6 +1,6 @@
 # M6 step 129 — browse-all with an empty places query from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 119
+Dec 8, 2026 (remote ae8bb3b52ce19bfb78feb2233336e1663b067fb5). The named later chunk from step 119
 (docs/M6-PLACE-SEARCH.md) and step 127 (docs/M6-PLACE-STATUS.md):
 "The shell refuses a blank draft like the other searches; the
 base allows an empty text, and the grid's PLACES_ESTATE_EMPTY

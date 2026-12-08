@@ -9319,7 +9319,7 @@ class QuestVrActivity : Activity() {
             }
             else -> return
         }
-        val (next, action) = typingSend.begin(target)
+        val (next, action) = typingSend.begin(target, System.currentTimeMillis())
         when (action) {
             TypingSendAction.None -> typingSend = next
             is TypingSendAction.Start -> {
@@ -9360,6 +9360,28 @@ class QuestVrActivity : Activity() {
         val (next, action) = typingSend.end()
         if (action is TypingSendAction.Stop) sendTypingAction(action.target, false)
         typingSend = next
+    }
+
+    /**
+     * Refresh a live typing episode (M6, step 92 —
+     * docs/M6-TYPING-RESEND.md) — loop thread, once per
+     * frame iteration through the frame loop's
+     * `onFrameTick` hook beside the record-request tick.
+     * A start is out and its interval elapsed, so the
+     * peer's 15-second expiry would clear the presence
+     * mid-episode: the same dialog-41 start goes out
+     * again to the same target, and the episode's clock
+     * refreshes only when the re-send went out — a failed
+     * re-send stays due, and the next tick retries it (a
+     * send with nowhere to go returns false at once, so
+     * the retry costs no packet). Nothing started, or
+     * nothing due, sends nothing.
+     */
+    private fun onTypingResendTick(nowMs: Long = System.currentTimeMillis()) {
+        val episode = typingSend
+        if (!episode.resendDue(nowMs)) return
+        val target = episode.target ?: return
+        if (sendTypingAction(target, true)) typingSend = episode.withResent(nowMs)
     }
 
     private fun sendImDraft() {
@@ -13377,8 +13399,11 @@ class QuestVrActivity : Activity() {
                                         // The per-frame tick (M6 step 91):
                                         // a record request whose reply
                                         // never comes times out on the
-                                        // frame it ages out.
-                                        onFrameTick = { onRecordRequestTick() },
+                                        // frame it ages out — and (M6 step
+                                        // 92) a live typing episode's start
+                                        // is re-sent before the peer's
+                                        // 15-second expiry clears it.
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —

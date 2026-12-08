@@ -603,6 +603,7 @@ import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
+import app.linkpoint.quest.xr.TYPING_RESEND_INTERVAL_MS
 import app.linkpoint.quest.xr.TypingSendAction
 import app.linkpoint.quest.xr.TypingTarget
 import app.linkpoint.quest.xr.VrTypingSend
@@ -26592,30 +26593,30 @@ fun main(args: Array<String>) {
         TYPING_NOTICE_TEXT == "typing"
     }
     check("VrTypingSend begin from EMPTY starts and records the target") {
-        val (next, action) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
+        val (next, action) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
         action == TypingSendAction.Start(TypingTarget.OneToOne(chatOther)) &&
             next.started && next.target == TypingTarget.OneToOne(chatOther)
     }
     check("VrTypingSend begin on the same target sends nothing and keeps the episode") {
-        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
-        val (next, action) = started.begin(TypingTarget.OneToOne(chatOther))
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        val (next, action) = started.begin(TypingTarget.OneToOne(chatOther), 1_000L)
         action == TypingSendAction.None && next == started
     }
     check("VrTypingSend begin on a different target restarts: stop the old, start the new") {
-        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
         val group = TypingTarget.Group(groupA, groupA)
-        val (next, action) = started.begin(group)
+        val (next, action) = started.begin(group, 1_000L)
         action == TypingSendAction.Restart(TypingTarget.OneToOne(chatOther), group) &&
             next.started && next.target == group
     }
     check("VrTypingSend begin with no target sends nothing and keeps the episode") {
-        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther))
-        val (next, action) = started.begin(null)
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        val (next, action) = started.begin(null, 1_000L)
         action == TypingSendAction.None && next == started &&
-            VrTypingSend.EMPTY.begin(null).let { it.first == VrTypingSend.EMPTY && it.second == TypingSendAction.None }
+            VrTypingSend.EMPTY.begin(null, 1_000L).let { it.first == VrTypingSend.EMPTY && it.second == TypingSendAction.None }
     }
     check("VrTypingSend end stops a started episode and is a no-op otherwise") {
-        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.Group(groupA, groupA))
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.Group(groupA, groupA), 1_000L)
         val (ended, action) = started.end()
         action == TypingSendAction.Stop(TypingTarget.Group(groupA, groupA)) &&
             ended == VrTypingSend.EMPTY &&
@@ -28213,6 +28214,104 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         !refreshing.contentEquals(timedOut)
+    }
+
+    // --- 146. M6, step 92 — re-send the typing start
+    // while the episode is live (docs/M6-TYPING-RESEND.md):
+    // step 78 sent one start per episode and never
+    // refreshed it, so the peer's 15-second expiry could
+    // clear the presence mid-episode while the wearer
+    // was still typing. The episode now carries when its
+    // last start went out, and the frame loop's per-frame
+    // tick re-sends the same dialog-41 start to the same
+    // target once the 10-second interval elapses — inside
+    // the expiry with 5 s of margin — refreshing the
+    // clock only when the re-send went out.
+    check("VrTypingSend begin records the start time") {
+        val (next, action) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 5_000L)
+        action == TypingSendAction.Start(TypingTarget.OneToOne(chatOther)) &&
+            next.started && next.lastStartSentAtMs == 5_000L
+    }
+    check("typing re-send is not due before the interval") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        !started.resendDue(1_000L + TYPING_RESEND_INTERVAL_MS - 1)
+    }
+    check("typing re-send is due at exactly the interval") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        started.resendDue(1_000L + TYPING_RESEND_INTERVAL_MS)
+    }
+    check("typing re-send is due past the interval") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        started.resendDue(1_000L + TYPING_RESEND_INTERVAL_MS + 1)
+    }
+    check("typing re-send is never due with nothing started") {
+        !VrTypingSend.EMPTY.resendDue(1_000L + TYPING_RESEND_INTERVAL_MS) &&
+            !VrTypingSend(TypingTarget.OneToOne(chatOther), false, 1_000L)
+                .resendDue(1_000L + TYPING_RESEND_INTERVAL_MS)
+    }
+    check("typing re-send is never due with no start recorded") {
+        !VrTypingSend(TypingTarget.OneToOne(chatOther), true, 0L)
+            .resendDue(1_000L + TYPING_RESEND_INTERVAL_MS)
+    }
+    check("begin on the same target keeps the original start time") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        val (next, action) = started.begin(TypingTarget.OneToOne(chatOther), 9_000L)
+        action == TypingSendAction.None && next == started &&
+            next.lastStartSentAtMs == 1_000L && !next.resendDue(9_000L)
+    }
+    check("restart records the new start's time") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        val group = TypingTarget.Group(groupA, groupA)
+        val (next, action) = started.begin(group, 5_000L)
+        action == TypingSendAction.Restart(TypingTarget.OneToOne(chatOther), group) &&
+            next.lastStartSentAtMs == 5_000L && !next.resendDue(5_000L)
+    }
+    check("end clears the start time") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        val (ended, _) = started.end()
+        ended == VrTypingSend.EMPTY && ended.lastStartSentAtMs == 0L &&
+            !ended.resendDue(1_000L + TYPING_RESEND_INTERVAL_MS)
+    }
+    check("withResent refreshes the start time and nothing else") {
+        val (started, _) = VrTypingSend.EMPTY.begin(TypingTarget.OneToOne(chatOther), 1_000L)
+        val resent = started.withResent(12_000L)
+        resent.target == started.target && resent.started && resent.lastStartSentAtMs == 12_000L &&
+            !resent.resendDue(12_000L + TYPING_RESEND_INTERVAL_MS - 1) &&
+            resent.resendDue(12_000L + TYPING_RESEND_INTERVAL_MS) &&
+            VrTypingSend.EMPTY.withResent(12_000L) == VrTypingSend.EMPTY
+    }
+    check("a re-sent typing start is the same dialog-41 start the first one was") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val first = rc.sendTyping(chatOther, "Test Resident", true)
+        val second = rc.sendTyping(chatOther, "Test Resident", true)
+        val msgs = created[0].sent.filter { it.id == Msg.ImprovedInstantMessage }
+        val ok = if (msgs.size != 2) {
+            false
+        } else {
+            // Both bodies read back field-for-field the
+            // same way the section-132 start check does —
+            // the re-send is a refresh, not a new episode.
+            val dialogs = mutableListOf<Int>()
+            val sessions = mutableListOf<UUID>()
+            val texts = mutableListOf<String>()
+            for (msg in msgs) {
+                val r = WireReader(msg.body)
+                r.uuid(); r.uuid(); r.bool(); r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8()
+                dialogs += r.u8()
+                sessions += r.uuid()
+                r.u32(); r.str1(); texts += r.str2()
+            }
+            result is RegionConnectResult.Connected && first && second &&
+                msgs.all { it.reliable } &&
+                dialogs.all { it == ImDialog.TYPING_START } &&
+                sessions.all { it == Messages.imSessionId(chatOwn, chatOther) } &&
+                texts.all { it == "typing" }
+        }
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

@@ -146,13 +146,12 @@ on and returns at once for anything but IM / GROUP.
   stopped typing when they dismissed the keyboard, and
   the draft standing across close is the chat draft's own
   rule, not a typing state.
-- No refresh timer: a long typing episode sends one
-  start, never a repeat. The peer's 15-second expiry
-  could clear the presence mid-episode if the wearer
-  types for longer without closing — the same expiry the
-  receive side applies to a peer whose stop never
-  arrives — and a re-open re-announces. A periodic
-  re-send is a named later chunk, not this step.
+- A refresh timer now rides the episode: a long typing
+  episode re-sends its start every 10 s while it is live
+  — the named later chunk landed as M6 step 92
+  (docs/M6-TYPING-RESEND.md) — so the peer's 15-second
+  expiry no longer clears the presence mid-episode, and
+  a re-open re-announces only after a close.
 - No Layer 2: typing is the grid's own IM surface, sent,
   not streamed.
 - No change to the receive side: step 7's presence,

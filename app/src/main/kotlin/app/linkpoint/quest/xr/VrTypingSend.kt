@@ -37,8 +37,11 @@ import java.util.UUID
  * each member's viewer shows the sender typing.
  *
  * The model only tracks one outbound typing episode:
- * which conversation it is in, and whether a start is
- * currently out. The send lives on the region connect
+ * which conversation it is in, whether a start is
+ * currently out, and when the last start went out (step
+ * 92 — docs/M6-TYPING-RESEND.md — so the frame loop can
+ * refresh it before the peer's 15-second expiry clears
+ * it). The send lives on the region connect
  * (`RegionConnect.sendTyping` / `sendSessionTyping`), and
  * the activity adopts the new value only when the start
  * went out — a start that never reached the grid is not
@@ -50,10 +53,16 @@ import java.util.UUID
  * [TYPING_TIMEOUT_MS]) bounds a stale presence.
  *
  * Honesty rules, all harness-checked:
- * - One start per episode: beginning while already
- *   started on the same target sends nothing — the peer
- *   already sees us typing, and a repeat start would
- *   only refresh their timer.
+ * - One start per episode, refreshed while it lives
+ *   (step 92 — docs/M6-TYPING-RESEND.md): beginning while
+ *   already started on the same target sends nothing — the
+ *   peer already sees us typing — and the frame loop's
+ *   re-send (a second dialog-41 start to the same target,
+ *   byte-identical to the first) refreshes the peer's
+ *   15-second expiry instead, so a long episode never goes
+ *   stale on their screen. The re-send is the tick's job,
+ *   never `begin`'s: a re-begin on the same target keeps
+ *   the original start time.
  * - A beginning on a different target while one is
  *   started restarts: the old target gets its stop first,
  *   then the new target gets its start — a peer never
@@ -70,6 +79,17 @@ import java.util.UUID
 
 /** The literal text every typing notice carries — the base's fixed token, never shown. */
 const val TYPING_NOTICE_TEXT: String = "typing"
+
+/**
+ * How long a typing start stays fresh on the peer's
+ * screen before the re-send refreshes it (step 92):
+ * inside the peer's 15-second expiry
+ * ([TYPING_TIMEOUT_MS]) with 5 s of margin, so a long
+ * episode never goes stale between re-sends. The
+ * re-send is the same dialog-41 start the peer already
+ * saw, so it only refreshes their timer.
+ */
+const val TYPING_RESEND_INTERVAL_MS: Long = 10_000L
 
 /** One conversation our typing can be announced in. */
 sealed interface TypingTarget {
@@ -97,30 +117,39 @@ sealed interface TypingSendAction {
 
 /**
  * The outbound typing episode: which conversation — if
- * any — a start is currently out for. An immutable value;
- * [EMPTY] is nothing started, the fresh-login state.
+ * any — a start is currently out for, and when the last
+ * start went out (step 92 — docs/M6-TYPING-RESEND.md).
+ * An immutable value; [EMPTY] is nothing started, the
+ * fresh-login state. [lastStartSentAtMs] is 0 while
+ * nothing is started; the frame loop's re-send refreshes
+ * it only when the re-sent start went out, so a failed
+ * re-send stays due and the next tick retries it.
  */
 data class VrTypingSend(
     val target: TypingTarget? = null,
     val started: Boolean = false,
+    val lastStartSentAtMs: Long = 0L,
 ) {
     companion object {
         val EMPTY: VrTypingSend = VrTypingSend()
     }
 
     /**
-     * Begin typing in [target]: nothing started sends a
-     * start; already started on the same target sends
-     * nothing; already started on another target restarts
-     * (stop the old, start the new). A null target sends
-     * nothing — there is nobody to announce to.
+     * Begin typing in [target] at [nowMs]: nothing started
+     * sends a start; already started on the same target
+     * sends nothing and keeps the original start time —
+     * the re-send is the frame loop's job, never this
+     * one's; already started on another target restarts
+     * (stop the old, start the new) and records the new
+     * start's time. A null target sends nothing — there
+     * is nobody to announce to.
      */
-    fun begin(target: TypingTarget?): Pair<VrTypingSend, TypingSendAction> {
+    fun begin(target: TypingTarget?, nowMs: Long): Pair<VrTypingSend, TypingSendAction> {
         if (target == null) return this to TypingSendAction.None
         return when {
-            !started -> VrTypingSend(target, true) to TypingSendAction.Start(target)
+            !started -> VrTypingSend(target, true, nowMs) to TypingSendAction.Start(target)
             this.target == target -> this to TypingSendAction.None
-            else -> VrTypingSend(target, true) to TypingSendAction.Restart(this.target!!, target)
+            else -> VrTypingSend(target, true, nowMs) to TypingSendAction.Restart(this.target!!, target)
         }
     }
 
@@ -132,4 +161,22 @@ data class VrTypingSend(
         if (!started) return this to TypingSendAction.None
         return EMPTY to TypingSendAction.Stop(target!!)
     }
+
+    /**
+     * Whether the live episode's start is due a refresh
+     * at [nowMs]: started, with a start recorded, and
+     * the interval since it went out elapsed. Nothing
+     * started, or a start never recorded, is never due.
+     */
+    fun resendDue(nowMs: Long): Boolean =
+        started && target != null && lastStartSentAtMs > 0L &&
+            nowMs - lastStartSentAtMs >= TYPING_RESEND_INTERVAL_MS
+
+    /**
+     * Record that a re-sent start went out at [nowMs]:
+     * the same target, still started, only the clock
+     * refreshed. A no-op on an empty episode.
+     */
+    fun withResent(nowMs: Long): VrTypingSend =
+        if (!started) this else copy(lastStartSentAtMs = nowMs)
 }

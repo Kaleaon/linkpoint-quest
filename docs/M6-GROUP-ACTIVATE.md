@@ -102,9 +102,10 @@ The group session view carries no ACTIVATE button: the
 membership detail is the tag's home, and the session
 view's top-right rect is LEAVE's. The group title (which
 role's title shows in the group — `GroupTitleUpdate`,
-Low 377) is a separate step, not this one: the tag is
-the group, the title is which of its roles speaks for
-you. Group notices (whether a group's notices reach the
+Low 377) landed as M6 step 134
+(docs/M6-GROUP-TITLE.md): the tag is the group, the
+title is which of its roles speaks for you. Group
+notices (whether a group's notices reach the
 wearer — `SetGroupAcceptNotices`, Low 370) are separate
 too. The active group is not shown on the nameplate or
 the flat status line yet: the membership view names it,

@@ -1,6 +1,6 @@
 # M6 step 134 — a group's title, set from VR
 
-Dec 8, 2026. The named later chunk from step 70
+Dec 8, 2026 (remote 92e6a7de5d2c6981efc4b455a0fd3a49b90cbaae). The named later chunk from step 70
 (docs/M6-GROUP-ROLES.md) and the named separate step from
 docs/M6-GROUP-ACTIVATE.md: "The group title (which role's
 title shows in the group — `GroupTitleUpdate`, Low 377) is

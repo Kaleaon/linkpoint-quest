@@ -71,23 +71,23 @@ failed, and the edit halves return once a record stands.
 ## What is NOT here
 
 - A manual refresh while the profile is open with a record
-  on show: a failed refresh keeps the record, and its retry
-  still rides reopening — the edit band holds EDIT ABOUT /
-  EDIT URL while the open profile is our own, and a peer's
-  profile leaves the band empty only while the profile has
-  no record. A refresh button for a cached profile is a later
-  chunk's layout decision, not a squeeze, unchanged from step
-  87.
+  on show: landed as M6 step 94
+  (docs/M6-PROFILE-MANUAL-REFRESH.md) — REFRESH full width
+  in the edit band, exactly while a peer's profile has a
+  record on show; our own profile keeps the edit halves
+  there, its refresh riding reopening and its own edits.
 - The group mask on the inspector: still unrendered — the
   panel has no free band left for it, unchanged from step 82.
 - Buying the object from the inspector: the SALE line names
   the price and the sale type, but no buy wire rides this
-  step — `ObjectBuy` is in no vendored trunk or
-  linkpoint-base source this run grepped (the Android
-  workstream's remote snapshots carry it, unvendored here
-  and unverified field-for-field), so the buy stays a later
-  chunk with its own three-way verification, unchanged from
-  step 89.
+  step. Correction (M6 step 94): the vendored trunk DOES
+  carry an `objectBuy` builder (Low 102, in the vendored
+  `Messages.kt`) — what it does not carry is a verification:
+  no linkpoint-base source in this workspace has an ObjectBuy
+  surface, and the base's message-template vectors do not
+  cover ObjectBuy, so the builder is unverified
+  field-for-field and the buy stays a later chunk with its own
+  three-way verification (template, base, Lumiya).
 
 ## Verification
 

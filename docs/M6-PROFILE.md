@@ -79,7 +79,9 @@ on a panel one tap past the conversation.
   docs/M6-PROFILE-REFRESH.md, the old record staying on show
   while the refresh is in flight; a failed profile retries on
   reopen, or from the view's RETRY button when it has no
-  record — step 93, docs/M6-PROFILE-RETRY.md; a request with
+  record — step 93, docs/M6-PROFILE-RETRY.md — or from the
+  view's REFRESH button when it has a record and is a peer's
+  — step 94, docs/M6-PROFILE-MANUAL-REFRESH.md; a request with
   nowhere to go marks the profile
   failed and says "NOT CONNECTED" on the view's status
   line). The PROFILE rect is checked before

@@ -40,7 +40,12 @@ import java.util.UUID
  * show retries from the view's RETRY button (M6 step 93,
  * docs/M6-PROFILE-RETRY.md) — or on reopen, the same fresh
  * request either way, never a stale error; a failed refresh
- * with a record on show still retries on reopen only. The
+ * with a record on show retries from the view's REFRESH
+ * button while the profile is a peer's (M6 step 94,
+ * docs/M6-PROFILE-MANUAL-REFRESH.md) — or on reopen, the
+ * same fresh request either way — and on reopen only while
+ * the open profile is our own, whose edit band holds the
+ * edit halves instead. The
  * request itself is the trunk's
  * AvatarPropertiesRequest (Low 169), reliable;
  * the reply is the trunk's AvatarProperties decode, so the
@@ -111,7 +116,8 @@ fun profileEntryOf(props: Incoming.AvatarProperties): ProfileEntry = ProfileEntr
  * profile marks it loading) — no torn reads. [loading] is
  * the ids with a request in flight; [failed] the ids whose
  * last request failed (a failed id retries from the view's
- * RETRY button when it has no record, or when the wearer
+ * RETRY button when it has no record, from REFRESH when it
+ * has a record and is not our own, or when the wearer
  * reopens the view — [markLoading] clears the failure, so a
  * retry is never stuck on a stale error). A fresh login
  * starts empty.

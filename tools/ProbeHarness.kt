@@ -517,6 +517,7 @@ import app.linkpoint.quest.xr.ProfilePanelState
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
@@ -27507,7 +27508,28 @@ fun main(args: Array<String>) {
         val failed = renderProfilePanelPixels(
             ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
         )
-        refreshing.contentEquals(loaded) && failedRefresh.contentEquals(loaded) &&
+        // Step 94 — the refresh changes only the REFRESH
+        // button while the request is out (teal to dimmed):
+        // every pixel outside the band's rect is identical
+        // to the loaded panel, so the record stays on show
+        // while the refresh is in flight. A failed refresh
+        // changes nothing at all — its button is teal again,
+        // exactly like the loaded panel's — while a refresh
+        // in flight still differs from the LOADING... spinner.
+        fun sameOutsideBand(a: ByteArray, b: ByteArray): Boolean {
+            if (a.size != b.size) return false
+            val (rx, ry, rw, rh) = formRectPx(ProfilePanelLayout.retryButton, 1024, 512)
+            for (y in 0 until 512) {
+                for (x in 0 until 1024) {
+                    if (x in rx until rx + rw && y in ry until ry + rh) continue
+                    val i = (y * 1024 + x) * 4
+                    if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3]) return false
+                }
+            }
+            return true
+        }
+        sameOutsideBand(refreshing, loaded) && failedRefresh.contentEquals(loaded) &&
+            !refreshing.contentEquals(loaded) &&
             !refreshing.contentEquals(loading) && !failedRefresh.contentEquals(failed)
     }
 
@@ -28452,6 +28474,162 @@ fun main(args: Array<String>) {
             // retry is the same request, not a new shape.
             val bodies = msgs.map { it.body }
             result is RegionConnectResult.Connected && first && retry &&
+                msgs.all { it.reliable } &&
+                bodies.all { it.size == 48 } &&
+                bodies[0].contentEquals(bodies[1])
+        }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
+    // --- 148. M6, step 94 — a manual refresh while the
+    // profile is open with a record on show
+    // (docs/M6-PROFILE-MANUAL-REFRESH.md): step 93 gave the
+    // no-record profile RETRY; a peer's profile with a record
+    // had no button at all — an about text or a partner
+    // changed after the first open re-asked only on reopen.
+    // The edit band now carries REFRESH, full width, exactly
+    // while a peer's profile has a record on show — the
+    // inspector's REFRESH (step 89) on the profile's side —
+    // and the same plain AvatarPropertiesRequest the first
+    // open sends goes out again from the same button. Our own
+    // profile keeps the edit halves there instead: its
+    // changes ride our own edits, which re-ask already.
+    check("profile refresh shows exactly while a peer's profile has a record on show") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        profileRefreshVisible(entry, false) &&
+            !profileRefreshVisible(entry, true) &&
+            !profileRefreshVisible(null, false) &&
+            !profileRefreshVisible(null, true)
+    }
+    check("profile RETRY and REFRESH never show together") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        // RETRY needs no record, REFRESH needs one — the two
+        // rules are disjoint on the entry alone, whatever the
+        // failure flag and the own flag say.
+        listOf<Pair<ProfileEntry?, Boolean>>(
+            null to false, null to true, entry to false, entry to true,
+        ).all { (e, failed) ->
+            listOf(false, true).all { isOwn ->
+                !(profileRetryVisible(e, failed) && profileRefreshVisible(e, isOwn))
+            }
+        }
+    }
+    check("profile layout: REFRESH hits the whole band while it shows") {
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f, false, true) == ProfilePanelHit.Refresh &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f, false, true) == ProfilePanelHit.Refresh &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f, false, true) == ProfilePanelHit.Refresh &&
+            ProfilePanelLayout.hitAt(0.5f, 0.855f, false, true) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.93f, false, true) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.8906f, false, true) == null
+    }
+    check("profile layout: the edit halves hit while REFRESH hides") {
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f, false, false) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f, false, false) == ProfilePanelHit.EditUrl &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f, false, false) == null &&
+            ProfilePanelLayout.hitAt(0.25f, 0.8906f) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f) == ProfilePanelHit.EditUrl
+    }
+    check("profile render: REFRESH is teal at the band's gap pixel, where the edit halves leave background") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val loadedPeer = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        val loadedOwn = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", isOwn = true,
+            ),
+            1024, 512,
+        )
+        // (512, 442): inside the full-width band, above the
+        // REFRESH label's glyphs, and inside the 24 px gap
+        // between the two edit halves — teal on the peer
+        // panel, background on our own profile.
+        formIs(formPx(loadedPeer, 1024, 512, 442), 45, 212, 191) &&
+            !formIs(formPx(loadedOwn, 1024, 512, 442), 45, 212, 191)
+    }
+    check("profile render: REFRESH dims while a request is in flight") {
+        // The activity builds this state for real: a refresh
+        // marks the entry loading and keeps it on show, so
+        // the dim is the in-flight refresh, not a test-only
+        // combination.
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val refreshing = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", loading = true,
+            ),
+            1024, 512,
+        )
+        formIs(formPx(refreshing, 1024, 512, 442), 24, 90, 84)
+    }
+    check("profile render: a failed refresh with a record keeps the record and shows REFRESH, not RETRY") {
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val loaded = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        val failedRefresh = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry, partnerName = "Sen", failed = true,
+            ),
+            1024, 512,
+        )
+        val failed = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", failed = true), 1024, 512,
+        )
+        // The record stays on show and the button stays
+        // REFRESH teal — a failed refresh changes nothing at
+        // all, not even the band, because the failed flag is
+        // invisible in the pixels once a record stands — and
+        // the panel is not the no-record RETRY panel.
+        failedRefresh.contentEquals(loaded) &&
+            formIs(formPx(failedRefresh, 1024, 512, 442), 45, 212, 191) &&
+            !failedRefresh.contentEquals(failed)
+    }
+    check("a profile refresh sends the same AvatarPropertiesRequest the first request sent") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val first = rc.requestProfile(profilePeerId)
+        // The reply lands — the record stands, so the second
+        // request is the refresh, not a first load.
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val cached = VrProfile.EMPTY.withEntry(entry)
+        val refresh = rc.requestProfile(profilePeerId)
+        val msgs = created[0].sent.filter { it.id == Msg.AvatarPropertiesRequest }
+        val ok = if (msgs.size != 2) {
+            false
+        } else {
+            // Both bodies read back field-for-field the same
+            // way the section-46 request check does — the
+            // refresh is the same request, not a new shape.
+            val bodies = msgs.map { it.body }
+            result is RegionConnectResult.Connected && first && refresh &&
+                cached.entryFor(profilePeerId) == entry &&
                 msgs.all { it.reliable } &&
                 bodies.all { it.size == 48 } &&
                 bodies[0].contentEquals(bodies[1])

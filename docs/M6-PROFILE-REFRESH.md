@@ -62,12 +62,12 @@ exactly where they were, so no SEAM entry is owed.
   profile sends the AvatarPropertiesUpdate (Low 174), and
   the re-ask after a sent edit is the same refresh this doc
   describes.
-- A manual refresh while the profile is open: the refresh
-  rides reopening (and the re-ask after a sent about edit),
-  not a button — BACK is the panel's only hit besides the
-  composer row and EDIT ABOUT, which now holds the free band
-  between BACK and the status line. A refresh button is a
-  later chunk's layout decision, not a squeeze.
+- A manual refresh while the profile is open: landed as M6
+  step 94 (docs/M6-PROFILE-MANUAL-REFRESH.md) — REFRESH full
+  width in the edit band, exactly while a peer's profile has
+  a record on show; our own profile keeps the edit halves
+  there, its refresh riding reopening (and the re-ask after
+  a sent about edit).
 - The group mask on the inspector: still unrendered — the
   panel has no free band left for it, unchanged from step
   82. A group line is a later chunk's layout decision, not
@@ -79,8 +79,10 @@ ProbeHarness section 139 (3 checks, harness 2067 total):
 the cache (a refresh keeps the entry while loading, the
 reply replaces it — a changed about text and partner land —
 and a failed refresh keeps the entry) and the panel (an
-entry with loading on, and an entry with failed on, render
-exactly the loaded panel — and neither reads as the
+entry with loading on renders exactly the loaded panel
+outside the edit band — REFRESH dimmed inside it — and an
+entry with failed on renders exactly the loaded panel, a
+failed refresh changing nothing at all; neither reads as the
 LOADING... nor the COULD NOT LOAD panel). The Android
 compile + NDK compile + host probes + M2 verify ride
 `verify.sh`, as usual. First run on a Quest is still owed.

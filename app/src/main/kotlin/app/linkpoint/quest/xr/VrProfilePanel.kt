@@ -48,7 +48,15 @@ import kotlin.math.max
  * refused first request retries without closing the view —
  * the inspector's REFRESH (M6 step 89) on the profile's
  * side; the edit halves draw only once a record stands, so
- * the two never share the band.
+ * the two never share the band. A peer's profile with a
+ * record on show draws REFRESH full width in the same band
+ * (M6 step 94 — docs/M6-PROFILE-MANUAL-REFRESH.md), so an
+ * about text or a partner changed after the first open
+ * re-asks without closing the view — the same button as the
+ * inspector's, on the profile's side; our own profile keeps
+ * the edit halves there instead (its changes ride our own
+ * edits, which re-ask already), so REFRESH is a peer's
+ * button.
  *
  * MUTE (M6 step 53 — docs/M6-MUTE-RESIDENT.md) mutes the
  * peer on the grid (muteType 1) and suppresses their
@@ -89,7 +97,10 @@ import kotlin.math.max
  * reads "FRIEND", dimmed and inert. [isOwn] while the open
  * profile is the wearer's own (M6 step 86): the EDIT ABOUT
  * button draws, and only then — a peer's profile never
- * offers to rewrite their about. [editAboutArmed] while the
+ * offers to rewrite their about — and REFRESH draws only
+ * while it is not (M6 step 94): the edit band holds the
+ * halves for our own profile, REFRESH for a peer's with a
+ * record on show. [editAboutArmed] while the
  * own-about arm is latched (M6 step 86 — the wearer is
  * entering the new about text); [aboutDraft] the draft, so
  * the button reads lit while the arm stands. [editUrlArmed]
@@ -200,6 +211,22 @@ sealed interface ProfilePanelHit {
      * flag the renderer draws on.
      */
     object Retry : ProfilePanelHit
+    /**
+     * REFRESH — re-asks the grid for this profile (M6, step
+     * 94): the same plain AvatarPropertiesRequest the first
+     * open sends, so a peer's about text or partner changed
+     * after the first open shows at once without closing the
+     * view. The button draws only while the profile has a
+     * record on show and is not our own — the COULD NOT LOAD
+     * state is RETRY's, and our own profile keeps the edit
+     * halves in the band — so the hit still lands on a
+     * profile with no record or on our own (the rect is
+     * geometry, not state), and the activity answers it with
+     * silence, never with a re-ask it did not ask for — the
+     * dispatch guards on the same record-and-not-own rule
+     * the renderer draws on.
+     */
+    object Refresh : ProfilePanelHit
 }
 
 /**
@@ -217,6 +244,25 @@ fun profileRetryVisible(entry: ProfileEntry?, failed: Boolean): Boolean =
     entry == null && failed
 
 /**
+ * Whether the profile view shows REFRESH in the edit band
+ * (M6 step 94 — docs/M6-PROFILE-MANUAL-REFRESH.md): exactly
+ * while the profile has a record on show ([entry] non-null)
+ * and is not the wearer's own ([isOwn] false) — a peer's
+ * about text or partner changed after the first open re-asks
+ * from the button, without closing the view. Our own profile
+ * never shows it: the band holds the edit halves there, and
+ * our own changes ride our own edits, which re-ask already
+ * (M6 steps 86/87), and reopening (M6 step 85). A profile
+ * with no record never shows it either — that state is
+ * RETRY's (M6 step 93). Loading never hides it: the request
+ * in flight is the refresh already going out, and the button
+ * dims while it runs — so REFRESH and RETRY never show
+ * together: RETRY needs no record, REFRESH needs one.
+ */
+fun profileRefreshVisible(entry: ProfileEntry?, isOwn: Boolean): Boolean =
+    entry != null && !isOwn
+
+/**
  * The profile view's layout in panel fractions — the one
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
@@ -232,7 +278,11 @@ fun profileRetryVisible(entry: ProfileEntry?, failed: Boolean): Boolean =
  * the open profile is our own), RETRY full width in that
  * same band at y 440..472 while the profile has no record
  * and has failed (M6, step 93 — the inspector's REFRESH
- * geometry, the two never sharing the band), the status
+ * geometry), REFRESH full width in that same band while a
+ * peer's profile has a record on show (M6, step 94 — the
+ * same rect, the three never sharing the band: RETRY needs
+ * no record, REFRESH needs one and a peer, the halves need
+ * our own), the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
  * profile reads as a detail view, not a new shape.
@@ -330,7 +380,9 @@ object ProfilePanelLayout {
      * while the profile has no record and has failed
      * ([profileRetryVisible]) — the COULD NOT LOAD state —
      * so a tap re-asks the grid for this profile; dimmed
-     * while a request is in flight.
+     * while a request is in flight. REFRESH (M6, step 94)
+     * rides this same rect — one band rect for the two
+     * buttons that never draw together.
      */
     val retryButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
 
@@ -344,11 +396,17 @@ object ProfilePanelLayout {
      * edit halves, so it is checked before them — a tap in
      * the band retries instead of reaching an edit button
      * that is not drawn; while it hides, the halves hit as
-     * before. The default (false) is the loaded states the
-     * older checks pin. A non-finite UV is no hit, never a
-     * crash.
+     * before. [refreshVisible] is the [profileRefreshVisible]
+     * rule for the open profile: while REFRESH shows, its
+     * full-width rect — the same band rect RETRY rides —
+     * covers the two edit halves, so it is checked before
+     * them — a tap in the band refreshes instead of reaching
+     * an edit button that is not drawn; while it hides, the
+     * halves hit as before. The defaults (false) are the
+     * loaded states the older checks pin. A non-finite UV is
+     * no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (offerButton.contains(u, v)) return ProfilePanelHit.OfferTeleport
@@ -356,6 +414,7 @@ object ProfilePanelLayout {
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
+        if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
         if (editUrlButton.contains(u, v)) return ProfilePanelHit.EditUrl
         return null
@@ -668,6 +727,38 @@ fun renderProfilePanelPixels(
         }
         val retryY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "RETRY", valueScale, rx + rw / 2, retryY, BUTTON_TEXT)
+    } else if (profileRefreshVisible(state.entry, state.isOwn)) {
+        // REFRESH (M6 step 94): full width in the free band
+        // between BACK and the status line, the inspector's
+        // REFRESH geometry — the same rect RETRY rides, the
+        // two never drawing together. Teal while idle, dimmed
+        // while a request is in flight — the tap is inert then
+        // (the activity's dispatch guards on the same loading
+        // flag), so the button never promises a send it will
+        // not make. It draws exactly while a peer's profile
+        // has a record on show, so an about text or a partner
+        // changed after the first open re-asks without closing
+        // the view; our own profile keeps the edit halves
+        // there instead. "REFRESH" is 7 chars, so it fits the
+        // full-width rect at value type.
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.retryButton.x * width).toInt(),
+            (ProfilePanelLayout.retryButton.y * height).toInt(),
+            (ProfilePanelLayout.retryButton.w * width).toInt(),
+            (ProfilePanelLayout.retryButton.h * height).toInt(),
+        )
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.retryButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            state.loading -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !state.loading) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (state.isOwn) {
         // EDIT ABOUT / EDIT URL: teal, the two halves of the
         // free band between BACK and the status line (M6 step 86

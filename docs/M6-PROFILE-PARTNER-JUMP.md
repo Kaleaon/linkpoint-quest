@@ -1,6 +1,6 @@
 # M6, step 140 — open the partner's profile from VR (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote PENDING). Still
+Landed Dec 8, 2026 (remote d9de1b3a87eb187bcfa647af616eb8da7984a9d4). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The profile view showed a resident's partner by name, and

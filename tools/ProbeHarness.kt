@@ -570,6 +570,7 @@ import app.linkpoint.quest.xr.ObjectInspectPanelState
 import app.linkpoint.quest.xr.ObjectPermBits
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.inspectEveryoneLine
+import app.linkpoint.quest.xr.inspectGroupLine
 import app.linkpoint.quest.xr.inspectNextOwnerLine
 import app.linkpoint.quest.xr.inspectPermsLine
 import app.linkpoint.quest.xr.inspectSaleLine
@@ -27365,7 +27366,12 @@ fun main(args: Array<String>) {
     // what a wearer who does not own the object may do with it,
     // NEXT OWNER what the next owner may do once it changes
     // hands. Both read the wiki's PERM_ALL order through the
-    // same permWords the PERMS line rides.
+    // same permWords the PERMS line rides. Step 116
+    // (docs/M6-OBJECT-INSPECT-GROUP-PERMS.md) re-pitched the
+    // inspector's field rows to the renderer's 28 px line pitch
+    // for the GROUP PERMS row, so the pitch assertions below
+    // ride 0.0546875, not the log's 0.0625 — and the chain now
+    // runs on to the group row, which must clear BACK too.
     check("inspectEveryoneLine reads the everyone mask and NONE when it grants nothing") {
         val entry = objectInspectEntryOf(familyIncoming())
         inspectEveryoneLine(entry) == "EVERYONE: MOVE" &&
@@ -27380,17 +27386,23 @@ fun main(args: Array<String>) {
             inspectNextOwnerLine(entry.copy(nextOwnerMask = 0x7FFFFFFFL)) ==
             "NEXT OWNER: MOVE MODIFY COPY TRANSFER"
     }
-    check("inspector everyone + next-owner rows sit in the free band at the log pitch, clear of BACK") {
+    check("inspector everyone + next-owner rows sit in the free band at the line pitch, clear of BACK") {
         val sale = ObjectInspectPanelLayout.saleRow
         val everyone = ObjectInspectPanelLayout.everyoneRow
         val nextOwner = ObjectInspectPanelLayout.nextOwnerRow
+        val groupPerms = ObjectInspectPanelLayout.groupPermsRow
         val back = ImPanelLayout.backButton
-        kotlin.math.abs((everyone.y - sale.y) - 0.0625f) < 1e-4f &&
-            kotlin.math.abs((nextOwner.y - everyone.y) - 0.0625f) < 1e-4f &&
-            everyone.h == sale.h && nextOwner.h == sale.h &&
-            everyone.x == sale.x && nextOwner.x == sale.x &&
-            everyone.w == sale.w && nextOwner.w == sale.w &&
-            nextOwner.y + nextOwner.h <= back.y
+        // Step 116 re-pitched the inspector's field rows from
+        // the log's 32 px pitch (0.0625) to the renderer's 28 px
+        // line pitch (0.0546875) to make room for the GROUP
+        // PERMS row — the chain below rides the new pitch.
+        kotlin.math.abs((everyone.y - sale.y) - 0.0546875f) < 1e-4f &&
+            kotlin.math.abs((nextOwner.y - everyone.y) - 0.0546875f) < 1e-4f &&
+            kotlin.math.abs((groupPerms.y - nextOwner.y) - 0.0546875f) < 1e-4f &&
+            everyone.h == sale.h && nextOwner.h == sale.h && groupPerms.h == sale.h &&
+            everyone.x == sale.x && nextOwner.x == sale.x && groupPerms.x == sale.x &&
+            everyone.w == sale.w && nextOwner.w == sale.w && groupPerms.w == sale.w &&
+            groupPerms.y + groupPerms.h <= back.y
     }
     check("inspector render draws the everyone + next-owner lines from the masks") {
         val fixture = objectInspectEntryOf(familyIncoming())
@@ -31539,6 +31551,77 @@ fun main(args: Array<String>) {
             formCount(cleared, 1024, nx, ny, nw, nh, 203, 213, 225) > 0 &&
             formCount(typed, 1024, nx, ny, nw, nh, 203, 213, 225) == 0 &&
             !typed.contentEquals(cleared)
+    }
+
+    // --- 170. M6, step 116 — the group permission line on the
+    // object inspector (docs/M6-OBJECT-INSPECT-GROUP-PERMS.md):
+    // the last mask the step-81 record carried that the panel
+    // did not render — what the object's group may do with it,
+    // beside the owner / everyone / next-owner masks the
+    // inspector already showed. The layout decision is a
+    // re-pitch, not a squeeze: the field rows move from the
+    // log's 32 px pitch to the renderer's 28 px line pitch
+    // (0.0546875), freeing one row for GROUP PERMS after NEXT
+    // OWNER, with BACK / REFRESH / BUY / PAY / the status line
+    // standing exactly where they were. The label reads GROUP
+    // PERMS, not GROUP — the GROUP row already names the group,
+    // and this row names what the group may do.
+    check("inspectGroupLine reads the group mask and NONE when it grants nothing") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectGroupLine(entry) == "GROUP PERMS: NONE" &&
+            inspectGroupLine(entry.copy(groupMask = ObjectPermBits.COPY)) == "GROUP PERMS: COPY" &&
+            inspectGroupLine(entry.copy(groupMask = 0x7FFFFFFFL)) ==
+            "GROUP PERMS: MOVE MODIFY COPY TRANSFER"
+    }
+    check("inspector field rows re-pitch to the renderer's 28 px line pitch with GROUP PERMS last, clear of BACK") {
+        val name = ObjectInspectPanelLayout.nameRow
+        val descLabel = ObjectInspectPanelLayout.descriptionLabelRow
+        val descArea = ObjectInspectPanelLayout.descriptionArea
+        val owner = ObjectInspectPanelLayout.ownerRow
+        val group = ObjectInspectPanelLayout.groupRow
+        val perms = ObjectInspectPanelLayout.permsRow
+        val sale = ObjectInspectPanelLayout.saleRow
+        val everyone = ObjectInspectPanelLayout.everyoneRow
+        val nextOwner = ObjectInspectPanelLayout.nextOwnerRow
+        val groupPerms = ObjectInspectPanelLayout.groupPermsRow
+        val back = ImPanelLayout.backButton
+        val pitch = 0.0546875f
+        kotlin.math.abs((descLabel.y - name.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((descArea.y - descLabel.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((owner.y - descArea.y) - 2 * pitch) < 1e-4f &&
+            kotlin.math.abs((group.y - owner.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((perms.y - group.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((sale.y - perms.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((everyone.y - sale.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((nextOwner.y - everyone.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((groupPerms.y - nextOwner.y) - pitch) < 1e-4f &&
+            kotlin.math.abs(descArea.h - 2 * pitch) < 1e-4f &&
+            listOf(name, descLabel, owner, group, perms, sale, everyone, nextOwner, groupPerms).all {
+                it.x == sale.x && it.w == sale.w && it.h == sale.h
+            } &&
+            groupPerms.y + groupPerms.h <= back.y
+    }
+    check("inspector render draws the group-perms line from the group mask alone") {
+        val fixture = objectInspectEntryOf(familyIncoming()).copy(groupMask = ObjectPermBits.COPY)
+        val full = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val groupOff = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture.copy(groupMask = 0L), ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val everyoneOff = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture.copy(everyoneMask = 0L), ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val nextOwnerOff = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture.copy(nextOwnerMask = 0L), ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        !full.contentEquals(groupOff) && !full.contentEquals(everyoneOff) &&
+            !full.contentEquals(nextOwnerOff) && !groupOff.contentEquals(everyoneOff) &&
+            !groupOff.contentEquals(nextOwnerOff) && !everyoneOff.contentEquals(nextOwnerOff)
     }
 
     println()

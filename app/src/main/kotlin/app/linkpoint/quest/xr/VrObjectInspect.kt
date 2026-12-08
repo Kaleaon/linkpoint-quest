@@ -201,6 +201,23 @@ fun inspectNextOwnerLine(entry: ObjectInspectEntry): String {
 }
 
 /**
+ * The GROUP PERMS line for [entry] — the group mask's words, or
+ * "GROUP PERMS: NONE" when it grants nothing (M6 step 116,
+ * docs/M6-OBJECT-INSPECT-GROUP-PERMS.md). The group mask is what
+ * the object's group may do with it — the line the flat viewer's
+ * properties floater shows beside the owner mask, and the last
+ * mask the step-81 record carried that the inspector did not
+ * render. The label reads GROUP PERMS, not GROUP: the GROUP row
+ * already names the group, and this row names what the group may
+ * do — the same distinction the PERMS row (the owner mask) keeps
+ * from the OWNER row (the owner's name).
+ */
+fun inspectGroupLine(entry: ObjectInspectEntry): String {
+    val words = permWords(entry.groupMask)
+    return if (words.isEmpty()) "GROUP PERMS: NONE" else "GROUP PERMS: ${words.joinToString(" ")}"
+}
+
+/**
  * The sale-type word for [saleType] — the wiki's Sale Type
  * table, verified three ways before it was rendered (M6 step
  * 83, docs/M6-OBJECT-INSPECT-SALE-TYPE.md): the SL wiki's

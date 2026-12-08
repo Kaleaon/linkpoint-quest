@@ -41,13 +41,13 @@ properties floater shows beside the owner mask.
 ## What is NOT here
 
 - The group mask: the record carries it, and the flat
-  viewer's floater shows it — it stays unrendered. The
-  group mask answers what the object's group may do with
-  it, which is a different question from what the wearer
-  or the next owner may do, and the panel has no free band
-  left for it (the next row down would touch BACK). A
-  group line is a later chunk's layout decision, not a
-  squeeze.
+  viewer's floater shows it — LANDED as step 116
+  (docs/M6-OBJECT-INSPECT-GROUP-PERMS.md): the GROUP PERMS
+  row renders it, and the layout decision is a re-pitch of
+  the field rows to the renderer's 28 px line pitch, not a
+  squeeze. The group mask answers what the object's group
+  may do with it, which is a different question from what
+  the wearer or the next owner may do.
 - The base mask: the record carries it, the wire's
   everything-granted mask — it is not a permission anyone
   holds, so it reads nowhere.

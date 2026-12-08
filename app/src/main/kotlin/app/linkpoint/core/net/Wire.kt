@@ -88,6 +88,19 @@ object Msg {
     val ClassifiedInfoReply = low(44)
     val ClassifiedInfoUpdate = low(45)
     val ClassifiedDelete = low(46)
+    /**
+     * ParcelInfoRequest (Low 54) / ParcelInfoReply (Low 55),
+     * ported from the template (message_template.msg — M6 step
+     * 120, docs/M6-PLACE-TELEPORT.md): the parcel-id → position
+     * ask the place teleport rides. Verified three ways (two
+     * local template copies, the SL wiki layouts, linkpoint-agy's
+     * generated protocol). The android trunk carries neither id
+     * — same divergence class as the step-16 port — until a trunk
+     * re-vendor brings them in. The run 47–53 (ClassifiedGodDelete,
+     * DirLand*, DirPopular*) stays unported.
+     */
+    val ParcelInfoRequest = low(54)
+    val ParcelInfoReply = low(55)
     val GroupNoticesListRequest = low(58)
     val GroupNoticesListReply = low(59)
     val GroupNoticeRequest = low(60)

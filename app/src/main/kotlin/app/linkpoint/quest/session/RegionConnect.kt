@@ -567,6 +567,21 @@ class RegionConnect(
      */
     private val onPlaceSearchResults: ((Incoming.DirPlacesReply) -> Unit)? = null,
     /**
+     * Called with each parcel-info reply (M6, step 120 —
+     * docs/M6-PLACE-TELEPORT.md): the decoded `Incoming
+     * .ParcelInfoReply` (ParcelInfoReply, Low 55), as the
+     * circuit delivers it — the answer to a [requestParcelInfo]
+     * the activity sent, carrying the parcel id the ask went
+     * out under. The connect delivers every reply to the
+     * listener and the listener matches the parcel id: a reply
+     * for an ask that already timed out or closed is dropped
+     * there, never teleported on. Null means nobody listens:
+     * the reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onParcelInfo: ((Incoming.ParcelInfoReply) -> Unit)? = null,
+    /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
      * .InstantMessage` with dialog [ImDialog.LURE_USER] (22),
@@ -2115,6 +2130,16 @@ class RegionConnect(
                 // drops the reply without affecting the
                 // connection.
                 onPlaceSearchResults?.invoke(m)
+            }
+            is Incoming.ParcelInfoReply -> {
+                // A parcel-info reply (M6 place teleport,
+                // step 120 — docs/M6-PLACE-TELEPORT.md): the
+                // reply goes to the listener (the activity's
+                // place-teleport flow, which matches the parcel
+                // id); the connect itself never teleports on its
+                // own, and a missing listener drops the reply
+                // without affecting the connection.
+                onParcelInfo?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -3792,6 +3817,27 @@ class RegionConnect(
             ),
         )
         return queryId
+    }
+
+    /**
+     * Ask the dataserver for one parcel's info by its id (M6,
+     * step 120 — docs/M6-PLACE-TELEPORT.md): a reliable
+     * ParcelInfoRequest (Low 54, the trunk's `parcelInfoRequest`
+     * builder — AgentData + the parcel id, 48 body bytes), the
+     * template's shape. The reply arrives as `Incoming
+     * .ParcelInfoReply` on the [onParcelInfo] listener; the
+     * caller owns the match (the activity takes the reply's
+     * global position only when its ParcelID is the parcel the
+     * ask went out for). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: an ask before the
+     * movement completes, or after a disconnect, has nowhere
+     * to go.
+     */
+    fun requestParcelInfo(parcelId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.parcelInfoRequest(agentId(), sessionId(), parcelId))
+        return true
     }
 
     /**

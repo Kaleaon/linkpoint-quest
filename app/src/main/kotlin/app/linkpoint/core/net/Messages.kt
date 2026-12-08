@@ -256,6 +256,33 @@ sealed class Incoming {
      */
     data class GenericStreaming(val method: Int, val data: ByteArray) : Incoming()
     data class DirPlacesReply(val queryId: UUID, val results: List<DirPlaceResult>) : Incoming()
+    /**
+     * A ParcelInfoReply (Low 55): the dataserver's answer to a
+     * [parcelInfoRequest] for one parcel — its id, owner, name
+     * and description, areas, flags, global position in meters,
+     * region name, snapshot, dwell, sale price and auction id —
+     * field-for-field the template (message_template.msg, M6 step
+     * 120, docs/M6-PLACE-TELEPORT.md). The place teleport reads
+     * only the globals; the rest rides so the record is the
+     * grid's whole answer, never a partial one.
+     */
+    data class ParcelInfoReply(
+        val parcelId: UUID,
+        val ownerId: UUID,
+        val name: String,
+        val desc: String,
+        val actualArea: Int,
+        val billableArea: Int,
+        val flags: Int,
+        val globalX: Float,
+        val globalY: Float,
+        val globalZ: Float,
+        val simName: String,
+        val snapshotId: UUID,
+        val dwell: Float,
+        val salePrice: Int,
+        val auctionId: Int,
+    ) : Incoming()
     data class DirPeopleReply(val queryId: UUID, val results: List<DirPeopleResult>) : Incoming()
     data class DirEventsReply(val queryId: UUID, val results: List<DirEventResult>) : Incoming()
     data class DirGroupsReply(val queryId: UUID, val results: List<DirGroupResult>) : Incoming()
@@ -1239,6 +1266,20 @@ object Messages {
     )
 
     // ---- Land / Parcel Management & Terraform ----
+
+    /**
+     * Ask the dataserver for one parcel's info by its id (M6,
+     * step 120 — docs/M6-PLACE-TELEPORT.md): a reliable
+     * ParcelInfoRequest (Low 54), AgentData + Data ParcelID —
+     * the template's shape, verified against
+     * message_template.msg and the SL wiki layout. The answer
+     * is [Incoming.ParcelInfoReply] (Low 55) with the parcel's
+     * global position, which the place teleport turns into a
+     * region handle + local position. 48 body bytes (32 AgentData
+     * + 16 ParcelID).
+     */
+    fun parcelInfoRequest(agentId: UUID, sessionId: UUID, parcelId: UUID) =
+        Outgoing(Msg.ParcelInfoRequest, agentData(agentId, sessionId).uuid(parcelId).toByteArray(), true)
 
     fun parcelPropertiesUpdate(
         agentId: UUID,
@@ -2410,6 +2451,28 @@ object Messages {
                     }
                 }
                 Incoming.DirPlacesReply(qid, out)
+            }
+            Msg.ParcelInfoReply -> {
+                r.uuid() // AgentID
+                val parcelId = r.uuid()
+                val ownerId = r.uuid()
+                val name = r.str1()
+                val desc = r.str1()
+                val actualArea = r.s32()
+                val billableArea = r.s32()
+                val flags = r.u8()
+                val globalX = r.f32()
+                val globalY = r.f32()
+                val globalZ = r.f32()
+                val simName = r.str1()
+                val snapshotId = r.uuid()
+                val dwell = r.f32()
+                val salePrice = r.s32()
+                val auctionId = r.s32()
+                Incoming.ParcelInfoReply(
+                    parcelId, ownerId, name, desc, actualArea, billableArea, flags,
+                    globalX, globalY, globalZ, simName, snapshotId, dwell, salePrice, auctionId,
+                )
             }
             Msg.DirPeopleReply -> {
                 r.uuid() // AgentID

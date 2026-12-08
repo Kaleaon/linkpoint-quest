@@ -796,12 +796,17 @@ import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.PLACE_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_FINDING
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
+import app.linkpoint.quest.xr.PLACE_TELEPORT_TIMEOUT_MS
 import app.linkpoint.quest.xr.PlaceSearchDetail
 import app.linkpoint.quest.xr.PlaceSearchPanelHit
 import app.linkpoint.quest.xr.PlaceSearchPanelLayout
 import app.linkpoint.quest.xr.PlaceSearchPanelState
 import app.linkpoint.quest.xr.PlaceSearchRow
 import app.linkpoint.quest.xr.PlaceSearchSearch
+import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.formatDwell
 import app.linkpoint.quest.xr.placeSearchDetailLines
 import app.linkpoint.quest.xr.placeSearchPageCount
@@ -809,6 +814,8 @@ import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
 import app.linkpoint.quest.xr.placeSearchTextValid
 import app.linkpoint.quest.xr.placeSearchTimedOut
+import app.linkpoint.quest.xr.placeTeleportTarget
+import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
@@ -3482,7 +3489,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "08a3b20c6d9f932306538d16a92d8eda90b686c9"
+        gitBlobSha(bytes) == "ef3f1502e571d497dbbe075f07d1ac5876f7bd49"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3490,7 +3497,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "7fa38b291670d27bd9055e5c4bb3b7398a486d98"
+        gitBlobSha(bytes) == "b0d5da79bd278d869dc83aa084bc120659717fc4"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -32390,11 +32397,13 @@ fun main(args: Array<String>) {
             PlaceSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
             PlaceSearchPanelLayout.hitAt(0.5f, 0.95f) == null
     }
-    check("place search panel in detail mode takes only BACK, never a row or a page turn") {
+    check("place search panel in detail mode takes BACK and TELEPORT, never a row or a page turn") {
         PlaceSearchPanelLayout.hitAt(0.5f, 0.12f, detailOpen = true) == null &&
             PlaceSearchPanelLayout.hitAt(0.16f, 0.81f, detailOpen = true) == null &&
             PlaceSearchPanelLayout.hitAt(0.84f, 0.81f, detailOpen = true) == null &&
-            PlaceSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == PlaceSearchPanelHit.Back
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == PlaceSearchPanelHit.Back &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = true) == PlaceSearchPanelHit.Teleport &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = false) == null
     }
     check("place search render shows SEARCHING... while searching and NO PLACES FOUND when empty") {
         val searching = renderPlaceSearchPanelPixels(
@@ -32433,6 +32442,156 @@ fun main(args: Array<String>) {
         LoginFormLayout.rect(LoginFormField.PLACE_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
             LoginFormField.PLACE_SEARCH_NAME !in LoginFormLayout.formFields &&
             LoginFormLayout.label(LoginFormField.PLACE_SEARCH_NAME) == "NAME"
+    }
+
+    // --- 174. M6, step 120 — teleport to a place from its search row
+    // (docs/M6-PLACE-TELEPORT.md): the last leg of the place search —
+    // TELEPORT on the detail asks the dataserver for the parcel's info
+    // (ParcelInfoRequest, Low 54, AgentData + the parcel id) and the
+    // reply (Low 55) carries the parcel's global position, which turns
+    // into the region handle + local position the teleport sends. The
+    // template port is proven three ways (two local template copies,
+    // the SL wiki layouts, linkpoint-agy's generated protocol); the
+    // base carries no ParcelInfoRequest / Reply surface.
+    check("placeTeleportTarget reads the region tile and the local position off the globals") {
+        val origin = placeTeleportTarget(256000f, 256256f, 25f)
+        val mid = placeTeleportTarget(256100.5f, 256300.25f, 30f)
+        origin != null && mid != null &&
+            (origin.regionHandle shr 32) == 256000L &&
+            (origin.regionHandle and 0xFFFFFFFFL) == 256256L &&
+            origin.x == 0f && origin.y == 0f && origin.z == 25f &&
+            (mid.regionHandle shr 32) == 256000L &&
+            (mid.regionHandle and 0xFFFFFFFFL) == 256256L &&
+            mid.x == 100.5f && mid.y == 44.25f && mid.z == 30f
+    }
+    check("placeTeleportTarget reads a position on a tile boundary as the tile's origin") {
+        val at = placeTeleportTarget(256256f, 256512f, 10f)
+        at != null && (at.regionHandle shr 32) == 256256L &&
+            (at.regionHandle and 0xFFFFFFFFL) == 256512L && at.x == 0f && at.y == 0f
+    }
+    check("placeTeleportTarget matches the map-block handle rule for the same region") {
+        val blocks = listOf(MapBlockInfo(1000, 1001, "Sunny", 0, 0L, 0, 0, dialogId(1)))
+        val target = placeTeleportTarget(256000f, 256256f, 25f)
+        target != null && regionHandleFor(blocks, "sunny") == target.regionHandle
+    }
+    check("placeTeleportTarget refuses a non-finite or negative global, never a guessed handle") {
+        placeTeleportTarget(Float.NaN, 256256f, 25f) == null &&
+            placeTeleportTarget(256000f, Float.POSITIVE_INFINITY, 25f) == null &&
+            placeTeleportTarget(-1f, 256256f, 25f) == null &&
+            placeTeleportTarget(256000f, 256256f, -5f) == null &&
+            placeTeleportTarget(0f, 0f, 0f) != null
+    }
+    check("placeTeleportTimedOut waits the base's fifteen seconds, and no ask never times out") {
+        val fetch = PlaceTeleportFetch(dialogId(7), 1_000L)
+        !placeTeleportTimedOut(fetch, 1_000L + PLACE_TELEPORT_TIMEOUT_MS - 1) &&
+            placeTeleportTimedOut(fetch, 1_000L + PLACE_TELEPORT_TIMEOUT_MS) &&
+            placeTeleportTimedOut(fetch, 1_000L + PLACE_TELEPORT_TIMEOUT_MS + 1) &&
+            !placeTeleportTimedOut(null, 1_000L + PLACE_TELEPORT_TIMEOUT_MS + 1) &&
+            PLACE_TELEPORT_TIMEOUT_MS == 15_000L
+    }
+    check("place teleport status lines are FINDING PLACE... in flight, NO ANSWER past the timeout, NO POSITION for a malformed reply") {
+        PLACE_TELEPORT_STATUS_FINDING == "FINDING PLACE..." &&
+            PLACE_TELEPORT_STATUS_NO_ANSWER == "NO ANSWER" &&
+            PLACE_TELEPORT_STATUS_NO_POSITION == "NO POSITION"
+    }
+    check("parcelInfoRequest builds a reliable 48-byte ParcelInfoRequest with the parcel id") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val parcel = dialogId(7)
+        val out = Messages.parcelInfoRequest(agent, session, parcel)
+        val r = WireReader(out.body)
+        out.id == Msg.ParcelInfoRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == parcel && r.remaining == 0
+    }
+    check("parcel numbers are the template's: ParcelInfoRequest 54, ParcelInfoReply 55") {
+        (Msg.ParcelInfoRequest and 0xFFFF) == 54 &&
+            (Msg.ParcelInfoReply and 0xFFFF) == 55 &&
+            Msg.ParcelInfoReply == Msg.ParcelInfoRequest + 1
+    }
+    check("Messages.parse decodes ParcelInfoReply field-for-field") {
+        val body = WireWriter().uuid(chatOwn)
+            .uuid(dialogId(7)).uuid(dialogId(8)).str1("Sunny Park").str1("A park")
+            .s32(1024).s32(1024).u8(8).f32(256100.5f).f32(256300.25f).f32(30f)
+            .str1("Sunny").uuid(dialogId(9)).f32(12.5f).s32(250).s32(0)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.ParcelInfoReply, body)
+        parsed is Incoming.ParcelInfoReply && parsed.parcelId == dialogId(7) &&
+            parsed.ownerId == dialogId(8) && parsed.name == "Sunny Park" &&
+            parsed.desc == "A park" && parsed.actualArea == 1024 &&
+            parsed.billableArea == 1024 && parsed.flags == 8 &&
+            parsed.globalX == 256100.5f && parsed.globalY == 256300.25f &&
+            parsed.globalZ == 30f && parsed.simName == "Sunny" &&
+            parsed.snapshotId == dialogId(9) && parsed.dwell == 12.5f &&
+            parsed.salePrice == 250 && parsed.auctionId == 0
+    }
+    check("requestParcelInfo sends a reliable ParcelInfoRequest with the parcel id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.requestParcelInfo(dialogId(7))
+        val msg = created[0].sent.firstOrNull { it.id == Msg.ParcelInfoRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == dialogId(7) && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("requestParcelInfo before connect sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(created))
+        val ok = !cold.requestParcelInfo(dialogId(7)) && created.isEmpty()
+        cold.disconnect()
+        ok
+    }
+    check("region connect delivers ParcelInfoReply to its listener, and a null listener drops it") {
+        fun parcelReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn)
+                .uuid(dialogId(7)).uuid(dialogId(8)).str1("Sunny Park").str1("A park")
+                .s32(1024).s32(1024).u8(8).f32(256100.5f).f32(256300.25f).f32(30f)
+                .str1("Sunny").uuid(dialogId(9)).f32(12.5f).s32(250).s32(0)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.ParcelInfoReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onParcelInfo = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.ParcelInfoReply, parcelReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].parcelId == dialogId(7) &&
+            seen[0].globalX == 256100.5f && seen[0].simName == "Sunny"
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.ParcelInfoReply, parcelReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("place detail render dims the TELEPORT button while the parcel-info ask is out") {
+        val idle = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                detail = PlaceSearchDetail("Sunny Park", true, false, 12.5f),
+                findingPlace = false,
+            ), 1024, 512,
+        )
+        val finding = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                detail = PlaceSearchDetail("Sunny Park", true, false, 12.5f),
+                findingPlace = true,
+            ), 1024, 512,
+        )
+        val plain = PlaceSearchPanelState()
+        !idle.contentEquals(finding) && !plain.findingPlace
     }
 
     println()

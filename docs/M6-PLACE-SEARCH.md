@@ -148,12 +148,11 @@ or an open detail can never fire later by surprise.
 
 ## What is NOT here
 
-- Teleport to a place from its row — the reply carries a parcel id, not a region
-  handle or a position, and the base carries no ParcelInfoRequest /
-  ParcelInfoReply to ask for one (verified: no ParcelInfo* in base-seed Wire.kt,
-  Messages.kt or ViewerSession.kt — only the ParcelInfo model the parcel
-  properties carry). The teleport-from-place needs a fresh template port, a later
-  chunk, and this step never invents a position.
+- Teleport to a place from its row — landed as step 120
+  (docs/M6-PLACE-TELEPORT.md): the ParcelInfoRequest (Low 54) /
+  ParcelInfoReply (Low 55) template port + the TELEPORT button on
+  the detail, asking the dataserver for the parcel's position and
+  teleporting to it when the reply lands.
 - Browse-all with an empty query — the shell refuses a blank draft like the other
   searches; the base allows an empty text, and the grid's PLACES_ESTATE_EMPTY
   status bit is the empty-estate note. A deliberate empty-query browse is a later
@@ -187,14 +186,14 @@ usual. First run on a Quest is still owed.
 ## Still owed
 
 - First run on a Quest.
-- Teleport to a place from its row (parcel-info template port first).
 - A manual refresh while our own profile is open (the edit band is full — the
   halves — so it stays a layout decision).
 - The base mask on the inspector stays unrendered.
 
 ## Next
 
-Unlisted — the teleport view now searches places as well as events; the
+Unlisted — the teleport view now searches places as well as events, and a
+place's detail teleports to it (step 120, docs/M6-PLACE-TELEPORT.md); the
 directory-search trio the step-104 doc owed is done (people step 104, groups
 step 117, events step 118, places step 119). The next genuinely workable M6 piece
 is the next run's call.

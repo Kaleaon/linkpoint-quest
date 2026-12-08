@@ -466,7 +466,13 @@ Dec 4, 2026 — the remote main head read this run).
   (Low 344), ported from linkpoint-base — the android trunk
   carries neither id — same divergence class as the step-16
   port. New blob
-  `08a3b20c6d9f932306538d16a92d8eda90b686c9`.
+  `08a3b20c6d9f932306538d16a92d8eda90b686c9`. The blob moved
+  again Dec 8, 2026 (M6 step 120): the file now also carries
+  `Msg.ParcelInfoRequest` (Low 54) / `Msg.ParcelInfoReply`
+  (Low 55), ported from the template — the android trunk
+  carries neither id — same divergence class as the step-16
+  port. New blob
+  `ef3f1502e571d497dbbe075f07d1ac5876f7bd49`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -603,7 +609,17 @@ Dec 4, 2026 — the remote main head read this run).
   the android trunk carries no builder for it and parses no
   inbound JoinGroupReply — same divergence class as the
   step-16 port. New blob
-  `7fa38b291670d27bd9055e5c4bb3b7398a486d98`.
+  `7fa38b291670d27bd9055e5c4bb3b7398a486d98`. The blob moved
+  again Dec 8, 2026 (M6 step 120): the file now also carries
+  `parcelInfoRequest` (Low 54) + `Incoming.ParcelInfoReply` +
+  its decode arm, ported field-for-field from the template
+  (message_template.msg, verified against the SL wiki layouts
+  and linkpoint-agy's generated protocol — the base carries no
+  ParcelInfoRequest / Reply surface) — the android trunk
+  carries no builder for it and parses no inbound
+  ParcelInfoReply — same divergence class as the step-16
+  port. New blob
+  `b0d5da79bd278d869dc83aa084bc120659717fc4`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

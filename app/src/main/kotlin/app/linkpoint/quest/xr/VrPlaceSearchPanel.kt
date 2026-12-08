@@ -16,13 +16,13 @@ import kotlin.math.max
  * its dwell — paged at nine rows, the list layout's nine,
  * with PREV / BACK / NEXT in the footer band, the membership
  * list's footer shape. A row tap opens the place's detail —
- * NAME / FOR SALE / AUCTION / DWELL — in the same panel;
- * BACK returns to the list, and BACK from the list returns
- * to the teleport view. There is no teleport from a row yet:
- * the reply carries a parcel id, not a region handle or a
- * position, and the base carries no parcel-id → position
- * surface to ask for one, so the detail is read-only this
- * step and the teleport is a named follow-up.
+ * NAME / FOR SALE / AUCTION / DWELL — in the same panel, with
+ * TELEPORT in the free band between the detail and the footer
+ * (M6, step 120 — docs/M6-PLACE-TELEPORT.md): the tap asks the
+ * dataserver for the parcel's position (ParcelInfoRequest, Low
+ * 54) and teleports to it when the reply lands; BACK returns
+ * to the list, and BACK from the list returns to the teleport
+ * view.
  *
  * The panel is the same quad swapchain, the same panel
  * geometry, the same laser + trigger-click pointer as the
@@ -71,6 +71,8 @@ data class PlaceSearchPanelState(
     val searching: Boolean = false,
     /** The open place's detail, or null while the list is showing. */
     val detail: PlaceSearchDetail? = null,
+    /** True while the parcel-info ask for the open detail's teleport is out — the TELEPORT button draws dimmed. */
+    val findingPlace: Boolean = false,
 )
 
 /** One hit of the place-search list — a result row (by visible index) or a footer button. */
@@ -83,6 +85,8 @@ sealed interface PlaceSearchPanelHit {
     object Next : PlaceSearchPanelHit
     /** BACK — returns to the list from a detail, or to the teleport view from the list. */
     object Back : PlaceSearchPanelHit
+    /** TELEPORT — asks the dataserver for the open detail's parcel position and teleports to it. */
+    object Teleport : PlaceSearchPanelHit
 }
 
 /**
@@ -104,22 +108,34 @@ object PlaceSearchPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * TELEPORT — full width, in the free band between the
+     * detail and the footer (M6, step 120): the teleport
+     * view's HISTORY geometry (y 340..384), so the button
+     * never covers anything the detail draws — the detail
+     * area ends at y 300 and BACK starts at y 392.
+     */
+    val teleportButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
     /** The place details' area — four lines at 28 px pitch, the member detail's area. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
 
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). While a
-     * detail is open only BACK is a hit — the rows and the
-     * paging belong to the list, and a tap on them while
-     * the detail is up does nothing. The footer buttons win
-     * over a row — the rects do not overlap, so the order is
-     * only a guard. A non-finite UV is no hit, never a crash.
+     * detail is open BACK and TELEPORT are the hits — the
+     * rows and the paging belong to the list, and a tap on
+     * them while the detail is up does nothing. The footer
+     * buttons win over a row — the rects do not overlap, so
+     * the order is only a guard. A non-finite UV is no hit,
+     * never a crash.
      */
     fun hitAt(u: Float, v: Float, detailOpen: Boolean = false): PlaceSearchPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return PlaceSearchPanelHit.Back
-        if (detailOpen) return null
+        if (detailOpen) {
+            if (teleportButton.contains(u, v)) return PlaceSearchPanelHit.Teleport
+            return null
+        }
         if (prevButton.contains(u, v)) return PlaceSearchPanelHit.Prev
         if (nextButton.contains(u, v)) return PlaceSearchPanelHit.Next
         val row = ImPanelLayout.rowAt(u, v) ?: return null
@@ -146,9 +162,11 @@ object PlaceSearchPanelLayout {
  * to its centred prefix.
  *
  * The detail: the place's NAME / FOR SALE / AUCTION / DWELL,
- * one line each in the detail area, with BACK alone in the
- * footer — PREV / NEXT belong to the list, so they draw
- * nothing while the detail is up.
+ * one line each in the detail area, with TELEPORT in the free
+ * band between the detail and the footer (dimmed while the
+ * parcel-info ask is out) and BACK in the footer — PREV / NEXT
+ * belong to the list, so they draw nothing while the detail is
+ * up.
  */
 fun renderPlaceSearchPanelPixels(
     state: PlaceSearchPanelState,
@@ -195,7 +213,13 @@ fun renderPlaceSearchPanelPixels(
             )
         }
 
-        // BACK alone in the footer, centred — the form's
+        // TELEPORT in the free band between the detail and
+        // the footer — full width, the teleport view's
+        // HISTORY geometry — dimmed while the parcel-info
+        // ask is out, so a tap then is inert.
+        drawFooterButton(state, pixels, width, height, PlaceSearchPanelLayout.teleportButton, "TELEPORT", state.findingPlace)
+
+        // BACK in the footer, centred — the form's
         // button rect, the chat DONE's spot.
         drawFooterButton(state, pixels, width, height, PlaceSearchPanelLayout.backButton, "BACK", false)
     } else {

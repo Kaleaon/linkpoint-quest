@@ -26,6 +26,7 @@ import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.net.ImDialog
+import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.tracking.CapabilityState
@@ -424,6 +425,9 @@ import app.linkpoint.quest.xr.renderEventSearchPanelPixels
 import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_FINDING
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
 import app.linkpoint.quest.xr.PlaceSearchDetail
 import app.linkpoint.quest.xr.PlaceSearchPanelHit
 import app.linkpoint.quest.xr.PlaceSearchPanelLayout
@@ -431,12 +435,15 @@ import app.linkpoint.quest.xr.PlaceSearchPanelState
 import app.linkpoint.quest.xr.PlaceSearchReply
 import app.linkpoint.quest.xr.PlaceSearchRow
 import app.linkpoint.quest.xr.PlaceSearchSearch
+import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.placeSearchDetailLines
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
 import app.linkpoint.quest.xr.placeSearchTextValid
 import app.linkpoint.quest.xr.placeSearchTimedOut
+import app.linkpoint.quest.xr.placeTeleportTarget
+import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
 import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.GroupMembersDetailHit
@@ -1511,6 +1518,26 @@ class QuestVrActivity : Activity() {
     private var placeSearchStatus: String = ""
     private var placeSearchStatusError: Boolean = false
     private var placeSearchDetailId: UUID? = null
+    /**
+     * The parcel-info ask in flight for the open detail's
+     * teleport (M6, step 120 — docs/M6-PLACE-TELEPORT.md), or
+     * null when none is out. @Volatile: written by the loop
+     * thread when the ask goes out, read by the region scope's
+     * listener to match the reply's parcel id, and read by the
+     * loop thread's frame tick to age it out. Cleared with the
+     * view (and on BACK from the detail), so a standing ask can
+     * never teleport after the wearer backed away.
+     */
+    @Volatile
+    private var placeTeleportFetch: PlaceTeleportFetch? = null
+    /**
+     * The parcel-info reply the region scope stashed (M6, step
+     * 120), or null when none is waiting. @Volatile: written by
+     * the region scope's listener, read by the loop thread's
+     * frame tick, which applies it by parcel id and clears it.
+     */
+    @Volatile
+    private var placeParcelInfoReply: Incoming.ParcelInfoReply? = null
 
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastPlaceSearchPixels: ByteArray? = null
@@ -3602,16 +3629,25 @@ class QuestVrActivity : Activity() {
 
     /**
      * Writes a teleport result (M6 step 21) to the view that
-     * is open: the landmark picker's status while it is open,
-     * the teleport view's otherwise. The teleport listeners
-     * (start / progress / failure / landing / arrival) and
-     * the sends route through here, so a landmark teleport's
-     * arrival lands on the picker when the wearer is still
-     * looking at it and on the form when they already went
-     * back — never on a closed view.
+     * is open: the place-search view's status while it is open
+     * (M6, step 120 — the wearer watches a place teleport's
+     * outcome where they tapped it), the landmark picker's
+     * status while it is open, the teleport view's otherwise.
+     * The teleport listeners (start / progress / failure /
+     * landing / arrival) and the sends route through here, so
+     * a landmark teleport's arrival lands on the picker when
+     * the wearer is still looking at it and on the form when
+     * they already went back — never on a closed view. The
+     * place-search view and the landmark picker never stand
+     * open together (both are sub-views of the teleport view,
+     * and the click dispatch returns after the first open
+     * one), so the order is only a guard.
      */
     private fun setTeleportStatus(status: String, error: Boolean) {
-        if (landmarkOpen) {
+        if (placeSearchOpen) {
+            placeSearchStatus = status
+            placeSearchStatusError = error
+        } else if (landmarkOpen) {
             landmarkStatus = status
             landmarkStatusError = error
         } else {
@@ -5809,6 +5845,7 @@ class QuestVrActivity : Activity() {
                 statusError = placeSearchStatusError,
                 searching = searching,
                 detail = detail,
+                findingPlace = placeTeleportFetch != null,
             )
             val cached = lastPlaceSearchPixels
             if (cached != null && lastPlaceSearchState == state) return cached
@@ -9061,8 +9098,12 @@ class QuestVrActivity : Activity() {
         // no-op past either end); BACK returns to the list
         // from a detail, or closes the search view back to
         // the teleport view from the list. While a detail is
-        // open only BACK is a hit — the rows and the paging
-        // belong to the list.
+        // open BACK and TELEPORT are the hits — the rows and
+        // the paging belong to the list, and TELEPORT (M6,
+        // step 120) asks the dataserver for the parcel's
+        // position and teleports to it; BACK from the detail
+        // clears a standing ask, so a teleport the wearer
+        // backed away from can never fire later.
         if (placeSearchOpen && keyboardField == null) {
             val detailId = placeSearchDetailId
             val detailOpen = detailId != null &&
@@ -9086,10 +9127,13 @@ class QuestVrActivity : Activity() {
                 PlaceSearchPanelHit.Back -> {
                     if (detailOpen) {
                         placeSearchDetailId = null
+                        placeTeleportFetch = null
+                        placeParcelInfoReply = null
                     } else {
                         clearPlaceSearch()
                     }
                 }
+                PlaceSearchPanelHit.Teleport -> teleportFromPlace()
             }
             return
         }
@@ -11881,6 +11925,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the parcel-info reply the region scope stashed,
+     * or ages the pending ask out (M6, step 120 —
+     * docs/M6-PLACE-TELEPORT.md) — loop thread, on the frame
+     * tick after [onPlaceSearchTick]. The reply's parcel id is
+     * matched to the pending ask first: a reply for an ask that
+     * already timed out or closed is dropped, never teleported
+     * on. A matching reply turns its global position into a
+     * region handle + local position and sends the teleport
+     * through the step-19 `teleportTo` — its start / progress /
+     * failure / arrival narrate through `setTeleportStatus`,
+     * which routes to the place view while it is open. A
+     * reply with no usable position refuses "NO POSITION" and
+     * sends nothing; a send with nowhere to go says "NOT
+     * CONNECTED".
+     */
+    private fun onPlaceTeleportTick() {
+        val reply = placeParcelInfoReply
+        if (reply != null) {
+            placeParcelInfoReply = null
+            val pending = placeTeleportFetch
+            if (pending != null && reply.parcelId == pending.parcelId) {
+                placeTeleportFetch = null
+                val target = placeTeleportTarget(reply.globalX, reply.globalY, reply.globalZ)
+                if (target == null) {
+                    placeSearchStatus = PLACE_TELEPORT_STATUS_NO_POSITION
+                    placeSearchStatusError = true
+                    return
+                }
+                val sent = regionConnect?.teleportTo(target.regionHandle, target.x, target.y, target.z) ?: false
+                if (!sent) {
+                    placeSearchStatus = "NOT CONNECTED"
+                    placeSearchStatusError = true
+                } else {
+                    setTeleportStatus("TELEPORTING...", false)
+                }
+            }
+            return
+        }
+        val pending = placeTeleportFetch
+        if (pending != null && placeTeleportTimedOut(pending, System.currentTimeMillis())) {
+            placeTeleportFetch = null
+            placeSearchStatus = PLACE_TELEPORT_STATUS_NO_ANSWER
+            placeSearchStatusError = true
+        }
+    }
+
+    /**
      * Closes the object inspector (M6 step 81) — loop thread.
      * The panel hides with it when the inspector summoned it;
      * when the inspector opened over a panel that was already
@@ -12801,6 +12892,11 @@ class QuestVrActivity : Activity() {
         placeSearchStatus = ""
         placeSearchStatusError = false
         placeSearchDetailId = null
+        // M6 step 120 — the teleport ask goes with the view:
+        // a standing fetch or a stashed reply can never fire
+        // after the view closed.
+        placeTeleportFetch = null
+        placeParcelInfoReply = null
     }
 
     /**
@@ -12846,6 +12942,38 @@ class QuestVrActivity : Activity() {
         placeSearchPage = 0
         placeSearchDetailId = null
         placeSearchStatus = PLACE_SEARCH_STATUS_SEARCHING
+        placeSearchStatusError = false
+    }
+
+    /**
+     * Teleports to the open place detail's parcel (M6, step
+     * 120 — docs/M6-PLACE-TELEPORT.md) — loop thread, the
+     * detail's TELEPORT tap. The directory reply carries a
+     * parcel id, not a position, so the tap asks the
+     * dataserver for the parcel's info first (a reliable
+     * ParcelInfoRequest, Low 54, through the region connect's
+     * `requestParcelInfo`); the reply's global position lands
+     * on the frame tick, which turns it into a region handle
+     * + local position and sends the teleport. A tap while an
+     * ask is already out is inert (the button draws dimmed);
+     * a tap with no detail open does nothing; a send with
+     * nowhere to go (not connected) says "NOT CONNECTED" and
+     * leaves nothing standing, so the wearer re-taps instead
+     * of starting over. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it.
+     */
+    private fun teleportFromPlace() {
+        val detailId = placeSearchDetailId ?: return
+        if (placeSearchResults.none { it.parcelId == detailId }) return
+        if (placeTeleportFetch != null) return
+        val sent = regionConnect?.requestParcelInfo(detailId) ?: false
+        if (!sent) {
+            placeSearchStatus = "NOT CONNECTED"
+            placeSearchStatusError = true
+            return
+        }
+        placeTeleportFetch = PlaceTeleportFetch(detailId, System.currentTimeMillis())
+        placeSearchStatus = PLACE_TELEPORT_STATUS_FINDING
         placeSearchStatusError = false
     }
 
@@ -17302,7 +17430,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -18532,6 +18660,23 @@ class QuestVrActivity : Activity() {
                                         placeSearchReply = PlaceSearchReply(
                                             pending.queryId, reply.results,
                                         )
+                                    }
+                                },
+                                // Parcel-info replies (M6, step 120 —
+                                // docs/M6-PLACE-TELEPORT.md): the answer
+                                // to a requestParcelInfo the activity
+                                // sent for a place detail's teleport.
+                                // The reply is stashed only when its
+                                // parcel id is the ask in flight's —
+                                // a late reply for a closed detail
+                                // drops by parcel id, never applied.
+                                // The resolved reply and the status
+                                // line it writes stay loop-thread
+                                // work, on the frame tick.
+                                onParcelInfo = { reply ->
+                                    val pending = placeTeleportFetch
+                                    if (pending != null && reply.parcelId == pending.parcelId) {
+                                        placeParcelInfoReply = reply
                                     }
                                 },
                                 // Teleport lures (M6, step 47 —

@@ -1,6 +1,6 @@
 # M6 step 120 — teleport to a place from its search row
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 119
+Dec 8, 2026 (remote b023bb6920f47a7a9d813ef958d83068f150408e). The named later chunk from step 119
 (docs/M6-PLACE-SEARCH.md): "Teleport to a place from its row
 (parcel-info template port first)". The directory reply carries a
 parcel id, not a region handle or a position — this step ports the

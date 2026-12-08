@@ -1336,10 +1336,21 @@ class QuestVrActivity : Activity() {
      * flight, already sent, is untouched by any of those
      * (its confirmation still lands on the flat status
      * line).
+     *
+     * Step 108 (docs/M6-PAY-GROUP-MEMO.md) adds the memo
+     * the gift carries: DONE on the amount no longer
+     * returns to the membership detail — the keyboard
+     * chains to GROUP_PAY_MEMO, and DONE there returns
+     * with the payment to apply (amount + memo when one
+     * was typed). The memo draft is separate state from
+     * the amount draft, so a memo typed after an amount
+     * starts empty.
      */
     private var groupPayArmed: Boolean = false
     private var groupPayDraft: String = ""
     private var groupPayCursor: Int = 0
+    private var groupPayMemoDraft: String = ""
+    private var groupPayMemoCursor: Int = 0
 
     /**
      * The typing presence (M6 chat, step 7 —
@@ -3745,6 +3756,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PAY_AMOUNT -> payDraft
                     LoginFormField.PAY_MEMO -> payMemoDraft
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayDraft
+                    LoginFormField.GROUP_PAY_MEMO -> groupPayMemoDraft
                     LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
@@ -3774,6 +3786,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PAY_AMOUNT -> payCursor
                     LoginFormField.PAY_MEMO -> payMemoCursor
                     LoginFormField.GROUP_PAY_AMOUNT -> groupPayCursor
+                    LoginFormField.GROUP_PAY_MEMO -> groupPayMemoCursor
                     LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
@@ -7676,6 +7689,8 @@ class QuestVrActivity : Activity() {
                             groupPayArmed = false
                             groupPayDraft = ""
                             groupPayCursor = 0
+                            groupPayMemoDraft = ""
+                            groupPayMemoCursor = 0
                             membershipStatus = ""
                         }
                         MembershipDetailHit.Activate -> {
@@ -7781,6 +7796,8 @@ class QuestVrActivity : Activity() {
                     groupPayArmed = false
                     groupPayDraft = ""
                     groupPayCursor = 0
+                    groupPayMemoDraft = ""
+                    groupPayMemoCursor = 0
                     membershipStatus = ""
                 }
                 MembershipPanelHit.Prev -> {
@@ -8639,14 +8656,17 @@ class QuestVrActivity : Activity() {
             when (val edit = keyboard.press(key)) {
                 null -> return
                 VrKeyboardEdit.Done -> {
-                    // DONE on the pay amount chains to the memo
-                    // keyboard (M6 step 107) instead of closing:
-                    // a valid amount re-opens the keyboard on
-                    // PAY_MEMO, and DONE there closes it. Set
-                    // only by the PAY_AMOUNT block, read only by
-                    // the tail below — every other field closes
-                    // the keyboard as before.
-                    var chainToMemo = false
+                    // DONE on a pay amount chains to the memo
+                    // keyboard (M6 step 107 for the resident
+                    // amount, step 108 for the group amount)
+                    // instead of closing: a valid amount
+                    // re-opens the keyboard on the arm's memo
+                    // field, and DONE there closes it. Set only
+                    // by the PAY_AMOUNT / GROUP_PAY_AMOUNT
+                    // blocks, read only by the tail below —
+                    // every other field closes the keyboard as
+                    // before.
+                    var chainTo: LoginFormField? = null
                     if (keyboardField == LoginFormField.RENAME) {
                         // DONE on the rename keyboard returns to
                         // the inventory view with the draft
@@ -8830,7 +8850,7 @@ class QuestVrActivity : Activity() {
                             regionConnect?.displayNames?.names?.get(it)
                         } ?: "Resident"
                         if (result is PaymentValidationResult.Valid) {
-                            chainToMemo = true
+                            chainTo = LoginFormField.PAY_MEMO
                             payMemoDraft = ""
                             payMemoCursor = 0
                             profileStatus = "ENTER MEMO"
@@ -8999,16 +9019,66 @@ class QuestVrActivity : Activity() {
                         profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
-                        // DONE on the group-pay keyboard returns
-                        // to the membership detail with the draft
-                        // standing (M6 step 59): the status names
-                        // the payment to apply, so the wearer sees
-                        // the amount before tapping PAY — or the
-                        // refusal, when the draft cannot be sent.
-                        // The group's name comes from the live
-                        // membership ("Group chat" when the detail
-                        // closed under the keyboard — the list's
-                        // own fallback discipline).
+                        // DONE on the group-pay keyboard chains
+                        // to the memo keyboard when the amount is
+                        // valid (M6 step 108 — the resident
+                        // amount's step-107 chain, on the group
+                        // arm): the keyboard re-opens on
+                        // GROUP_PAY_MEMO, so the wearer types the
+                        // memo right after the amount — DONE on
+                        // an empty memo sends none — and DONE
+                        // there returns to the membership detail
+                        // with the payment to apply. A refused
+                        // amount still returns at once, so the
+                        // wearer corrects the amount instead of
+                        // typing a memo for a payment that cannot
+                        // go. The group's name comes from the
+                        // live membership ("Group chat" when the
+                        // detail closed under the keyboard — the
+                        // list's own fallback discipline).
+                        val openId = membershipGroupId
+                        val entry = openId?.let { groupMembership.member(it) }
+                        val result = if (entry == null) {
+                            null
+                        } else {
+                            validatePayAmount(
+                                groupPayDraft, balance.balance, entry.id,
+                                viewerSession?.agentUuid, isResident = false,
+                            )
+                        }
+                        val refusal = result?.let { payRefusal(it) }
+                        val name = entry?.displayName() ?: "Group chat"
+                        if (result is PaymentValidationResult.Valid) {
+                            chainTo = LoginFormField.GROUP_PAY_MEMO
+                            groupPayMemoDraft = ""
+                            groupPayMemoCursor = 0
+                            membershipStatus = "ENTER MEMO"
+                            membershipStatusError = false
+                        } else {
+                            membershipStatus = when {
+                                entry == null -> "NO GROUP OPEN"
+                                refusal != null -> refusal
+                                else -> "INVALID AMOUNT"
+                            }
+                            membershipStatusError = entry == null || refusal != null
+                        }
+                    }
+                    if (keyboardField == LoginFormField.GROUP_PAY_MEMO) {
+                        // DONE on the group memo keyboard returns
+                        // to the membership detail with the drafts
+                        // standing (M6 step 108): the status
+                        // names the payment to apply — amount,
+                        // group, and the memo when one was typed
+                        // — so the wearer sees the whole payment
+                        // before tapping PAY a second time. The
+                        // amount is re-validated here (the
+                        // balance may have moved under the
+                        // keyboard), so a payment that stopped
+                        // being affordable reads as refused,
+                        // never as sendable; the memo itself is
+                        // never refused — any text up to the
+                        // 254-char cap goes, and an empty memo
+                        // sends none.
                         val openId = membershipGroupId
                         val entry = openId?.let { groupMembership.member(it) }
                         val result = if (entry == null) {
@@ -9025,7 +9095,10 @@ class QuestVrActivity : Activity() {
                             entry == null -> "NO GROUP OPEN"
                             refusal != null -> refusal
                             result is PaymentValidationResult.Valid ->
-                                payApplyLine(result.amount, name)
+                                payApplyLine(
+                                    result.amount, name,
+                                    payMemoToSend(groupPayMemoDraft),
+                                )
                             else -> "INVALID AMOUNT"
                         }
                         membershipStatusError = entry == null || refusal != null
@@ -9034,16 +9107,15 @@ class QuestVrActivity : Activity() {
                     // ends with it (M6 step 78): the stop goes
                     // out before the field clears, so the peer
                     // never keeps a presence for a closed
-                    // composer. Except the pay-amount DONE (M6
-                    // step 107): a valid amount chains to the
-                    // memo keyboard instead, so the field
-                    // switches to PAY_MEMO and the keyboard
-                    // stays up — the typing stop still goes out
-                    // first (no episode is live for a pay field,
-                    // so it is a no-op there).
+                    // composer. Except a pay-amount DONE (M6
+                    // steps 107/108): a valid amount chains to
+                    // the arm's memo keyboard instead, so the
+                    // field switches to the memo field and the
+                    // keyboard stays up — the typing stop still
+                    // goes out first (no episode is live for a
+                    // pay field, so it is a no-op there).
                     stopTyping()
-                    this.keyboardField =
-                        if (chainToMemo) LoginFormField.PAY_MEMO else null
+                    this.keyboardField = chainTo
                     keyboard.reset()
                 }
                 is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace,
@@ -9336,6 +9408,26 @@ class QuestVrActivity : Activity() {
                         groupPayCursor = result.cursor.coerceAtMost(groupPayDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_PAY_MEMO) {
+                        // The group memo draft is the same, on
+                        // the GROUP_PAY_MEMO field (M6 step 108):
+                        // the edit applies here, on the loop
+                        // thread, and the next frame's pixels
+                        // show it. DONE returns to the membership
+                        // detail, not the form. The draft is
+                        // trimmed to the wire's 254-char cap as
+                        // it is typed, so the memo the wearer
+                        // sees is the memo the grid gets — up to
+                        // the builder's byte-level sanitize
+                        // (multi-byte text may still arrive
+                        // shorter). The group memo is separate
+                        // state from the group amount, so a memo
+                        // typed after an amount starts empty.
+                        val result = applyKeyboardEdit(groupPayMemoDraft, groupPayMemoCursor, edit) ?: return
+                        groupPayMemoDraft = result.text.take(PAY_MEMO_MAX_LENGTH)
+                        groupPayMemoCursor = result.cursor.coerceAtMost(groupPayMemoDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.NOTICE_SUBJECT) {
                         // The notice subject draft is the same,
                         // on the NOTICE_SUBJECT field (M6 step
@@ -9470,6 +9562,12 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the membership
                 // detail, never from a form tap.
                 LoginFormField.GROUP_PAY_AMOUNT -> {}
+                // GROUP PAY MEMO is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step
+                // 108): the keyboard opens on it from the
+                // membership detail, never from a form tap —
+                // DONE on the amount chains to it.
+                LoginFormField.GROUP_PAY_MEMO -> {}
                 // LURE MESSAGE is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 79):
                 // the keyboard opens on it from the profile
@@ -11589,31 +11687,35 @@ class QuestVrActivity : Activity() {
 
     /**
      * Pays the open membership detail's group L$ (M6, step
-     * 59 — docs/M6-PAY-GROUP.md) — loop thread. The profile
+     * 59 — docs/M6-PAY-GROUP.md; the memo is step 108,
+     * docs/M6-PAY-GROUP-MEMO.md) — loop thread. The profile
      * pay's shape, on a group: the first PAY tap latches
      * the group-pay arm and opens the VR keyboard on
      * GROUP_PAY_AMOUNT for the amount (the draft starts
      * empty — a payment has no current value to prefill,
      * unlike a rename, and the group draft is separate
-     * state from the resident one); DONE returns with the
-     * draft standing and the status naming the payment to
-     * apply, or the refusal. The second PAY tap validates
-     * the draft ([validatePayAmount] with the group shape —
-     * the trunk's PaymentValidator, no self check: a group
-     * id is never the wearer) and sends the gift through
-     * the region connect's `payGroup` (MoneyTransferRequest,
-     * Low 311, TRANS_GIFT 5001 with the DEST_GROUP flag).
-     * No open group sends nothing, silently (there is no
-     * group to pay — the detail closed under the view); a
-     * payment already in flight refuses with "PAYMENT IN
-     * FLIGHT" (one payment at a time — the confirmation
-     * match needs it); a refused draft stays armed, so the
+     * state from the resident one); DONE on the amount
+     * chains to the memo keyboard (GROUP_PAY_MEMO — DONE
+     * on an empty memo sends none), and DONE there returns
+     * with the drafts standing and the status naming the
+     * payment to apply, or the refusal. The second PAY tap
+     * validates the draft ([validatePayAmount] with the
+     * group shape — the trunk's PaymentValidator, no self
+     * check: a group id is never the wearer) and sends the
+     * gift — amount plus the memo — through the region
+     * connect's `payGroup` (MoneyTransferRequest, Low 311,
+     * TRANS_GIFT 5001 with the DEST_GROUP flag). No open
+     * group sends nothing, silently (there is no group to
+     * pay — the detail closed under the view); a payment
+     * already in flight refuses with "PAYMENT IN FLIGHT"
+     * (one payment at a time — the confirmation match
+     * needs it); a refused draft stays armed, so the
      * wearer corrects the amount instead of starting over;
      * a send with nowhere to go (not connected) stays armed
      * too. A sent gift records the pending payment
      * (destination + amount + isGroup — the confirmation
      * match, and the line's name source), disarms, clears
-     * the draft, and says "PAYING L$ N..." — the
+     * the drafts, and says "PAYING L$ N..." — the
      * confirmation itself arrives asynchronously on the
      * MoneyBalanceReply and rewrites the status (and the
      * flat line) from the onMoneyBalance listener. The send
@@ -11632,6 +11734,8 @@ class QuestVrActivity : Activity() {
             groupPayArmed = true
             groupPayDraft = ""
             groupPayCursor = 0
+            groupPayMemoDraft = ""
+            groupPayMemoCursor = 0
             this.keyboardField = LoginFormField.GROUP_PAY_AMOUNT
             keyboard.reset()
             membershipStatus = "ENTER AMOUNT"
@@ -11649,7 +11753,7 @@ class QuestVrActivity : Activity() {
             return
         }
         val amount = (result as PaymentValidationResult.Valid).amount
-        val sent = regionConnect?.payGroup(entry.id, amount) ?: false
+        val sent = regionConnect?.payGroup(entry.id, amount, payMemoToSend(groupPayMemoDraft)) ?: false
         if (!sent) {
             membershipStatus = "NOT CONNECTED"
             membershipStatusError = true
@@ -11659,6 +11763,8 @@ class QuestVrActivity : Activity() {
         groupPayArmed = false
         groupPayDraft = ""
         groupPayCursor = 0
+        groupPayMemoDraft = ""
+        groupPayMemoCursor = 0
         membershipStatus = "PAYING L$ $amount..."
         membershipStatusError = false
     }
@@ -15477,6 +15583,8 @@ class QuestVrActivity : Activity() {
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0
+                        groupPayMemoDraft = ""
+                        groupPayMemoCursor = 0
                         // The offer log goes with it (M6 chat,
                         // step 8): same fresh-conversation rule —
                         // an offer from the old region is not
@@ -15985,6 +16093,8 @@ class QuestVrActivity : Activity() {
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0
+                        groupPayMemoDraft = ""
+                        groupPayMemoCursor = 0
                         groupOpen = false
                         groupSessionId = null
                         groupDraft = ""

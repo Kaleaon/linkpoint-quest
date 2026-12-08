@@ -106,9 +106,10 @@ here has run on a Quest.
   the trunk already has `requestPayPrice` /
   `PayPriceReply`; the UI is a later chunk) — the
   M6-PAY.md "Still owed" item that remains.
-- A memo/description field on the payment (the base's
-  `payResident` / `payGroup` take one; this step sends
-  "") — the M6-PAY.md "Still owed" item that remains.
+- A memo/description field on the resident payment (the base's
+  `payResident` takes one; this step sends "") — landed as
+  step 107 (docs/M6-PAY-MEMO.md). A memo on the group gift
+  landed as step 108 (docs/M6-PAY-GROUP-MEMO.md).
 - A manual balance refresh from VR (a BALANCE button or
   a refresh gesture) — `requestMoneyBalance()` is public
   and ready for it (step 48's owed item, still open).

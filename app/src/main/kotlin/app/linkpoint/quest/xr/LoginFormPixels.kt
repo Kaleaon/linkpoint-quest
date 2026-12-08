@@ -180,6 +180,20 @@ enum class LoginFormField {
      */
     GROUP_PAY_AMOUNT,
     /**
+     * The group pay memo draft (M6 step 108) — the VR
+     * keyboard's field when it types the memo a group
+     * payment carries. Same discipline as CHAT: no form
+     * rect, opened from the membership detail, never from
+     * a form tap. A separate field from GROUP_PAY_AMOUNT
+     * so the two drafts never share state — a memo typed
+     * after an amount starts empty, not prefilled with
+     * the amount. DONE on the amount chains to this field;
+     * DONE here returns to the membership detail with the
+     * payment to apply. The resident memo's shape (M6
+     * step 107, PAY_MEMO), on the group arm.
+     */
+    GROUP_PAY_MEMO,
+    /**
      * The notice subject draft (M6 step 61) — the VR
      * keyboard's field when it types a group notice's
      * subject. Same discipline as CHAT: no form rect,
@@ -370,6 +384,7 @@ object LoginFormLayout {
         LoginFormField.PAY_AMOUNT -> "L$ AMOUNT"
         LoginFormField.PAY_MEMO -> "MEMO"
         LoginFormField.GROUP_PAY_AMOUNT -> "L$ AMOUNT"
+        LoginFormField.GROUP_PAY_MEMO -> "MEMO"
         LoginFormField.NOTICE_SUBJECT -> "SUBJECT"
         LoginFormField.NOTICE_BODY -> "MESSAGE"
         LoginFormField.LANDMARK -> "LANDMARK"
@@ -383,7 +398,7 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, GROUP_PAY_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -407,6 +422,7 @@ object LoginFormLayout {
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
+                it != LoginFormField.GROUP_PAY_MEMO &&
                 it != LoginFormField.NOTICE_SUBJECT && it != LoginFormField.NOTICE_BODY &&
                 it != LoginFormField.TELEPORT_REGION && it != LoginFormField.TELEPORT_X &&
                 it != LoginFormField.TELEPORT_Y && it != LoginFormField.TELEPORT_Z
@@ -480,6 +496,11 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the membership detail, M6 step 59).
         LoginFormField.GROUP_PAY_AMOUNT -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP PAY MEMO has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the membership detail, M6 step 108 — DONE on the
+        // amount chains to it).
+        LoginFormField.GROUP_PAY_MEMO -> PanelRect(0f, 0f, 0f, 0f)
         // NOTICE SUBJECT has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the notice composer, M6 step 61).

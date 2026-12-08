@@ -83,6 +83,18 @@ import java.util.UUID
  * confirmation line: the grid's reply is the proof, the
  * memo was the wearer's own word.
  *
+ * Step 108 (docs/M6-PAY-GROUP-MEMO.md) carries the same
+ * memo to the group gift: the membership detail's pay arm
+ * chains DONE on the group amount to the GROUP_PAY_MEMO
+ * keyboard, and the second PAY tap sends amount + memo
+ * through the region connect's `payGroup` (the same Low
+ * 311 TRANS_GIFT wire with the DEST_GROUP flag, the
+ * description filled in instead of empty). The memo model
+ * is shared — [payMemoToSend] and the memoed
+ * [payApplyLine] are the resident step's, unchanged — so
+ * no new model function is owed here; the group arm is
+ * the second caller of the same memo.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 

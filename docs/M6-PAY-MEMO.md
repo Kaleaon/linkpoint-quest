@@ -70,10 +70,9 @@ rule and the one-payment-at-a-time rule are unchanged.
 ## What is NOT here
 
 - A memo on the group gift (step 59's arm still sends
-  ""): the same chained keyboard would fit it — the group
-  arm's shape is the profile arm's — but the step-106 doc
-  named the resident payment, and the group memo is the
-  next run's call, not this step's second arm.
+  ""): the same chained keyboard would fit it — landed as
+  step 108 (docs/M6-PAY-GROUP-MEMO.md), not this step's
+  second arm.
 - Paying an object (its pay buttons / default price —
   the trunk already has `requestPayPrice` /
   `PayPriceReply`; the UI is a later chunk).

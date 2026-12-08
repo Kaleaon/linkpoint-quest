@@ -30446,6 +30446,78 @@ fun main(args: Array<String>) {
         formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
     }
 
+    // --- 162. M6, step 108 — a memo on the group payment
+    // from VR (docs/M6-PAY-GROUP-MEMO.md): the step-107
+    // doc's named later chunk. The resident memo's shape,
+    // on the group arm: DONE on the group amount chains to
+    // the GROUP_PAY_MEMO keyboard (DONE on an empty memo
+    // sends none), and the second PAY tap sends amount +
+    // memo through `payGroup` — the same Low 311 TRANS_GIFT
+    // wire with the DEST_GROUP flag, the description filled
+    // in instead of empty. The memo model is shared
+    // (`payMemoToSend` + the memoed `payApplyLine` are the
+    // resident step's, unchanged), so no new model function
+    // is pinned here — the apply line, the wire, the
+    // connect, and the field are.
+    check("payApplyLine with a memo names it after the amount and group") {
+        payApplyLine(50, "Furries of the Grid", "Thanks!") ==
+            "PAY L\$ 50 TO Furries of the Grid - Thanks!"
+    }
+    check("payApplyLine with a blank memo reads exactly as before for a group") {
+        payApplyLine(50, "Furries of the Grid") == "PAY L\$ 50 TO Furries of the Grid" &&
+            payApplyLine(50, "Furries of the Grid", "") == "PAY L\$ 50 TO Furries of the Grid" &&
+            payApplyLine(50, "Furries of the Grid", "   ") == "PAY L\$ 50 TO Furries of the Grid"
+    }
+    check("moneyTransferRequest writes a group gift's description as str1 with flags 2") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.moneyTransferRequest(
+            agent, session, payGroupId, 50, PaymentValidator.TRANS_GIFT,
+            TRANSACTION_FLAGS_DEST_GROUP, "Thanks!",
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.MoneyTransferRequest && out.reliable && out.body.size == 84 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == agent &&
+            r.uuid() == payGroupId && r.u8() == TRANSACTION_FLAGS_DEST_GROUP && r.s32() == 50 &&
+            r.u8() == 0 && r.u8() == 0 && r.s32() == PaymentValidator.TRANS_GIFT &&
+            r.str1() == "Thanks!" && r.remaining == 0
+    }
+    check("payGroup passes the memo through to the wire") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.payGroup(payGroupId, 50, "For the build")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.MoneyTransferRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 90 && run {
+                r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+                    r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+                    r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+                    r?.uuid() == payGroupId &&
+                    r?.u8() == TRANSACTION_FLAGS_DEST_GROUP && r?.s32() == 50 &&
+                    r?.u8() == 0 && r?.u8() == 0 &&
+                    r?.s32() == PaymentValidator.TRANS_GIFT && r?.str1() == "For the build" &&
+                    r?.remaining == 0
+            }
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("GROUP_PAY_MEMO is a keyboard-only field: label MEMO, zero rect, never a form hit") {
+        LoginFormLayout.label(LoginFormField.GROUP_PAY_MEMO) == "MEMO" &&
+            LoginFormLayout.rect(LoginFormField.GROUP_PAY_MEMO) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormLayout.fieldAt(0f, 0f) != LoginFormField.GROUP_PAY_MEMO &&
+            LoginFormField.GROUP_PAY_MEMO !in LoginFormLayout.formFields
+    }
+    check("keyboard render draws the memo value on the GROUP_PAY_MEMO field") {
+        val pixels = renderKeyboardPixels(
+            VrKeyboardState(LoginFormField.GROUP_PAY_MEMO, "Thanks!"), 1024, 512,
+        )
+        val (x, y, w, h) = kbValueBoxPx()
+        formCount(pixels, 1024, x, y, w, h, 235, 240, 245) > 0
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

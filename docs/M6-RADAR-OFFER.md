@@ -1,6 +1,6 @@
 # M6, step 112 — offer a teleport from a radar row (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `bc86fff833d1bbbf88cd5c4090f2bfc0c9a6d01f`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 47 gave the wearer one way to invite a resident — the
 profile view's OFFER TELEPORT button — and named the gap

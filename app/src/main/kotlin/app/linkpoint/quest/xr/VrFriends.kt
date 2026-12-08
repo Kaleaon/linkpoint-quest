@@ -48,9 +48,11 @@ import java.util.UUID
  * the vendored trunk yet — the flat viewer's friend
  * add/remove rides its own dialogs). The friends' rights
  * are edited in their own view (M6 step 88,
- * docs/M6-FRIEND-RIGHTS.md) — the list itself shows
- * presence, not permissions, and this file only carries the
- * stored rights the editor seeds from.
+ * docs/M6-FRIEND-RIGHTS.md); the list shows the rights we
+ * grant each friend on the row itself (M6 step 103,
+ * docs/M6-FRIEND-RIGHTS-LINE.md) — presence and
+ * permissions together, so the wearer can read what a
+ * friend may do with them without opening the editor.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -58,19 +60,21 @@ import java.util.UUID
 /** One friend: the login reply's buddy, plus the online state the grid has reported. */
 data class FriendEntry(
     val id: UUID,
-    /** The rights we gave this friend (login reply `buddy_rights_given`) — kept, not shown. */
+    /** The rights we gave this friend (login reply `buddy_rights_given`) — shown on the list row (M6 step 103) and the set the editor seeds from. */
     val rightsGiven: Int,
-    /** The rights this friend gave us (login reply `buddy_rights_has`) — kept, not shown. */
+    /** The rights this friend gave us (login reply `buddy_rights_has`) — kept for the editor's read-only line, never shown on the list row. */
     val rightsHas: Int,
     /** True once an OnlineNotification named this friend (and no OfflineNotification since). */
     val online: Boolean = false,
 )
 
-/** One row of the friends view: the friend's id, the name to show, and whether they are online. */
+/** One row of the friends view: the friend's id, the name to show, whether they are online, and the rights we grant them. */
 data class FriendRow(
     val id: UUID,
     val name: String,
     val online: Boolean,
+    /** The rights we grant this friend — the row renders them as words (M6 step 103). */
+    val rightsGiven: Int,
 )
 
 /**
@@ -140,7 +144,7 @@ data class VrFriends(
      */
     fun listedFriends(names: Map<UUID, String> = emptyMap()): List<FriendRow> {
         return entries.values
-            .map { FriendRow(it.id, names[it.id]?.ifBlank { CHAT_FALLBACK_SENDER } ?: CHAT_FALLBACK_SENDER, it.online) }
+            .map { FriendRow(it.id, names[it.id]?.ifBlank { CHAT_FALLBACK_SENDER } ?: CHAT_FALLBACK_SENDER, it.online, it.rightsGiven) }
             .sortedWith(
                 compareByDescending<FriendRow> { it.online }
                     .thenBy { it.name.lowercase() }

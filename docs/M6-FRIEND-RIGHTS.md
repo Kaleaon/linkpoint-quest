@@ -110,5 +110,4 @@ the list render (RIGHTS teal, lit while armed).
 
 - First run on a Quest.
 - Adding friends from VR (needs the wire + the flat viewer's dialog shape).
-- A friends-rights line on the list itself (the editor is the only place the rights show).
 - Friend request / offer flows naming the rights they ask for (the step-80 offer doc's later chunk).

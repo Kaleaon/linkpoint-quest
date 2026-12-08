@@ -29910,6 +29910,79 @@ fun main(args: Array<String>) {
         ok && coldOk
     }
 
+    // --- 157. M6, step 103 — a friends-rights line on the
+    // friends list itself (docs/M6-FRIEND-RIGHTS-LINE.md):
+    // the named later chunk from step 88 — each row now
+    // reads the name with "(online)" / "(offline)" and the
+    // rights we grant that friend as words ("- SEE ONLINE,
+    // SEE ON MAP", "NONE" when the set grants nothing), so
+    // the wearer can read what a friend may do with them
+    // without opening the editor. No new wire: the rights
+    // ride the login reply's buddy list the list already
+    // carries, and the row follows the ChangeUserRights
+    // echo the same way the editor does.
+    check("friends listedFriends carries each friend's granted rights onto the row") {
+        val list = VrFriends.fromLogin(
+            listOf(
+                Buddy(chatOther.toString(), 7, 0),
+                Buddy(chatOwn.toString(), 3, 0),
+                Buddy(dialogId(5).toString(), 0, 0),
+            ),
+        )
+        val rows = list.listedFriends(
+            mapOf(chatOther to "Zebra", chatOwn to "Apple", dialogId(5) to "Mango"),
+        )
+        // All offline, so the rows sort by name: Apple,
+        // Mango, Zebra — each carrying its own granted set.
+        rows.map { it.name to it.rightsGiven } == listOf(
+            "Apple" to 3, "Mango" to 0, "Zebra" to 7,
+        )
+    }
+    check("friends listedFriends follows the ChangeUserRights echo for the granted rights") {
+        val list = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 1, 0)))
+            .withFriendRightsChanged(
+                Incoming.FriendRightsChanged(chatOwn, listOf(chatOther to 3)), chatOwn,
+            )
+        val rows = list.listedFriends(mapOf(chatOther to "Pyn"))
+        rows.size == 1 && rows[0].rightsGiven == 3 && rows[0].name == "Pyn"
+    }
+    check("friends list render draws the granted rights on the row") {
+        val names = mapOf(chatOther to "Pyn")
+        fun rendered(rights: Int): ByteArray {
+            val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), rights, 0)))
+                .listedFriends(names)
+            return renderFriendListPanelPixels(FriendListPanelState(rows = rows), 1024, 512)
+        }
+        val none = rendered(0)
+        val one = rendered(1)
+        val all = rendered(7)
+        !none.contentEquals(one) && !none.contentEquals(all) && !one.contentEquals(all)
+    }
+    check("friends list render draws no word for an unnamed rights bit") {
+        val names = mapOf(chatOther to "Pyn")
+        fun rendered(rights: Int): ByteArray {
+            val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), rights, 0)))
+                .listedFriends(names)
+            return renderFriendListPanelPixels(FriendListPanelState(rows = rows), 1024, 512)
+        }
+        // Bit 3 has no name, so the row reads "NONE" exactly
+        // like a friend granted nothing — an unnamed bit
+        // never invents a word on the list.
+        rendered(8).contentEquals(rendered(0))
+    }
+    check("friends list render still marks the pending removal after the rights") {
+        val names = mapOf(chatOther to "Pyn")
+        val rows = VrFriends.fromLogin(listOf(Buddy(chatOther.toString(), 7, 0)))
+            .listedFriends(names)
+        val plain = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows), 1024, 512,
+        )
+        val pending = renderFriendListPanelPixels(
+            FriendListPanelState(rows = rows, removePendingId = chatOther), 1024, 512,
+        )
+        !plain.contentEquals(pending)
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

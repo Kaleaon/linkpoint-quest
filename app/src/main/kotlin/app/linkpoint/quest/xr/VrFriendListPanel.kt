@@ -143,12 +143,17 @@ object FriendListPanelLayout {
  * the height.
  *
  * One row per friend — the name with "(online)" / "(offline)"
- * — online rows bright, offline rows dim, so the eye finds
- * who is reachable first; or the empty hint when the wearer
- * has no friends on the list yet, so an empty list reads as
- * empty, never as a broken panel. A row longer than the list
- * area clips to its prefix; a status longer than the panel
- * clips to its centred prefix.
+ * and the rights we grant them as words ("- SEE ONLINE, SEE
+ * ON MAP", "NONE" when the set grants nothing — the step-88
+ * words, M6 step 103, docs/M6-FRIEND-RIGHTS-LINE.md) — online
+ * rows bright, offline rows dim, so the eye finds who is
+ * reachable first; or the empty hint when the wearer has no
+ * friends on the list yet, so an empty list reads as empty,
+ * never as a broken panel. A row longer than the list area
+ * clips to its prefix; a status longer than the panel clips
+ * to its centred prefix. The rights shown are the ones we
+ * grant (rightsGiven) — what the friend may do with us — the
+ * set they grant us stays in the editor's read-only line.
  */
 fun renderFriendListPanelPixels(
     state: FriendListPanelState,
@@ -192,6 +197,11 @@ fun renderFriendListPanelPixels(
         shown.forEachIndexed { i, row ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             val text = row.name + if (row.online) " (online)" else " (offline)" +
+                // The rights we grant this friend, as words
+                // (M6 step 103) — the row names what the
+                // friend may do with us, so the wearer need
+                // not open the editor to read it.
+                " - " + friendRightsWords(row.rightsGiven) +
                 // A pending removal's row reads " (REMOVE?)"
                 // after its state (M6 step 50) — the confirm
                 // is visible on the row itself, not only on

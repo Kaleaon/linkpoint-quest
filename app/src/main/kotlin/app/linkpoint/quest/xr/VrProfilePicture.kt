@@ -299,7 +299,7 @@ data class ProfilePicturePick(
 )
 
 /**
- * The picture picker's rows for [folderId]: the open
+ * The profile picture picker's rows for [folderId]: the open
  * folder's entries as move-picker rows — a folder reads
  * "NAME /", a texture "NAME (Texture)", the inventory
  * view's own labels — so the wearer tells a row that
@@ -309,9 +309,25 @@ data class ProfilePicturePick(
  * either. An unloaded folder lists the subfolders the
  * skeleton already knows and no textures; an unknown
  * folder lists nothing.
+ *
+ * M6 step 102 — clearing the picture
+ * (docs/M6-OWN-PROFILE-PICTURE-CLEAR.md): while the open
+ * profile already pictures one ([clearVisible]), a
+ * "CLEAR PICTURE" row stands first — above the folders —
+ * so the wearer can clear the picture from the same
+ * picker that sets it. It is the picker's own action, not
+ * a folder's content, so it lists on an unknown folder
+ * too, and it counts toward the picker's nine rows a
+ * page: a full folder gains a second page. With no
+ * picture to clear the row never appears, so the picker
+ * is exactly the step-101 picker.
  */
-fun profilePictureRows(inventory: VrInventory, folderId: UUID): List<MoveFolderRow> =
-    inventory.listedEntries(folderId)
+fun profilePictureRows(
+    inventory: VrInventory,
+    folderId: UUID,
+    clearVisible: Boolean = false,
+): List<MoveFolderRow> {
+    val rows = inventory.listedEntries(folderId)
         .filter { entry ->
             when (entry) {
                 is InventoryEntry.Folder -> true
@@ -320,6 +336,12 @@ fun profilePictureRows(inventory: VrInventory, folderId: UUID): List<MoveFolderR
             }
         }
         .map { MoveFolderRow(it.rowId(), it.describe()) }
+    return if (clearVisible) {
+        listOf(MoveFolderRow(CLEAR_PICTURE_ROW_ID, CLEAR_PICTURE_ROW_LABEL)) + rows
+    } else {
+        rows
+    }
+}
 
 /** What a tap on one of the picker's rows means. */
 sealed interface ProfilePictureTap {
@@ -327,6 +349,12 @@ sealed interface ProfilePictureTap {
     data class Folder(val folderId: UUID) : ProfilePictureTap
     /** A texture row — picture that texture, by asset id. */
     data class Picture(val pick: ProfilePicturePick) : ProfilePictureTap
+    /**
+     * The "CLEAR PICTURE" row (M6 step 102 —
+     * docs/M6-OWN-PROFILE-PICTURE-CLEAR.md) — clear the
+     * profile picture back to the zero id.
+     */
+    object Clear : ProfilePictureTap
     /** Neither a folder nor a texture of this folder — the row is stale, and the tap sends nothing. */
     object Unknown : ProfilePictureTap
 }
@@ -340,8 +368,12 @@ sealed interface ProfilePictureTap {
  * even if an item somehow shared it. A non-texture item
  * is unknown, not a picture — the rows never list one,
  * so this is the stale-row guard, not a second filter.
+ * The clear row resolves first: its id is the sentinel
+ * no inventory entry can carry, so it can never be
+ * mistaken for a folder or a texture.
  */
 fun profilePictureTap(inventory: VrInventory, folderId: UUID, rowId: UUID): ProfilePictureTap {
+    if (rowId == CLEAR_PICTURE_ROW_ID) return ProfilePictureTap.Clear
     if (rowId in inventory.state.folders) return ProfilePictureTap.Folder(rowId)
     val item = inventory.state.items[folderId]?.firstOrNull { it.id == rowId }
     if (item != null && item.assetType == TEXTURE_ASSET_TYPE && item.assetId != null) {
@@ -364,3 +396,64 @@ fun profilePictureTap(inventory: VrInventory, folderId: UUID, rowId: UUID): Prof
  */
 fun validateProfilePicture(entry: ProfileEntry, assetId: UUID): String? =
     if (assetId == entry.imageId) "PICTURE UNCHANGED" else null
+
+/**
+ * M6 parity, step 102 — clear our own profile picture /
+ * first-life picture from VR
+ * (docs/M6-OWN-PROFILE-PICTURE-CLEAR.md).
+ *
+ * Pure Kotlin, no Android imports: the picture pickers
+ * (steps 100/101) list textures only, so there was no
+ * row that clears — a resident who wanted no picture had
+ * no way to say so from VR. This step closes that gap:
+ * a "CLEAR PICTURE" row stands first in each picker
+ * while the open profile pictures one, and tapping it
+ * sends the same AvatarPropertiesUpdate (Low 174) the
+ * picture edits ride, carrying the whole record back
+ * with only the picture new — the zero id, the grid's
+ * own "no picture".
+ *
+ * The row is the picker's own action, shared by both
+ * pickers: one sentinel id ([CLEAR_PICTURE_ROW_ID])
+ * resolves it in both tap functions, and one label
+ * ([CLEAR_PICTURE_ROW_LABEL]) draws it in both rows
+ * lists. The sentinel is the all-ones UUID — the grid
+ * never issues it as an inventory id (no inventory
+ * entry can carry it), so the row can never be mistaken
+ * for a folder or a texture, and the tap functions
+ * resolve it before any inventory lookup. The row
+ * appears exactly while the tab's picture stands: the
+ * activity passes the tab's id, so a profile with no
+ * picture never offers a no-op clear.
+ *
+ * Honesty rules, all harness-checked — the picture
+ * edits', on the clear instead:
+ * - The clear is by id, never by name: the send carries
+ *   the zero UUID, so a rename between the tap and the
+ *   send clears the same record.
+ * - The send carries the whole record back with only the
+ *   picture zeroed — the first-life picture, about text,
+ *   first-life about text, profile URL and publish flags
+ *   ride unchanged, the step-101 update's shape.
+ * - A clear of a picture that is already gone refuses
+ *   "NO PICTURE" and sends nothing — the row should
+ *   never show then, so this is the stale-row guard, not
+ *   a second filter.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The row id the "CLEAR PICTURE" row carries in both picture pickers — the all-ones UUID, never an inventory id. */
+val CLEAR_PICTURE_ROW_ID: UUID = UUID(-1L, -1L)
+
+/** The label the "CLEAR PICTURE" row wears in both picture pickers. */
+const val CLEAR_PICTURE_ROW_LABEL: String = "CLEAR PICTURE"
+
+/**
+ * Refuse a profile picture clear that changes nothing —
+ * the grid's record already pictures nothing, so there
+ * is nothing to send. The comparison is by id: a zero
+ * `imageId` is no picture, never a fetch.
+ */
+fun validateClearProfilePicture(entry: ProfileEntry): String? =
+    if (entry.imageId == UUID(0, 0)) "NO PICTURE" else null

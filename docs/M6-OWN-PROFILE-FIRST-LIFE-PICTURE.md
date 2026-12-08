@@ -102,8 +102,9 @@ first-life picture new.
   step 101 (docs/M6-OWN-PROFILE-PICTURE.md) — the same
   picker shape, a different field.
 - Clearing the first-life picture (back to the zero id):
-  the picker lists textures only, so there is no row
-  that clears — a later chunk.
+  landed as step 102
+  (docs/M6-OWN-PROFILE-PICTURE-CLEAR.md) — the CLEAR
+  PICTURE row on the same picker.
 - No trunk file changed, so no SEAM entry is owed. The
   send is the trunk's `avatarPropertiesUpdate` builder,
   already verified field-for-field against Lumiya's

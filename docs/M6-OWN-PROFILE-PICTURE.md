@@ -102,11 +102,11 @@ picture new.
 ## What is NOT here
 
 - Clearing the profile picture (back to the zero id):
-  the picker lists textures only, so there is no row
-  that clears — a later chunk, like the first-life
-  picture's (step 100).
+  landed as step 102
+  (docs/M6-OWN-PROFILE-PICTURE-CLEAR.md) — the CLEAR
+  PICTURE row on the same picker.
 - Clearing the first-life picture (back to the zero id):
-  still a later chunk (step 100).
+  landed as step 102 too (the same doc).
 - A manual refresh while our own profile is open: the
   edit band is full — the halves — so it stays a layout
   decision.

@@ -718,6 +718,8 @@ import app.linkpoint.quest.xr.GroupNoticeSendPanelState
 import app.linkpoint.quest.xr.AttachmentTap
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
+import app.linkpoint.quest.xr.CLEAR_PICTURE_ROW_ID
+import app.linkpoint.quest.xr.CLEAR_PICTURE_ROW_LABEL
 import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_TITLE
 import app.linkpoint.quest.xr.FirstLifePicturePick
@@ -734,6 +736,8 @@ import app.linkpoint.quest.xr.profileEditFirstLifePictureVisible
 import app.linkpoint.quest.xr.profileEditProfilePictureVisible
 import app.linkpoint.quest.xr.profilePictureRows
 import app.linkpoint.quest.xr.profilePictureTap
+import app.linkpoint.quest.xr.validateClearFirstLifePicture
+import app.linkpoint.quest.xr.validateClearProfilePicture
 import app.linkpoint.quest.xr.validateFirstLifePicture
 import app.linkpoint.quest.xr.validateProfilePicture
 import app.linkpoint.quest.xr.NoticeAttachmentSend
@@ -29741,6 +29745,169 @@ fun main(args: Array<String>) {
         !rendered(true, false, boxHover).contentEquals(rendered(true, false, null)) &&
             rendered(false, false, boxHover).contentEquals(rendered(false, false, null)) &&
             !rendered(true, true, boxHover).contentEquals(rendered(true, true, null))
+    }
+
+    // --- 156. M6, step 102 — clear our own profile picture /
+    // first-life picture from VR
+    // (docs/M6-OWN-PROFILE-PICTURE-CLEAR.md): the picture
+    // pickers (steps 100/101) list textures only, so there
+    // was no row that clears — a resident who wanted no
+    // picture had no way to say so from VR. A "CLEAR
+    // PICTURE" row stands first in each picker while the
+    // open profile pictures one, and tapping it sends the
+    // same AvatarPropertiesUpdate (Low 174) the picture
+    // edits ride, carrying the whole record back with only
+    // the picture zeroed — the grid's own "no picture".
+    // The row is the picker's own action, shared by both
+    // pickers: one sentinel id resolves it in both tap
+    // functions, and it counts toward the picker's nine
+    // rows a page.
+    check("CLEAR_PICTURE_ROW_ID is the all-ones UUID and CLEAR_PICTURE_ROW_LABEL reads CLEAR PICTURE") {
+        CLEAR_PICTURE_ROW_ID == UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff") &&
+            CLEAR_PICTURE_ROW_LABEL == "CLEAR PICTURE"
+    }
+    check("profile picture rows list CLEAR PICTURE first while a picture stands, never while there is none") {
+        val withPicture = profilePictureRows(pictureInventory(), invRoot, clearVisible = true)
+        val withoutPicture = profilePictureRows(pictureInventory(), invRoot, clearVisible = false)
+        withPicture.map { it.label } == listOf(
+            "CLEAR PICTURE", "Objects /", "Textures /", "Zebra (Texture)",
+        ) &&
+            withPicture[0].folderId == CLEAR_PICTURE_ROW_ID &&
+            withoutPicture.map { it.label } == listOf(
+                "Objects /", "Textures /", "Zebra (Texture)",
+            )
+    }
+    check("first-life picture rows list CLEAR PICTURE first while a picture stands, never while there is none") {
+        val withPicture = firstLifePictureRows(pictureInventory(), invRoot, clearVisible = true)
+        val withoutPicture = firstLifePictureRows(pictureInventory(), invRoot, clearVisible = false)
+        withPicture.map { it.label } == listOf(
+            "CLEAR PICTURE", "Objects /", "Textures /", "Zebra (Texture)",
+        ) &&
+            withPicture[0].folderId == CLEAR_PICTURE_ROW_ID &&
+            withoutPicture.map { it.label } == listOf(
+                "Objects /", "Textures /", "Zebra (Texture)",
+            )
+    }
+    check("the CLEAR row lists on an unknown folder too — it is the picker's action, not the folder's content") {
+        profilePictureRows(pictureInventory(), UUID.fromString("12121212-1212-1212-1212-121212121212"), clearVisible = true)
+            .map { it.label } == listOf("CLEAR PICTURE") &&
+            firstLifePictureRows(pictureInventory(), UUID.fromString("12121212-1212-1212-1212-121212121212"), clearVisible = true)
+                .map { it.label } == listOf("CLEAR PICTURE")
+    }
+    check("the CLEAR row counts toward the picker's paging: nine real rows gain a second page with it") {
+        fun pictureInventorySeven(): VrInventory {
+            val skeleton = VrInventory.fromLogin(
+                invRoot.toString(),
+                listOf(
+                    invFolder(invTextures, "Textures", TEXTURES_FOLDER_TYPE),
+                    invFolder(invObjects, "Objects", 6),
+                ),
+            )
+            return skeleton.withContents(
+                FolderContents(
+                    invRoot,
+                    items = (0..6).map { i ->
+                        InventoryItem(
+                            UUID(1000L + i, 2000L + i), invRoot, "T$i", 0, 0, "",
+                            UUID(3000L + i, 4000L + i),
+                        )
+                    },
+                ),
+            )
+        }
+        val inv = pictureInventorySeven()
+        val withClear = profilePictureRows(inv, invRoot, clearVisible = true)
+        val withoutClear = profilePictureRows(inv, invRoot, clearVisible = false)
+        moveFolderPageCount(withClear) == 2 &&
+            moveFolderPageCount(withoutClear) == 1 &&
+            moveFolderPageRows(withClear, 0).map { it.label } == listOf(
+                "CLEAR PICTURE", "Objects /", "Textures /",
+                "T0 (Texture)", "T1 (Texture)", "T2 (Texture)",
+                "T3 (Texture)", "T4 (Texture)", "T5 (Texture)",
+            ) &&
+            moveFolderPageRows(withClear, 1).map { it.label } == listOf("T6 (Texture)")
+    }
+    check("profilePictureTap resolves the CLEAR row to Clear") {
+        val inv = pictureInventory()
+        profilePictureTap(inv, invRoot, CLEAR_PICTURE_ROW_ID) == ProfilePictureTap.Clear &&
+            profilePictureTap(inv, invRoot, invTextures) == ProfilePictureTap.Folder(invTextures)
+    }
+    check("firstLifePictureTap resolves the CLEAR row to Clear") {
+        val inv = pictureInventory()
+        firstLifePictureTap(inv, invRoot, CLEAR_PICTURE_ROW_ID) == FirstLifePictureTap.Clear &&
+            firstLifePictureTap(inv, invRoot, invTextures) == FirstLifePictureTap.Folder(invTextures)
+    }
+    check("validateClearProfilePicture refuses only a profile with no picture") {
+        val noPicture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", UUID(0, 0),
+            profileFirstLifeId, "First life.", 3L,
+        )
+        validateClearProfilePicture(noPicture) == "NO PICTURE" &&
+            validateClearProfilePicture(firstLifeEntry()) == null
+    }
+    check("validateClearFirstLifePicture refuses only a profile with no first-life picture") {
+        val noPicture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            UUID(0, 0), "First life.", 3L,
+        )
+        validateClearFirstLifePicture(noPicture) == "NO PICTURE" &&
+            validateClearFirstLifePicture(firstLifeEntry()) == null
+    }
+    check("region connect clears our profile picture as a reliable AvatarPropertiesUpdate carrying only the zero id; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            profileFirstLifeId, "First life.", 3L,
+        )
+        val sent = rc.clearOwnProfilePicture(entry)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 135 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == UUID(0, 0) && r?.uuid() == profileFirstLifeId &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.clearOwnProfilePicture(entry)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("region connect clears our first-life picture as a reliable AvatarPropertiesUpdate carrying only the zero id; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            profileFirstLifeId, "First life.", 3L,
+        )
+        val sent = rc.clearOwnFirstLifePicture(entry)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 135 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profileImageId && r?.uuid() == UUID(0, 0) &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.clearOwnFirstLifePicture(entry)
+        cold.disconnect()
+        ok && coldOk
     }
 
     println()

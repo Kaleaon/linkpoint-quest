@@ -100,9 +100,25 @@ data class FirstLifePicturePick(
  * either. An unloaded folder lists the subfolders the
  * skeleton already knows and no textures; an unknown
  * folder lists nothing.
+ *
+ * M6 step 102 — clearing the picture
+ * (docs/M6-OWN-PROFILE-PICTURE-CLEAR.md): while the open
+ * profile already pictures one ([clearVisible]), a
+ * "CLEAR PICTURE" row stands first — above the folders —
+ * so the wearer can clear the picture from the same
+ * picker that sets it. It is the picker's own action, not
+ * a folder's content, so it lists on an unknown folder
+ * too, and it counts toward the picker's nine rows a
+ * page: a full folder gains a second page. With no
+ * picture to clear the row never appears, so the picker
+ * is exactly the step-100 picker.
  */
-fun firstLifePictureRows(inventory: VrInventory, folderId: UUID): List<MoveFolderRow> =
-    inventory.listedEntries(folderId)
+fun firstLifePictureRows(
+    inventory: VrInventory,
+    folderId: UUID,
+    clearVisible: Boolean = false,
+): List<MoveFolderRow> {
+    val rows = inventory.listedEntries(folderId)
         .filter { entry ->
             when (entry) {
                 is InventoryEntry.Folder -> true
@@ -111,6 +127,12 @@ fun firstLifePictureRows(inventory: VrInventory, folderId: UUID): List<MoveFolde
             }
         }
         .map { MoveFolderRow(it.rowId(), it.describe()) }
+    return if (clearVisible) {
+        listOf(MoveFolderRow(CLEAR_PICTURE_ROW_ID, CLEAR_PICTURE_ROW_LABEL)) + rows
+    } else {
+        rows
+    }
+}
 
 /** What a tap on one of the picker's rows means. */
 sealed interface FirstLifePictureTap {
@@ -118,6 +140,12 @@ sealed interface FirstLifePictureTap {
     data class Folder(val folderId: UUID) : FirstLifePictureTap
     /** A texture row — picture that texture, by asset id. */
     data class Picture(val pick: FirstLifePicturePick) : FirstLifePictureTap
+    /**
+     * The "CLEAR PICTURE" row (M6 step 102 —
+     * docs/M6-OWN-PROFILE-PICTURE-CLEAR.md) — clear the
+     * first-life picture back to the zero id.
+     */
+    object Clear : FirstLifePictureTap
     /** Neither a folder nor a texture of this folder — the row is stale, and the tap sends nothing. */
     object Unknown : FirstLifePictureTap
 }
@@ -131,8 +159,12 @@ sealed interface FirstLifePictureTap {
  * even if an item somehow shared it. A non-texture item
  * is unknown, not a picture — the rows never list one,
  * so this is the stale-row guard, not a second filter.
+ * The clear row resolves first: its id is the sentinel
+ * no inventory entry can carry, so it can never be
+ * mistaken for a folder or a texture.
  */
 fun firstLifePictureTap(inventory: VrInventory, folderId: UUID, rowId: UUID): FirstLifePictureTap {
+    if (rowId == CLEAR_PICTURE_ROW_ID) return FirstLifePictureTap.Clear
     if (rowId in inventory.state.folders) return FirstLifePictureTap.Folder(rowId)
     val item = inventory.state.items[folderId]?.firstOrNull { it.id == rowId }
     if (item != null && item.assetType == TEXTURE_ASSET_TYPE && item.assetId != null) {
@@ -155,3 +187,14 @@ fun firstLifePictureTap(inventory: VrInventory, folderId: UUID, rowId: UUID): Fi
  */
 fun validateFirstLifePicture(entry: ProfileEntry, assetId: UUID): String? =
     if (assetId == entry.flImageId) "PICTURE UNCHANGED" else null
+
+/**
+ * Refuse a first-life picture clear that changes nothing
+ * — the grid's record already pictures nothing, so there
+ * is nothing to send (M6 step 102 —
+ * docs/M6-OWN-PROFILE-PICTURE-CLEAR.md). The comparison
+ * is by id: a zero `flImageId` is no picture, never a
+ * fetch.
+ */
+fun validateClearFirstLifePicture(entry: ProfileEntry): String? =
+    if (entry.flImageId == UUID(0, 0)) "NO PICTURE" else null

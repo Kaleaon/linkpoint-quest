@@ -3233,6 +3233,36 @@ class RegionConnect(
     }
 
     /**
+     * Clear our own profile picture (M6 own-profile
+     * edit, step 102 — docs/M6-OWN-PROFILE-PICTURE-CLEAR.md):
+     * the step-101 update's shape, with the zero id —
+     * the grid's own "no picture" — as the new profile
+     * picture, the whole record back with only that field
+     * new. The caller re-requests the profile so the
+     * panel shows the grid's record once it lands, and
+     * updates the cached entry's picture id first, so the
+     * box reads NO PICTURE the same frame (the step-99
+     * publish-toggle rule). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     */
+    fun clearOwnProfilePicture(entry: ProfileEntry): Boolean =
+        updateOwnProfilePicture(entry, UUID(0, 0))
+
+    /**
+     * Clear our own first-life picture (M6 own-profile
+     * edit, step 102 — docs/M6-OWN-PROFILE-PICTURE-CLEAR.md):
+     * the step-100 update's shape, with the zero id as
+     * the new first-life picture, the whole record back
+     * with only that field new. The caller re-requests
+     * the profile and updates the cached entry's
+     * first-life picture id first, the step-101 rule.
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun clearOwnFirstLifePicture(entry: ProfileEntry): Boolean =
+        updateOwnProfileFirstLifePicture(entry, UUID(0, 0))
+
+    /**
      * Ask the simulator for one object's properties (M6
      * object inspector, step 81 —
      * docs/M6-OBJECT-INSPECT.md): a reliable

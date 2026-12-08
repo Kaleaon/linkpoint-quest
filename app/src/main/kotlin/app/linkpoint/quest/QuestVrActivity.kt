@@ -247,6 +247,8 @@ import app.linkpoint.quest.xr.profileEditFirstLifePictureVisible
 import app.linkpoint.quest.xr.profileEditProfilePictureVisible
 import app.linkpoint.quest.xr.profilePictureRows
 import app.linkpoint.quest.xr.profilePictureTap
+import app.linkpoint.quest.xr.validateClearFirstLifePicture
+import app.linkpoint.quest.xr.validateClearProfilePicture
 import app.linkpoint.quest.xr.validateFirstLifePicture
 import app.linkpoint.quest.xr.validateProfilePicture
 import app.linkpoint.quest.xr.NoticeAttachment
@@ -4121,7 +4123,7 @@ class QuestVrActivity : Activity() {
             // when login carried none at all.
             val folderId = profilePictureFolderId ?: inventory.rootId
             val allRows = if (folderId != null) {
-                profilePictureRows(inventory, folderId)
+                profilePictureRows(inventory, folderId, profilePictureClearVisible())
             } else {
                 emptyList()
             }
@@ -4166,7 +4168,7 @@ class QuestVrActivity : Activity() {
             // when login carried none at all.
             val folderId = firstLifePictureFolderId ?: inventory.rootId
             val allRows = if (folderId != null) {
-                firstLifePictureRows(inventory, folderId)
+                firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
             } else {
                 emptyList()
             }
@@ -6601,7 +6603,7 @@ class QuestVrActivity : Activity() {
                 MoveFolderHit.Next -> {
                     val folderId = profilePictureFolderId ?: inventory.rootId
                     val rows = if (folderId != null) {
-                        profilePictureRows(inventory, folderId)
+                        profilePictureRows(inventory, folderId, profilePictureClearVisible())
                     } else {
                         emptyList()
                     }
@@ -6610,7 +6612,7 @@ class QuestVrActivity : Activity() {
                 }
                 is MoveFolderHit.FolderRow -> {
                     val folderId = profilePictureFolderId ?: inventory.rootId ?: return
-                    val rows = profilePictureRows(inventory, folderId)
+                    val rows = profilePictureRows(inventory, folderId, profilePictureClearVisible())
                     val page = profilePicturePage.coerceIn(
                         0, moveFolderPageCount(rows) - 1,
                     )
@@ -6619,6 +6621,7 @@ class QuestVrActivity : Activity() {
                     when (val tap = profilePictureTap(inventory, folderId, row.folderId)) {
                         is ProfilePictureTap.Folder -> openProfilePictureFolder(tap.folderId)
                         is ProfilePictureTap.Picture -> setProfilePictureFromPicker(tap.pick)
+                        ProfilePictureTap.Clear -> clearProfilePictureFromPicker()
                         ProfilePictureTap.Unknown -> return
                     }
                 }
@@ -6647,7 +6650,7 @@ class QuestVrActivity : Activity() {
                 MoveFolderHit.Next -> {
                     val folderId = firstLifePictureFolderId ?: inventory.rootId
                     val rows = if (folderId != null) {
-                        firstLifePictureRows(inventory, folderId)
+                        firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
                     } else {
                         emptyList()
                     }
@@ -6656,7 +6659,7 @@ class QuestVrActivity : Activity() {
                 }
                 is MoveFolderHit.FolderRow -> {
                     val folderId = firstLifePictureFolderId ?: inventory.rootId ?: return
-                    val rows = firstLifePictureRows(inventory, folderId)
+                    val rows = firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
                     val page = firstLifePicturePage.coerceIn(
                         0, moveFolderPageCount(rows) - 1,
                     )
@@ -6665,6 +6668,7 @@ class QuestVrActivity : Activity() {
                     when (val tap = firstLifePictureTap(inventory, folderId, row.folderId)) {
                         is FirstLifePictureTap.Folder -> openFirstLifePictureFolder(tap.folderId)
                         is FirstLifePictureTap.Picture -> setFirstLifePictureFromPicker(tap.pick)
+                        FirstLifePictureTap.Clear -> clearFirstLifePictureFromPicker()
                         FirstLifePictureTap.Unknown -> return
                     }
                 }
@@ -11801,6 +11805,144 @@ class QuestVrActivity : Activity() {
         profilePictureStatusError = false
         profilePictureLoadingFolder = null
         profileStatus = "PICTURE SAVED"
+        profileStatusError = false
+        profiles = profiles.markLoading(peer)
+        regionConnect?.requestProfile(peer)
+    }
+
+    /**
+     * Whether the profile picture picker's "CLEAR PICTURE"
+     * row shows (M6, step 102) — exactly while the open
+     * profile pictures one: the cached entry's `imageId`
+     * is not the zero id. The picker opens only on our
+     * own profile with a record on show, so a null peer
+     * or a missing entry reads as no picture to clear —
+     * the row never appears, never a no-op. The pixels
+     * provider, the NEXT page count and the row dispatch
+     * all read this one helper, so the rendered rows and
+     * the tapped rows can never disagree about the row.
+     */
+    private fun profilePictureClearVisible(): Boolean {
+        val entry = profilePeer?.let { profiles.entryFor(it) } ?: return false
+        return entry.imageId != UUID(0, 0)
+    }
+
+    /**
+     * Whether the first-life picture picker's "CLEAR
+     * PICTURE" row shows (M6, step 102) — exactly while
+     * the open profile pictures a first-life one: the
+     * cached entry's `flImageId` is not the zero id. The
+     * profile tab's rule, on the first-life field.
+     */
+    private fun firstLifePictureClearVisible(): Boolean {
+        val entry = profilePeer?.let { profiles.entryFor(it) } ?: return false
+        return entry.flImageId != UUID(0, 0)
+    }
+
+    /**
+     * Clears our own profile picture from its picker (M6,
+     * step 102 — docs/M6-OWN-PROFILE-PICTURE-CLEAR.md) —
+     * loop thread. The clear is the send, the publish
+     * toggles' one-tap shape: the region connect's
+     * `clearOwnProfilePicture` (a reliable
+     * AvatarPropertiesUpdate, Low 174, the whole record
+     * back with only the profile picture zeroed) goes
+     * out, the cached entry's picture id updates in place
+     * so the box reads NO PICTURE the same frame, the
+     * picker closes, and the profile says "PICTURE
+     * CLEARED" — then the profile re-asks, so the panel
+     * shows the grid's record once it lands (the
+     * dataserver sends no reply to an update). A clear of
+     * a picture already gone refuses with "NO PICTURE"
+     * and the picker stays open; a send with nowhere to
+     * go says "NOT CONNECTED" and the picker stays open
+     * too; a tap while a request is already in flight is
+     * inert — the publish toggle's guard — so a second
+     * clear can never stack two updates on one record.
+     */
+    private fun clearProfilePictureFromPicker() {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        val entry = profiles.entryFor(peer)
+        if (entry == null) {
+            profilePictureStatus = "NO PROFILE LOADED"
+            profilePictureStatusError = true
+            return
+        }
+        val refusal = validateClearProfilePicture(entry)
+        if (refusal != null) {
+            profilePictureStatus = refusal
+            profilePictureStatusError = true
+            return
+        }
+        if (profiles.isLoading(peer)) return
+        val sent = regionConnect?.clearOwnProfilePicture(entry) ?: false
+        if (!sent) {
+            profilePictureStatus = "NOT CONNECTED"
+            profilePictureStatusError = true
+            return
+        }
+        profiles = profiles.withEntry(entry.copy(imageId = UUID(0, 0)))
+        profilePictureOpen = false
+        profilePictureFolderId = null
+        profilePicturePage = 0
+        profilePictureStatus = ""
+        profilePictureStatusError = false
+        profilePictureLoadingFolder = null
+        profileStatus = "PICTURE CLEARED"
+        profileStatusError = false
+        profiles = profiles.markLoading(peer)
+        regionConnect?.requestProfile(peer)
+    }
+
+    /**
+     * Clears our own first-life picture from its picker
+     * (M6, step 102 — docs/M6-OWN-PROFILE-PICTURE-CLEAR.md)
+     * — loop thread. The profile picture clear's shape,
+     * on the first-life field: the region connect's
+     * `clearOwnFirstLifePicture` (a reliable
+     * AvatarPropertiesUpdate, Low 174, the whole record
+     * back with only the first-life picture zeroed) goes
+     * out, the cached entry's first-life picture id
+     * updates in place so the box reads NO PICTURE the
+     * same frame, the picker closes, and the profile says
+     * "PICTURE CLEARED" — then the profile re-asks. A
+     * clear of a picture already gone refuses with "NO
+     * PICTURE" and the picker stays open; a send with
+     * nowhere to go says "NOT CONNECTED" and the picker
+     * stays open too; a tap while a request is already in
+     * flight is inert.
+     */
+    private fun clearFirstLifePictureFromPicker() {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        val entry = profiles.entryFor(peer)
+        if (entry == null) {
+            firstLifePictureStatus = "NO PROFILE LOADED"
+            firstLifePictureStatusError = true
+            return
+        }
+        val refusal = validateClearFirstLifePicture(entry)
+        if (refusal != null) {
+            firstLifePictureStatus = refusal
+            firstLifePictureStatusError = true
+            return
+        }
+        if (profiles.isLoading(peer)) return
+        val sent = regionConnect?.clearOwnFirstLifePicture(entry) ?: false
+        if (!sent) {
+            firstLifePictureStatus = "NOT CONNECTED"
+            firstLifePictureStatusError = true
+            return
+        }
+        profiles = profiles.withEntry(entry.copy(flImageId = UUID(0, 0)))
+        firstLifePictureOpen = false
+        firstLifePictureFolderId = null
+        firstLifePicturePage = 0
+        firstLifePictureStatus = ""
+        firstLifePictureStatusError = false
+        firstLifePictureLoadingFolder = null
+        profileStatus = "PICTURE CLEARED"
         profileStatusError = false
         profiles = profiles.markLoading(peer)
         regionConnect?.requestProfile(peer)

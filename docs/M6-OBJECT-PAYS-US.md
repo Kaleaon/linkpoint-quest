@@ -1,6 +1,6 @@
 # M6, step 110 — an object paying us, named (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote `PENDING`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `a83bc38ab290542e8084a71d3b7779507162f6f3`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 109 taught the inspector to pay an object, but the
 other direction stayed unnamed: when an object pays the

@@ -265,6 +265,21 @@ object Msg {
      */
     val GroupRoleChanges = low(342)
     /**
+     * JoinGroupRequest (Low 343) + JoinGroupReply (Low
+     * 344): joining a group — ported from linkpoint-base
+     * Dec 8, 2026 (M6 step 117, docs/M6-GROUP-SEARCH.md);
+     * the android trunk carries neither id, so this file
+     * diverges from the trunk pin by those two lines until
+     * a trunk re-vendor brings them in. The numbers sit in
+     * the template's own group block (340–352, the step-54
+     * LeaveGroup proof: CreateGroupReply 340 …
+     * GroupProfileReply 352), and linkpoint-base ports
+     * them field-for-field (Wire.kt: JoinGroupRequest =
+     * low(343), JoinGroupReply = low(344)).
+     */
+    val JoinGroupRequest = low(343)
+    val JoinGroupReply = low(344)
+    /**
      * GroupRoleUpdate (Low 378): create / rename / delete a
      * group's roles — ported Dec 7, 2026 (M6 step 73,
      * docs/M6-GROUP-ROLE-EDIT.md); neither the android trunk

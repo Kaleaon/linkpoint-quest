@@ -288,6 +288,8 @@ sealed class Incoming {
     data class GroupRolesData(val groupId: UUID, val requestId: UUID, val roleCount: Int, val roles: List<GroupRole>) : Incoming()
     data class GroupNoticesListReply(val groupId: UUID, val notices: List<GroupNoticeSummary>) : Incoming()
     data class LeaveGroupReply(val groupId: UUID, val success: Boolean) : Incoming()
+    /** The dataserver's answer to a join (JoinGroupReply, Low 344). */
+    data class GroupJoined(val groupId: UUID, val success: Boolean) : Incoming()
     /** The dataserver's answer to an ejection (EjectGroupMemberReply, Low 346). */
     data class GroupMemberEjected(val groupId: UUID, val success: Boolean) : Incoming()
     data class ReplyTaskInventory(val taskId: UUID, val serial: Int, val filename: String) : Incoming()
@@ -2109,6 +2111,22 @@ object Messages {
         true,
     )
 
+    /**
+     * Join a group (JoinGroupRequest, Low 343, zerocoded).
+     * Ported field-for-field from linkpoint-base Dec 8,
+     * 2026 (M6 step 117, docs/M6-GROUP-SEARCH.md): the
+     * base's `ViewerSession.joinGroup` sends exactly this
+     * — AgentData + GroupData/GroupID, reliable, 48 body
+     * bytes — and the grid answers JoinGroupReply (Low
+     * 344). The vendored trunk carried neither the 343 id
+     * nor a builder, docs/SEAM.md.
+     */
+    fun joinGroupRequest(agentId: UUID, sessionId: UUID, groupId: UUID): Outgoing = Outgoing(
+        Msg.JoinGroupRequest,
+        agentData(agentId, sessionId).uuid(groupId).toByteArray(),
+        true,
+    )
+
     fun logoutRequest(agentId: UUID, sessionId: UUID) =
         Outgoing(Msg.LogoutRequest, agentData(agentId, sessionId).toByteArray(), true)
 
@@ -2634,6 +2652,17 @@ object Messages {
             Msg.LeaveGroupReply -> {
                 r.uuid() // AgentID
                 Incoming.LeaveGroupReply(groupId = r.uuid(), success = r.bool())
+            }
+            Msg.JoinGroupReply -> {
+                // The grid's answer to a join (JoinGroupReply,
+                // Low 344) — ported from linkpoint-base Dec 8,
+                // 2026 (M6 step 117, docs/M6-GROUP-SEARCH.md);
+                // the android trunk parses no inbound
+                // JoinGroupReply. AgentID, GroupID, success —
+                // the reply carries no name, so the caller
+                // matches it to the join in flight by group.
+                r.uuid() // AgentID
+                Incoming.GroupJoined(groupId = r.uuid(), success = r.bool())
             }
             Msg.ReplyTaskInventory -> Incoming.ReplyTaskInventory(
                 taskId = r.uuid(),

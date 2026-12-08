@@ -10,6 +10,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.llsd.LlsdBinary
 import app.linkpoint.core.llsd.LlsdDate
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.DirGroupResult
 import app.linkpoint.core.model.DirPeopleResult
 import app.linkpoint.core.model.GroupInfo
 import app.linkpoint.core.model.GroupMember
@@ -744,6 +745,25 @@ import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
+import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_SEARCH_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.GROUP_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.GroupSearchJoin
+import app.linkpoint.quest.xr.GroupSearchJoinTap
+import app.linkpoint.quest.xr.GroupSearchPanelHit
+import app.linkpoint.quest.xr.GroupSearchPanelLayout
+import app.linkpoint.quest.xr.GroupSearchPanelState
+import app.linkpoint.quest.xr.GroupSearchRow
+import app.linkpoint.quest.xr.GroupSearchSearch
+import app.linkpoint.quest.xr.groupSearchNameValid
+import app.linkpoint.quest.xr.groupSearchPageCount
+import app.linkpoint.quest.xr.groupSearchPageRows
+import app.linkpoint.quest.xr.groupSearchRowText
+import app.linkpoint.quest.xr.groupSearchTimedOut
+import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.core.model.GroupNoticeSummary
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GROUP_NOTICE_BODY_MAX_LINES
@@ -3416,7 +3436,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "1477ede68d9cf863a2cf8e6a1e5ca507ed29a7ab"
+        gitBlobSha(bytes) == "08a3b20c6d9f932306538d16a92d8eda90b686c9"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3424,7 +3444,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "ec8176ef7ffa203bf0d67c5de2b1f3e8456dbe4b"
+        gitBlobSha(bytes) == "7fa38b291670d27bd9055e5c4bb3b7398a486d98"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -31622,6 +31642,310 @@ fun main(args: Array<String>) {
         !full.contentEquals(groupOff) && !full.contentEquals(everyoneOff) &&
             !full.contentEquals(nextOwnerOff) && !groupOff.contentEquals(everyoneOff) &&
             !groupOff.contentEquals(nextOwnerOff) && !everyoneOff.contentEquals(nextOwnerOff)
+    }
+
+    // --- 171. M6, step 117 — group directory search from VR
+    // (docs/M6-GROUP-SEARCH.md): the named later chunk from
+    // step 104 — search for a group by name from the
+    // membership list and join it from a result row. The
+    // search rides the same DirFindQuery (Low 31) the people
+    // search rides, flags GROUPS = 16 (step 104 proved the
+    // builder and the reply decode); the join is a new port
+    // — JoinGroupRequest (Low 343) + JoinGroupReply (Low
+    // 344), the vendored trunk carrying neither id. The wire
+    // numbers below are the true run, proven in the step doc
+    // (base Wire.kt + Messages.kt + ViewerSession.kt, the
+    // GroupCodecTest round trip, the template's own group
+    // block 340–352).
+    check("groupSearchNameValid refuses a blank name and accepts a typed one") {
+        !groupSearchNameValid("") && !groupSearchNameValid("   ") && groupSearchNameValid("Builders")
+    }
+    check("group search name cap is the SL wiki maximum group name, 35 single-byte characters") {
+        GROUP_SEARCH_NAME_MAX_LENGTH == 35
+    }
+    check("groupSearchTimedOut waits the base's fifteen seconds, and no search never times out") {
+        val search = GroupSearchSearch(UUID.randomUUID(), "Builders", 1_000L)
+        !groupSearchTimedOut(search, 1_000L + GROUP_SEARCH_TIMEOUT_MS - 1) &&
+            groupSearchTimedOut(search, 1_000L + GROUP_SEARCH_TIMEOUT_MS) &&
+            groupSearchTimedOut(search, 1_000L + GROUP_SEARCH_TIMEOUT_MS + 1) &&
+            !groupSearchTimedOut(null, 1_000L + GROUP_SEARCH_TIMEOUT_MS + 1) &&
+            GROUP_SEARCH_TIMEOUT_MS == 15_000L
+    }
+    check("group search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
+        GROUP_SEARCH_STATUS_SEARCHING == "SEARCHING..." && GROUP_SEARCH_STATUS_NO_ANSWER == "NO ANSWER"
+    }
+    check("groupSearchRowText names the group with its member count, singular for one") {
+        groupSearchRowText("Builders", 42, false, false, false) == "Builders (42 members)" &&
+            groupSearchRowText("Builders", 1, false, false, false) == "Builders (1 member)" &&
+            groupSearchRowText("Builders", 0, false, false, false) == "Builders (0 members)"
+    }
+    check("groupSearchRowText marks a member row, a join-pending row, and a joining row") {
+        groupSearchRowText("Builders", 42, true, false, false) == "Builders (42 members) (MEMBER)" &&
+            groupSearchRowText("Builders", 42, false, true, false) == "Builders (42 members) (JOIN?)" &&
+            groupSearchRowText("Builders", 42, false, false, true) == "Builders (42 members) (JOINING)"
+    }
+    check("groupSearchJoin arms on the first tap and confirms on the second, re-targeting on another group") {
+        val (arm, first) = GroupSearchJoin().tap(chatOther)
+        val (_, confirm) = arm.tap(chatOther)
+        val (reArm, reFirst) = arm.tap(dialogId(5))
+        first == GroupSearchJoinTap.FirstTap(chatOther) &&
+            arm.pendingId == chatOther &&
+            confirm == GroupSearchJoinTap.Confirm(chatOther) &&
+            reFirst == GroupSearchJoinTap.FirstTap(dialogId(5)) &&
+            reArm.pendingId == dialogId(5)
+    }
+    check("groupSearchJoin disarms and clears the pending mark") {
+        val arm = GroupSearchJoin(pendingId = chatOther)
+        arm.disarm() == GroupSearchJoin.EMPTY && arm.clearPending() == GroupSearchJoin()
+    }
+    check("groupSearchPageCount and groupSearchPageRows page at nine") {
+        val results = (0 until 20).map {
+            DirGroupResult(dialogId(it), "Group $it", it, it.toFloat())
+        }
+        GROUP_SEARCH_PANEL_VISIBLE_ROWS == 9 &&
+            groupSearchPageCount(results) == 3 &&
+            groupSearchPageRows(results, 0).size == 9 &&
+            groupSearchPageRows(results, 1).size == 9 &&
+            groupSearchPageRows(results, 2).size == 2 &&
+            groupSearchPageRows(results, 2).first().groupName == "Group 18" &&
+            groupSearchPageCount(emptyList()) == 1 &&
+            groupSearchPageRows(emptyList(), 0).isEmpty()
+    }
+    check("dirFindQuery builds a reliable 66-byte DirFindQuery with the groups flags") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.dirFindQuery(agent, session, queryId, "Builders", DIR_FIND_FLAGS_GROUPS, 0)
+        val r = WireReader(out.body)
+        out.id == Msg.DirFindQuery && out.reliable && out.body.size == 66 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == queryId &&
+            r.str1() == "Builders" && r.u32() == 16L && r.s32() == 0 && r.remaining == 0
+    }
+    check("joinGroupRequest builds a reliable 48-byte JoinGroupRequest field-for-field") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val groupId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val out = Messages.joinGroupRequest(agent, session, groupId)
+        val r = WireReader(out.body)
+        out.id == Msg.JoinGroupRequest && out.reliable && out.body.size == 48 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == groupId && r.remaining == 0
+    }
+    check("join group numbers sit four below the leave numbers: JoinGroupRequest 343, JoinGroupReply 344") {
+        (Msg.JoinGroupRequest and 0xFFFF) == 343 && (Msg.JoinGroupReply and 0xFFFF) == 344 &&
+            Msg.JoinGroupRequest == Msg.LeaveGroupRequest - 4 &&
+            Msg.JoinGroupReply == Msg.LeaveGroupReply - 4 &&
+            Msg.DirGroupsReply == Msg.DirPeopleReply + 2
+    }
+    check("Messages.parse decodes JoinGroupReply field-for-field, success and refusal") {
+        val groupId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val yes = Messages.parse(
+            Msg.JoinGroupReply,
+            WireWriter().uuid(chatOwn).uuid(groupId).bool(true).toByteArray(),
+        )
+        val no = Messages.parse(
+            Msg.JoinGroupReply,
+            WireWriter().uuid(chatOwn).uuid(groupId).bool(false).toByteArray(),
+        )
+        yes is Incoming.GroupJoined && yes.groupId == groupId && yes.success &&
+            no is Incoming.GroupJoined && no.groupId == groupId && !no.success
+    }
+    check("Messages.parse decodes DirGroupsReply field-for-field and skips a zero-UUID or blank-name hit") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(4)
+            .uuid(chatOther).str1("Builders").s32(42).f32(1.0f)
+            .uuid(UUID(0, 0)).str1("Ghost").s32(0).f32(0.0f)
+            .uuid(dialogId(5)).str1("").s32(7).f32(2.0f)
+            .uuid(dialogId(6)).str1("Sen's Group").s32(1).f32(3.0f)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirGroupsReply, body)
+        parsed is Incoming.DirGroupsReply && parsed.queryId == queryId &&
+            parsed.results.size == 2 &&
+            parsed.results[0].groupId == chatOther &&
+            parsed.results[0].groupName == "Builders" && parsed.results[0].members == 42 &&
+            parsed.results[0].searchOrder == 1.0f &&
+            parsed.results[1].groupId == dialogId(6) &&
+            parsed.results[1].groupName == "Sen's Group" && parsed.results[1].members == 1 &&
+            parsed.results[1].searchOrder == 3.0f
+    }
+    check("searchGroupsByName sends a reliable DirFindQuery with flags 16 and returns its query id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val queryId = rc.searchGroupsByName("Builders")
+        val msg = created[0].sent.firstOrNull { it.id == Msg.DirFindQuery }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && queryId != null &&
+            msg != null && msg.reliable && msg.body.size == 66 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == queryId && r?.str1() == "Builders" &&
+            r?.u32() == 16L && r?.s32() == 0 && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("searchGroupsByName before connect and for a blank name sends nothing") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val blank = rc.searchGroupsByName("   ")
+        val noQuery = created[0].sent.none { it.id == Msg.DirFindQuery }
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
+        val coldOk = cold.searchGroupsByName("Builders") == null && coldCreated.isEmpty()
+        cold.disconnect()
+        result is RegionConnectResult.Connected && blank == null && noQuery && coldOk
+    }
+    check("joinGroup sends a reliable JoinGroupRequest and returns true") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val groupId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val sent = rc.joinGroup(groupId)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.JoinGroupRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == groupId && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("joinGroup before connect sends nothing and returns false") {
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(coldCreated))
+        val sent = cold.joinGroup(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        val ok = !sent && coldCreated.isEmpty()
+        cold.disconnect()
+        ok
+    }
+    check("region connect delivers DirGroupsReply to its listener, and a null listener drops it") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        fun groupsReplyBody(): ByteArray =
+            WireWriter().uuid(chatOwn).uuid(queryId).u8(2)
+                .uuid(chatOther).str1("Builders").s32(42).f32(1.0f)
+                .uuid(dialogId(5)).str1("Sen's Group").s32(1).f32(3.0f)
+                .toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.DirGroupsReply>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupSearchResults = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.DirGroupsReply, groupsReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 1 && seen[0].queryId == queryId &&
+            seen[0].results.map { it.groupName } == listOf("Builders", "Sen's Group") &&
+            seen[0].results[0].groupId == chatOther && seen[0].results[0].members == 42
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.DirGroupsReply, groupsReplyBody())
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("region connect delivers GroupJoined to its listener, and a null listener drops it") {
+        val groupId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        fun joinedBody(success: Boolean): ByteArray =
+            WireWriter().uuid(chatOwn).uuid(groupId).bool(success).toByteArray()
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Incoming.GroupJoined>()
+        val rc = RegionConnect(
+            feedSession(), scope, connectFactory(created),
+            onGroupJoined = { seen += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        created[0].emitReceived(Msg.JoinGroupReply, joinedBody(true))
+        created[0].emitReceived(Msg.JoinGroupReply, joinedBody(false))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        val ok = result is RegionConnectResult.Connected &&
+            seen.size == 2 && seen[0].groupId == groupId && seen[0].success &&
+            seen[1].groupId == groupId && !seen[1].success
+        rc.disconnect(); scope.cancel()
+        val coldCreated = mutableListOf<FakeRegionCircuit>()
+        val coldScope = connectScope()
+        val cold = RegionConnect(feedSession(), coldScope, connectFactory(coldCreated))
+        val coldResult = runBlocking { cold.connect(connectFacts()) }
+        coldCreated[0].emitReceived(Msg.JoinGroupReply, joinedBody(true))
+        runBlocking { kotlinx.coroutines.delay(200) }
+        cold.disconnect(); coldScope.cancel()
+        ok && coldResult is RegionConnectResult.Connected
+    }
+    check("membership list SEARCH button sits top-right in the title row, and the title row beside it is no hit") {
+        MembershipPanelLayout.hitAt(0.85f, 0.06f) == MembershipPanelHit.Search &&
+            MembershipPanelLayout.hitAt(0.70f, 0.06f) == null
+    }
+    check("membership list render lights the SEARCH button while the search flow is armed") {
+        val plain = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST), 1024, 512,
+        )
+        val armed = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST, searchArmed = true), 1024, 512,
+        )
+        !plain.contentEquals(armed)
+    }
+    check("group search panel hits a row, PREV, NEXT and BACK, and no hit on the title or status line") {
+        GroupSearchPanelLayout.hitAt(0.5f, 0.12f) == GroupSearchPanelHit.Row(0) &&
+            GroupSearchPanelLayout.hitAt(0.16f, 0.81f) == GroupSearchPanelHit.Prev &&
+            GroupSearchPanelLayout.hitAt(0.84f, 0.81f) == GroupSearchPanelHit.Next &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.81f) == GroupSearchPanelHit.Back &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.95f) == null
+    }
+    check("group search render shows SEARCHING... while searching and NO GROUPS FOUND when empty") {
+        val searching = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(searching = true), 1024, 512,
+        )
+        val empty = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(searching = false), 1024, 512,
+        )
+        val oneRow = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(chatOther, "Builders", 42)),
+            ), 1024, 512,
+        )
+        !searching.contentEquals(empty) && !empty.contentEquals(oneRow) &&
+            !searching.contentEquals(oneRow)
+    }
+    check("group search render dims a member row and a joining row against a plain row") {
+        val plain = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(chatOther, "Builders", 42)),
+            ), 1024, 512,
+        )
+        val member = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(chatOther, "Builders", 42, isMember = true)),
+            ), 1024, 512,
+        )
+        val joining = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(chatOther, "Builders", 42, joining = true)),
+            ), 1024, 512,
+        )
+        val pending = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(chatOther, "Builders", 42, joinPending = true)),
+            ), 1024, 512,
+        )
+        !plain.contentEquals(member) && !plain.contentEquals(joining) &&
+            !plain.contentEquals(pending) && !member.contentEquals(joining)
+    }
+    check("GROUP_SEARCH_NAME has no form rect and its label reads NAME") {
+        LoginFormLayout.rect(LoginFormField.GROUP_SEARCH_NAME) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_SEARCH_NAME !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_SEARCH_NAME) == "NAME"
     }
 
     println()

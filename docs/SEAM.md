@@ -460,7 +460,13 @@ Dec 4, 2026 — the remote main head read this run).
   `ClassifiedDelete` corrected 48 → 46. The decode arms
   were already field-for-field right; only the numbers
   moved. New blob
-  `1477ede68d9cf863a2cf8e6a1e5ca507ed29a7ab`.
+  `1477ede68d9cf863a2cf8e6a1e5ca507ed29a7ab`. The blob moved
+  again Dec 8, 2026 (M6 step 117): the file now also carries
+  `Msg.JoinGroupRequest` (Low 343) / `Msg.JoinGroupReply`
+  (Low 344), ported from linkpoint-base — the android trunk
+  carries neither id — same divergence class as the step-16
+  port. New blob
+  `08a3b20c6d9f932306538d16a92d8eda90b686c9`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -590,7 +596,14 @@ Dec 4, 2026 — the remote main head read this run).
   numbers 36 / 38 / 40); `dirClassifiedQuery` stays, its
   message (Low 39) being real — same divergence class as
   the step-16 port. New blob
-  `ec8176ef7ffa203bf0d67c5de2b1f3e8456dbe4b`.
+  `ec8176ef7ffa203bf0d67c5de2b1f3e8456dbe4b`. The blob moved
+  again Dec 8, 2026 (M6 step 117): the file now also carries
+  `joinGroupRequest` (Low 343) + `Incoming.GroupJoined` + its
+  decode arm, ported field-for-field from linkpoint-base —
+  the android trunk carries no builder for it and parses no
+  inbound JoinGroupReply — same divergence class as the
+  step-16 port. New blob
+  `7fa38b291670d27bd9055e5c4bb3b7398a486d98`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

@@ -215,9 +215,13 @@ no torn reads.
 - A custom message for the by-name offer — that stays
   the profile arm (step 80); the by-name offer always
   sends the flat viewer's default.
-- Group / places / events directory search from VR —
-  the builder rides the same DirFindQuery with
-  different flags, but no view exposes them yet.
+- Group directory search from VR landed as step 117
+  (docs/M6-GROUP-SEARCH.md): SEARCH on the membership
+  list, the same DirFindQuery with flags GROUPS = 16, and
+  the two-tap join from a result row. Places / events
+  directory search is still owed — the builder rides the
+  same DirFindQuery with different flags, but no view
+  exposes them yet.
 - Friend request / offer flows naming the rights they
   ask for (the step-80 offer doc's later chunk).
 - First run on a Quest.

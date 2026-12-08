@@ -270,6 +270,17 @@ enum class LoginFormField {
      */
     FRIEND_ADD_NAME,
     /**
+     * The group-search draft (M6 step 117) — the VR
+     * keyboard's field when it types the name to search
+     * the group directory for. Same discipline as
+     * FRIEND_ADD_NAME: no form rect, opened from the
+     * membership list, never from a form tap. A separate
+     * field from FRIEND_ADD_NAME so the two search drafts
+     * never share state — a group name typed after a
+     * friend's name starts blank, not prefilled with it.
+     */
+    GROUP_SEARCH_NAME,
+    /**
      * The own-about draft (M6 step 86) — the VR
      * keyboard's field when it types our own profile's
      * new about text. Same discipline as CHAT: no form
@@ -406,6 +417,7 @@ object LoginFormLayout {
         LoginFormField.LURE_MESSAGE -> "MESSAGE"
         LoginFormField.FRIEND_MESSAGE -> "MESSAGE"
         LoginFormField.FRIEND_ADD_NAME -> "NAME"
+        LoginFormField.GROUP_SEARCH_NAME -> "NAME"
         LoginFormField.PROFILE_ABOUT -> "ABOUT"
         LoginFormField.PROFILE_URL -> "URL"
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
@@ -413,7 +425,7 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -431,6 +443,7 @@ object LoginFormLayout {
                 it != LoginFormField.LURE_MESSAGE &&
                 it != LoginFormField.FRIEND_MESSAGE &&
                 it != LoginFormField.FRIEND_ADD_NAME &&
+                it != LoginFormField.GROUP_SEARCH_NAME &&
                 it != LoginFormField.PROFILE_ABOUT &&
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
@@ -546,6 +559,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the friends list, M6 step 104).
         LoginFormField.FRIEND_ADD_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP SEARCH NAME has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the membership list, M6 step 117).
+        LoginFormField.GROUP_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // PROFILE ABOUT has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 86).

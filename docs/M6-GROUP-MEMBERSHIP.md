@@ -112,12 +112,16 @@ owner cannot leave, per the wiki.
 
 ## What is NOT here
 
-Joining a group is not here: the invitation answer
-(step 51) is the join path, and the grid is expected to
-send a fresh AgentGroupDataUpdate after a membership
-change — until it does, a newly-joined group is missing
-from this list while its sessions still open from its
-first line. Activating a group (the group tag,
+Joining a group from a search result landed as step 117
+(docs/M6-GROUP-SEARCH.md): SEARCH in the title row opens
+the group-directory search over the list, and a row tap
+arms the join for that group — a second tap sends the
+JoinGroupRequest (Low 343) — while the invitation answer
+(step 51) stays the other join path, and the grid is
+expected to send a fresh AgentGroupDataUpdate after a
+membership change — until it does, a newly-joined group is
+missing from this list while its sessions still open from
+its first line. Activating a group (the group tag,
 `ActivateGroup`, Low 368) landed as step 56
 (docs/M6-GROUP-ACTIVATE.md): ACTIVATE beside LEAVE on
 the detail's composer row, the zero UUID clearing the

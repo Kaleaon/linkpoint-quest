@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.DirGroupResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
@@ -386,6 +387,22 @@ import app.linkpoint.quest.xr.MembershipRow
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.GroupSearchJoin
+import app.linkpoint.quest.xr.GroupSearchJoinTap
+import app.linkpoint.quest.xr.GroupSearchPanelHit
+import app.linkpoint.quest.xr.GroupSearchPanelLayout
+import app.linkpoint.quest.xr.GroupSearchPanelState
+import app.linkpoint.quest.xr.GroupSearchReply
+import app.linkpoint.quest.xr.GroupSearchRow
+import app.linkpoint.quest.xr.GroupSearchSearch
+import app.linkpoint.quest.xr.groupSearchNameValid
+import app.linkpoint.quest.xr.groupSearchPageCount
+import app.linkpoint.quest.xr.groupSearchPageRows
+import app.linkpoint.quest.xr.groupSearchTimedOut
+import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.GroupMembersDetailHit
 import app.linkpoint.quest.xr.GroupMembersDetailLayout
@@ -1315,6 +1332,58 @@ class QuestVrActivity : Activity() {
     private var friendAddSearch: FriendAddSearch? = null
     @Volatile
     private var friendAddReply: FriendAddReply? = null
+
+    /**
+     * The group-search flow on the membership list (M6
+     * step 117 — docs/M6-GROUP-SEARCH.md): whether SEARCH
+     * is latched and the name draft the VR keyboard types,
+     * plus the search in flight, the reply it stashed, and
+     * the join state. Loop-thread only, like the
+     * friend-add arm — except the search, the reply and the
+     * open flag, which are @Volatile: the region scope
+     * clears the search when the reply lands and stashes
+     * the resolved reply, while the loop thread writes the
+     * search when it goes out and applies the reply (and
+     * ages the search out) on the frame tick, so one write
+     * swaps the whole value — no torn reads. The first
+     * SEARCH tap latches the arm and opens the keyboard on
+     * GROUP_SEARCH_NAME for the name (the draft starts
+     * blank); DONE returns with the draft standing; the
+     * second SEARCH tap sends the group-directory search.
+     * A result-row tap arms the join for that group (a
+     * second tap on the same row sends the
+     * JoinGroupRequest); a tap on another row re-arms
+     * there; a tap on a group the wearer is already in
+     * refuses "ALREADY A MEMBER" and arms nothing. The
+     * join in flight is the group id and its name — the
+     * name is cached here because the reply carries no
+     * name, and only it lets the status name the group.
+     * Closing the membership list (BACK, or the chat panel)
+     * closes the search view and clears the draft, the
+     * search, the reply and the join arm, so a standing
+     * name or a standing arm can never fire later by
+     * surprise; a fresh login clears it too.
+     */
+    private var groupSearchArmed: Boolean = false
+    private var groupSearchDraft: String = ""
+    private var groupSearchCursor: Int = 0
+    @Volatile
+    private var groupSearchSearch: GroupSearchSearch? = null
+    @Volatile
+    private var groupSearchReply: GroupSearchReply? = null
+    @Volatile
+    private var groupSearchOpen: Boolean = false
+    private var groupSearchResults: List<DirGroupResult> = emptyList()
+    private var groupSearchPage: Int = 0
+    private var groupSearchStatus: String = ""
+    private var groupSearchStatusError: Boolean = false
+    private var groupSearchJoin: GroupSearchJoin = GroupSearchJoin()
+    private var joiningGroupId: UUID? = null
+    private var joiningGroupName: String = ""
+
+    /** The last search-view pixels and the last panel state rendered from them. */
+    private var lastGroupSearchPixels: ByteArray? = null
+    private var lastGroupSearchState: GroupSearchPanelState? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -3866,6 +3935,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.LURE_MESSAGE -> lureDraft
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
+                    LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
@@ -3897,6 +3967,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.LURE_MESSAGE -> lureCursor
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
+                    LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
@@ -4914,6 +4985,46 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (groupSearchOpen) {
+            // The group-search view (M6, step 117): the grid's
+            // last answer to the group-directory search, read
+            // from the live values each frame, so a reply
+            // landing while the view is open replaces the rows
+            // at once, and a row whose group left the answer
+            // falls back to nothing, never a dead join. The
+            // search view sits above the membership list, which
+            // stays open underneath it — this branch is checked
+            // first, so the search view wins while it is open.
+            val search = groupSearchSearch
+            val searching = search != null
+            val rows = groupSearchPageRows(groupSearchResults, groupSearchPage).map {
+                GroupSearchRow(
+                    id = it.groupId,
+                    displayName = it.groupName,
+                    memberCount = it.members,
+                    isMember = groupMembership.member(it.groupId) != null,
+                    joinPending = groupSearchJoin.pendingId == it.groupId,
+                    joining = joiningGroupId == it.groupId,
+                )
+            }
+            val state = GroupSearchPanelState(
+                rows = rows,
+                page = groupSearchPage.coerceIn(0, groupSearchPageCount(groupSearchResults) - 1),
+                pageCount = groupSearchPageCount(groupSearchResults),
+                hover = hover,
+                status = groupSearchStatus,
+                statusError = groupSearchStatusError,
+                searching = searching,
+            )
+            val cached = lastGroupSearchPixels
+            if (cached != null && lastGroupSearchState == state) return cached
+            val pixels = renderGroupSearchPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastGroupSearchPixels = pixels
+            lastGroupSearchState = state
+            return pixels
+        }
         if (groupMembershipOpen) {
             // The membership view (M6, step 55): the membership
             // list, or one group's detail when one is open —
@@ -5005,6 +5116,10 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = membershipStatus,
                     statusError = membershipStatusError,
+                    // SEARCH (M6 step 117): lit while the group-search
+                    // arm is live, so the membership list says the
+                    // search flow's state without the status line.
+                    searchArmed = groupSearchArmed,
                 )
             }
             val cached = lastMembershipPixels
@@ -7858,6 +7973,60 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The group-search view (M6, step 117): the grid's
+        // answer to the group-directory search, over the
+        // membership list — the click goes to its hits
+        // instead, and never to the keyboard while the
+        // keyboard is down (SEARCH opens the keyboard on
+        // GROUP_SEARCH_NAME — while it is up the keyboard
+        // block above owns the clicks). A row tap arms the
+        // join for that group; a second tap on the same row
+        // sends the JoinGroupRequest; a tap on another row
+        // re-arms there; a tap on a group the wearer is
+        // already in refuses "ALREADY A MEMBER" and arms
+        // nothing; a join in flight makes the tap inert.
+        // PREV / NEXT walk the pages (a no-op past either
+        // end); BACK closes the search view back to the
+        // membership list.
+        if (groupSearchOpen && keyboardField == null) {
+            val hit = GroupSearchPanelLayout.hitAt(click.u, click.v) ?: return
+            when (hit) {
+                is GroupSearchPanelHit.Row -> {
+                    val rows = groupSearchPageRows(groupSearchResults, groupSearchPage)
+                    val row = rows.getOrNull(hit.index) ?: return
+                    if (joiningGroupId != null) return
+                    if (groupMembership.member(row.groupId) != null) {
+                        groupSearchStatus = "ALREADY A MEMBER"
+                        groupSearchStatusError = true
+                        groupSearchJoin = groupSearchJoin.clearPending()
+                        return
+                    }
+                    val (arm, tap) = groupSearchJoin.tap(row.groupId)
+                    groupSearchJoin = arm
+                    when (tap) {
+                        is GroupSearchJoinTap.FirstTap -> {
+                            groupSearchStatus = ""
+                            groupSearchStatusError = false
+                        }
+                        is GroupSearchJoinTap.Confirm -> {
+                            groupSearchJoin = groupSearchJoin.clearPending()
+                            joinGroup(row.groupId, row.groupName)
+                        }
+                    }
+                }
+                GroupSearchPanelHit.Prev -> {
+                    groupSearchPage = (groupSearchPage - 1).coerceAtLeast(0)
+                    groupSearchJoin = groupSearchJoin.clearPending()
+                }
+                GroupSearchPanelHit.Next -> {
+                    groupSearchPage = (groupSearchPage + 1)
+                        .coerceAtMost(groupSearchPageCount(groupSearchResults) - 1)
+                    groupSearchJoin = groupSearchJoin.clearPending()
+                }
+                GroupSearchPanelHit.Back -> clearGroupSearch()
+            }
+            return
+        }
         // The membership view (M6, step 55): the membership
         // list, or one group's detail — the click goes to its
         // hits instead, and never to the keyboard while the
@@ -7994,6 +8163,29 @@ class QuestVrActivity : Activity() {
             }
             when (val hit = MembershipPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
+                MembershipPanelHit.Search -> {
+                    // SEARCH (M6, step 117): opens the group
+                    // search — the first tap latches the arm and
+                    // opens the keyboard on GROUP_SEARCH_NAME for
+                    // the name (the draft starts blank); DONE
+                    // returns with the draft standing; the second
+                    // tap sends the group-directory search. A
+                    // search in flight makes the tap inert — the
+                    // wearer waits for the grid, never queues a
+                    // second search behind the first.
+                    if (groupSearchSearch != null) return
+                    if (!groupSearchArmed) {
+                        groupSearchArmed = true
+                        groupSearchDraft = ""
+                        groupSearchCursor = 0
+                        this.keyboardField = LoginFormField.GROUP_SEARCH_NAME
+                        keyboard.reset()
+                        membershipStatus = "TYPE A NAME"
+                        membershipStatusError = false
+                    } else {
+                        searchGroupsByName()
+                    }
+                }
                 MembershipPanelHit.Back -> {
                     // BACK to the group list — the leave arm's
                     // pending mark goes with the view, and the
@@ -8009,6 +8201,10 @@ class QuestVrActivity : Activity() {
                     groupPayMemoDraft = ""
                     groupPayMemoCursor = 0
                     membershipStatus = ""
+                    // The search flow goes with the view (M6 step
+                    // 117) — a standing name or a standing arm
+                    // can never fire later by surprise.
+                    clearGroupSearch()
                 }
                 MembershipPanelHit.Prev -> {
                     if (membershipPage > 0) membershipPage--
@@ -9191,6 +9387,19 @@ class QuestVrActivity : Activity() {
                         }
                         friendListStatusError = !friendAddNameValid(friendAddDraft)
                     }
+                    if (keyboardField == LoginFormField.GROUP_SEARCH_NAME) {
+                        // DONE on the group-search-name keyboard returns
+                        // to the membership list with the draft
+                        // standing: the status names the group to
+                        // search for, so the wearer sees the name
+                        // before tapping SEARCH — or the refusal, when
+                        // the draft cannot be searched.
+                        membershipStatus = when {
+                            !groupSearchNameValid(groupSearchDraft) -> "TYPE A NAME"
+                            else -> "SEARCH ${groupSearchDraft.trim()}"
+                        }
+                        membershipStatusError = !groupSearchNameValid(groupSearchDraft)
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
                         // the profile view with the draft standing
@@ -9633,6 +9842,20 @@ class QuestVrActivity : Activity() {
                         friendAddCursor = result.cursor.coerceAtMost(friendAddDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_SEARCH_NAME) {
+                        // The group-search-name draft is the same, on the
+                        // GROUP_SEARCH_NAME field (M6 step 117): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the membership list, not the form. The
+                        // draft is trimmed to the longest group name
+                        // as it is typed, so the name the wearer
+                        // sees is the name the grid gets.
+                        val result = applyKeyboardEdit(groupSearchDraft, groupSearchCursor, edit) ?: return
+                        groupSearchDraft = result.text.take(GROUP_SEARCH_NAME_MAX_LENGTH)
+                        groupSearchCursor = result.cursor.coerceAtMost(groupSearchDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // The own-about draft is the same, on the
                         // PROFILE_ABOUT field (M6 step 86): the edit
@@ -9898,6 +10121,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the friends
                 // list, never from a form tap.
                 LoginFormField.FRIEND_ADD_NAME -> {}
+                // GROUP SEARCH NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 117):
+                // the keyboard opens on it from the membership
+                // list, never from a form tap.
+                LoginFormField.GROUP_SEARCH_NAME -> {}
                 // PROFILE ABOUT is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 86):
                 // the keyboard opens on it from the profile
@@ -11078,6 +11306,48 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the group-search reply and ages the search
+     * out (M6 step 117 — docs/M6-GROUP-SEARCH.md) — loop
+     * thread, on the frame tick, the same shape as
+     * onFriendAddTick: the region scope stashes the
+     * resolved reply when it lands; this tick picks it up
+     * on the next frame and applies it — the results replace
+     * the rows at once, in the grid's order, and the view
+     * says "NO GROUPS FOUND" when the grid answered with
+     * none — then a search that outlives its fifteen
+     * seconds ages out with "NO ANSWER" and the pending
+     * search clears, so the wearer retries. A reply stashed
+     * while the search view was open applies even though
+     * the tick runs a frame later; closing the view clears
+     * the stash, so a late reply for a closed view never
+     * replaces the rows. The reply's query id is matched to
+     * the pending search first: a reply for a search that
+     * already timed out or closed is dropped, never applied.
+     */
+    private fun onGroupSearchTick() {
+        val reply = groupSearchReply
+        if (reply != null) {
+            groupSearchReply = null
+            val pending = groupSearchSearch
+            if (pending != null && reply.queryId == pending.queryId) {
+                groupSearchSearch = null
+                groupSearchResults = reply.results
+                groupSearchPage = 0
+                groupSearchJoin = groupSearchJoin.clearPending()
+                groupSearchStatus = if (reply.results.isEmpty()) "NO GROUPS FOUND" else ""
+                groupSearchStatusError = false
+            }
+            return
+        }
+        val pending = groupSearchSearch
+        if (pending != null && groupSearchTimedOut(pending, System.currentTimeMillis())) {
+            groupSearchSearch = null
+            groupSearchStatus = GROUP_SEARCH_STATUS_NO_ANSWER
+            groupSearchStatusError = true
+        }
+    }
+
+    /**
      * Closes the object inspector (M6 step 81) — loop thread.
      * The panel hides with it when the inspector summoned it;
      * when the inspector opened over a panel that was already
@@ -11799,6 +12069,110 @@ class QuestVrActivity : Activity() {
         friendAddCursor = 0
         friendListStatus = FRIEND_ADD_STATUS_SEARCHING
         friendListStatusError = false
+    }
+
+    /**
+     * Clears the group-search flow (M6 step 117) — loop
+     * thread. The search view closes, the arm disarms and
+     * the draft, the search, the reply, the results and the
+     * join arm clear together: a standing name or a standing
+     * arm can never fire later by surprise, and a reply
+     * landing after the close finds no pending search and
+     * drops. Called from every site that closes the
+     * membership list (the search view's BACK, the
+     * membership list's BACK, the chat panel closing, a
+     * fresh login).
+     */
+    private fun clearGroupSearch() {
+        groupSearchOpen = false
+        groupSearchArmed = false
+        groupSearchDraft = ""
+        groupSearchCursor = 0
+        groupSearchSearch = null
+        groupSearchReply = null
+        groupSearchResults = emptyList()
+        groupSearchPage = 0
+        groupSearchStatus = ""
+        groupSearchStatusError = false
+        groupSearchJoin = groupSearchJoin.clearPending()
+        joiningGroupId = null
+        joiningGroupName = ""
+    }
+
+    /**
+     * Sends the group-directory search for the typed name
+     * (M6 step 117 — docs/M6-GROUP-SEARCH.md) — loop
+     * thread, the second SEARCH tap. A blank draft refuses
+     * with "TYPE A NAME" and stays armed, so the wearer
+     * types the name instead of searching nothing; a search
+     * already in flight makes the tap inert (the button
+     * stays lit while it runs). Otherwise the search goes
+     * out (a reliable DirFindQuery, Low 31, flags GROUPS =
+     * 16) and the reply lands on the
+     * onGroupSearchResults listener, which stashes the
+     * reply for the frame tick to apply. A search that
+     * never went out ("NOT CONNECTED") stays armed with
+     * the draft standing, so the wearer retries; a search
+     * that went out disarms and clears the draft — the name
+     * rides in the pending search now — opens the search
+     * view over the membership list, and says "SEARCHING..."
+     * until the grid answers.
+     */
+    private fun searchGroupsByName() {
+        val name = groupSearchDraft.trim()
+        if (!groupSearchNameValid(name)) {
+            membershipStatus = "TYPE A NAME"
+            membershipStatusError = true
+            return
+        }
+        if (groupSearchSearch != null) return
+        val queryId = regionConnect?.searchGroupsByName(name)
+        if (queryId == null) {
+            membershipStatus = "NOT CONNECTED"
+            membershipStatusError = true
+            return
+        }
+        groupSearchSearch = GroupSearchSearch(queryId, name, System.currentTimeMillis())
+        groupSearchArmed = false
+        groupSearchDraft = ""
+        groupSearchCursor = 0
+        groupSearchOpen = true
+        groupSearchResults = emptyList()
+        groupSearchPage = 0
+        groupSearchStatus = GROUP_SEARCH_STATUS_SEARCHING
+        groupSearchStatusError = false
+    }
+
+    /**
+     * Joins one group by id (M6 step 117 —
+     * docs/M6-GROUP-SEARCH.md) — loop thread, the
+     * confirming second row tap. A send with nowhere to go
+     * ("NOT CONNECTED") clears the in-flight mark and says
+     * so, so the wearer retries instead of staring at a
+     * stuck " (JOINING)"; a sent join marks the group in
+     * flight by id and name (the reply carries no name, so
+     * only the cached name lets the status name the group)
+     * and says "JOINING <name>" until the grid answers.
+     * The send itself rides the circuit's thread-safe
+     * `send`, so the loop thread may call it. The
+     * membership itself gains the group only on the grid's
+     * next list — the base answers a successful join with a
+     * system line and nothing else — so a refused join never
+     * reads as joined, and the row stands to retry.
+     */
+    private fun joinGroup(groupId: UUID, groupName: String) {
+        val sent = regionConnect?.joinGroup(groupId) ?: false
+        if (!sent) {
+            joiningGroupId = null
+            joiningGroupName = ""
+            groupSearchStatus = "NOT CONNECTED"
+            groupSearchStatusError = true
+            return
+        }
+        joiningGroupId = groupId
+        joiningGroupName = groupName
+        groupSearchStatus = "JOINING ${groupName.uppercase()}"
+        groupSearchStatusError = false
     }
 
     /**
@@ -14716,6 +15090,16 @@ class QuestVrActivity : Activity() {
         // its own explicit rule below and stands across a
         // panel close instead.
         groupLeave = GroupLeave.EMPTY
+        // The group-search view goes with it too (M6, step
+        // 117) — it is a sub-view of the membership list, so
+        // it closes with the chat panel; a standing name, a
+        // standing arm, or a join in flight never stands
+        // while the panel is down. A reply landing after
+        // the close finds no pending search and drops, and a
+        // join reply for a group with no join in flight is
+        // not ours — the membership itself still gains the
+        // group on the grid's next list.
+        clearGroupSearch()
         // The group-notices view goes with it too (M6, step
         // 57) — it is a sub-view of the membership detail, so
         // it closes with the chat panel; the notices store
@@ -16234,7 +16618,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFriendAddTick(); onGroupSearchTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -16432,6 +16816,12 @@ class QuestVrActivity : Activity() {
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0
+                        // The group-search flow goes with the
+                        // view too (M6 step 117): a standing
+                        // name, a standing arm, or a join in
+                        // flight never carries into the new
+                        // region.
+                        clearGroupSearch()
                         groupPayMemoDraft = ""
                         groupPayMemoCursor = 0
                         // The offer log goes with it (M6 chat,
@@ -17381,6 +17771,29 @@ class QuestVrActivity : Activity() {
                                         )
                                     }
                                 },
+                                // A group-directory reply (M6,
+                                // step 117 — docs/M6-GROUP-SEARCH.
+                                // md): the region scope clears the
+                                // pending search when the reply
+                                // lands and stashes the resolved
+                                // reply — the results, in the
+                                // grid's order — for the frame tick
+                                // to apply, and the status line it
+                                // writes, stay loop-thread work. A
+                                // reply for a search that is no
+                                // longer pending (aged out, or
+                                // closed with the search view) drops
+                                // by query id — a late reply never
+                                // replaces the rows.
+                                onGroupSearchResults = { reply ->
+                                    val pending = groupSearchSearch
+                                    if (pending != null && reply.queryId == pending.queryId) {
+                                        groupSearchSearch = null
+                                        groupSearchReply = GroupSearchReply(
+                                            pending.queryId, reply.results,
+                                        )
+                                    }
+                                },
                                 // Teleport lures (M6, step 47 —
                                 // docs/M6-TELEPORT-LURE.md):
                                 // dialog-22 lures go to the lure
@@ -17687,6 +18100,39 @@ class QuestVrActivity : Activity() {
                                             groupStatusError = true
                                             membershipStatus = "CANNOT LEAVE - $name"
                                             membershipStatusError = true
+                                        }
+                                        runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // The grid's answer to joining a
+                                // group (M6 step 117 — docs/M6-
+                                // GROUP-SEARCH.md): success names
+                                // itself on the search view's status
+                                // line ("JOINED <name>") and the
+                                // membership gains the group only on
+                                // the grid's next list — the base
+                                // answers a successful join with a
+                                // system line and nothing else — so
+                                // a refused join ("CANNOT JOIN -
+                                // <name>") leaves the row standing
+                                // to retry. A reply for a group
+                                // with no join in flight is not
+                                // ours — the search view stands.
+                                // The callback fires on the region
+                                // scope, so the rewrite posts to
+                                // the UI thread.
+                                onGroupJoined = { reply ->
+                                    val joiningId = joiningGroupId
+                                    if (joiningId != null && reply.groupId == joiningId) {
+                                        joiningGroupId = null
+                                        val name = joiningGroupName
+                                        joiningGroupName = ""
+                                        if (reply.success) {
+                                            groupSearchStatus = "JOINED $name"
+                                            groupSearchStatusError = false
+                                        } else {
+                                            groupSearchStatus = "CANNOT JOIN - $name"
+                                            groupSearchStatusError = true
                                         }
                                         runOnUiThread { renderStatus() }
                                     }

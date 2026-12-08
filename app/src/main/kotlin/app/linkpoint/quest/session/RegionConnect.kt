@@ -28,6 +28,7 @@ import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
 import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
@@ -517,6 +518,21 @@ class RegionConnect(
      */
     private val onPeopleSearchResults: ((Incoming.DirPeopleReply) -> Unit)? = null,
     /**
+     * Called with each group-directory reply (M6, step 117 —
+     * docs/M6-GROUP-SEARCH.md): the decoded `Incoming
+     * .DirGroupsReply` (DirGroupsReply, Low 38), as the circuit
+     * delivers it — the answer to a [searchGroupsByName] the
+     * activity sent, carrying the query id the search went out
+     * under. The connect delivers every reply to the listener
+     * and the listener matches the query id: a reply for a
+     * search that already timed out or closed is dropped
+     * there, never joined on. Null means nobody listens: the
+     * reply is dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onGroupSearchResults: ((Incoming.DirGroupsReply) -> Unit)? = null,
+    /**
      * Called with each teleport lure (M6, step 47 —
      * docs/M6-TELEPORT-LURE.md): the decoded `Incoming
      * .InstantMessage` with dialog [ImDialog.LURE_USER] (22),
@@ -634,6 +650,25 @@ class RegionConnect(
      * the UI thread itself.
      */
     private val onLeaveGroupReply: ((Incoming.LeaveGroupReply) -> Unit)? = null,
+    /**
+     * Called with the grid's answer to joining a group (M6
+     * step 117 — docs/M6-GROUP-SEARCH.md): the decoded
+     * `Incoming.GroupJoined` (JoinGroupReply, Low 344), as
+     * the circuit delivers it. The simulator answers every
+     * JoinGroupRequest — success true when the membership
+     * began, false when it refused (a closed group, a
+     * membership fee unpaid, the wearer at the group
+     * limit) — so the listener's model names the outcome
+     * and a reply for a group nobody joined is ignored
+     * there, never invented into a join. The membership
+     * itself gains the group only on the grid's next list,
+     * never here — the base answers a successful join with
+     * a system line and nothing else. Null means nobody
+     * listens: the reply is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope
+     * — the activity posts to the UI thread itself.
+     */
+    private val onGroupJoined: ((Incoming.GroupJoined) -> Unit)? = null,
     /**
      * Called with the grid's answer to ejecting a member
      * from a group (M6 step 69 —
@@ -1839,6 +1874,15 @@ class RegionConnect(
                 // without affecting the connection.
                 onLeaveGroupReply?.invoke(m)
             }
+            is Incoming.GroupJoined -> {
+                // The grid's answer to joining a group (M6
+                // step 117 — docs/M6-GROUP-SEARCH.md): the
+                // reply goes to the listener (the activity's
+                // group-search view); the connect itself
+                // never answers it, and a missing listener
+                // drops it without affecting the connection.
+                onGroupJoined?.invoke(m)
+            }
             is Incoming.GroupMemberEjected -> {
                 // The grid's answer to ejecting a member (M6
                 // step 69 — docs/M6-GROUP-MEMBER-EJECT.md):
@@ -2004,6 +2048,17 @@ class RegionConnect(
                 // its own, and a missing listener drops the
                 // reply without affecting the connection.
                 onPeopleSearchResults?.invoke(m)
+            }
+            is Incoming.DirGroupsReply -> {
+                // A group-directory reply (M6 group search,
+                // step 117 — docs/M6-GROUP-SEARCH.md): the
+                // reply goes to the listener (the activity's
+                // group-search flow, which matches the query
+                // id); the connect itself never answers a
+                // search on its own, and a missing listener
+                // drops the reply without affecting the
+                // connection.
+                onGroupSearchResults?.invoke(m)
             }
             is Incoming.MoneyBalance -> {
                 // The wearer's L$ balance (M6 balance, step 48 —
@@ -2546,6 +2601,32 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.leaveGroupRequest(agentId(), sessionId(), groupId))
+        return true
+    }
+
+    /**
+     * Join the group [groupId] (M6 step 117 —
+     * docs/M6-GROUP-SEARCH.md): a reliable
+     * JoinGroupRequest (Low 343 — the vendored trunk
+     * carried neither 343 nor 344; ported this step,
+     * docs/SEAM.md) carrying the group id — the base's
+     * `ViewerSession.joinGroup` sends exactly this, and
+     * the grid answers with JoinGroupReply (Low 344).
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit: a join before the
+     * movement completes, or after a disconnect, has
+     * nowhere to go. The caller owns the join state (the
+     * activity marks the join in flight and names the
+     * outcome only when the reply answers — the base
+     * answers a successful join with a system line and
+     * nothing else, and the membership itself gains the
+     * group only on the grid's next list, so a refused
+     * join never reads as joined).
+     */
+    fun joinGroup(groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.joinGroupRequest(agentId(), sessionId(), groupId))
         return true
     }
 
@@ -3534,6 +3615,42 @@ class RegionConnect(
             Messages.dirFindQuery(
                 agentId(), sessionId(), queryId, trimmed,
                 DIR_FIND_FLAGS_PEOPLE, 0,
+            ),
+        )
+        return queryId
+    }
+
+    /**
+     * Search the group directory for [name] (M6 group
+     * search, step 117 — docs/M6-GROUP-SEARCH.md): a
+     * reliable DirFindQuery (Low 31) carrying our agent +
+     * session ids, a fresh query id (so the reply can be
+     * matched to its search — the base sends a random UUID
+     * the same way), the typed name, flags GROUPS = 16, and
+     * query start 0 — the same builder the people search
+     * rides, only the flags differ (there is no per-kind
+     * query message; the step-104 doc proved the run).
+     * The reply arrives as `Incoming.DirGroupsReply` on
+     * the [onGroupSearchResults] listener; the caller owns
+     * the match (the activity takes the reply's rows as
+     * the grid ordered them, in the grid's order).
+     * Returns the query id the search went out under, or
+     * null — and sends nothing — when not CONNECTED, with
+     * no circuit, or when the name is blank: a search
+     * before the movement completes, or after a
+     * disconnect, has nowhere to go, and the base refuses
+     * an empty search text.
+     */
+    fun searchGroupsByName(name: String): UUID? {
+        val c = circuit ?: return null
+        if (state != RegionConnectState.CONNECTED) return null
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return null
+        val queryId = UUID.randomUUID()
+        c.send(
+            Messages.dirFindQuery(
+                agentId(), sessionId(), queryId, trimmed,
+                DIR_FIND_FLAGS_GROUPS, 0,
             ),
         )
         return queryId

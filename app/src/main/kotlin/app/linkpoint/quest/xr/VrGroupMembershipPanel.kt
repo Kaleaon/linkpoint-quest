@@ -146,6 +146,8 @@ enum class MembershipPanelMode {
  * [payDraft] is the amount draft the button names while
  * armed ("PAY L$ 50" — "PAY" when the draft is blank,
  * the profile view's label idiom, M6 step 59).
+ * [searchArmed] says the group-search arm is live, so the SEARCH
+ * button draws lit (M6 step 117 — docs/M6-GROUP-SEARCH.md).
  */
 data class MembershipPanelState(
     val mode: MembershipPanelMode,
@@ -167,6 +169,7 @@ data class MembershipPanelState(
     val noticesToggleOn: Boolean = false,
     val payArmed: Boolean = false,
     val payDraft: String = "",
+    val searchArmed: Boolean = false,
 )
 
 /** One hit of the membership list — a membership row (by visible index) or a footer button. */
@@ -179,6 +182,8 @@ sealed interface MembershipPanelHit {
     object Next : MembershipPanelHit
     /** BACK — returns to the group list. */
     object Back : MembershipPanelHit
+    /** SEARCH — arms the group search and opens the VR keyboard for the name (M6 step 117). */
+    object Search : MembershipPanelHit
 }
 
 /**
@@ -210,6 +215,18 @@ object MembershipPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * SEARCH — top-right in the title row, the friends
+     * list ADD button's geometry mirrored (M6 step 117:
+     * 192×32 px at x 784..976, y 16..48): the footer is
+     * full (PREV / BACK / NEXT), so the search lives where
+     * the profile's tab toggle lives — beside the centred
+     * title, never over it (the longest title,
+     * "MEMBERSHIP (2/3)", ends well left of it) — and the
+     * hit test checks it before the rows, which start below
+     * the title row.
+     */
+    val searchButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -219,6 +236,7 @@ object MembershipPanelLayout {
      */
     fun hitAt(u: Float, v: Float): MembershipPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (searchButton.contains(u, v)) return MembershipPanelHit.Search
         if (backButton.contains(u, v)) return MembershipPanelHit.Back
         if (prevButton.contains(u, v)) return MembershipPanelHit.Prev
         if (nextButton.contains(u, v)) return MembershipPanelHit.Next
@@ -630,6 +648,28 @@ fun renderMembershipPanelPixels(
             pixels, width, height, title.take(maxTitleChars), titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
+
+        // SEARCH: teal, top-right in the title row — the
+        // friends list ADD button's geometry mirrored (M6
+        // step 117), free on this view (the footer is full
+        // with PREV / BACK / NEXT). Lit while the search
+        // arm is live (the name keyboard open, or a search
+        // in flight), so the wearer sees the flow's state
+        // without reading the status line.
+        val (sx, sy, sw, sh) = intArrayOf(
+            (MembershipPanelLayout.searchButton.x * width).toInt(),
+            (MembershipPanelLayout.searchButton.y * height).toInt(),
+            (MembershipPanelLayout.searchButton.w * width).toInt(),
+            (MembershipPanelLayout.searchButton.h * height).toInt(),
+        )
+        val searchHovered = state.hover?.let { MembershipPanelLayout.searchButton.contains(it.u, it.v) } ?: false
+        val searchFill = if (state.searchArmed || searchHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, sx, sy, sw, sh, searchFill)
+        if (searchHovered) {
+            drawRectOutline(pixels, width, height, sx, sy, sw, sh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val searchY = sy + (sh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "SEARCH", valueScale, sx + sw / 2, searchY, BUTTON_TEXT)
 
         // The memberships: one row each, by name — or the
         // empty hint when the wearer is in no group yet.

@@ -1,6 +1,7 @@
 # M6, step 97 — the first-life picture (Dec 7, 2026)
 
-Landed Dec 7, 2026 (remote — see below). Still
+Landed Dec 7, 2026 (remote
+21bab8c2707936bb406a6b3a94ac67574fb524f9). Still
 UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 The profile picture step (step 96,

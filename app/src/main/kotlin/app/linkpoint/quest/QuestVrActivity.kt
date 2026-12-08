@@ -443,6 +443,7 @@ import app.linkpoint.quest.xr.EventSearchReply
 import app.linkpoint.quest.xr.EventSearchRow
 import app.linkpoint.quest.xr.EventSearchSearch
 import app.linkpoint.quest.xr.eventMaturityWord
+import app.linkpoint.quest.xr.eventSearchDisplayName
 import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchStatusIsError
@@ -6106,7 +6107,7 @@ class QuestVrActivity : Activity() {
             val rows = eventSearchPageRows(eventSearchResults, eventSearchPage).map {
                 EventSearchRow(
                     eventId = it.eventId,
-                    displayName = it.name,
+                    displayName = eventSearchDisplayName(it.name),
                     date = it.date,
                     ownerId = it.ownerId,
                 )
@@ -6116,7 +6117,7 @@ class QuestVrActivity : Activity() {
             }
             val detail = detailHit?.let {
                 EventSearchDetail(
-                    name = it.name,
+                    name = eventSearchDisplayName(it.name),
                     date = it.date,
                     hostName = regionConnect?.displayNames?.names?.get(it.ownerId) ?: "Resident",
                     maturity = eventMaturityWord(it.eventFlags),

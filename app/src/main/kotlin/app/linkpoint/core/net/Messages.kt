@@ -2606,7 +2606,14 @@ object Messages {
                     val date = r.str1()
                     val unixTime = r.u32()
                     val flags = r.u32()
-                    if (name.isNotBlank()) out += DirEventResult(owner, name, eventId, date, unixTime, flags)
+                    // M6 step 131 (docs/M6-EVENT-BLANK-NAMES.md):
+                    // the blank-name skip is gone — the decode
+                    // carries every hit the base's way
+                    // (linkpoint-base reads `List(n) {
+                    // EventHit(...) }` with no skip), so a
+                    // blank-named event lists under "UNNAMED"
+                    // instead of vanishing from the answer.
+                    out += DirEventResult(owner, name, eventId, date, unixTime, flags)
                 }
                 // StatusData is Variable too; the status is block
                 // 0's (the viewer reads only it — grids that send

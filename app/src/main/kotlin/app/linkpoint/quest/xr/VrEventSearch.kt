@@ -288,6 +288,20 @@ fun eventMaturityWord(flags: Long): String? = when (flags) {
 }
 
 /**
+ * The name an event draws under — the grid's own name, or
+ * "UNNAMED" when the grid sent none (M6 step 131,
+ * docs/M6-EVENT-BLANK-NAMES.md). The decode carries every
+ * hit the base's way, blank-named ones included, so an event
+ * the grid never named still lists — under a label that
+ * says it has no name, never an invented one. The profile
+ * view's "Resident" for a blank sender and the places
+ * search's "UNNAMED" are the same idiom. Whitespace-only
+ * counts as blank: a name of spaces is no name.
+ */
+fun eventSearchDisplayName(name: String): String =
+    if (name.isBlank()) "UNNAMED" else name
+
+/**
  * One search-result row, as the panel draws it: the
  * event's name with the grid's date string — "Jazz Night
  * (Dec 8, 7:00 PM)" — the date verbatim, the way the

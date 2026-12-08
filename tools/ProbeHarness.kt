@@ -812,6 +812,7 @@ import app.linkpoint.quest.xr.EventSearchSearch
 import app.linkpoint.quest.xr.EventSearchStatus
 import app.linkpoint.quest.xr.eventMaturityWord
 import app.linkpoint.quest.xr.eventSearchDetailLines
+import app.linkpoint.quest.xr.eventSearchDisplayName
 import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchRowText
@@ -3549,7 +3550,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "cfe75ff7cc20927b83710663000912d23fbb8149"
+        gitBlobSha(bytes) == "1960b6dcf71d1af43ad125ec554761c154765973"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -32178,7 +32179,7 @@ fun main(args: Array<String>) {
             (Msg.DirEventsReply and 0xFFFF) == 37 &&
             Msg.DirEventsReply == Msg.DirPeopleReply + 1
     }
-    check("Messages.parse decodes DirEventsReply field-for-field and skips a blank-name hit") {
+    check("Messages.parse decodes DirEventsReply field-for-field and carries a blank-name hit") {
         val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
         val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(3)
             .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
@@ -32187,14 +32188,17 @@ fun main(args: Array<String>) {
             .toByteArray()
         val parsed = Messages.parse(Msg.DirEventsReply, body)
         parsed is Incoming.DirEventsReply && parsed.queryId == queryId &&
-            parsed.results.size == 2 &&
+            parsed.results.size == 3 &&
             parsed.results[0].ownerId == chatOther &&
             parsed.results[0].name == "Jazz Night" && parsed.results[0].eventId == 1001L &&
             parsed.results[0].date == "Dec 8, 7:00 PM" &&
             parsed.results[0].unixTime == 1_770_000_000L && parsed.results[0].eventFlags == 0L &&
-            parsed.results[1].ownerId == dialogId(6) &&
-            parsed.results[1].name == "Live Music" && parsed.results[1].eventId == 1003L &&
-            parsed.results[1].eventFlags == 2L &&
+            parsed.results[1].ownerId == dialogId(5) &&
+            parsed.results[1].name == "" && parsed.results[1].eventId == 1002L &&
+            parsed.results[1].date == "Dec 9" && parsed.results[1].eventFlags == 1L &&
+            parsed.results[2].ownerId == dialogId(6) &&
+            parsed.results[2].name == "Live Music" && parsed.results[2].eventId == 1003L &&
+            parsed.results[2].eventFlags == 2L &&
             parsed.status == 0 // no StatusData block on this body: the status is 0, never a misread
     }
     check("searchEventsByName sends a reliable DirFindQuery with the packed text and returns its query id") {
@@ -34285,6 +34289,95 @@ fun main(args: Array<String>) {
         val named = renderPlaceSearchPanelPixels(
             PlaceSearchPanelState(
                 rows = listOf(PlaceSearchRow(dialogId(7), "Sunny Park", 12.5f)),
+            ), 1024, 512,
+        )
+        !unnamed.contentEquals(named)
+    }
+
+    // --- 185. M6, step 131 — carry blank-named events from VR
+    // (docs/M6-EVENT-BLANK-NAMES.md): the step-130 doc's named
+    // later chunk — the vendored DirEventsReply decode carried
+    // the reply's StatusData since step 126 but still skipped
+    // blank-name hits the base keeps. The decode now carries
+    // every hit the base's way (linkpoint-base reads
+    // `List(n) { EventHit(...) }` with no skip), a blank-named
+    // event lists as "UNNAMED" — a label, never an invented
+    // name — and its TELEPORT still works: the event's
+    // identity is its event id, which the carry keeps, so no
+    // refusal is owed the way the place's zero UUID owed one.
+    // The groups / people decodes carry their own skips still
+    // — separate later chunks.
+    check("eventSearchDisplayName reads UNNAMED for a blank name and the name verbatim otherwise") {
+        eventSearchDisplayName("") == "UNNAMED" &&
+            eventSearchDisplayName("   ") == "UNNAMED" &&
+            eventSearchDisplayName("Jazz Night") == "Jazz Night" &&
+            eventSearchDisplayName("  Jazz Night  ") == "  Jazz Night  "
+    }
+    check("eventSearchRowText and eventSearchDetailLines read UNNAMED through the display name") {
+        eventSearchRowText(eventSearchDisplayName(""), "Dec 9") == "UNNAMED (Dec 9)" &&
+            eventSearchRowText(eventSearchDisplayName("Jazz Night"), "Dec 8, 7:00 PM") == "Jazz Night (Dec 8, 7:00 PM)" &&
+            eventSearchDetailLines(eventSearchDisplayName(""), "Dec 9", "Resident", "MATURE") ==
+            listOf("NAME: UNNAMED", "DATE: Dec 9", "HOST: Resident", "MATURITY: MATURE")
+    }
+    check("Messages.parse decodes DirEventsReply carrying a blank-name hit, in the grid's order") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).uuid(queryId).u8(3)
+            .uuid(chatOther).str1("Jazz Night").u32(1001L).str1("Dec 8, 7:00 PM").u32(1_770_000_000L).u32(0L)
+            .uuid(dialogId(5)).str1("").u32(1002L).str1("Dec 9").u32(1_770_100_000L).u32(1L)
+            .uuid(dialogId(6)).str1("Live Music").u32(1003L).str1("Dec 8, 8:00 PM").u32(1_770_050_000L).u32(2L)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirEventsReply, body)
+        parsed is Incoming.DirEventsReply && parsed.queryId == queryId &&
+            parsed.results.size == 3 &&
+            parsed.results[0].eventId == 1001L &&
+            parsed.results[0].name == "Jazz Night" &&
+            parsed.results[1].eventId == 1002L &&
+            parsed.results[1].name == "" && parsed.results[1].date == "Dec 9" &&
+            parsed.results[1].eventFlags == 1L &&
+            parsed.results[2].eventId == 1003L &&
+            parsed.results[2].name == "Live Music" && parsed.status == 0
+    }
+    check("two blank-named events list as two rows — the detail key is the event id, never the name") {
+        val results = listOf(
+            DirEventResult(dialogId(5), "", 1002L, "Dec 9", 1_770_100_000L, 1L),
+            DirEventResult(chatOther, "Jazz Night", 1001L, "Dec 8, 7:00 PM", 1_770_000_000L, 0L),
+            DirEventResult(dialogId(6), "", 1003L, "Dec 8, 8:00 PM", 1_770_050_000L, 2L),
+        )
+        eventSearchPageCount(results) == 1 &&
+            eventSearchPageRows(results, 0).size == 3 &&
+            eventSearchPageRows(results, 0).count { it.name.isBlank() } == 2 &&
+            eventSearchPageRows(results, 0).map { it.eventId }.toSet().size == 3
+    }
+    check("a carried blank-name event keeps its event id, so its teleport still targets it") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.eventInfoRequest(agent, session, 1002L)
+        val r = WireReader(out.body)
+        out.id == Msg.EventInfoRequest && out.reliable &&
+            r.uuid() == agent && r.uuid() == session && r.u32() == 1002L && r.remaining == 0
+    }
+    check("event search render draws an UNNAMED row differently from a named row") {
+        val unnamed = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                rows = listOf(EventSearchRow(1002L, eventSearchDisplayName(""), "Dec 9", dialogId(5))),
+            ), 1024, 512,
+        )
+        val named = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                rows = listOf(EventSearchRow(1001L, "Jazz Night", "Dec 8, 7:00 PM", chatOther)),
+            ), 1024, 512,
+        )
+        !unnamed.contentEquals(named)
+    }
+    check("event search render draws an UNNAMED detail differently from a named detail") {
+        val unnamed = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                detail = EventSearchDetail("UNNAMED", "Dec 9", "Resident", "MATURE"),
+            ), 1024, 512,
+        )
+        val named = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                detail = EventSearchDetail("Jazz Night", "Dec 8, 7:00 PM", "Resident", "PG"),
             ), 1024, 512,
         )
         !unnamed.contentEquals(named)

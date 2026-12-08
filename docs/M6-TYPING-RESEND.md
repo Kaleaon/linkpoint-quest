@@ -71,5 +71,5 @@ SEAM entry is owed.
 
 ProbeHarness section 146 (11 checks, harness 2130 total): the model (begin records the start time; the re-send is not due before the interval, due at exactly it, and due past it; never due with nothing started or with no start recorded; a same-target re-begin keeps the original start time; a restart records the new start's time; end clears the clock; `withResent` refreshes the clock and nothing else) and the wire (a second `sendTyping` start reads back field-for-field the same dialog-41 message as the first — same session id, same "typing" text — so the re-send is a refresh, not a new episode). The Android compile + NDK compile + host probes + M2 verify ride `verify.sh`, as usual. First run on a Quest is still owed.
 
-Landed Dec 7, 2026 (remote ``). Still UNVERIFIED-ON-DEVICE: nothing here has
+Landed Dec 7, 2026 (remote `74da2ed196880b1540c11dca620971992c2e12fb`). Still UNVERIFIED-ON-DEVICE: nothing here has
 run on a Quest.

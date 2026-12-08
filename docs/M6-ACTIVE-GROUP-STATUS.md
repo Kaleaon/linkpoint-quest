@@ -88,7 +88,6 @@ render check can pin it.
 - First run on a Quest.
 - The wearer's own nameplate showing the active group (weak —
   our own plate is not drawn).
-- The group mask on the object inspector (no free band left).
 
 ## Next
 

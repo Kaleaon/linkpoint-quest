@@ -131,9 +131,11 @@ doc is the correction's home.
   a real llTextBox round-trip, the panel summoning from a
   hidden panel, the flat status line naming a waiting dialog).
 - The dialog's message clips after five lines on a button
-  dialog (the grid caps it at 512 bytes; eight lines at the
-  panel's width covers it, five does not quite) — the flat
-  viewer scrolls, this panel does not (yet).
+  dialog — LANDED as step 137
+  (docs/M6-DIALOG-MESSAGE-SCROLL.md): UP / DOWN in the
+  message area's right gutter page the five visible lines
+  through the wrapped message, so the whole 512-byte message
+  reads without the grid moving.
 - Script permission requests (`ScriptQuestion`, Low 188 —
   llRequestPermissions) are a separate dialog shape the trunk
   already decodes; they wait for their own step (grant / deny

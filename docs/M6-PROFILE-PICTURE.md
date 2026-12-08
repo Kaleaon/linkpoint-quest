@@ -94,7 +94,9 @@ draws in the profile view's top-right square.
 
 - The first-life picture (`flImageId`): stock viewers show
   it on a separate tab, and this box is the profile
-  picture. Showing it is a later chunk.
+  picture. Showing it is a later chunk — M6 step 97,
+  docs/M6-PROFILE-FIRST-LIFE.md, which puts it on the
+  same box behind the 1ST LIFE toggle.
 - A GPU upload of the picture: the panel is a 2D rasterized
   RGBA8 buffer, not a Filament texture, so the decoded
   pixels blit straight into it — no `GpuTextures` upload

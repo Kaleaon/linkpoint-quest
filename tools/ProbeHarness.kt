@@ -521,6 +521,8 @@ import app.linkpoint.quest.xr.blitTextureData
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.profileFieldMaxChars
+import app.linkpoint.quest.xr.profileFirstLifeVisible
+import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePictureVisible
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
@@ -29096,6 +29098,144 @@ fun main(args: Array<String>) {
         // check is not vacuous: the text fills 48..816).
         formCount(pixels, 1024, 816, 52, 8, 28, 235, 240, 245) == 0 &&
             formCount(pixels, 1024, 48, 52, 768, 28, 235, 240, 245) > 0
+    }
+
+    // --- 151. M6, step 97 — the first-life picture
+    // (docs/M6-PROFILE-FIRST-LIFE.md): stock viewers show the
+    // first-life picture and about on a separate tab, and the
+    // profile view was profile-only — the resident's real-life
+    // face and words were unreachable in-world. The 1ST LIFE
+    // toggle in the title row flips the same panel to the
+    // first-life tab: the box carries the first-life picture,
+    // the ABOUT block the first-life about, and the edit
+    // halves hide — they rewrite the profile about and URL,
+    // never the first-life text.
+    val profileFirstLifeId = UUID.fromString("77777777-7777-7777-7777-777777777777")
+    fun firstLifeEntry(
+        flImageId: UUID = profileFirstLifeId,
+        flAboutText: String = "Real life, briefly.",
+    ) = ProfileEntry(
+        profilePeerId, "Builder of small worlds.", "2007-03-14",
+        profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        flImageId, flAboutText,
+    )
+    check("first-life toggle sits top-left in the title row, clear of the title and the picture box") {
+        val (tx, ty, tw, th) = formRectPx(ProfilePanelLayout.firstLifeButton, 1024, 512)
+        val (qx, _, _, _) = formRectPx(ProfilePanelLayout.pictureBox, 1024, 512)
+        // The title "PROFILE" is 7 chars at title type (24 px
+        // a char, 168 px wide, centred) — it starts at x 428;
+        // the ABOUT label row starts at y 148.
+        tx == 48 && ty == 16 && tw == 192 && th == 32 &&
+            tx + tw < 428 && ty + th < 148 && tx + tw < qx
+    }
+    check("profileFirstLifeVisible shows the toggle exactly while a record stands") {
+        profileFirstLifeVisible(firstLifeEntry()) &&
+            !profileFirstLifeVisible(null)
+    }
+    check("profilePictureIdFor picks the tab's picture, never a zero id") {
+        profilePictureIdFor(firstLifeEntry(), false) == profileImageId &&
+            profilePictureIdFor(firstLifeEntry(), true) == profileFirstLifeId &&
+            profilePictureIdFor(firstLifeEntry(UUID(0, 0)), true) == null &&
+            profilePictureIdFor(pictureEntry(UUID(0, 0)), false) == null &&
+            profilePictureIdFor(null, false) == null &&
+            profilePictureIdFor(null, true) == null
+    }
+    check("profile hitAt: 1ST LIFE flips the tab only while the toggle shows") {
+        ProfilePanelLayout.hitAt(0.14f, 0.06f, firstLifeVisible = true) == ProfilePanelHit.FirstLife &&
+            ProfilePanelLayout.hitAt(0.14f, 0.06f, firstLifeVisible = false) == null &&
+            ProfilePanelLayout.hitAt(0.5f, 0.06f, firstLifeVisible = true) == null
+    }
+    check("profile render: the first-life tab shows the first-life about, the profile tab the profile about") {
+        // A blank first-life about draws no lines below its
+        // label, while the profile about does — so the
+        // first-life tab's ABOUT area is empty and the
+        // profile tab's is not, for the same entry.
+        val blankFirstLife = firstLifeEntry(flAboutText = "")
+        val firstLifePixels = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = blankFirstLife, showFirstLife = true),
+            1024, 512,
+        )
+        val profilePixels = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = blankFirstLife),
+            1024, 512,
+        )
+        val firstLifeShown = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), showFirstLife = true),
+            1024, 512,
+        )
+        formCount(firstLifePixels, 1024, 48, 176, 928, 112, 235, 240, 245) == 0 &&
+            formCount(profilePixels, 1024, 48, 176, 928, 112, 235, 240, 245) > 0 &&
+            formCount(firstLifeShown, 1024, 48, 176, 928, 112, 235, 240, 245) > 0
+    }
+    check("profile render: the first-life picture blits into the box") {
+        val pixels = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(), showFirstLife = true,
+                picture = solidTexture(20, 160, 60),
+            ),
+            1024, 512,
+        )
+        formIs(formPx(pixels, 1024, 900, 96), 20, 160, 60)
+    }
+    check("profile render: the first-life tab reads NO PICTURE for a zero first-life id, LOADING while its fetch runs") {
+        val noFirstLife = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = firstLifeEntry(flImageId = UUID(0, 0)), showFirstLife = true,
+            ),
+            1024, 512,
+        )
+        val loadingFirstLife = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(), showFirstLife = true,
+            ),
+            1024, 512,
+        )
+        // "NO PICTURE" is 10 chars against "LOADING"'s 7, so
+        // the box holds more label pixels when there is no
+        // first-life picture than while its fetch runs.
+        formCount(noFirstLife, 1024, 824, 20, 152, 152, 203, 213, 225) >
+            formCount(loadingFirstLife, 1024, 824, 20, 152, 152, 203, 213, 225)
+    }
+    check("profile render: the edit halves hide on the first-life tab") {
+        val ownProfile = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), isOwn = true),
+            1024, 512,
+        )
+        val ownFirstLife = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(), isOwn = true, showFirstLife = true,
+            ),
+            1024, 512,
+        )
+        // The edit band is y 440..472; the halves fill it teal
+        // (45, 212, 191) on the profile tab and leave it bare
+        // on the first-life tab.
+        formCount(ownProfile, 1024, 48, 440, 928, 32, 45, 212, 191) > 0 &&
+            formCount(ownFirstLife, 1024, 48, 440, 928, 32, 45, 212, 191) == 0
+    }
+    check("profile render: the toggle is lit on the first-life tab, plain on the profile tab, absent while loading") {
+        val firstLifePixels = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), showFirstLife = true),
+            1024, 512,
+        )
+        val profilePixels = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry()),
+            1024, 512,
+        )
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", loading = true),
+            1024, 512,
+        )
+        // The toggle rect is x 48..240, y 16..48; lit is the
+        // hover teal (94, 234, 212), plain the button teal
+        // (45, 212, 191).
+        formCount(firstLifePixels, 1024, 48, 16, 192, 32, 94, 234, 212) > 0 &&
+            formCount(firstLifePixels, 1024, 48, 16, 192, 32, 45, 212, 191) == 0 &&
+            formCount(profilePixels, 1024, 48, 16, 192, 32, 45, 212, 191) > 0 &&
+            formCount(profilePixels, 1024, 48, 16, 192, 32, 94, 234, 212) == 0 &&
+            formCount(loading, 1024, 48, 16, 192, 32, 45, 212, 191) == 0 &&
+            formCount(loading, 1024, 48, 16, 192, 32, 94, 234, 212) == 0
     }
 
     println()

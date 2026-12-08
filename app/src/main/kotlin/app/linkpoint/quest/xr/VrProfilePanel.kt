@@ -26,7 +26,14 @@ import kotlin.math.max
  * detail views can never drift — plus the resident's profile
  * picture in the top-right square (M6, step 96 —
  * docs/M6-PROFILE-PICTURE.md), the field rows narrowing to
- * its left edge while a record stands — plus OFFER TELEPORT, MUTE,
+ * its left edge while a record stands — plus the 1ST LIFE
+ * toggle in the title row (M6, step 97 —
+ * docs/M6-PROFILE-FIRST-LIFE.md), the stock viewer's
+ * separate first-life tab on the same panel: the box carries
+ * the resident's first-life picture and the ABOUT block
+ * their first-life about text while it shows, and the edit
+ * halves hide — they rewrite the profile about and URL,
+ * never the first-life text — plus OFFER TELEPORT, MUTE,
  * PAY and ADD FRIEND on the composer row (M6, steps 47, 53,
  * 49 and 80), the invitation to the peer, the mute for them,
  * the gift to them, and the friendship offer — and EDIT ABOUT
@@ -119,6 +126,17 @@ import kotlin.math.max
  * "LOADING" while neither stands. Both ride the state so a
  * picture landing (or failing) re-renders the panel the same
  * frame — the activity's pixels cache keys on this state.
+ * [showFirstLife] while the first-life tab is showing (M6
+ * step 97 — docs/M6-PROFILE-FIRST-LIFE.md): the box carries
+ * the resident's first-life picture instead of the profile
+ * picture, and the ABOUT block carries their first-life
+ * about text instead of the profile about — the stock
+ * viewer's separate first-life tab, on the same panel. The
+ * NAME / BORN / PARTNER / URL rows never change with the
+ * tab — they identify the resident either way — and the
+ * edit halves hide while it shows: EDIT ABOUT / EDIT URL
+ * rewrite the profile about and URL, never the first-life
+ * text, so a first-life tab must not offer them.
  */
 data class ProfilePanelState(
     val displayName: String = "",
@@ -142,9 +160,10 @@ data class ProfilePanelState(
     val urlDraft: String = "",
     val picture: TextureData? = null,
     val pictureFailed: Boolean = false,
+    val showFirstLife: Boolean = false,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, or RETRY. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, RETRY, REFRESH, or 1ST LIFE. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -224,6 +243,19 @@ sealed interface ProfilePanelHit {
      */
     object Retry : ProfilePanelHit
     /**
+     * 1ST LIFE — flips the profile view to the resident's
+     * first-life tab (M6, step 97): the picture box carries
+     * their first-life picture and the ABOUT block their
+     * first-life about text; a second tap flips back to the
+     * profile tab. The button draws only while a record
+     * stands, and the hit still lands without one (the rect
+     * is geometry, not state), so the activity answers it
+     * with silence, never with a tab that has nothing to
+     * show — the dispatch guards on the same record rule
+     * the renderer draws on.
+     */
+    object FirstLife : ProfilePanelHit
+    /**
      * REFRESH — re-asks the grid for this profile (M6, step
      * 94): the same plain AvatarPropertiesRequest the first
      * open sends, so a peer's about text or partner changed
@@ -275,12 +307,27 @@ fun profileRefreshVisible(entry: ProfileEntry?, isOwn: Boolean): Boolean =
     entry != null && !isOwn
 
 /**
+ * Whether the profile view shows the 1ST LIFE toggle (M6
+ * step 97 — docs/M6-PROFILE-FIRST-LIFE.md): exactly while
+ * a record stands ([entry] non-null) — the tab has nothing
+ * to show without one: no first-life picture id, no
+ * first-life about text. Loading and failed never show it
+ * either — the request in flight is the record the tab
+ * would read, and a failed first request owns the rows'
+ * area until one lands.
+ */
+fun profileFirstLifeVisible(entry: ProfileEntry?): Boolean =
+    entry != null
+
+/**
  * The profile view's layout in panel fractions — the one
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (title at y 20, the
- * fields at y 52..292 — NAME 52, BORN 84, PARTNER 116, the
- * ABOUT label 148, the wrapped ABOUT lines 176..260, URL 292
+ * 1ST LIFE toggle top-left in the title row at x 48..240, y
+ * 16..48 — the first-life tab, M6 step 97 — the fields at y
+ * 52..292 — NAME 52, BORN 84, PARTNER 116, the ABOUT label 148, the
+ * wrapped ABOUT lines 176..260, URL 292
  * — OFFER TELEPORT left, MUTE middle and PAY right at y
  * 320..372, the composer row in thirds (M6, steps 47, 53
  * and 49) — BACK at y 392..436, the form's button rect, EDIT
@@ -330,6 +377,19 @@ object ProfilePanelLayout {
      * the profile itself is loading or failed.
      */
     val pictureBox = PanelRect(0.8046875f, 0.0390625f, 0.1484375f, 0.296875f)
+    /**
+     * 1ST LIFE — the first-life tab toggle (M6 step 97 —
+     * docs/M6-PROFILE-FIRST-LIFE.md): the top-left button
+     * in the title row, 192×32 px at the default panel size
+     * (x 48..240, y 16..48) — left of the centred "PROFILE"
+     * title (7 chars at title type, 168 px wide, x 428..596)
+     * and far left of the picture box (x 824..976), so it
+     * covers nothing the view already draws. Lit while the
+     * first-life tab shows, plain teal on the profile tab.
+     * It draws only while a record stands
+     * ([profileFirstLifeVisible]).
+     */
+    val firstLifeButton = PanelRect(0.0469f, 0.0313f, 0.1875f, 0.0625f)
     /**
      * OFFER TELEPORT — the left quarter of the composer row
      * (M6, step 47): the peer's id is known even while the
@@ -432,13 +492,17 @@ object ProfilePanelLayout {
      * covers the two edit halves, so it is checked before
      * them — a tap in the band refreshes instead of reaching
      * an edit button that is not drawn; while it hides, the
-     * halves hit as before. The defaults (false) are the
-     * loaded states the older checks pin. A non-finite UV is
-     * no hit, never a crash.
+     * halves hit as before. [firstLifeVisible] is the
+     * [profileFirstLifeVisible] rule: while the 1ST LIFE
+     * toggle shows, a tap in the title row's left button
+     * flips the tab; while it hides, the rect is no hit.
+     * The defaults (false) are the loaded states the older
+     * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
+        if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
         if (offerButton.contains(u, v)) return ProfilePanelHit.OfferTeleport
         if (muteButton.contains(u, v)) return ProfilePanelHit.Mute
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
@@ -500,6 +564,30 @@ fun renderProfilePanelPixels(
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
+    // 1ST LIFE (M6 step 97): the first-life tab toggle,
+    // top-left in the title row — drawn only while a record
+    // stands, so a loading or failed profile never offers a
+    // tab with nothing to show. Lit while the first-life tab
+    // shows, plain teal on the profile tab; "1ST LIFE" is 8
+    // chars and the rect is 192 px at the default panel size,
+    // so it fits at value type.
+    if (profileFirstLifeVisible(state.entry)) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (ProfilePanelLayout.firstLifeButton.x * width).toInt(),
+            (ProfilePanelLayout.firstLifeButton.y * height).toInt(),
+            (ProfilePanelLayout.firstLifeButton.w * width).toInt(),
+            (ProfilePanelLayout.firstLifeButton.h * height).toInt(),
+        )
+        val firstLifeHovered = state.hover?.let { ProfilePanelLayout.firstLifeButton.contains(it.u, it.v) } ?: false
+        val firstLifeFill = if (state.showFirstLife) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, tx, ty, tw, th, if (firstLifeHovered) BUTTON_FILL_HOVER else firstLifeFill)
+        if (firstLifeHovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val firstLifeY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "1ST LIFE", valueScale, tx + tw / 2, firstLifeY, BUTTON_TEXT)
+    }
+
     // The rows' area — the log's area, so the loading / failed
     // hint sits where the fields will.
     val (lx, ly, lw, lh) = intArrayOf(
@@ -552,20 +640,26 @@ fun renderProfilePanelPixels(
             }
             // ABOUT — the label row, then the wrapped lines in
             // the ABOUT area; a blank about reads "-" on the
-            // label row and draws no lines below it.
+            // label row and draws no lines below it. The
+            // first-life tab (M6 step 97) swaps both for the
+            // resident's first-life about text, labelled
+            // "1ST LIFE:" — the same four-line cap, the same
+            // wrap, the same full width below the picture box.
             val aboutLabelY = (ProfilePanelLayout.aboutLabelRow.y * height).toInt() +
                 (linePitch - 7 * lineScale) / 2
-            if (entry.aboutText.isBlank()) {
+            val aboutText = if (state.showFirstLife) entry.flAboutText else entry.aboutText
+            val aboutLabel = if (state.showFirstLife) "1ST LIFE:" else "ABOUT:"
+            if (aboutText.isBlank()) {
                 drawText(
-                    pixels, width, height, "ABOUT: -".take(fieldMaxChars),
+                    pixels, width, height, "$aboutLabel -".take(fieldMaxChars),
                     lineScale, lx, aboutLabelY, VALUE_TEXT,
                 )
             } else {
                 drawText(
-                    pixels, width, height, "ABOUT:".take(fieldMaxChars),
+                    pixels, width, height, aboutLabel.take(fieldMaxChars),
                     lineScale, lx, aboutLabelY, VALUE_TEXT,
                 )
-                val aboutLines = profileAboutLines(entry.aboutText, maxChars)
+                val aboutLines = profileAboutLines(aboutText, maxChars)
                 val aboutY = (ProfilePanelLayout.aboutArea.y * height).toInt()
                 aboutLines.forEachIndexed { i, line ->
                     val y = aboutY + i * linePitch + (linePitch - 7 * lineScale) / 2
@@ -594,7 +688,13 @@ fun renderProfilePanelPixels(
             // resident has none (a zero image id) or the fetch
             // failed — both fit the box at line type ("NO
             // PICTURE" is 10 chars, 120 px against the 148 px
-            // interior at the default panel size).
+            // interior at the default panel size). The
+            // first-life tab (M6 step 97) shows the tab's
+            // picture here: the "NO PICTURE" rule reads the
+            // tab's id, so a resident with a profile picture
+            // but no first-life picture reads "NO PICTURE" on
+            // the first-life tab instead of "LOADING" forever.
+            val shownPictureId = if (state.showFirstLife) entry.flImageId else entry.imageId
             val (qx, qy, qw, qh) = intArrayOf(
                 (ProfilePanelLayout.pictureBox.x * width).toInt(),
                 (ProfilePanelLayout.pictureBox.y * height).toInt(),
@@ -609,7 +709,7 @@ fun renderProfilePanelPixels(
                     pixels, width, height, state.picture,
                     qx + outline, qy + outline, qw - 2 * outline, qh - 2 * outline,
                 )
-                state.pictureFailed || entry.imageId == UUID(0, 0) -> drawTextCentred(
+                state.pictureFailed || shownPictureId == UUID(0, 0) -> drawTextCentred(
                     pixels, width, height, "NO PICTURE", lineScale,
                     qx + qw / 2, boxLabelY, LABEL_TEXT,
                 )
@@ -831,14 +931,18 @@ fun renderProfilePanelPixels(
         }
         val refreshY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
-    } else if (state.isOwn) {
+    } else if (state.isOwn && !state.showFirstLife) {
         // EDIT ABOUT / EDIT URL: teal, the two halves of the
         // free band between BACK and the status line (M6 step 86
         // for ABOUT, step 87 for URL — the band went to halves
         // when EDIT URL landed, so neither button covers
         // anything the view already draws) — drawn only while
         // the open profile is the wearer's own, so a peer's
-        // profile leaves the band empty, as before. Lit while
+        // profile leaves the band empty, as before — and never
+        // while the first-life tab shows (M6 step 97): the
+        // halves rewrite the profile about and URL, never the
+        // first-life text, so a first-life tab must not offer
+        // them. Lit while
         // the arm is latched (the inventory buttons'
         // discipline), so the wearer sees the second tap is the
         // send. Both labels fit their halves at value type:

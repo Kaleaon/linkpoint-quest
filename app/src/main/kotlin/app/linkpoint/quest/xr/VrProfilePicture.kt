@@ -35,9 +35,12 @@ import kotlin.math.max
  * the fetch failed. A failed fetch never retries every
  * frame — the activity clears the failure when the profile
  * is re-asked, so reopening (or RETRY / REFRESH) retries
- * it. The first-life picture (`flImageId`) is NOT here:
- * stock viewers show it on a separate tab, and this box
- * is the profile picture.
+ * it. The first-life picture (`flImageId`) rides the same
+ * box on the first-life tab (M6 step 97 —
+ * docs/M6-PROFILE-FIRST-LIFE.md): [profilePictureIdFor]
+ * picks which asset id the box shows, and the same cache —
+ * keyed by asset id, so the two pictures never collide —
+ * the same fetch tick and the same blit carry it.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -104,6 +107,25 @@ data class VrProfilePictures(
  */
 fun profilePictureVisible(entry: ProfileEntry?): Boolean =
     entry != null
+
+/**
+ * The asset id the profile view's picture box shows for
+ * [entry] — the first-life picture (`flImageId`) while the
+ * first-life tab is showing ([showFirstLife], M6 step 97 —
+ * docs/M6-PROFILE-FIRST-LIFE.md), the profile picture
+ * (`imageId`) otherwise. Null when there is no record, or
+ * when the tab's id is the zero UUID: a resident with no
+ * picture on that tab reads "NO PICTURE" there, never a
+ * fetch — the activity checks the id before it asks the
+ * fetcher. The cache is keyed by asset id, so the two tabs'
+ * pictures never collide and a re-baked picture is a new
+ * id either way.
+ */
+fun profilePictureIdFor(entry: ProfileEntry?, showFirstLife: Boolean): UUID? {
+    if (entry == null) return null
+    val id = if (showFirstLife) entry.flImageId else entry.imageId
+    return id.takeIf { it != UUID(0, 0) }
+}
 
 /**
  * How many characters fit on the profile view's field rows

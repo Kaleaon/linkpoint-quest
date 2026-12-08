@@ -165,6 +165,8 @@ import app.linkpoint.quest.xr.validatePayAmount
 import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.VrProfilePictures
 import app.linkpoint.quest.xr.profileEntryOf
+import app.linkpoint.quest.xr.profileFirstLifeVisible
+import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -972,6 +974,18 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var profilePictures: VrProfilePictures = VrProfilePictures.EMPTY
+
+    /**
+     * Whether the open profile shows its first-life tab (M6
+     * step 97 — docs/M6-PROFILE-FIRST-LIFE.md): the picture
+     * box carries the resident's first-life picture and the
+     * ABOUT block their first-life about text while it
+     * stands. Loop thread only — the pixels provider reads
+     * it and the click dispatch writes it — and it resets
+     * whenever the profile closes or a fresh login starts,
+     * so a reopened profile always opens on the profile tab.
+     */
+    private var profileShowFirstLife: Boolean = false
 
     /**
      * The inspected objects this login (M6 object inspector,
@@ -4031,7 +4045,12 @@ class QuestVrActivity : Activity() {
             // owed; the state below carries the picture (and
             // the failure), so a landing picture re-renders
             // the panel the same frame through the cache key.
-            val pictureId = entry?.imageId?.takeIf { it != UUID(0, 0) }
+            // The first-life tab (M6 step 97) rides the same
+            // tick: [profilePictureIdFor] picks the first-life
+            // picture's id while the tab shows, so the box
+            // fetches it the same way — the same cache, keyed
+            // by asset id, so the two tabs never collide.
+            val pictureId = profilePictureIdFor(entry, profileShowFirstLife)
             if (pictureId != null &&
                 profilePictures.pictureFor(pictureId) == null &&
                 !profilePictures.hasFailed(pictureId)
@@ -4090,9 +4109,13 @@ class QuestVrActivity : Activity() {
                 // live-read discipline as the mute button above
                 // it. A zero image id carries no picture and no
                 // failure — the box reads NO PICTURE from the
-                // id itself, never from a failed fetch.
+                // id itself, never from a failed fetch. The
+                // first-life tab (M6 step 97) rides the same
+                // fields: the id above is the tab's picture,
+                // so the box shows whichever tab is open.
                 picture = pictureId?.let { profilePictures.pictureFor(it) },
                 pictureFailed = pictureId?.let { profilePictures.hasFailed(it) } ?: false,
+                showFirstLife = profileShowFirstLife,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -6385,7 +6408,12 @@ class QuestVrActivity : Activity() {
             // can never disagree about whose profile is open.
             val refreshVisible = retryPeer != null &&
                 profileRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible)) {
+            // M6 step 97 — 1ST LIFE shows exactly while the
+            // open profile has a record, so the hit test
+            // carries the same rule the renderer draws on.
+            val firstLifeVisible = retryPeer != null &&
+                profileFirstLifeVisible(profiles.entryFor(retryPeer))
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -6395,6 +6423,10 @@ class QuestVrActivity : Activity() {
                     // the view, so a closed view can never time
                     // out a request it no longer shows.
                     profileRequestedAtMs = 0
+                    // M6 step 97 — the first-life tab goes with
+                    // the view too, so a reopened profile always
+                    // opens on the profile tab.
+                    profileShowFirstLife = false
                     // The pay arm goes with the profile (M6
                     // step 49): a standing draft can never
                     // fire later by surprise — a payment in
@@ -6433,8 +6465,28 @@ class QuestVrActivity : Activity() {
                 ProfilePanelHit.Mute -> muteResidentFromProfile()
                 ProfilePanelHit.Pay -> payFromProfile()
                 ProfilePanelHit.AddFriend -> offerFriendshipFromProfile()
-                ProfilePanelHit.EditAbout -> editOwnAboutFromProfile()
-                ProfilePanelHit.EditUrl -> editOwnUrlFromProfile()
+                ProfilePanelHit.FirstLife -> {
+                    // M6 step 97 — the first-life tab flips on
+                    // the tap, back on the next one; the hit
+                    // test already gated on a standing record,
+                    // so the toggle never opens a tab with
+                    // nothing to show.
+                    profileShowFirstLife = !profileShowFirstLife
+                }
+                ProfilePanelHit.EditAbout -> {
+                    // M6 step 97 — the edit halves hide while
+                    // the first-life tab shows (they rewrite
+                    // the profile about, never the first-life
+                    // text), so a tap in the band then is
+                    // silence, never an edit of the wrong text.
+                    if (!profileShowFirstLife) editOwnAboutFromProfile()
+                }
+                ProfilePanelHit.EditUrl -> {
+                    // M6 step 97 — the same guard as EDIT
+                    // ABOUT: the URL half hides on the
+                    // first-life tab too.
+                    if (!profileShowFirstLife) editOwnUrlFromProfile()
+                }
                 ProfilePanelHit.Retry -> {
                     // M6 step 93 — RETRY re-asks the grid for
                     // the open profile without closing the
@@ -9609,6 +9661,10 @@ class QuestVrActivity : Activity() {
         profileOpen = true
         profileStatus = ""
         profileStatusError = false
+        // M6 step 97 — a profile always opens on the profile
+        // tab, even when the view was already open for
+        // another peer.
+        profileShowFirstLife = false
         refreshProfile()
     }
 
@@ -9660,8 +9716,12 @@ class QuestVrActivity : Activity() {
         // picture is a new id, and the old failure never
         // applied to it). The picture itself, when one stands,
         // is untouched: a re-ask never drops what the wearer
-        // already saw.
+        // already saw. The first-life picture (M6 step 97)
+        // clears the same way, on its own id.
         profiles.entryFor(peerId)?.imageId?.takeIf { it != UUID(0, 0) }?.let {
+            profilePictures = profilePictures.clearFailed(it)
+        }
+        profiles.entryFor(peerId)?.flImageId?.takeIf { it != UUID(0, 0) }?.let {
             profilePictures = profilePictures.clearFailed(it)
         }
         profileStatus = if (hadEntry) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
@@ -12426,6 +12486,10 @@ class QuestVrActivity : Activity() {
         profileOpen = false
         profilePeer = null
         profileStatus = ""
+        // M6 step 97 — the first-life tab goes with the view
+        // too, so a reopened profile always opens on the
+        // profile tab.
+        profileShowFirstLife = false
         // Step 91 — the timeout's clock goes with the view.
         profileRequestedAtMs = 0
         // The object inspector goes with it too (M6 step 81)
@@ -14335,6 +14399,9 @@ class QuestVrActivity : Activity() {
                         profilePictures = VrProfilePictures.EMPTY
                         profileStatus = ""
                         profileStatusError = false
+                        // M6 step 97 — the first-life tab goes
+                        // with the login too.
+                        profileShowFirstLife = false
                         // Step 91 — the timeout's clock goes
                         // with the login.
                         profileRequestedAtMs = 0

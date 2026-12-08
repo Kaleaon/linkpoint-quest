@@ -102,6 +102,12 @@ on a panel one tap past the conversation.
   the panel's top-right square, the field rows narrowing to
   its left edge; "LOADING" while the fetch runs, "NO
   PICTURE" for a zero id or a failed fetch.
+- The first-life picture and about: landed as M6 step 97
+  (docs/M6-PROFILE-FIRST-LIFE.md) — the 1ST LIFE toggle in
+  the title row flips the panel to the first-life tab, the
+  box carrying the first-life picture and the ABOUT block
+  the first-life about text, the edit halves hiding while
+  it shows.
 - Editing our own profile's about text: landed as M6 step
   86 (docs/M6-OWN-PROFILE-EDIT.md) — EDIT ABOUT on our own
   profile sends the AvatarPropertiesUpdate (Low 174) with

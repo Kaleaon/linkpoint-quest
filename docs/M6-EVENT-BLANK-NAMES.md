@@ -1,6 +1,6 @@
 # M6 step 131 — carry blank-named events from VR
 
-Dec 8, 2026 (remote PENDING). The named later chunk from step 130
+Dec 8, 2026 (remote ab6c7e9577cd2f24f1a00d3e7fce50baf3fcf2ad). The named later chunk from step 130
 (docs/M6-PLACE-BLANK-NAMES.md): "Carrying blank-named events /
 groups / people (each decode's own skip, each a later chunk)". The
 vendored `DirEventsReply` decode dropped any hit whose name was

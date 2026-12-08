@@ -149,8 +149,8 @@ query id before it is stashed, never applied.
 ## What is NOT here
 
 - Carrying blank-named places (the vendored decode's
-  skip vs the base's keep) — the step-127 doc's later
-  chunk, still open.
+  skip vs the base's keep) — landed as step 130
+  (docs/M6-PLACE-BLANK-NAMES.md).
 - First run on a Quest.
 
 ## Verification
@@ -175,7 +175,8 @@ as usual. First run on a Quest is still owed.
 
 - First run on a Quest.
 - Carrying blank-named places (the vendored decode's
-  skip vs the base's keep).
+  skip vs the base's keep) — landed as step 130
+  (docs/M6-PLACE-BLANK-NAMES.md).
 
 ## Next
 

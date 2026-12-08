@@ -80,11 +80,14 @@ import java.util.UUID
  *   the rest) since M6 step 127 (docs/M6-PLACE-STATUS.md) —
  *   the shell reads the grid's status notes, not only its
  *   hits, and names a refusal on the view's status line. It
- *   still skips null-id / blank-name hits the base keeps.
- *   The trunk's `dirPlacesQuery` default flags (0x401) are
- *   NOT the base's `searchPlaces` default (117441536) —
- *   the shell passes the base's flags explicitly, so the
- *   default never rides.
+ *   carries every hit the base's way since M6 step 130
+ *   (docs/M6-PLACE-BLANK-NAMES.md) — a blank-named or
+ *   null-id place lists under "UNNAMED", and its TELEPORT
+ *   refuses "NO PLACE ID" instead of asking the dataserver
+ *   about the zero UUID. The trunk's `dirPlacesQuery`
+ *   default flags (0x401) are NOT the base's `searchPlaces`
+ *   default (117441536) — the shell passes the base's flags
+ *   explicitly, so the default never rides.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -267,6 +270,20 @@ fun formatDwell(dwell: Float): String {
     val text = dwell.toString()
     return if (text.endsWith(".0")) text.dropLast(2) else text
 }
+
+/**
+ * The name a place draws under — the grid's own name, or
+ * "UNNAMED" when the grid sent none (M6 step 130,
+ * docs/M6-PLACE-BLANK-NAMES.md). The decode carries every
+ * hit the base's way, blank-named ones included, so a place
+ * the grid never named still lists — under a label that
+ * says it has no name, never an invented one. The profile
+ * view's "Resident" for a blank sender is the same idiom.
+ * Whitespace-only counts as blank: a name of spaces is no
+ * name.
+ */
+fun placeSearchDisplayName(name: String): String =
+    if (name.isBlank()) "UNNAMED" else name
 
 /**
  * One search-result row, as the panel draws it: the

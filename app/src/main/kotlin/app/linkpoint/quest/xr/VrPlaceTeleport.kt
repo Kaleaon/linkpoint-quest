@@ -51,6 +51,12 @@ import java.util.UUID
  *   global reads as no target ("NO POSITION"), never a guessed
  *   handle — grid coordinates are non-negative, so a negative
  *   is a broken reply, not a real parcel.
+ * - A place with no parcel id never sends either (M6 step 130,
+ *   docs/M6-PLACE-BLANK-NAMES.md): the decode carries null-id
+ *   hits the base's way, so one still lists — under "UNNAMED"
+ *   — but its TELEPORT refuses "NO PLACE ID" and draws
+ *   dimmed, because a ParcelInfoRequest for the zero UUID is
+ *   an ask about nothing.
  * - An ask that never answers names the miss ("NO ANSWER")
  *   past the base's 15 s search bound — the same bound the
  *   place search itself rides — and the fetch clears, so a
@@ -80,6 +86,24 @@ const val PLACE_TELEPORT_STATUS_NO_ANSWER: String = "NO ANSWER"
 
 /** The status line when the reply carries no usable position — an error, a malformed reply, never a guessed handle. */
 const val PLACE_TELEPORT_STATUS_NO_POSITION: String = "NO POSITION"
+
+/** The status line when the open detail's place has no parcel id — an error, the ask never goes out. */
+const val PLACE_TELEPORT_STATUS_NO_PLACE_ID: String = "NO PLACE ID"
+
+/**
+ * The teleport's refusal for a parcel id, or null when the
+ * id can be asked about (M6 step 130,
+ * docs/M6-PLACE-BLANK-NAMES.md). The decode carries every
+ * hit the base's way, null-id ones included, so a place the
+ * grid answered without an id still lists — but the
+ * dataserver has no parcel to report a position for, and a
+ * ParcelInfoRequest for the zero UUID is an ask about
+ * nothing. The refusal names the miss instead of sending
+ * it: "NO PLACE ID", the pay / buy refusal idiom. A real id
+ * — any non-zero UUID — never refuses here.
+ */
+fun placeTeleportRefusal(parcelId: UUID): String? =
+    if (parcelId == UUID(0, 0)) PLACE_TELEPORT_STATUS_NO_PLACE_ID else null
 
 /**
  * One parcel-info ask in flight: the parcel id it asks about and

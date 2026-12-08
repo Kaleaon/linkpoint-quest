@@ -473,12 +473,14 @@ import app.linkpoint.quest.xr.PlaceSearchSearch
 import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeSearchDisplayName
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
 import app.linkpoint.quest.xr.placeSearchStatusIsError
 import app.linkpoint.quest.xr.placeSearchStatusLine
 import app.linkpoint.quest.xr.placeSearchTimedOut
+import app.linkpoint.quest.xr.placeTeleportRefusal
 import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
@@ -6039,7 +6041,11 @@ class QuestVrActivity : Activity() {
             val rows = placeSearchPageRows(placeSearchResults, placeSearchPage).map {
                 PlaceSearchRow(
                     parcelId = it.parcelId,
-                    displayName = it.name,
+                    // A place the grid answered without a name
+                    // lists as "UNNAMED" (M6 step 130) — a label
+                    // that says it has no name, never an
+                    // invented one.
+                    displayName = placeSearchDisplayName(it.name),
                     dwell = it.dwell,
                 )
             }
@@ -6048,7 +6054,7 @@ class QuestVrActivity : Activity() {
             }
             val detail = detailHit?.let {
                 PlaceSearchDetail(
-                    name = it.name,
+                    name = placeSearchDisplayName(it.name),
                     forSale = it.forSale,
                     auction = it.auction,
                     dwell = it.dwell,
@@ -6065,6 +6071,13 @@ class QuestVrActivity : Activity() {
                 browsing = search?.browse == true,
                 detail = detail,
                 findingPlace = placeTeleportFetch != null,
+                // A null-id detail's TELEPORT draws dimmed
+                // (M6 step 130): the dataserver has no parcel
+                // to report a position for, and the tap refuses
+                // "NO PLACE ID" instead of asking about the
+                // zero UUID. No detail open reads as available
+                // — the button draws only with a detail.
+                teleportAvailable = detailHit == null || detailHit.parcelId != UUID(0, 0),
             )
             val cached = lastPlaceSearchPixels
             if (cached != null && lastPlaceSearchState == state) return cached
@@ -13581,16 +13594,27 @@ class QuestVrActivity : Activity() {
      * on the frame tick, which turns it into a region handle
      * + local position and sends the teleport. A tap while an
      * ask is already out is inert (the button draws dimmed);
-     * a tap with no detail open does nothing; a send with
-     * nowhere to go (not connected) says "NOT CONNECTED" and
-     * leaves nothing standing, so the wearer re-taps instead
-     * of starting over. The send itself rides the circuit's
-     * thread-safe `send`, so the loop thread may call it.
+     * a tap with no detail open does nothing; a tap on a
+     * detail whose place has no parcel id refuses "NO PLACE
+     * ID" (M6 step 130 — the decode carries null-id hits the
+     * base's way, so one still lists, but a ParcelInfoRequest
+     * for the zero UUID is an ask about nothing) and sends
+     * nothing; a send with nowhere to go (not connected) says
+     * "NOT CONNECTED" and leaves nothing standing, so the
+     * wearer re-taps instead of starting over. The send itself
+     * rides the circuit's thread-safe `send`, so the loop
+     * thread may call it.
      */
     private fun teleportFromPlace() {
         val detailId = placeSearchDetailId ?: return
         if (placeSearchResults.none { it.parcelId == detailId }) return
         if (placeTeleportFetch != null) return
+        val refusal = placeTeleportRefusal(detailId)
+        if (refusal != null) {
+            placeSearchStatus = refusal
+            placeSearchStatusError = true
+            return
+        }
         val sent = regionConnect?.requestParcelInfo(detailId) ?: false
         if (!sent) {
             placeSearchStatus = "NOT CONNECTED"

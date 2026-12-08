@@ -63,10 +63,15 @@ corrections live in the shell's docs):
   `searchPlaces` default (117441536 = DWELL_SORT plus all maturities). The
   builder takes the flags as a parameter, so the shell passes the base's flags
   explicitly; only the default is wrong.
-- The vendored `DirPlacesReply` decode drops the reply's StatusData block (the
-  base reads it for BANNED_WORD and the rest) and skips null-id / blank-name hits
-  the base keeps — the shell sees the grid's hits, never its status notes.
-  Carrying the status is a later chunk.
+- The vendored `DirPlacesReply` decode carries the reply's
+  StatusData block since M6 step 127 (docs/M6-PLACE-STATUS.md)
+  and every hit the base's way since M6 step 130
+  (docs/M6-PLACE-BLANK-NAMES.md) — a blank-named place lists
+  as "UNNAMED" and a null-id place's TELEPORT refuses "NO
+  PLACE ID" instead of asking the dataserver about the zero
+  UUID. The trunk's `dirPlacesQuery` default flags (0x401) are
+  NOT the base's `searchPlaces` default (117441536) — the shell
+  passes the base's flags explicitly, so the default never rides.
 
 ## Honesty rules
 

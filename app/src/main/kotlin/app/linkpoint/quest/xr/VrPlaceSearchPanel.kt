@@ -37,7 +37,11 @@ import kotlin.math.max
  * The empty states are the search's own: "SEARCHING..."
  * while the reply is out ("BROWSING..." for a browse,
  * whose title reads "BROWSE PLACES"), "NO PLACES FOUND"
- * when the grid answered with none.
+ * when the grid answered with none. A place the grid
+ * answered without a name lists as "UNNAMED" (M6 step 130),
+ * and its TELEPORT draws dimmed and refuses "NO PLACE ID"
+ * — a ParcelInfoRequest for the zero UUID is an ask about
+ * nothing.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -81,6 +85,15 @@ data class PlaceSearchPanelState(
     val detail: PlaceSearchDetail? = null,
     /** True while the parcel-info ask for the open detail's teleport is out — the TELEPORT button draws dimmed. */
     val findingPlace: Boolean = false,
+    /**
+     * True when the open detail's place has a parcel id to
+     * ask about (M6 step 130) — false for a null-id place,
+     * whose TELEPORT draws dimmed and refuses "NO PLACE ID"
+     * instead of asking the dataserver about the zero UUID.
+     * True while no detail is open: the button draws only
+     * with a detail, so the flag is meaningless there.
+     */
+    val teleportAvailable: Boolean = true,
 )
 
 /** One hit of the place-search list — a result row (by visible index) or a footer button. */
@@ -225,8 +238,11 @@ fun renderPlaceSearchPanelPixels(
         // TELEPORT in the free band between the detail and
         // the footer — full width, the teleport view's
         // HISTORY geometry — dimmed while the parcel-info
-        // ask is out, so a tap then is inert.
-        drawFooterButton(state, pixels, width, height, PlaceSearchPanelLayout.teleportButton, "TELEPORT", state.findingPlace)
+        // ask is out, so a tap then is inert, and dimmed
+        // while the open detail's place has no parcel id
+        // (M6 step 130), so a tap then refuses "NO PLACE ID"
+        // instead of asking about nothing.
+        drawFooterButton(state, pixels, width, height, PlaceSearchPanelLayout.teleportButton, "TELEPORT", state.findingPlace || !state.teleportAvailable)
 
         // BACK in the footer, centred — the form's
         // button rect, the chat DONE's spot.

@@ -2508,15 +2508,24 @@ object Messages {
                 repeat(qCount) { i -> val id0 = r.uuid(); if (i == 0) qid = id0 }
                 val n = r.u8()
                 val out = ArrayList<DirPlaceResult>(n)
+                // Every hit is carried, the base's way
+                // (linkpoint-base reads `List(n) { PlaceHit(...) }`
+                // with no skip — M6 step 130,
+                // docs/M6-PLACE-BLANK-NAMES.md): a blank-named
+                // or null-id place is still a hit the grid
+                // answered with, and the shell names it
+                // "UNNAMED" / refuses its teleport instead of
+                // dropping it silently. The android trunk's
+                // decode skipped null-id / blank-name hits, so
+                // this file diverges from the trunk pin by that
+                // carry until a trunk re-vendor brings it in.
                 repeat(n) {
                     val pid = r.uuid()
                     val name = r.str1()
                     val forSale = r.bool()
                     val auction = r.bool()
                     val dwell = r.f32()
-                    if (pid != NULL_UUID && name.isNotBlank()) {
-                        out += DirPlaceResult(pid, name, forSale, auction, dwell)
-                    }
+                    out += DirPlaceResult(pid, name, forSale, auction, dwell)
                 }
                 // StatusData is Variable too; the status is block
                 // 0's (the viewer reads only it — grids that send

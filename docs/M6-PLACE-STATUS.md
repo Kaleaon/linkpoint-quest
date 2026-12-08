@@ -75,10 +75,11 @@ harness's feed Wire blob pin stands. Two vendored
 imperfections stay, not fixed in the trunk (the family
 rule — corrections live in the shell's docs):
 
-- The vendored decode still skips null-id / blank-name
-  hits; the base keeps them. The harness pins the skip
-  (section 173), and a blank-named place still never
-  reaches the list. Carrying blank names is a later chunk.
+- The vendored decode carries every hit the base's way
+  since M6 step 130 (docs/M6-PLACE-BLANK-NAMES.md) — a
+  blank-named place lists as "UNNAMED", a null-id place's
+  TELEPORT refuses "NO PLACE ID". The harness pins the
+  carry (section 173's decode check, section 184).
 - The vendored `Messages.kt` docstring on `dirPlacesQuery`
   still carries the wrong default flags (0x401, not the
   base's 117441536) — the shell passes the base's flags
@@ -174,7 +175,8 @@ owed.
 - Browse-all with an empty places query — landed as step
   129 (docs/M6-PLACE-BROWSE.md).
 - Carrying blank-named places (the vendored decode's
-  skip vs the base's keep).
+  skip vs the base's keep) — landed as step 130
+  (docs/M6-PLACE-BLANK-NAMES.md).
 
 ## Next
 

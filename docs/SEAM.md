@@ -661,7 +661,15 @@ Dec 4, 2026 — the remote main head read this run).
   decode drops the block, so this file diverges from the
   trunk pin by that read until a trunk re-vendor brings it
   in. New blob
-  `555faf397e6d527d8b8a2d576c5e08254e48b77a`.
+  `555faf397e6d527d8b8a2d576c5e08254e48b77a`. The blob moved
+  again Dec 8, 2026 (M6 step 130): the `DirPlacesReply`
+  decode now carries every hit the base's way — the
+  null-id / blank-name skip is gone (linkpoint-base reads
+  `List(n) { PlaceHit(...) }` with no skip) — the android
+  trunk's decode skips them, so this file diverges from the
+  trunk pin by that carry until a trunk re-vendor brings it
+  in. New blob
+  `cfe75ff7cc20927b83710663000912d23fbb8149`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

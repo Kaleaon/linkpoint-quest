@@ -841,6 +841,7 @@ import app.linkpoint.quest.xr.PLACE_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.PLACE_SEARCH_TIMEOUT_MS
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_FINDING
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_PLACE_ID
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
 import app.linkpoint.quest.xr.PLACE_TELEPORT_TIMEOUT_MS
 import app.linkpoint.quest.xr.PlaceSearchDetail
@@ -854,6 +855,7 @@ import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.formatDwell
 import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeSearchDisplayName
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
 import app.linkpoint.quest.xr.placeSearchRowText
@@ -861,6 +863,7 @@ import app.linkpoint.quest.xr.placeSearchStatusIsError
 import app.linkpoint.quest.xr.placeSearchStatusLine
 import app.linkpoint.quest.xr.placeSearchStatusWords
 import app.linkpoint.quest.xr.placeSearchTimedOut
+import app.linkpoint.quest.xr.placeTeleportRefusal
 import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
@@ -3546,7 +3549,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "555faf397e6d527d8b8a2d576c5e08254e48b77a"
+        gitBlobSha(bytes) == "cfe75ff7cc20927b83710663000912d23fbb8149"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -32408,7 +32411,7 @@ fun main(args: Array<String>) {
             (Msg.DirPlacesReply and 0xFFFF) == 35 &&
             Msg.DirPlacesReply == Msg.DirPeopleReply - 1
     }
-    check("Messages.parse decodes DirPlacesReply field-for-field and skips a blank-name hit") {
+    check("Messages.parse decodes DirPlacesReply field-for-field and carries a blank-name hit") {
         val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
         val body = WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(3)
             .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
@@ -32417,13 +32420,16 @@ fun main(args: Array<String>) {
             .toByteArray()
         val parsed = Messages.parse(Msg.DirPlacesReply, body)
         parsed is Incoming.DirPlacesReply && parsed.queryId == queryId &&
-            parsed.results.size == 2 &&
+            parsed.results.size == 3 &&
             parsed.results[0].parcelId == dialogId(7) &&
             parsed.results[0].name == "Sunny Park" && parsed.results[0].forSale &&
             !parsed.results[0].auction && parsed.results[0].dwell == 12.5f &&
-            parsed.results[1].parcelId == dialogId(9) &&
-            parsed.results[1].name == "Old Mall" && !parsed.results[1].forSale &&
-            parsed.results[1].auction && parsed.results[1].dwell == 3.0f &&
+            parsed.results[1].parcelId == dialogId(8) &&
+            parsed.results[1].name == "" && !parsed.results[1].forSale &&
+            !parsed.results[1].auction && parsed.results[1].dwell == 0f &&
+            parsed.results[2].parcelId == dialogId(9) &&
+            parsed.results[2].name == "Old Mall" && !parsed.results[2].forSale &&
+            parsed.results[2].auction && parsed.results[2].dwell == 3.0f &&
             parsed.status == 0
     }
     check("searchPlacesByName sends a reliable DirPlacesQuery with the base's shape and returns its query id") {
@@ -34199,6 +34205,89 @@ fun main(args: Array<String>) {
             PlaceSearchPanelState(detail = detail), 1024, 512,
         )
         browseDetail.contentEquals(searchDetail)
+    }
+
+    // --- 184. M6, step 130 — carry blank-named places from VR
+    // (docs/M6-PLACE-BLANK-NAMES.md): the step-127 doc's named
+    // later chunk — the vendored DirPlacesReply decode carried
+    // the reply's StatusData since step 127 but still skipped
+    // null-id / blank-name hits the base keeps. The decode now
+    // carries every hit the base's way (linkpoint-base reads
+    // `List(n) { PlaceHit(...) }` with no skip), a blank-named
+    // place lists as "UNNAMED" — a label, never an invented
+    // name — and its TELEPORT draws dimmed and refuses
+    // "NO PLACE ID" instead of asking the dataserver about
+    // the zero UUID. The events / groups / people decodes
+    // carry their own skips still — separate later chunks.
+    check("placeSearchDisplayName reads UNNAMED for a blank name and the name verbatim otherwise") {
+        placeSearchDisplayName("") == "UNNAMED" &&
+            placeSearchDisplayName("   ") == "UNNAMED" &&
+            placeSearchDisplayName("Sunny Park") == "Sunny Park" &&
+            placeSearchDisplayName("  Sunny Park  ") == "  Sunny Park  "
+    }
+    check("placeSearchRowText and placeSearchDetailLines read UNNAMED through the display name") {
+        placeSearchRowText(placeSearchDisplayName(""), 12.5f) == "UNNAMED (DWELL 12.5)" &&
+            placeSearchRowText(placeSearchDisplayName("Sunny Park"), 12.0f) == "Sunny Park (DWELL 12)" &&
+            placeSearchDetailLines(placeSearchDisplayName(""), false, false, 0.0f) ==
+            listOf("NAME: UNNAMED", "FOR SALE: NO", "AUCTION: NO", "DWELL: 0")
+    }
+    check("Messages.parse decodes DirPlacesReply carrying a null-id hit, in the grid's order") {
+        val queryId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val body = WireWriter().uuid(chatOwn).u8(1).uuid(queryId).u8(3)
+            .uuid(dialogId(7)).str1("Sunny Park").bool(true).bool(false).f32(12.5f)
+            .uuid(UUID(0, 0)).str1("").bool(false).bool(true).f32(3.0f)
+            .uuid(dialogId(9)).str1("Old Mall").bool(false).bool(false).f32(0f)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.DirPlacesReply, body)
+        parsed is Incoming.DirPlacesReply && parsed.queryId == queryId &&
+            parsed.results.size == 3 &&
+            parsed.results[0].parcelId == dialogId(7) &&
+            parsed.results[0].name == "Sunny Park" &&
+            parsed.results[1].parcelId == UUID(0, 0) &&
+            parsed.results[1].name == "" && parsed.results[1].auction &&
+            parsed.results[1].dwell == 3.0f &&
+            parsed.results[2].parcelId == dialogId(9) &&
+            parsed.results[2].name == "Old Mall" && parsed.status == 0
+    }
+    check("two null-id places list as two rows — the detail key is the shared zero UUID") {
+        val results = listOf(
+            DirPlaceResult(UUID(0, 0), "", false, false, 1.0f),
+            DirPlaceResult(dialogId(7), "Sunny Park", true, false, 12.5f),
+            DirPlaceResult(UUID(0, 0), "", false, true, 3.0f),
+        )
+        placeSearchPageCount(results) == 1 &&
+            placeSearchPageRows(results, 0).size == 3 &&
+            placeSearchPageRows(results, 0).count { it.parcelId == UUID(0, 0) } == 2
+    }
+    check("placeTeleportRefusal refuses the zero UUID and nothing else") {
+        PLACE_TELEPORT_STATUS_NO_PLACE_ID == "NO PLACE ID" &&
+            placeTeleportRefusal(UUID(0, 0)) == "NO PLACE ID" &&
+            placeTeleportRefusal(dialogId(7)) == null &&
+            placeTeleportRefusal(UUID.randomUUID()) == null
+    }
+    check("place detail render dims the TELEPORT button when the place has no parcel id") {
+        val detail = PlaceSearchDetail("UNNAMED", false, false, 0.0f)
+        val available = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(detail = detail, teleportAvailable = true), 1024, 512,
+        )
+        val unavailable = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(detail = detail, teleportAvailable = false), 1024, 512,
+        )
+        val plain = PlaceSearchPanelState()
+        !available.contentEquals(unavailable) && plain.teleportAvailable
+    }
+    check("place search render draws an UNNAMED row differently from a named row") {
+        val unnamed = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                rows = listOf(PlaceSearchRow(dialogId(7), placeSearchDisplayName(""), 12.5f)),
+            ), 1024, 512,
+        )
+        val named = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                rows = listOf(PlaceSearchRow(dialogId(7), "Sunny Park", 12.5f)),
+            ), 1024, 512,
+        )
+        !unnamed.contentEquals(named)
     }
 
     println()

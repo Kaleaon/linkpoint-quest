@@ -552,6 +552,7 @@ import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePictureVisible
 import app.linkpoint.quest.xr.profilePublishTogglesVisible
 import app.linkpoint.quest.xr.profileOwnRefreshVisible
+import app.linkpoint.quest.xr.profilePartnerJumpable
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -18144,6 +18145,148 @@ fun main(args: Array<String>) {
             }
         }
         outsideDiffers == 0 && !withButton.contentEquals(without)
+    }
+
+    // --- 194. M6, step 140 — open the partner's profile
+    // from VR (docs/M6-PROFILE-PARTNER-JUMP.md): a tap on
+    // the PARTNER row while the grid named a partner opens
+    // that resident's profile in place — the same
+    // openProfile the thread's PROFILE button and the member
+    // detail's PROFILE button ride — so the wearer reads a
+    // partner's profile without going back through the
+    // thread. The row reads as the link it is: the partner's
+    // name draws teal while a partner stands, and "-" in the
+    // value colour when the grid named none. The picture box
+    // keeps its own hit where the row runs under it, and
+    // BACK returns to the view that opened the first
+    // profile, not to the first profile.
+    val partnerJumpPeer = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    val partnerJumpPartner = UUID.fromString("34343434-3434-3434-3434-343434343434")
+    val partnerJumpImage = UUID.fromString("56565656-5656-5656-5656-565656565656")
+    check("profilePartnerJumpable reads the partner id, never the name") {
+        val partnered = ProfileEntry(
+            partnerJumpPeer, "Builder.", "2007-03-14",
+            partnerJumpPartner, "", partnerJumpImage,
+        )
+        val single = ProfileEntry(
+            partnerJumpPeer, "Builder.", "2007-03-14",
+            UUID(0, 0), "", partnerJumpImage,
+        )
+        profilePartnerJumpable(partnered) && !profilePartnerJumpable(single) &&
+            !profilePartnerJumpable(null)
+    }
+    check("partner row hit jumps while a partner stands and is silence without one") {
+        ProfilePanelLayout.hitAt(0.3f, 0.25f, partnerJumpable = true) == ProfilePanelHit.Partner &&
+            ProfilePanelLayout.hitAt(0.3f, 0.25f, partnerJumpable = false) == null &&
+            ProfilePanelLayout.hitAt(0.3f, 0.25f) == null &&
+            ProfilePanelLayout.hitAt(0.3f, 0.30f, partnerJumpable = true) == null &&
+            ProfilePanelLayout.hitAt(Float.NaN, 0.25f, partnerJumpable = true) == null
+    }
+    check("partner row hit never fires from the picture box") {
+        // The box sits over the row's right end (x
+        // 0.8047..0.9531, y 0.039..0.336): a tap there is
+        // the picture, never a jump — and on our own
+        // profile it is the picker's hit, not the row's.
+        ProfilePanelLayout.hitAt(0.88f, 0.25f, partnerJumpable = true) == null &&
+            ProfilePanelLayout.hitAt(
+                0.88f, 0.25f, editProfilePictureVisible = true, partnerJumpable = true,
+            ) == ProfilePanelHit.Picture
+    }
+    check("partner row hit fires on the first-life tab too") {
+        ProfilePanelLayout.hitAt(0.3f, 0.25f, partnerJumpable = true, showFirstLife = true) ==
+            ProfilePanelHit.Partner
+    }
+    check("partnered profile draws the partner name teal") {
+        val partnered = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    partnerJumpPeer, "Builder.", "2007-03-14",
+                    partnerJumpPartner, "", partnerJumpImage,
+                ),
+                partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        // "Sen" starts after "PARTNER: " (9 chars at 12 px
+        // each from x 48): the S glyph's top row fills x
+        // 158..163 at y 123..124, so (159, 124) is teal.
+        partnered.size == 1024 * 512 * 4 &&
+            formIs(formPx(partnered, 1024, 159, 124), 45, 212, 191)
+    }
+    check("single profile draws no teal in the partner row") {
+        val single = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    partnerJumpPeer, "Builder.", "2007-03-14",
+                    UUID(0, 0), "", partnerJumpImage,
+                ),
+            ),
+            1024, 512,
+        )
+        // The "-" sits where the name would (x 156..167, y
+        // 129..130) in the value colour, and the row carries
+        // no teal at all.
+        single.size == 1024 * 512 * 4 &&
+            formIs(formPx(single, 1024, 157, 130), 235, 240, 245) &&
+            formCount(single, 1024, 48, 116, 776, 28, 45, 212, 191) == 0
+    }
+    check("partnered and single panels differ only in the partner row") {
+        val partnered = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    partnerJumpPeer, "Builder.", "2007-03-14",
+                    partnerJumpPartner, "", partnerJumpImage,
+                ),
+                partnerName = "Sen",
+            ),
+            1024, 512,
+        )
+        val single = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    partnerJumpPeer, "Builder.", "2007-03-14",
+                    UUID(0, 0), "", partnerJumpImage,
+                ),
+            ),
+            1024, 512,
+        )
+        // Every pixel outside the partner row's rect (x
+        // 48..824, y 116..144) is identical — the teal name
+        // touches nothing else on the view.
+        var outsideDiffers = 0
+        for (py in 0 until 512) {
+            for (px in 0 until 1024) {
+                if (px in 48 until 824 && py in 116 until 144) continue
+                val i = (py * 1024 + px) * 4
+                if (partnered[i] != single[i] || partnered[i + 1] != single[i + 1] ||
+                    partnered[i + 2] != single[i + 2] || partnered[i + 3] != single[i + 3]
+                ) {
+                    outsideDiffers++
+                }
+            }
+        }
+        outsideDiffers == 0 && !partnered.contentEquals(single)
+    }
+    check("a long partner name caps at the row's edge, never under the picture") {
+        val long = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn",
+                entry = ProfileEntry(
+                    partnerJumpPeer, "Builder.", "2007-03-14",
+                    partnerJumpPartner, "", partnerJumpImage,
+                ),
+                partnerName = "A".repeat(80),
+            ),
+            1024, 512,
+        )
+        // The name caps at the row's 64 chars (9 label + 55
+        // name), so no teal ever enters the picture box.
+        long.size == 1024 * 512 * 4 &&
+            formCount(long, 1024, 824, 20, 152, 152, 45, 212, 191) == 0
     }
 
     // --- 84. M6 script permission requests, step 30

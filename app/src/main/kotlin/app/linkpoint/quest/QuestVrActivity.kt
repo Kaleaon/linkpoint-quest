@@ -193,6 +193,7 @@ import app.linkpoint.quest.xr.profileFirstLifeVisible
 import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePublishTogglesVisible
 import app.linkpoint.quest.xr.profileOwnRefreshVisible
+import app.linkpoint.quest.xr.profilePartnerJumpable
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
@@ -8008,7 +8009,15 @@ class QuestVrActivity : Activity() {
                     retryPeer == viewerSession?.agentUuid,
                     profileShowFirstLife,
                 )
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife)) {
+            // M6 step 140 — the PARTNER row jumps exactly
+            // while the open profile names a partner, so the
+            // hit test carries the same rule the renderer
+            // draws on — the pixels provider's entry, read
+            // live each frame, so the two can never disagree
+            // about whether the row is a link.
+            val partnerJumpable = retryPeer != null &&
+                profilePartnerJumpable(profiles.entryFor(retryPeer))
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -8152,6 +8161,27 @@ class QuestVrActivity : Activity() {
                     // never opens a picker on a peer.
                     if (profileShowFirstLife) openFirstLifePicturePicker()
                     else openProfilePicturePicker()
+                }
+                ProfilePanelHit.Partner -> {
+                    // M6 step 140 — a tap on the PARTNER row
+                    // opens the partner's profile in place:
+                    // the same openProfile the thread's
+                    // PROFILE button and the member detail's
+                    // PROFILE button ride, so the view flips
+                    // to the profile tab and re-asks the grid
+                    // for the new peer. The hit test already
+                    // gated on a standing partner id, so the
+                    // dispatch guards on it again and a tap
+                    // with no partner is silence, never a
+                    // request for the zero UUID. BACK returns
+                    // to the view that opened the first
+                    // profile — the thread or the member
+                    // detail — not to the first profile; the
+                    // first profile stays cached and reopens
+                    // from there.
+                    val partnerId = retryPeer?.let { profiles.entryFor(it)?.partnerId }
+                        ?.takeIf { it != UUID(0, 0) }
+                    if (partnerId != null) openProfile(partnerId)
                 }
                 ProfilePanelHit.Retry -> {
                     // M6 step 93 — RETRY re-asks the grid for

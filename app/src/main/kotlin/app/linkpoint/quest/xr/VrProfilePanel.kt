@@ -60,7 +60,15 @@ import kotlin.math.max
  * blank URL is no link. The display name and the partner's
  * name come from the region connect's display-name cache at
  * render time (the friends list's discipline) — an
- * unresolved name reads "Resident", never a UUID. While the
+ * unresolved name reads "Resident", never a UUID. A tap on
+ * the PARTNER row while the grid named a partner opens the
+ * partner's profile in place (M6, step 140 —
+ * docs/M6-PROFILE-PARTNER-JUMP.md), the member jump's shape
+ * (M6, step 67): the partner's name reads teal while a
+ * partner stands, so the row reads as the link it is, and
+ * BACK returns to the view that opened the first profile —
+ * the thread or the member detail — not to the first
+ * profile, which stays cached and reopens from there. While the
  * first request is in flight the view reads "LOADING..."; a
  * failed first request reads "COULD NOT LOAD" — and a cached
  * profile stays on show while its refresh is in flight or
@@ -191,7 +199,7 @@ data class ProfilePanelState(
     val showFirstLife: Boolean = false,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, or MATURE. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, or PARTNER. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -350,6 +358,26 @@ sealed interface ProfilePanelHit {
      * never ours to rewrite.
      */
     object Picture : ProfilePanelHit
+
+    /**
+     * PARTNER — opens the partner's profile (M6, step 140):
+     * a tap on the PARTNER row while the grid named a partner
+     * opens that resident's profile in place — the same
+     * openProfile the thread's PROFILE button and the member
+     * detail's PROFILE button ride, so the view flips to the
+     * profile tab and re-asks the grid for the new peer. The
+     * row draws only while a record stands, and the hit lands
+     * only while the record names a partner (the zero UUID is
+     * no partner — the row reads "-" then, and the tap is
+     * silence, never a request for the zero UUID). The picture
+     * box keeps its own hit where the row runs under it: the
+     * box is the picture, the row's text ends at the box's
+     * left edge, and a tap on the box is never a jump. BACK
+     * returns to the view that opened the first profile, not
+     * to the first profile — the member jump's rule (M6, step
+     * 67), one profile open at a time.
+     */
+    object Partner : ProfilePanelHit
 }
 
 /**
@@ -365,6 +393,23 @@ sealed interface ProfilePanelHit {
  */
 fun profileRetryVisible(entry: ProfileEntry?, failed: Boolean): Boolean =
     entry == null && failed
+
+/**
+ * Whether the profile view's PARTNER row jumps to the
+ * partner's profile (M6 step 140 —
+ * docs/M6-PROFILE-PARTNER-JUMP.md): exactly while a record
+ * stands ([entry] non-null) and the grid named a partner
+ * ([entry.partnerId] not the zero UUID). The name resolving
+ * is not part of the rule: the id is what the jump opens,
+ * and an unresolved name reads "Resident" until the
+ * display-name cache answers — the row still jumps. A zero
+ * partner id is no partner, so the row reads "-" and the
+ * tap is silence. The rule is tab-blind: the PARTNER row
+ * draws on the profile tab and the first-life tab alike, so
+ * the jump fires from either.
+ */
+fun profilePartnerJumpable(entry: ProfileEntry?): Boolean =
+    entry != null && entry.partnerId != UUID(0, 0)
 
 /**
  * Whether the profile view shows REFRESH in the edit band
@@ -772,7 +817,7 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -783,6 +828,14 @@ object ProfilePanelLayout {
         if (publishTogglesVisible && publishButton.contains(u, v)) return ProfilePanelHit.TogglePublish
         if (publishTogglesVisible && matureButton.contains(u, v)) return ProfilePanelHit.ToggleMaturePublish
         if ((editFirstLifePictureVisible || editProfilePictureVisible) && pictureBox.contains(u, v)) return ProfilePanelHit.Picture
+        // PARTNER (M6 step 140): the row jumps exactly while
+        // a partner stands — and never from the picture box,
+        // which keeps its own hit where the row runs under
+        // it: the box is the picture, the row's text ends at
+        // the box's left edge, and a tap on the box is never
+        // a jump. The check rides after the box's, so the box
+        // wins its own area on our own profile too.
+        if (partnerJumpable && partnerRow.contains(u, v) && !pictureBox.contains(u, v)) return ProfilePanelHit.Partner
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (editFirstLifeVisible && editAboutButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
@@ -903,22 +956,13 @@ fun renderProfilePanelPixels(
             // and the URL sit below the box and keep the full
             // width — [maxChars] is theirs, never the rows'.
             val fieldMaxChars = profileFieldMaxChars(width, height, profilePictureVisible(entry))
-            // NAME / BORN / PARTNER — one line each, in the
-            // layout's rows. A blank born-on reads "-"; a
-            // partner reads "-" when the grid named none (the
-            // zero UUID) — the row never claims a partner the
-            // grid did not name.
+            // NAME / BORN — one line each, in the layout's
+            // rows. A blank born-on reads "-".
             val nameLine = "NAME: ${state.displayName.ifBlank { "Resident" }}"
             val bornLine = "BORN: ${entry.bornOn.ifBlank { "-" }}"
-            val partnerLine = if (entry.partnerId == UUID(0, 0)) {
-                "PARTNER: -"
-            } else {
-                "PARTNER: ${state.partnerName.ifBlank { "Resident" }}"
-            }
             val fieldLines = listOf(
                 ProfilePanelLayout.nameRow to nameLine,
                 ProfilePanelLayout.bornRow to bornLine,
-                ProfilePanelLayout.partnerRow to partnerLine,
             )
             fieldLines.forEach { (row, line) ->
                 val y = (row.y * height).toInt() +
@@ -926,6 +970,36 @@ fun renderProfilePanelPixels(
                 drawText(
                     pixels, width, height, line.take(fieldMaxChars),
                     lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+            // PARTNER — one line in the layout's row. A
+            // partner reads "-" when the grid named none (the
+            // zero UUID) — the row never claims a partner the
+            // grid did not name. A partner the grid did name
+            // reads teal (M6 step 140): the name is a jump, a
+            // tap opens the partner's profile, so the row's
+            // value wears the link colour while a partner
+            // stands — the label stays the value colour, the
+            // name carries the teal, capped to what is left
+            // of the row after the label.
+            val partnerY = (ProfilePanelLayout.partnerRow.y * height).toInt() +
+                (linePitch - 7 * lineScale) / 2
+            if (profilePartnerJumpable(entry)) {
+                val partnerLabel = "PARTNER: "
+                drawText(
+                    pixels, width, height, partnerLabel.take(fieldMaxChars),
+                    lineScale, lx, partnerY, VALUE_TEXT,
+                )
+                val partnerName = state.partnerName.ifBlank { "Resident" }
+                drawText(
+                    pixels, width, height,
+                    partnerName.take(max(1, fieldMaxChars - partnerLabel.length)),
+                    lineScale, lx + partnerLabel.length * 6 * lineScale, partnerY, BUTTON_FILL,
+                )
+            } else {
+                drawText(
+                    pixels, width, height, "PARTNER: -".take(fieldMaxChars),
+                    lineScale, lx, partnerY, VALUE_TEXT,
                 )
             }
             // ABOUT — the label row, then the wrapped lines in

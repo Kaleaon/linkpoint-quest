@@ -1,6 +1,6 @@
 # M6, step 109 — pay an object from the inspector (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote — pending landing). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `140c50485373846cdf9548ad8d9cc4dc68b6ab6f`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Steps 81–83 built the inspector and step 95 taught it to
 buy. But plenty of objects are not for sale — tip jars,
@@ -163,4 +163,4 @@ cleanup owed, not worth a re-verify on its own.
 
 ## Remote sha
 
-Landed Dec 8, 2026 (remote — pending landing). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote `140c50485373846cdf9548ad8d9cc4dc68b6ab6f`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.

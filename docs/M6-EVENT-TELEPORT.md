@@ -1,6 +1,6 @@
 # M6 step 121 — teleport to an event from its search row
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 118
+Dec 8, 2026 (remote 9b758abad23b2953a5e37fc43256b1f4309cc9ab). The named later chunk from step 118
 (docs/M6-EVENT-SEARCH.md): "Teleport to an event from its row
 (EventInfo template port first)". The directory reply carries an
 event id, not a region handle or a position — this step ports the

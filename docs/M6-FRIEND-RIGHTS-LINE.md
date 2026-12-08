@@ -1,6 +1,6 @@
 # M6 step 103 — a friends-rights line on the friends list itself
 
-Dec 7, 2026. The named later chunk from step 88
+Dec 8, 2026 (remote f00b357b4ea3c3f68df116485591ea5e94066875). The named later chunk from step 88
 (docs/M6-FRIEND-RIGHTS.md): the editor was the only place the
 rights showed. Each friends-list row now reads the name with
 "(online)" / "(offline)" and the rights we grant that friend

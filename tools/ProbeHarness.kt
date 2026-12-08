@@ -524,6 +524,7 @@ import app.linkpoint.quest.xr.allowPublishOf
 import app.linkpoint.quest.xr.maturePublishOf
 import app.linkpoint.quest.xr.validateOwnAbout
 import app.linkpoint.quest.xr.validateOwnUrl
+import app.linkpoint.quest.xr.recordStatusAfterLanding
 import app.linkpoint.quest.xr.OBJECT_INSPECT_DESCRIPTION_MAX_LINES
 import app.linkpoint.quest.xr.ObjectInspectEntry
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
@@ -28056,6 +28057,78 @@ fun main(args: Array<String>) {
         )
         val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.refreshButton, 1024, 512)
         formIs(formPx(failed, 1024, rx + 3, ry + 2), 45, 212, 191)
+    }
+
+    // --- 144. M6, step 90 — the status line clears when the
+    // record lands (docs/M6-STATUS-CLEAR-ON-LANDING.md): the
+    // profile and the inspector both narrate a request on
+    // their status line — "LOADING..." on a first request,
+    // "REFRESHING..." on a re-ask — and the narration stood
+    // after the reply landed, until the view closed or
+    // reopened. The landing clears exactly the loading
+    // narration for the open view's subject; a confirmation,
+    // an instruction, or an error stands, and a reply for
+    // another subject clears nothing.
+    check("record status clears LOADING... on the open subject's landing") {
+        recordStatusAfterLanding("LOADING...", false, true) == ("" to false)
+    }
+    check("record status clears REFRESHING... on the open subject's landing") {
+        recordStatusAfterLanding("REFRESHING...", false, true) == ("" to false)
+    }
+    check("record status stands for a reply about another subject") {
+        recordStatusAfterLanding("LOADING...", true, false) == ("LOADING..." to true) &&
+            recordStatusAfterLanding("REFRESHING...", false, false) == ("REFRESHING..." to false)
+    }
+    check("record status keeps a save confirmation on landing") {
+        recordStatusAfterLanding("ABOUT SAVED", false, true) == ("ABOUT SAVED" to false) &&
+            recordStatusAfterLanding("URL SAVED", false, true) == ("URL SAVED" to false)
+    }
+    check("record status keeps an instruction on landing") {
+        recordStatusAfterLanding("TYPE THE NEW ABOUT", false, true) == ("TYPE THE NEW ABOUT" to false) &&
+            recordStatusAfterLanding("TYPE THE NEW URL", false, true) == ("TYPE THE NEW URL" to false)
+    }
+    check("record status keeps an error on landing") {
+        recordStatusAfterLanding("NOT CONNECTED", true, true) == ("NOT CONNECTED" to true)
+    }
+    check("record status already blank stays blank on landing") {
+        recordStatusAfterLanding("", false, true) == ("" to false)
+    }
+    check("profile render changes when the loading narration clears on landing") {
+        val fixture = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+        )
+        val refreshing = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen",
+                status = "REFRESHING...",
+            ),
+            1024, 512,
+        )
+        val cleared = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = fixture, partnerName = "Sen", status = "",
+            ),
+            1024, 512,
+        )
+        !refreshing.contentEquals(cleared)
+    }
+    check("inspector render changes when the loading narration clears on landing") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+        val refreshing = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders",
+                status = "REFRESHING...",
+            ),
+            1024, 512,
+        )
+        val cleared = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = fixture, ownerName = "Pyn", groupName = "Builders", status = "",
+            ),
+            1024, 512,
+        )
+        !refreshing.contentEquals(cleared)
     }
 
     println()

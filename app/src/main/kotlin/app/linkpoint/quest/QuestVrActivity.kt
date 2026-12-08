@@ -168,6 +168,9 @@ import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
 import app.linkpoint.quest.xr.ObjectInspectPanelLayout
 import app.linkpoint.quest.xr.ObjectInspectPanelState
+import app.linkpoint.quest.xr.RECORD_STATUS_LOADING
+import app.linkpoint.quest.xr.RECORD_STATUS_REFRESHING
+import app.linkpoint.quest.xr.recordStatusAfterLanding
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
@@ -1639,7 +1642,9 @@ class QuestVrActivity : Activity() {
     var profilePeer: UUID? = null
         private set
 
-    /** The profile view's status line (M6 step 46) — loop-thread only, like the view flags above. */
+    /** The profile view's status line (M6 step 46) — loop-thread only, like the view flags above, except the
+     * reply's listener clearing the loading narration from its UI-thread post (M6 step 90), the payment
+     * notice's idiom. */
     private var profileStatus: String = ""
     private var profileStatusError: Boolean = false
 
@@ -1685,7 +1690,9 @@ class QuestVrActivity : Activity() {
      */
     private var inspectOpenedPanel: Boolean = false
 
-    /** The inspector view's status line (M6 step 81) — loop-thread only, like the view flags above. */
+    /** The inspector view's status line (M6 step 81) — loop-thread only, like the view flags above, except the
+     * reply's listener clearing the loading narration from its UI-thread post (M6 step 90), the payment
+     * notice's idiom. */
     private var inspectStatus: String = ""
     private var inspectStatusError: Boolean = false
 
@@ -9381,7 +9388,7 @@ class QuestVrActivity : Activity() {
         // of LOADING... while a record is already on show.
         val hadEntry = profiles.entryFor(peerId) != null
         profiles = profiles.markLoading(peerId)
-        profileStatus = if (hadEntry) "REFRESHING..." else "LOADING..."
+        profileStatus = if (hadEntry) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
         if (regionConnect?.requestProfile(peerId) != true) {
             profiles = profiles.markFailed(peerId)
             profileStatus = "NOT CONNECTED"
@@ -9463,7 +9470,7 @@ class QuestVrActivity : Activity() {
         // of LOADING... while a record is already on show.
         val hadEntry = objectInspect.entryFor(objectId) != null
         objectInspect = objectInspect.markLoading(objectId)
-        inspectStatus = if (hadEntry) "REFRESHING..." else "LOADING..."
+        inspectStatus = if (hadEntry) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
         inspectStatusError = false
         if (regionConnect?.requestObjectProperties(objectId) != true) {
             objectInspect = objectInspect.markFailed(objectId)
@@ -14813,7 +14820,25 @@ class QuestVrActivity : Activity() {
                                     ) {
                                         regionScope.launch { regionConnect?.resolveDisplayNames(setOf(partner)) }
                                     }
-                                    runOnUiThread { renderStatus() }
+                                    runOnUiThread {
+                                        // Step 90 — the landing clears
+                                        // the loading narration on the
+                                        // open profile's status line
+                                        // (docs/M6-STATUS-CLEAR-ON-LANDING.md):
+                                        // "LOADING..." / "REFRESHING..."
+                                        // reads blank beside the record
+                                        // instead of standing after it
+                                        // lands. A reply for another
+                                        // avatar clears nothing.
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            profileStatus,
+                                            profileStatusError,
+                                            profileOpen && props.avatarId == profilePeer,
+                                        )
+                                        profileStatus = statusText
+                                        profileStatusError = statusError
+                                        renderStatus()
+                                    }
                                 },
                                 // An object's properties (M6 object
                                 // inspector, step 81 —
@@ -14848,7 +14873,22 @@ class QuestVrActivity : Activity() {
                                     if (group != UUID(0, 0)) {
                                         requestGroupProfileFor(group)
                                     }
-                                    runOnUiThread { renderStatus() }
+                                    runOnUiThread {
+                                        // Step 90 — the landing clears
+                                        // the loading narration on the
+                                        // open inspector's status line
+                                        // (docs/M6-STATUS-CLEAR-ON-LANDING.md),
+                                        // the profile's rule: a reply for
+                                        // another object clears nothing.
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            inspectStatus,
+                                            inspectStatusError,
+                                            inspectOpen && props.objectId == inspectObjectId,
+                                        )
+                                        inspectStatus = statusText
+                                        inspectStatusError = statusError
+                                        renderStatus()
+                                    }
                                 },
                                 // A group's profile (M6 group-profile
                                 // lookup, step 52 —

@@ -58,14 +58,15 @@ were, so no SEAM entry is owed.
   is a later chunk's layout decision, not a squeeze.
 - The base mask: not a permission anyone holds, so it
   reads nowhere — unchanged from step 82.
-- Clearing the status line when the reply lands: the status
-  still reads REFRESHING... / LOADING... after the refresh
-  lands, until the view closes or reopens — the profile's
-  discipline, shared with the inspector since step 84 (the
-  profile's status behaves the same way). The button going
-  teal again is the live idle signal. Clearing it on landing
-  is a later chunk shared with the profile, not a one-view
-  fix.
+- Clearing the status line when the reply lands: landed as
+  step 90 (docs/M6-STATUS-CLEAR-ON-LANDING.md) — the
+  reply's listener clears the loading narration
+  ("LOADING..." / "REFRESHING...") on the open view's
+  status line, on the inspector and on the profile alike,
+  so a blank line beside a record on show is the idle
+  signal next to the button going teal again. A
+  confirmation, an instruction, or an error stands, and a
+  reply for another subject clears nothing.
 - Buying the object from the inspector: the SALE line names
   the price and the sale type, but no buy wire rides this
   step — `ObjectBuy` is in no vendored trunk or

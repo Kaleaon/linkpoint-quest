@@ -1,6 +1,6 @@
 # M6 step 128 — browse-all with an empty event query from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from step 118
+Dec 8, 2026 (remote b28fb7219bda023c70e473e7aeb8ab0505f87b20). The named later chunk from step 118
 (docs/M6-EVENT-SEARCH.md) and step 126 (docs/M6-EVENT-STATUS.md):
 "The shell refuses a blank draft like the other searches; the
 base allows an empty text, and the grid's EVENTS_NO_QUERY status

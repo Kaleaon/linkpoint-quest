@@ -1,5 +1,7 @@
 # M6, step 116 — the group permission line on the object inspector (Dec 8, 2026)
 
+Landed Dec 8, 2026 (remote `4a0b1d73ea0ec501249aba8b9ab862c618a8e608`). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+
 The step-81 inspector answered what a touched object is — its
 name, description, owner, group, owner permissions and sale
 state — and step 82 rendered the two masks beside the owner

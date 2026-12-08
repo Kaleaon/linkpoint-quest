@@ -14497,9 +14497,16 @@ class QuestVrActivity : Activity() {
 
     /**
      * Closes the chat view and hides the panel (M6 step 2) —
-     * loop thread. The draft stands: closing the panel is not
-     * discarding unsent text (it clears on the next login
-     * instead, with the log). The IM view goes with it (M6 step
+     * loop thread. Exit VR calls it too (M6 step 114 —
+     * docs/M6-CHAT-PANEL-EXIT-VR.md): the teardown used to
+     * duplicate only part of this list, which is how the
+     * dialog, question, inspector, offer, friend,
+     * friends-list, group-invite, inventory, lure and picker
+     * views survived Exit VR, so the teardown now calls this
+     * instead of duplicating it. The draft stands: closing
+     * the panel is not discarding unsent text (it clears on
+     * the next login instead, with the log). The IM view goes
+     * with it (M6 step
      * 4) — its draft stands the same way — and the group view
      * goes with it too (M6 step 6), its draft standing the same
      * way. The offer view goes with it too (M6 step 9) — an
@@ -15677,168 +15684,104 @@ class QuestVrActivity : Activity() {
                     // with the projection swapchains; the panel
                     // controller dies with it.
                     panelController = null
-                    // The keyboard goes with the session — and
-                    // our typing ends with it (M6 step 78).
-                    stopTyping()
-                    keyboardField = null
-                    keyboard.reset()
+                    // The panel goes with the session (M6 step 114):
+                    // Exit VR hid the panel, so every view that
+                    // lived on it closes with it — and
+                    // closeChatPanel is the one list of those
+                    // views (chat, radar, IM, group, offer,
+                    // friend, friends list, profile with its
+                    // arms and pickers, inspector with its buy
+                    // arm, dialog, question, inventory with its
+                    // pickers, teleport, lure, group-invite,
+                    // landmark, sit). The teardown used to
+                    // duplicate only part of that list, which is
+                    // how the dialog, question, inspector, offer,
+                    // friend, friends-list, group-invite,
+                    // inventory, lure and picker views survived
+                    // Exit VR (M6 step 113's named gap) — one
+                    // call now closes them all, and a view added
+                    // to closeChatPanel closes on Exit VR with
+                    // it, so the two sites can never drift again.
+                    // The panel controller is already null here,
+                    // so closeChatPanel's hide() is a no-op, and
+                    // its typing stop + keyboard reset are the
+                    // step-78 teardown lines. A payment, purchase
+                    // or object payment already sent is untouched
+                    // (its confirmation still lands on the flat
+                    // status line).
+                    closeChatPanel()
                     // The capture view goes with the panel (M5 step
                     // 4) — the toggles stand, the view just closes.
                     captureOpen = false
                     captureStatus = ""
-                    // The chat view goes with the panel too (M6
-                    // step 2) — the draft is unsent text from the
-                    // old VR session, so it clears; the log stands
-                    // (it clears on the next login). The IM view
-                    // goes with it (M6 step 4) — its draft clears
-                    // the same way, its log stands the same way.
-                    // The group view goes with it too (M6 step
-                    // 6) — its draft clears the same way, its log
-                    // stands the same way. The radar view goes
-                    // with it too (M6 step 27) — it is a view of
-                    // the old region's presence, so it closes.
-                    // The lure arm goes with it too (M6 step
-                    // 112): the keyboard is dismissed with the
-                    // session, so a standing message can never
-                    // fire later by surprise.
-                    lureArmed = false
-                    lureTarget = null
-                    lureTargetName = ""
-                    lureFromRadar = false
-                    lureDraft = ""
-                    lureCursor = 0
-                    // The profile view goes with it too (M6 step
-                    // 113): the view closes — the record stands
-                    // in the cache (a reopen re-asks, step 85),
-                    // but the view's own state dies here, and
-                    // every arm latched on it dies with it, so
-                    // a standing draft can never fire later by
-                    // surprise on re-entry. The step-112 note
-                    // named only the pay and the friend-request
-                    // arms, but the close-site audit showed the
-                    // own-about, own-URL and own-first-life
-                    // arms ride the same hole, so the step
-                    // clears the profile view's whole arm
-                    // family — plus the two picture pickers
-                    // opened over the profile (steps 100 +
-                    // 101). A payment already sent is
-                    // untouched (its confirmation still lands
-                    // on the flat status line).
-                    profileOpen = false
-                    profilePeer = null
-                    profileStatus = ""
-                    // Step 91 — the timeout's clock goes with
-                    // the view, so a closed view can never time
-                    // out a request it no longer shows.
-                    profileRequestedAtMs = 0
-                    // M6 step 97 — the first-life tab goes with
-                    // the view too, so a reopened profile always
-                    // opens on the profile tab.
-                    profileShowFirstLife = false
-                    // The pay arm goes with the profile (M6
-                    // step 49): a standing draft can never
-                    // fire later by surprise — a payment in
-                    // flight, already sent, is untouched (its
-                    // confirmation still lands on the flat
-                    // status line).
-                    payArmed = false
-                    payDraft = ""
-                    payCursor = 0
-                    payMemoDraft = ""
-                    payMemoCursor = 0
-                    // The friend-request arm goes with it too
-                    // (M6 step 80): a standing message can
-                    // never fire later by surprise either.
-                    friendRequestArmed = false
-                    friendRequestDraft = ""
-                    friendRequestCursor = 0
-                    // The own-about arm goes with it too (M6
-                    // step 86): a standing about can never
-                    // fire later by surprise either.
-                    ownAboutArmed = false
-                    ownAboutDraft = ""
-                    ownAboutCursor = 0
-                    // The own-URL arm goes with it too (M6
-                    // step 87): a standing URL can never
-                    // fire later by surprise either.
-                    ownUrlArmed = false
-                    ownUrlDraft = ""
-                    ownUrlCursor = 0
-                    // The own first-life-about arm goes with
-                    // it too (M6 step 98): a standing
-                    // first-life text can never fire later by
-                    // surprise either.
-                    ownFirstLifeArmed = false
-                    ownFirstLifeDraft = ""
-                    ownFirstLifeCursor = 0
-                    // The first-life picture picker goes with
-                    // it too (M6 step 100): it opened over
-                    // this profile, and the profile is gone.
-                    firstLifePictureOpen = false
-                    firstLifePictureFolderId = null
-                    firstLifePicturePage = 0
-                    firstLifePictureStatus = ""
-                    firstLifePictureStatusError = false
-                    firstLifePictureLoadingFolder = null
-                    // The profile picture picker goes with it
-                    // too (M6 step 101): it opened over this
-                    // profile, and the profile is gone.
-                    profilePictureOpen = false
-                    profilePictureFolderId = null
-                    profilePicturePage = 0
-                    profilePictureStatus = ""
-                    profilePictureStatusError = false
-                    profilePictureLoadingFolder = null
-                    chatOpen = false
-                    radarOpen = false
-                    radarStatus = ""
+                    // The radar's range state goes with it too (M6
+                    // step 28) — the coarse feed stands, the range
+                    // resets to the nearby view.
                     lastCoarseNearby = CoarseNearby.EMPTY
                     radarRange = RadarRangeMode.NEARBY
+                    // The drafts are unsent text from the old VR
+                    // session, so they clear (M6 steps 2/4/6) —
+                    // the logs stand, and clear on the next login.
                     chatDraft = ""
                     chatCursor = 0
                     chatStatus = ""
-                    imOpen = false
-                    imPeer = null
                     imDraft = ""
                     imCursor = 0
                     imStatus = ""
-                    groupOpen = false
-                    groupSessionId = null
                     groupDraft = ""
                     groupCursor = 0
                     groupStatus = ""
-                    // The teleport view goes with it too (M6 step
-                    // 19) — its form resets to the defaults the
-                    // same way, its status clears the same way.
-                    // The landmark picker goes with it as well
-                    // (M6 step 21) — a picker from the old login
-                    // never rides into the new one.
-                    teleportOpen = false
+                    // The teleport view's form goes with it too (M6
+                    // step 19) — it resets to the defaults, its
+                    // status clears the same way.
                     teleportForm = TeleportForm()
                     teleportStatus = ""
                     teleportStatusError = false
-                    landmarkOpen = false
+                    // The landmark picker goes with it as well
+                    // (M6 step 21) — a picker from the old login
+                    // never rides into the new one.
                     landmarkPage = 0
                     landmarkStatus = ""
                     landmarkStatusError = false
                     landmarkLoading = false
-                    landmarkCreate = LandmarkCreate.EMPTY
-                    landmarkDraft = ""
-                    landmarkCursor = 0
                     // The history picker goes with it too (M6
                     // step 60) — a picker from the old login
                     // never rides into the new one.
                     historyOpen = false
                     historyPage = 0
-                    // The sit view goes with it too (M6 step 31)
-                    // — the view closes, and the pose resets: a
-                    // fresh login's avatar starts standing, and
-                    // the old login's touched object is not the
-                    // new one's target.
-                    sitOpen = false
+                    // The sit view's pose goes with it too (M6
+                    // step 31) — a fresh login's avatar starts
+                    // standing, and the old login's touched object
+                    // is not the new one's target.
                     sitState = VrSitState.EMPTY
-                    sitStatus = ""
                     sitStatusError = false
+                    // The script views' unsent text and statuses
+                    // go with it too (M6 steps 29/30): the dialog
+                    // draft is unsent text from the old VR
+                    // session, and a status names a send that
+                    // already landed or failed — closeChatPanel
+                    // keeps both across a panel close, but Exit VR
+                    // ends the session, so they die here. The
+                    // queues stand (a pending dialog is still
+                    // pending — a new arrival re-opens the view),
+                    // and a sent answer is untouched.
+                    dialogDraft = ""
+                    dialogCursor = 0
+                    dialogStatus = ""
+                    dialogStatusError = false
+                    questionStatus = ""
+                    questionStatusError = false
+                    // The offer and friend views' statuses go with
+                    // it too (M6 steps 9/11): a status names a send
+                    // that already landed or failed, and the logs
+                    // stand. An unanswered offer stays unanswered,
+                    // and the wearer answers it from the chat
+                    // view's OFFERS button next time — same for a
+                    // friend request, from FRIENDS.
+                    offerStatus = ""
+                    offerStatusError = false
+                    friendStatus = ""
+                    friendStatusError = false
                     copyPipeline = null
                     val swapchainCall = session.lastSwapchainCall
                     val quadCall = session.lastQuadCall

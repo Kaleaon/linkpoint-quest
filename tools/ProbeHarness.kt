@@ -31340,6 +31340,91 @@ fun main(args: Array<String>) {
             !armed.contentEquals(cleared)
     }
 
+    // --- 168. M6, step 114 — the chat-panel views go with
+    // the panel on Exit VR (docs/M6-CHAT-PANEL-EXIT-VR.md):
+    // the Exit-VR teardown used to duplicate only part of
+    // closeChatPanel's list, so the dialog, question,
+    // inspector, offer, friend, friends-list, group-invite,
+    // inventory, lure and picker views survived Exit VR
+    // (M6 step 113's named gap). The teardown now calls
+    // closeChatPanel instead of duplicating it — and clears
+    // the drafts and statuses closeChatPanel keeps across a
+    // panel close, because Exit VR ends the session: a
+    // dialog draft is unsent text from the old session, and
+    // a status names a send that already landed or failed.
+    // The teardown assignments are activity code, so the
+    // harness pins the state they must leave: a textbox
+    // dialog with a draft shows the draft in its composer,
+    // and the same dialog with the draft cleared reads TAP
+    // TO TYPE like one never typed into; a set status shows
+    // on the status line, and a cleared one shows nothing,
+    // like a view that never reported.
+    check("dialog render: a typed draft shows in the composer, cleared it reads TAP TO TYPE like a fresh dialog") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, emptyList(), message = "Type a word."), 1).current!!
+        val typed = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = entry, draft = "hello", cursor = 5), 1024, 512,
+        )
+        val cleared = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = entry), 1024, 512,
+        )
+        val (cx, cy, cw, ch) = formRectPx(ChatPanelLayout.composerBox, 1024, 512)
+        // The draft draws in VALUE_TEXT inside the composer;
+        // a cleared draft draws no VALUE_TEXT there beyond
+        // the caret, and draws the LABEL_TEXT "TAP TO TYPE"
+        // hint instead — which a typed draft never shows.
+        formCount(typed, 1024, cx, cy, cw, ch, 235, 240, 245) >
+            formCount(cleared, 1024, cx, cy, cw, ch, 235, 240, 245) &&
+            formCount(cleared, 1024, cx, cy, cw, ch, 203, 213, 225) > 0 &&
+            formCount(typed, 1024, cx, cy, cw, ch, 203, 213, 225) == 0 &&
+            !typed.contentEquals(cleared)
+    }
+    check("dialog, question, offer and friend render: a set status shows on the status line, cleared it shows nothing") {
+        val dialogEntry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No")), 1).current!!
+        val dialogSet = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = dialogEntry, status = "SENT"), 1024, 512,
+        )
+        val dialogCleared = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = dialogEntry), 1024, 512,
+        )
+        val questionSet = renderScriptQuestionPanelPixels(
+            ScriptQuestionPanelState(entry = questionEntry(0x0406), status = "DENIED"), 1024, 512,
+        )
+        val questionCleared = renderScriptQuestionPanelPixels(
+            ScriptQuestionPanelState(entry = questionEntry(0x0406)), 1024, 512,
+        )
+        val offerLog = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.TASK_INVENTORY_OFFERED, "a prize", 10, offerItem, offerSession),
+            chatOwn,
+        )
+        val offerSet = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.OFFER, offer = offerLog.entry(offerSession)!!, status = "ACCEPTED"), 1024, 512,
+        )
+        val offerCleared = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.OFFER, offer = offerLog.entry(offerSession)!!), 1024, 512,
+        )
+        val friendLog = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
+            chatOwn,
+        )
+        val friendSet = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = friendLog.entry(friendSession)!!, status = "ACCEPTED"), 1024, 512,
+        )
+        val friendCleared = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = friendLog.entry(friendSession)!!), 1024, 512,
+        )
+        // The status line is centred at y 0.935 of the panel
+        // on all four views — STATUS_TEXT while set, nothing
+        // while cleared — and the cleared render differs from
+        // the set one on every view.
+        listOf(dialogSet to dialogCleared, questionSet to questionCleared, offerSet to offerCleared, friendSet to friendCleared).all { (set, cleared) ->
+            formCount(set, 1024, 0, 470, 1024, 22, 203, 213, 225) > 0 &&
+                formCount(cleared, 1024, 0, 470, 1024, 22, 203, 213, 225) == 0 &&
+                !set.contentEquals(cleared)
+        }
+    }
+
     println()
     println("ProbeHarness: $passed checks, $failed failures")
     if (failed > 0) {

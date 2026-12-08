@@ -111,13 +111,15 @@ accepter to the friends list.
 ## What is NOT here
 
 - Offering friendship from anywhere but the profile: the
-  radar row, the friends list, and the IM thread view have
-  no ADD FRIEND button — the profile is where the wearer
-  meets the resident (one button, one resident, no
-  ambiguity), the same rule step 47 set for lures.
-  Offering by typing a name is a later chunk (it needs the
-  name-to-id lookup the base's `sendFriendRequestByName`
-  rides).
+  radar row and the IM thread view have no ADD FRIEND
+  button — the profile is where the wearer meets the
+  resident (one button, one resident, no ambiguity), the
+  same rule step 47 set for lures. The friends list gained
+  its ADD button in step 104 (docs/M6-FRIEND-ADD-BY-NAME.md):
+  the wearer types the name, the shell resolves it (cache
+  first, then a people-directory search), and the offer
+  goes out with the flat viewer's default message.
+  Offering by typing a name is no longer a later chunk.
 - A mute coupling: offering friendship to a muted resident
   is not refused, and their answer is never muted away —
   the answer completes an offer we sent, so it is not a

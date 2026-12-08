@@ -45,8 +45,42 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** How many permission lines the view shows — the answer row below needs the room. */
+/**
+ * How many permission lines the view shows — the answer row below needs the room.
+ *
+ * The cap is a guard, not a page size: the worst case — all
+ * fifteen LSL permission bits set, a 244-character paragraph
+ * — wraps to four lines at the DEFAULT 1024×512 panel (77
+ * columns a line), so the cap never engages at the geometry
+ * the shell builds, and a grant is never a blind tap. The
+ * bound rides the panel's 2:1 aspect, not its absolute size
+ * (the same four lines at 512×256), and harness section 192
+ * pins it. A squarer panel would break it — eight lines at
+ * 1:1 — so a future geometry change must re-prove the bound
+ * first, or page the paragraph the step-137 dialog-scroll
+ * way; it must never silently grow the cap.
+ */
 const val SCRIPT_QUESTION_PERMISSION_LINES: Int = 7
+
+/**
+ * The requested permissions as wrapped paragraph lines at
+ * this panel size — the single source of truth for the
+ * rasterizer and the harness, so the drawn lines and the
+ * counted lines can never disagree. The paragraph is the
+ * entry's labels comma-joined, wrapped to the permissions
+ * area's width at this panel size; the full width, no
+ * gutter — the question view has no scroll buttons, because
+ * the worst case fits (see [SCRIPT_QUESTION_PERMISSION_LINES]).
+ */
+fun questionPermissionWrapped(entry: ScriptQuestionEntry, width: Int, height: Int): List<String> {
+    val lineScale = pxScale(2, height)
+    val paragraphMaxChars = max(
+        1,
+        (ScriptQuestionPanelLayout.permissionsArea.w * width).toInt() / (6 * lineScale),
+    )
+    val paragraph = entry.permissionLabels.joinToString(", ")
+    return wrapDialogMessage(paragraph, paragraphMaxChars)
+}
 
 /**
  * One snapshot of the script permission view, as the panel
@@ -223,14 +257,11 @@ fun renderScriptQuestionPanelPixels(
             (ScriptQuestionPanelLayout.requestsLabelArea.y * height).toInt(),
         )
         drawText(pixels, width, height, "REQUESTS:", lineScale, rx, ry, LABEL_TEXT)
-        val (px, py, pw) = intArrayOf(
+        val (px, py) = intArrayOf(
             (ScriptQuestionPanelLayout.permissionsArea.x * width).toInt(),
             (ScriptQuestionPanelLayout.permissionsArea.y * height).toInt(),
-            (ScriptQuestionPanelLayout.permissionsArea.w * width).toInt(),
         )
-        val paragraphMaxChars = max(1, pw / (6 * lineScale))
-        val paragraph = entry.permissionLabels.joinToString(", ")
-        val wrapped = wrapDialogMessage(paragraph, paragraphMaxChars)
+        val wrapped = questionPermissionWrapped(entry, width, height)
             .take(SCRIPT_QUESTION_PERMISSION_LINES)
         val linePitch = pxScale(14, height) * 2
         wrapped.forEachIndexed { i, line ->

@@ -1053,6 +1053,7 @@ import app.linkpoint.quest.xr.dialogMessagePages
 import app.linkpoint.quest.xr.dialogMessageTitle
 import app.linkpoint.quest.xr.dialogMessageWrapped
 import app.linkpoint.quest.xr.dialogTextToSend
+import app.linkpoint.quest.xr.questionPermissionWrapped
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
 import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
 import app.linkpoint.quest.xr.wrapDialogMessage
@@ -17954,6 +17955,62 @@ fun main(args: Array<String>) {
             formIs(formPx(first, 1024, 905, 159), 45, 212, 191) &&
             formIs(formPx(second, 1024, 905, 78), 45, 212, 191) &&
             formIs(formPx(second, 1024, 905, 159), 24, 90, 84)
+    }
+
+    // --- 192. M6 the question view's permission paragraph never clips, step 138
+    // (docs/M6-QUESTION-PARAGRAPH-BOUND.md): the step-137 later
+    // chunk — the paragraph was wrapped and silently capped at
+    // seven lines, so a request for many permissions could in
+    // principle hide some behind the cap and a grant would be
+    // a blind tap. It cannot at the geometry the shell builds:
+    // all fifteen LSL bits set is a 244-character paragraph
+    // that wraps to four lines at the DEFAULT 1024×512 panel
+    // (77 columns a line), and the same four at 512×256 — the
+    // bound rides the panel's 2:1 aspect, not its size. The
+    // wrap is now one pure function the rasterizer and the
+    // harness share, and this section pins the bound: the worst
+    // case is four lines, every label survives the wrap, and
+    // the render draws the fourth line and no fifth. A squarer
+    // panel would break it (eight lines at 1:1), so a future
+    // geometry change must re-prove the bound first.
+    fun boundEntry(questions: Int) =
+        VrScriptQuestions.EMPTY.add(
+            Incoming.ScriptQuestion(
+                UUID.fromString("66666666-6666-6666-6666-666666666601"),
+                UUID.fromString("77777777-7777-7777-7777-777777777777"),
+                "Vendor", "Pyn Resident", questions,
+            ), 1,
+        ).current!!
+    val allQuestionBits = 0x0002 or 0x0004 or 0x0008 or 0x0010 or 0x0020 or 0x0040 or
+        0x0080 or 0x0100 or 0x0200 or 0x0400 or 0x0800 or 0x1000 or
+        0x4000 or 0x8000 or 0x10000
+    check("question permission paragraph fits four lines with every bit set") {
+        val entry = boundEntry(allQuestionBits)
+        val paragraph = entry.permissionLabels.joinToString(", ")
+        val wrapped = questionPermissionWrapped(entry, 1024, 512)
+        val small = questionPermissionWrapped(entry, 512, 256)
+        paragraph.length == 244 && entry.permissionLabels.size == 15 &&
+            wrapped.size == 4 && small.size == 4 &&
+            wrapped.size <= SCRIPT_QUESTION_PERMISSION_LINES &&
+            wrapped.joinToString(" ") == paragraph &&
+            entry.permissionLabels.all { wrapped.joinToString(" ").contains(it) }
+    }
+    check("question permission paragraph is one line for one permission and for unknown bits") {
+        questionPermissionWrapped(boundEntry(0x0002), 1024, 512) == listOf("Debit L$") &&
+            questionPermissionWrapped(boundEntry(0x0000), 1024, 512) ==
+            listOf("Script Permission (0x0)") &&
+            questionPermissionWrapped(boundEntry(0x200000), 1024, 512) ==
+            listOf("Script Permission (0x200000)")
+    }
+    check("question render draws all four paragraph lines and no fifth") {
+        val entry = boundEntry(allQuestionBits)
+        val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = entry), 1024, 512)
+        // The paragraph starts at py 103 (0.2031 × 512), 28 px a
+        // line, glyphs 14 px tall from 7 px in — line four sits
+        // at y 194..207, a fifth would sit at y 222..235.
+        pixels.size == 1024 * 512 * 4 &&
+            formCount(pixels, 1024, 48, 194, 928, 14, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 222, 928, 14, 235, 240, 245) == 0
     }
 
     // --- 84. M6 script permission requests, step 30

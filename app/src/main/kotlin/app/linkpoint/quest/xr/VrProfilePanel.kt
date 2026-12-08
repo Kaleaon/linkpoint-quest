@@ -39,7 +39,11 @@ import kotlin.math.max
  * the gift to them, and the friendship offer — and EDIT ABOUT
  * / EDIT URL in the band below BACK, drawn only while the open
  * profile is the wearer's own (M6, steps 86 and 87), the
- * rewrite of their own about text and profile URL. A blank field
+ * rewrite of their own about text and profile URL — and EDIT
+ * 1ST LIFE full width in that same band, drawn only while the
+ * open profile is the wearer's own AND the first-life tab
+ * shows (M6, step 98 — docs/M6-OWN-PROFILE-FIRST-LIFE.md),
+ * the rewrite of their own first-life about text. A blank field
  * reads "-" — never a blank row, and never an invented
  * value: a blank born-on is no date, a zero partner id is
  * no partner (the PARTNER row reads "-" either way — the
@@ -119,7 +123,13 @@ import kotlin.math.max
  * is entering the new profile URL); [urlDraft] the draft, so
  * the button reads lit while the arm stands. The two edit
  * buttons share the band (M6 step 87): EDIT ABOUT the left
- * half, EDIT URL the right half. [picture] is the resident's
+ * half, EDIT URL the right half. [editFirstLifeArmed] while
+ * the own first-life-about arm is latched (M6 step 98 — the
+ * wearer is entering the new first-life about text);
+ * [firstLifeDraft] the draft, so the button reads lit while
+ * the arm stands. The first-life button rides the same band
+ * full width, on the first-life tab only — the halves hide
+ * there, so the band is free. [picture] is the resident's
  * decoded profile picture (M6 step 96 — docs/M6-PROFILE-PICTURE.md),
  * or null while it has not landed yet; [pictureFailed] while
  * its fetch failed — the box reads "NO PICTURE" then, and
@@ -158,12 +168,14 @@ data class ProfilePanelState(
     val aboutDraft: String = "",
     val editUrlArmed: Boolean = false,
     val urlDraft: String = "",
+    val editFirstLifeArmed: Boolean = false,
+    val firstLifeDraft: String = "",
     val picture: TextureData? = null,
     val pictureFailed: Boolean = false,
     val showFirstLife: Boolean = false,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, RETRY, REFRESH, or 1ST LIFE. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, or 1ST LIFE. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -227,6 +239,20 @@ sealed interface ProfilePanelHit {
      * an edit.
      */
     object EditUrl : ProfilePanelHit
+    /**
+     * EDIT 1ST LIFE — rewrites our own first-life about text
+     * (M6, step 98): the first tap latches the own
+     * first-life-about arm and opens the VR keyboard
+     * prefilled with the current first-life about; the
+     * second tap, with the draft standing, sends the
+     * AvatarPropertiesUpdate. The button draws only while
+     * the open profile is our own AND the first-life tab
+     * shows — the hit still lands on a peer's profile or on
+     * the profile tab (the rect is geometry, not state),
+     * and the activity answers it with silence, never with
+     * an edit.
+     */
+    object EditFirstLifeAbout : ProfilePanelHit
     /**
      * RETRY — re-asks the grid for this profile (M6, step
      * 93): the same plain AvatarPropertiesRequest the first
@@ -320,6 +346,21 @@ fun profileFirstLifeVisible(entry: ProfileEntry?): Boolean =
     entry != null
 
 /**
+ * Whether the profile view shows EDIT 1ST LIFE in the edit
+ * band (M6 step 98 — docs/M6-OWN-PROFILE-FIRST-LIFE.md):
+ * exactly while the profile has a record on show ([entry]
+ * non-null) and is the wearer's own ([isOwn]) and the
+ * first-life tab shows ([showFirstLife]) — the first-life
+ * about is the tab's text, and only our own record is
+ * ours to rewrite. The halves hide on the first-life tab
+ * (M6 step 97), so the band is free there; RETRY needs no
+ * record and REFRESH needs a peer, so the four never draw
+ * together.
+ */
+fun profileEditFirstLifeVisible(entry: ProfileEntry?, isOwn: Boolean, showFirstLife: Boolean): Boolean =
+    entry != null && isOwn && showFirstLife
+
+/**
  * The profile view's layout in panel fractions — the one
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
@@ -334,14 +375,18 @@ fun profileFirstLifeVisible(entry: ProfileEntry?): Boolean =
  * ABOUT the left half and EDIT URL the right half at y
  * 440..472 in the free band between BACK and the status line
  * (M6, step 86 for ABOUT, step 87 for URL — drawn only while
- * the open profile is our own), RETRY full width in that
+ * the open profile is our own), EDIT 1ST LIFE full width in
+ * that same band at y 440..472 while the open profile is our
+ * own AND the first-life tab shows (M6, step 98 — the halves
+ * hide there, so the band is free), RETRY full width in that
  * same band at y 440..472 while the profile has no record
  * and has failed (M6, step 93 — the inspector's REFRESH
  * geometry), REFRESH full width in that same band while a
  * peer's profile has a record on show (M6, step 94 — the
- * same rect, the three never sharing the band: RETRY needs
+ * same rect, the four never sharing the band: RETRY needs
  * no record, REFRESH needs one and a peer, the halves need
- * our own), the status
+ * our own on the profile tab, EDIT 1ST LIFE needs our own
+ * on the first-life tab), the status
  * line at y 478), so the layout survives any panel size. The
  * rows sit in the log's area, at the log's 28 px pitch, so the
  * profile reads as a detail view, not a new shape.
@@ -496,10 +541,17 @@ object ProfilePanelLayout {
      * [profileFirstLifeVisible] rule: while the 1ST LIFE
      * toggle shows, a tap in the title row's left button
      * flips the tab; while it hides, the rect is no hit.
+     * [editFirstLifeVisible] is the [profileEditFirstLifeVisible]
+     * rule for the open profile: while EDIT 1ST LIFE shows, its
+     * full-width rect — the same band rect RETRY and REFRESH
+     * ride — covers the two edit halves, so it is checked
+     * before them — a tap in the band edits the first-life
+     * text instead of reaching an edit button that is not
+     * drawn; while it hides, the halves hit as before.
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -509,6 +561,7 @@ object ProfilePanelLayout {
         if (friendButton.contains(u, v)) return ProfilePanelHit.AddFriend
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
+        if (editFirstLifeVisible && retryButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
         if (editAboutButton.contains(u, v)) return ProfilePanelHit.EditAbout
         if (editUrlButton.contains(u, v)) return ProfilePanelHit.EditUrl
         return null
@@ -931,6 +984,34 @@ fun renderProfilePanelPixels(
         }
         val refreshY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
+    } else if (profileEditFirstLifeVisible(state.entry, state.isOwn, state.showFirstLife)) {
+        // EDIT 1ST LIFE (M6 step 98): full width in the free
+        // band between BACK and the status line, the
+        // inspector's REFRESH geometry — the same rect RETRY
+        // and REFRESH ride, the three never drawing together.
+        // Teal while idle, lit while the arm is latched (the
+        // inventory buttons' discipline), so the wearer sees
+        // the second tap is the send. It draws exactly while
+        // the open profile is our own AND the first-life tab
+        // shows — the halves hide there, so the band is free;
+        // a peer's profile, or our own on the profile tab,
+        // leaves the band to the halves or empty.
+        // "EDIT 1ST LIFE" is 13 chars, so it fits the
+        // full-width rect at value type.
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.retryButton.x * width).toInt(),
+            (ProfilePanelLayout.retryButton.y * height).toInt(),
+            (ProfilePanelLayout.retryButton.w * width).toInt(),
+            (ProfilePanelLayout.retryButton.h * height).toInt(),
+        )
+        val firstLifeHovered = state.hover?.let { ProfilePanelLayout.retryButton.contains(it.u, it.v) } ?: false
+        val firstLifeFill = if (state.editFirstLifeArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, rx, ry, rw, rh, if (firstLifeHovered) BUTTON_FILL_HOVER else firstLifeFill)
+        if (firstLifeHovered) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val firstLifeY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT 1ST LIFE", valueScale, rx + rw / 2, firstLifeY, BUTTON_TEXT)
     } else if (state.isOwn && !state.showFirstLife) {
         // EDIT ABOUT / EDIT URL: teal, the two halves of the
         // free band between BACK and the status line (M6 step 86

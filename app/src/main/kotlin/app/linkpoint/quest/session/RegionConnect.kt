@@ -57,6 +57,7 @@ import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
@@ -3082,6 +3083,40 @@ class RegionConnect(
                 entry.flAboutText,
                 allowPublishOf(entry.flags), maturePublishOf(entry.flags),
                 profileUrl.take(OWN_PROFILE_URL_MAX_LENGTH),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Rewrite our own first-life about text (M6 own-profile
+     * edit, step 98 — docs/M6-OWN-PROFILE-FIRST-LIFE.md): the
+     * about edit's shape, on the first-life about instead of
+     * the profile about — a reliable AvatarPropertiesUpdate
+     * (Low 174) carrying the cached entry's whole record back
+     * — its image id, first-life image id, about text and
+     * profile URL unchanged, the publish flags as the reply's
+     * Flags word read them — with only the first-life about
+     * text new. The first-life text is a Variable 1 field,
+     * 254 in the builder (the profile about is Variable 2,
+     * 4096), so the draft is trimmed to that cap here as well
+     * as at the keyboard. The dataserver sends no reply to an
+     * update; the caller re-requests the profile (the step-85
+     * refresh) so the panel shows the grid's record once it
+     * lands. Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun updateOwnProfileFirstLifeAbout(entry: ProfileEntry, flAboutText: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarPropertiesUpdate(
+                agentId(), sessionId(),
+                entry.imageId, entry.flImageId,
+                entry.aboutText,
+                flAboutText.take(OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH),
+                allowPublishOf(entry.flags), maturePublishOf(entry.flags),
+                entry.profileUrl,
             ),
         )
         return true

@@ -3,14 +3,17 @@ package app.linkpoint.quest.xr
 /**
  * M6 parity, step 86 — editing our own profile's about text
  * from VR (docs/M6-OWN-PROFILE-EDIT.md) — and step 87, the
- * profile URL the same way (docs/M6-OWN-PROFILE-URL.md).
+ * profile URL the same way (docs/M6-OWN-PROFILE-URL.md) —
+ * and step 98, the first-life about text the same way
+ * (docs/M6-OWN-PROFILE-FIRST-LIFE.md).
  *
  * Pure Kotlin, no Android imports: the wearer opens their
  * own profile — a group member list names them like any
  * other member, so the member detail's PROFILE button (M6,
  * step 67) opens it — and EDIT ABOUT lets them rewrite the
  * about text the grid shows for them, EDIT URL the profile
- * URL. The edit is the dataserver's AvatarPropertiesUpdate
+ * URL, and — while the first-life tab shows (M6, step 97)
+ * — EDIT 1ST LIFE the first-life about text. The edit is the dataserver's AvatarPropertiesUpdate
  * (Low 174), the write the flat viewer owns and VR only read
  * until now: the trunk's `Messages.avatarPropertiesUpdate`
  * builder already carried it, and it is verified field-for-field
@@ -51,6 +54,16 @@ const val OWN_PROFILE_ABOUT_MAX_LENGTH: Int = 4096
 const val OWN_PROFILE_URL_MAX_LENGTH: Int = 254
 
 /**
+ * The first-life about text's wire cap — the update's
+ * FLAboutText is a Variable 1 field, 254 in the builder
+ * (M6, step 98) — unlike the profile about, which is a
+ * Variable 2 field at 4096. The first-life text is a short
+ * line by the grid's own shape, so the keyboard trims the
+ * draft to this cap as it is typed, like the URL's.
+ */
+const val OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH: Int = 254
+
+/**
  * The publish-flags bits on the AvatarPropertiesReply
  * Flags word: bit 0 allow-publish, bit 1 mature-publish —
  * Lumiya's about-edit fragment (`UserAboutTextEditFragment`)
@@ -88,3 +101,16 @@ fun validateOwnAbout(entry: ProfileEntry, draft: String): String? =
  */
 fun validateOwnUrl(entry: ProfileEntry, draft: String): String? =
     if (draft == entry.profileUrl) "URL UNCHANGED" else null
+
+/**
+ * Refuse a first-life about edit that changes nothing (M6,
+ * step 98) — the grid's record already reads this way, so
+ * there is nothing to send. A blank draft is a real edit (it
+ * clears the first-life about), never a refusal; an over-long
+ * draft is the caller's to trim (the activity trims as typed),
+ * never a refusal here. The comparison is exact, like the
+ * URL's: the first-life text is a str1 field, and the grid
+ * compares what it receives.
+ */
+fun validateOwnFirstLifeAbout(entry: ProfileEntry, draft: String): String? =
+    if (draft == entry.flAboutText) "1ST LIFE UNCHANGED" else null

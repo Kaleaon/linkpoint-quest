@@ -353,8 +353,10 @@ import app.linkpoint.quest.xr.ROLE_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.validateOwnAbout
+import app.linkpoint.quest.xr.validateOwnFirstLifeAbout
 import app.linkpoint.quest.xr.validateOwnUrl
 import app.linkpoint.quest.xr.RoleCreatePowers
 import app.linkpoint.quest.xr.RoleDelete
@@ -1179,17 +1181,44 @@ class QuestVrActivity : Activity() {
      * the AvatarPropertiesUpdate. Closing the profile (BACK,
      * or the chat panel) disarms it and clears the draft, so
      * a standing draft can never fire later by surprise; a
-     * fresh login clears it too. The two edit arms are a
-     * two-way radio: latching one disarms the other, so a
-     * standing about draft can never fire while the wearer
-     * is typing a URL, and the other way round. The arm only
-     * ever latches while the open profile is our own — a
-     * peer's profile never shows the button, and a tap in
-     * the empty band answers with silence.
+     * fresh login clears it too. The edit arms are a
+     * three-way radio (M6 step 98): latching one disarms
+     * the other two, so a standing about draft can never
+     * fire while the wearer is typing a URL, and the other
+     * way round. The arm only ever latches while the open
+     * profile is our own — a peer's profile never shows the
+     * button, and a tap in the empty band answers with
+     * silence.
      */
     private var ownUrlArmed: Boolean = false
     private var ownUrlDraft: String = ""
     private var ownUrlCursor: Int = 0
+
+    /**
+     * The own first-life-about arm on the profile view (M6
+     * own-profile edit, step 98): whether EDIT 1ST LIFE is
+     * latched and the first-life about draft the VR keyboard
+     * types. Loop-thread only, like the own-about arm: the
+     * first EDIT 1ST LIFE tap latches the arm and opens the
+     * keyboard on FIRST_LIFE_ABOUT, prefilled with the
+     * current first-life about; DONE returns with the draft
+     * standing; the second tap sends the
+     * AvatarPropertiesUpdate. Closing the profile (BACK, or
+     * the chat panel) disarms it and clears the draft, so a
+     * standing draft can never fire later by surprise; a
+     * fresh login clears it too. The edit arms are a
+     * three-way radio: latching one disarms the other two —
+     * the first-life arm lives on the first-life tab, so it
+     * stands across a tab flip (the button that would send
+     * it returns with the tab), and latching ABOUT or URL
+     * disarms it. The arm only ever latches while the open
+     * profile is our own AND the first-life tab shows — a
+     * peer's profile never shows the button, and a tap in
+     * the empty band answers with silence.
+     */
+    private var ownFirstLifeArmed: Boolean = false
+    private var ownFirstLifeDraft: String = ""
+    private var ownFirstLifeCursor: Int = 0
 
     /**
      * The group-pay arm on the membership detail (M6 pay,
@@ -3576,6 +3605,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_MESSAGE -> friendRequestDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
+                    LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
                     LoginFormField.NOTICE_BODY -> noticeBodyDraft
                     LoginFormField.TELEPORT_REGION -> teleportForm.region
@@ -3602,6 +3632,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_MESSAGE -> friendRequestCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
+                    LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
                     LoginFormField.NOTICE_BODY -> noticeBodyCursor
                     LoginFormField.TELEPORT_REGION -> teleportForm.regionCursor
@@ -4097,6 +4128,8 @@ class QuestVrActivity : Activity() {
                 aboutDraft = ownAboutDraft,
                 editUrlArmed = ownUrlArmed,
                 urlDraft = ownUrlDraft,
+                editFirstLifeArmed = ownFirstLifeArmed,
+                firstLifeDraft = ownFirstLifeDraft,
                 // MUTE reads the live set each frame (M6 step
                 // 53), so a mute landing while the view is open
                 // dims its button the same frame — the same
@@ -6460,6 +6493,13 @@ class QuestVrActivity : Activity() {
                     ownUrlArmed = false
                     ownUrlDraft = ""
                     ownUrlCursor = 0
+                    // The own first-life-about arm goes with
+                    // it too (M6 step 98): a standing
+                    // first-life text can never fire later by
+                    // surprise either.
+                    ownFirstLifeArmed = false
+                    ownFirstLifeDraft = ""
+                    ownFirstLifeCursor = 0
                 }
                 ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
                 ProfilePanelHit.Mute -> muteResidentFromProfile()
@@ -6486,6 +6526,15 @@ class QuestVrActivity : Activity() {
                     // ABOUT: the URL half hides on the
                     // first-life tab too.
                     if (!profileShowFirstLife) editOwnUrlFromProfile()
+                }
+                ProfilePanelHit.EditFirstLifeAbout -> {
+                    // M6 step 98 — the first-life edit lives
+                    // on the first-life tab: the button draws
+                    // only there, so a tap in the band on the
+                    // profile tab is silence, never an edit
+                    // of the wrong text — the mirror of the
+                    // step-97 guards above it.
+                    if (profileShowFirstLife) editOwnFirstLifeAboutFromProfile()
                 }
                 ProfilePanelHit.Retry -> {
                     // M6 step 93 — RETRY re-asks the grid for
@@ -8385,6 +8434,30 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = entry == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.FIRST_LIFE_ABOUT) {
+                        // DONE on the own first-life-about
+                        // keyboard returns to the profile view
+                        // with the draft standing (M6 step 98):
+                        // the status names the first-life text
+                        // to apply, so the wearer sees the new
+                        // text before tapping EDIT 1ST LIFE — or
+                        // the refusal, when the draft cannot be
+                        // sent. A blank draft clears the
+                        // first-life about, so the status names
+                        // that. The entry comes from the live
+                        // cache, so a profile that left the
+                        // cache under the keyboard reads as gone,
+                        // never as edited.
+                        val entry = profilePeer?.let { profiles.entryFor(it) }
+                        val refusal = entry?.let { validateOwnFirstLifeAbout(it, ownFirstLifeDraft) }
+                        profileStatus = when {
+                            entry == null -> "PROFILE NO LONGER HERE"
+                            refusal != null -> refusal
+                            ownFirstLifeDraft.isBlank() -> "CLEAR 1ST LIFE"
+                            else -> "APPLY 1ST LIFE TO $ownFirstLifeDraft"
+                        }
+                        profileStatusError = entry == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // DONE on the group-pay keyboard returns
                         // to the membership detail with the draft
@@ -8650,6 +8723,21 @@ class QuestVrActivity : Activity() {
                         ownUrlCursor = result.cursor.coerceAtMost(ownUrlDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.FIRST_LIFE_ABOUT) {
+                        // The own first-life-about draft is the
+                        // same, on the FIRST_LIFE_ABOUT field (M6
+                        // step 98): the edit applies here, on the
+                        // loop thread, and the next frame's pixels
+                        // show it. DONE returns to the profile
+                        // view, not the form. The draft is trimmed
+                        // to the wire's Variable 1 field as it is
+                        // typed, so the first-life text the wearer
+                        // sees is the text the grid gets.
+                        val result = applyKeyboardEdit(ownFirstLifeDraft, ownFirstLifeCursor, edit) ?: return
+                        ownFirstLifeDraft = result.text.take(OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH)
+                        ownFirstLifeCursor = result.cursor.coerceAtMost(ownFirstLifeDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // The group-pay draft is the same, on the
                         // GROUP_PAY_AMOUNT field (M6 step 59): the
@@ -8818,6 +8906,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view, never from a form tap.
                 LoginFormField.PROFILE_URL -> {}
+                // FIRST LIFE ABOUT is unreachable here too — the
+                // same zero-rect discipline as CHAT (M6 step 98):
+                // the keyboard opens on it from the profile
+                // view's first-life tab, never from a form tap.
+                LoginFormField.FIRST_LIFE_ABOUT -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -10361,13 +10454,16 @@ class QuestVrActivity : Activity() {
             ownAboutCursor = ownAboutDraft.length
             this.keyboardField = LoginFormField.PROFILE_ABOUT
             keyboard.reset()
-            // The two edit arms are a two-way radio (M6 step
-            // 87): latching ABOUT disarms URL, so a standing
-            // URL draft can never fire while the wearer is
-            // typing an about.
+            // The edit arms are a three-way radio (M6 step
+            // 98): latching ABOUT disarms URL and 1ST LIFE, so
+            // a standing URL or first-life draft can never fire
+            // while the wearer is typing an about.
             ownUrlArmed = false
             ownUrlDraft = ""
             ownUrlCursor = 0
+            ownFirstLifeArmed = false
+            ownFirstLifeDraft = ""
+            ownFirstLifeCursor = 0
             profileStatus = "TYPE THE NEW ABOUT"
             profileStatusError = false
             return
@@ -10438,13 +10534,16 @@ class QuestVrActivity : Activity() {
             ownUrlCursor = ownUrlDraft.length
             this.keyboardField = LoginFormField.PROFILE_URL
             keyboard.reset()
-            // The two edit arms are a two-way radio (M6 step
-            // 87): latching URL disarms ABOUT, so a standing
-            // about draft can never fire while the wearer is
-            // typing a URL.
+            // The edit arms are a three-way radio (M6 step
+            // 98): latching URL disarms ABOUT and 1ST LIFE, so
+            // a standing about or first-life draft can never
+            // fire while the wearer is typing a URL.
             ownAboutArmed = false
             ownAboutDraft = ""
             ownAboutCursor = 0
+            ownFirstLifeArmed = false
+            ownFirstLifeDraft = ""
+            ownFirstLifeCursor = 0
             profileStatus = "TYPE THE NEW URL"
             profileStatusError = false
             return
@@ -10466,6 +10565,88 @@ class QuestVrActivity : Activity() {
         ownUrlDraft = ""
         ownUrlCursor = 0
         profileStatus = "URL SAVED"
+        profileStatusError = false
+        profiles = profiles.markLoading(peer)
+        regionConnect?.requestProfile(peer)
+    }
+
+    /**
+     * Rewrites our own first-life about text (M6, step 98 —
+     * docs/M6-OWN-PROFILE-FIRST-LIFE.md) — loop thread. The
+     * role-description edit's shape, on our own profile's
+     * first-life tab: the first EDIT 1ST LIFE tap latches
+     * the own first-life-about arm and opens the VR keyboard
+     * on FIRST_LIFE_ABOUT, prefilled with the current
+     * first-life about; DONE returns with the draft standing
+     * and the status naming the text to apply, or the
+     * refusal. The second tap sends the
+     * AvatarPropertiesUpdate through the region connect's
+     * `updateOwnProfileFirstLifeAbout` — the cached entry's
+     * whole record back, only the first-life about new. A
+     * peer's profile never reaches here with an edit: the
+     * button draws only while the open profile is our own
+     * AND the first-life tab shows, and a tap in the band on
+     * the profile tab returns silently. No entry (the profile
+     * never loaded) refuses with "NO PROFILE LOADED"; an
+     * unchanged draft refuses with "1ST LIFE UNCHANGED"; a
+     * blank draft is a real edit (it clears the first-life
+     * about). A send with nowhere to go (not connected) stays
+     * armed, so the wearer retries instead of starting over.
+     * A sent edit disarms, clears the draft, says "1ST LIFE
+     * SAVED", and re-asks the profile — the dataserver sends
+     * no reply to an update, so the panel shows the grid's
+     * record once the refresh lands; the refresh is
+     * best-effort (the send just proved the circuit), and a
+     * missed one still heals on the next reopen, the step-85
+     * rule. The send itself rides the circuit's thread-safe
+     * `send`, so the loop thread may call it.
+     */
+    private fun editOwnFirstLifeAboutFromProfile() {
+        val peer = profilePeer ?: return
+        if (peer != viewerSession?.agentUuid) return
+        val entry = profiles.entryFor(peer)
+        if (entry == null) {
+            profileStatus = "NO PROFILE LOADED"
+            profileStatusError = true
+            return
+        }
+        if (!ownFirstLifeArmed) {
+            ownFirstLifeArmed = true
+            ownFirstLifeDraft = entry.flAboutText
+            ownFirstLifeCursor = ownFirstLifeDraft.length
+            this.keyboardField = LoginFormField.FIRST_LIFE_ABOUT
+            keyboard.reset()
+            // The edit arms are a three-way radio (M6 step
+            // 98): latching 1ST LIFE disarms ABOUT and URL, so
+            // a standing about or URL draft can never fire
+            // while the wearer is typing a first-life text.
+            ownAboutArmed = false
+            ownAboutDraft = ""
+            ownAboutCursor = 0
+            ownUrlArmed = false
+            ownUrlDraft = ""
+            ownUrlCursor = 0
+            profileStatus = "TYPE THE NEW 1ST LIFE"
+            profileStatusError = false
+            return
+        }
+        val applied = ownFirstLifeDraft.take(OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH)
+        val refusal = validateOwnFirstLifeAbout(entry, applied)
+        if (refusal != null) {
+            profileStatus = refusal
+            profileStatusError = true
+            return
+        }
+        val sent = regionConnect?.updateOwnProfileFirstLifeAbout(entry, applied) ?: false
+        if (!sent) {
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+            return
+        }
+        ownFirstLifeArmed = false
+        ownFirstLifeDraft = ""
+        ownFirstLifeCursor = 0
+        profileStatus = "1ST LIFE SAVED"
         profileStatusError = false
         profiles = profiles.markLoading(peer)
         regionConnect?.requestProfile(peer)
@@ -12533,6 +12714,11 @@ class QuestVrActivity : Activity() {
         ownUrlArmed = false
         ownUrlDraft = ""
         ownUrlCursor = 0
+        // The own first-life-about arm goes with it too (M6
+        // step 98).
+        ownFirstLifeArmed = false
+        ownFirstLifeDraft = ""
+        ownFirstLifeCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
         questionOpen = false
@@ -14470,6 +14656,13 @@ class QuestVrActivity : Activity() {
                         ownUrlArmed = false
                         ownUrlDraft = ""
                         ownUrlCursor = 0
+                        // The own first-life-about arm disarms
+                        // with its draft too (M6 step 98) — the
+                        // profile itself closes with the panel
+                        // above.
+                        ownFirstLifeArmed = false
+                        ownFirstLifeDraft = ""
+                        ownFirstLifeCursor = 0
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0

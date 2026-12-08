@@ -521,6 +521,7 @@ import app.linkpoint.quest.xr.blitTextureData
 import app.linkpoint.quest.xr.profileAboutLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.profileFieldMaxChars
+import app.linkpoint.quest.xr.profileEditFirstLifeVisible
 import app.linkpoint.quest.xr.profileFirstLifeVisible
 import app.linkpoint.quest.xr.profilePictureIdFor
 import app.linkpoint.quest.xr.profilePictureVisible
@@ -528,10 +529,12 @@ import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.allowPublishOf
 import app.linkpoint.quest.xr.maturePublishOf
 import app.linkpoint.quest.xr.validateOwnAbout
+import app.linkpoint.quest.xr.validateOwnFirstLifeAbout
 import app.linkpoint.quest.xr.validateOwnUrl
 import app.linkpoint.quest.xr.recordStatusAfterLanding
 import app.linkpoint.quest.xr.recordStatusAfterTimeout
@@ -29209,10 +29212,18 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         // The edit band is y 440..472; the halves fill it teal
-        // (45, 212, 191) on the profile tab and leave it bare
-        // on the first-life tab.
+        // (45, 212, 191) on the profile tab, with the 24 px gap
+        // between them (x 499..523) bare — and EDIT 1ST LIFE
+        // (M6 step 98) fills the whole band, gap included, on
+        // the first-life tab of our own profile. The gap probe
+        // (x 505..517) is the halves' absence, not the band's:
+        // it reads teal only where the full-width button covers
+        // it. (A peer's band is REFRESH's, not the halves' —
+        // it says nothing about the halves and is not probed
+        // here.)
         formCount(ownProfile, 1024, 48, 440, 928, 32, 45, 212, 191) > 0 &&
-            formCount(ownFirstLife, 1024, 48, 440, 928, 32, 45, 212, 191) == 0
+            formCount(ownProfile, 1024, 505, 440, 12, 32, 45, 212, 191) == 0 &&
+            formCount(ownFirstLife, 1024, 505, 440, 12, 32, 45, 212, 191) > 0
     }
     check("profile render: the toggle is lit on the first-life tab, plain on the profile tab, absent while loading") {
         val firstLifePixels = renderProfilePanelPixels(
@@ -29236,6 +29247,123 @@ fun main(args: Array<String>) {
             formCount(profilePixels, 1024, 48, 16, 192, 32, 94, 234, 212) == 0 &&
             formCount(loading, 1024, 48, 16, 192, 32, 45, 212, 191) == 0 &&
             formCount(loading, 1024, 48, 16, 192, 32, 94, 234, 212) == 0
+    }
+
+    // --- 152. M6, step 98 — edit our own first-life about
+    // text from VR (docs/M6-OWN-PROFILE-FIRST-LIFE.md): the
+    // first-life tab read the resident's real-life words and
+    // the edit halves hid there — the wearer's own first-life
+    // text was read-only. EDIT 1ST LIFE fills the band full
+    // width on the first-life tab of our own profile, the
+    // same AvatarPropertiesUpdate (Low 174) carrying the
+    // whole record back with only the first-life about new —
+    // a Variable 1 field, 254 in the builder, unlike the
+    // profile about's Variable 2 at 4096.
+    check("validateOwnFirstLifeAbout refuses only an unchanged draft; a blank draft clears") {
+        val entry = firstLifeEntry()
+        OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH == 254 &&
+            validateOwnFirstLifeAbout(entry, "Real life, briefly.") == "1ST LIFE UNCHANGED" &&
+            validateOwnFirstLifeAbout(entry, "Real life, at last.") == null &&
+            validateOwnFirstLifeAbout(entry, "") == null
+    }
+    check("avatarPropertiesUpdate trims an over-long first-life about to the str1 cap") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val out = Messages.avatarPropertiesUpdate(
+            agentId = agent, sessionId = session,
+            imageId = profileImageId, flImageId = flImage,
+            aboutText = "Hello world.", flAboutText = "x".repeat(500),
+            allowPublish = true, maturePublish = false, profileUrl = "",
+        )
+        val r = WireReader(out.body)
+        repeat(4) { r.uuid() }
+        out.id == Msg.AvatarPropertiesUpdate && out.reliable && out.body.size == 339 &&
+            r.str2() == "Hello world." &&
+            r.str1().length == OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH &&
+            r.bool() == true && r.bool() == false &&
+            r.str1() == "" && r.remaining == 0
+    }
+    check("region connect sends our first-life edit as a reliable AvatarPropertiesUpdate; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val flImage = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val entry = ProfileEntry(
+            profilePeerId, "Builder of small worlds.", "2007-03-14",
+            profilePartnerId, "https://example.invalid/pyn", profileImageId,
+            flImage, "First life.", 3L,
+        )
+        val sent = rc.updateOwnProfileFirstLifeAbout(entry, "First life, at last.")
+        val msg = created[0].sent.lastOrNull { it.id == Msg.AvatarPropertiesUpdate }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 144 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profileImageId && r?.uuid() == flImage &&
+            r?.str2() == "Builder of small worlds." && r?.str1() == "First life, at last." &&
+            r?.bool() == true && r?.bool() == true &&
+            r?.str1() == "https://example.invalid/pyn" && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.updateOwnProfileFirstLifeAbout(entry, "First life, at last.")
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("profileEditFirstLifeVisible shows EDIT 1ST LIFE exactly while our own first-life tab shows") {
+        profileEditFirstLifeVisible(firstLifeEntry(), true, true) &&
+            !profileEditFirstLifeVisible(firstLifeEntry(), false, true) &&
+            !profileEditFirstLifeVisible(firstLifeEntry(), true, false) &&
+            !profileEditFirstLifeVisible(null, true, true)
+    }
+    check("profile layout: EDIT 1ST LIFE hits the full-width band while it shows, the halves hit while it hides") {
+        ProfilePanelLayout.hitAt(0.25f, 0.8906f, editFirstLifeVisible = true) == ProfilePanelHit.EditFirstLifeAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f, editFirstLifeVisible = true) == ProfilePanelHit.EditFirstLifeAbout &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f, editFirstLifeVisible = true) == ProfilePanelHit.EditFirstLifeAbout &&
+            ProfilePanelLayout.hitAt(0.25f, 0.8906f) == ProfilePanelHit.EditAbout &&
+            ProfilePanelLayout.hitAt(0.75f, 0.8906f) == ProfilePanelHit.EditUrl &&
+            ProfilePanelLayout.hitAt(0.5f, 0.8906f) == null
+    }
+    check("profile render: EDIT 1ST LIFE draws only on our own first-life tab, lit while armed") {
+        val ownFirstLife = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = true, showFirstLife = true,
+            ),
+            1024, 512,
+        )
+        val ownFirstLifeArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                isOwn = true, showFirstLife = true, editFirstLifeArmed = true,
+            ),
+            1024, 512,
+        )
+        val peerFirstLife = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), showFirstLife = true),
+            1024, 512,
+        )
+        val peerFirstLifeArmed = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = firstLifeEntry(),
+                showFirstLife = true, editFirstLifeArmed = true,
+            ),
+            1024, 512,
+        )
+        val ownProfile = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = firstLifeEntry(), isOwn = true),
+            1024, 512,
+        )
+        !ownFirstLife.contentEquals(ownProfile) &&
+            !ownFirstLifeArmed.contentEquals(ownFirstLife) &&
+            peerFirstLifeArmed.contentEquals(peerFirstLife)
+    }
+    check("FIRST_LIFE_ABOUT has a zero rect and no form field, and labels the keyboard 1ST LIFE") {
+        LoginFormLayout.rect(LoginFormField.FIRST_LIFE_ABOUT) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.FIRST_LIFE_ABOUT !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.FIRST_LIFE_ABOUT) == "1ST LIFE"
     }
 
     println()

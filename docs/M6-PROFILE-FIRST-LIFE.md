@@ -85,12 +85,11 @@ and the ABOUT block the first-life about text.
 
 ## What is NOT here
 
-- Editing the first-life text from VR: the edit arms
-  rewrite the profile about and URL only, and the
-  first-life text stays read-only — a later chunk, and
-  it needs its own arm, since the AvatarPropertiesUpdate
-  carries the first-life fields already (steps 86/87
-  send the whole record back).
+- Editing the first-life text from VR landed as step 98
+  (docs/M6-OWN-PROFILE-FIRST-LIFE.md): EDIT 1ST LIFE full
+  width in the edit band on our own first-life tab, the
+  same AvatarPropertiesUpdate carrying the whole record
+  back with only the first-life about new.
 - Editing the first-life picture: same shape, same
   later chunk — the update carries `flImageId` already,
   but no picker exists for it in VR.

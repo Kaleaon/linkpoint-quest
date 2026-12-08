@@ -1,6 +1,6 @@
 # M6, step 123 — request a teleport from a radar row (Dec 8, 2026)
 
-Landed Dec 8, 2026 (remote TBD). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
+Landed Dec 8, 2026 (remote 90b89140e01841cc3e8c4dc49b797717f5d1aafd). Still UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 Step 112 gave the wearer one way to reach a resident from a
 radar row — the OFFER button, inviting them here — and named

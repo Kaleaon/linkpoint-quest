@@ -1867,6 +1867,10 @@ class QuestVrActivity : Activity() {
     @Volatile
     private var followWaiting: Boolean = false
 
+    /** Whether the follow tick is running this frame (past [FOLLOW_RUN_M]) — the flat line's "(running)". */
+    @Volatile
+    private var followRunning: Boolean = false
+
     /**
      * The group-invitation log (M6, step 51 —
      * docs/M6-GROUP-INVITES.md): one entry per group
@@ -11838,6 +11842,7 @@ class QuestVrActivity : Activity() {
         if (state.status == FollowStatus.IDLE) {
             if (followControl != null) followControl = null
             if (followWaiting) followWaiting = false
+            if (followRunning) followRunning = false
             return
         }
         val ourPos = regionConnect?.avatarPosition()?.let { a ->
@@ -11855,6 +11860,7 @@ class QuestVrActivity : Activity() {
         followState = tick.state
         followControl = tick.control
         followWaiting = tick.waiting
+        followRunning = tick.running
     }
 
     /**
@@ -11899,6 +11905,7 @@ class QuestVrActivity : Activity() {
             followState = FollowState.IDLE
             followControl = null
             followWaiting = false
+            followRunning = false
             imStatus = "STOPPED FOLLOWING $name"
             imStatusError = false
             runOnUiThread { renderStatus() }
@@ -11918,6 +11925,7 @@ class QuestVrActivity : Activity() {
         followState = startFollow(peer, name, position, System.currentTimeMillis())
         followControl = null
         followWaiting = false
+        followRunning = false
         imStatus = "FOLLOWING $name"
         imStatusError = false
         runOnUiThread { renderStatus() }
@@ -17499,9 +17507,11 @@ class QuestVrActivity : Activity() {
      * on the flat status line with the panel closed. The
      * "(waiting)" suffix says the tick waits for a steerable
      * fix (no solved pose or no region position yet) — the
-     * follow stands, not walks, meanwhile.
+     * follow stands, not walks, meanwhile. The "(running)"
+     * suffix (M6 step 125) says the tick runs past
+     * [FOLLOW_RUN_M] — the wearer sees the gait change.
      */
-    private fun followLine(): String = followLine(followState, followWaiting)
+    private fun followLine(): String = followLine(followState, followWaiting, followRunning)
 
     /**
      * " — Group invite: Pyn" while any group invitation is
@@ -17736,6 +17746,7 @@ class QuestVrActivity : Activity() {
                     followState = FollowState.IDLE
                     followControl = null
                     followWaiting = false
+                    followRunning = false
                     frameLoopThread = null
                     frameDriver = null
                     val spaces = session.destroyFrameSpaces()
@@ -18411,6 +18422,7 @@ class QuestVrActivity : Activity() {
                         followState = FollowState.IDLE
                         followControl = null
                         followWaiting = false
+                        followRunning = false
                         // The teleport history goes with it (M6,
                         // step 60): same fresh-conversation rule
                         // — an arrival from the old region is not
@@ -19058,6 +19070,7 @@ class QuestVrActivity : Activity() {
                                     followState = FollowState.IDLE
                                     followControl = null
                                     followWaiting = false
+                                    followRunning = false
                                     runOnUiThread {
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
@@ -20561,6 +20574,7 @@ class QuestVrActivity : Activity() {
                                     followState = FollowState.IDLE
                                     followControl = null
                                     followWaiting = false
+                                    followRunning = false
                                     // The arrival joins the teleport
                                     // history (M6 step 60): a
                                     // cross-region landing is a real

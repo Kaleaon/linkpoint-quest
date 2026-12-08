@@ -46,13 +46,20 @@ import kotlin.math.sqrt
  * [FOLLOW_STALE_MS] is lost, and the follow ends instead of
  * walking at a stale fix.
  *
- * Walk only: the control carries AT_POS and nothing else — no
- * FAST_AT, no strafe — the official viewer's autopilot walks,
- * and running after a resident is a later tuning chunk, not
- * this one. Distances are horizontal, like the radar's: a
- * resident on a sky platform above reads by their ground
- * distance, and the follow stops at the same 2 m the flat
- * viewer's autopilot stops at, not under them.
+ * Walk close, run far: inside [FOLLOW_RUN_M] the control
+ * carries AT_POS only and the avatar walks, so the approach
+ * to the 2 m arrive circle stays smooth instead of
+ * overshooting and oscillating; past it the control adds
+ * FAST_AT and the avatar runs at roughly twice walk speed,
+ * closing a walking target's lead instead of trailing them
+ * at a fixed distance (a resident walking away at walk
+ * speed never gets caught by a walker). No strafe — the
+ * body always faces the target. [FOLLOW_RUN_M] is a
+ * starting value to tune on-device. Distances are
+ * horizontal, like the radar's: a resident on a sky platform
+ * above reads by their ground distance, and the follow stops
+ * at the same 2 m the flat viewer's autopilot stops at, not
+ * under them.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -63,8 +70,25 @@ const val FOLLOW_ARRIVE_M: Float = 2f
 /** A target unseen for this long is lost — the follow ends instead of walking at a stale fix. */
 const val FOLLOW_STALE_MS: Long = 10_000L
 
-/** The follow's control flags: AT_POS only — walk, never run (see the file doc). */
+/** The follow's walk control flags: AT_POS only. */
 val FOLLOW_CONTROL_FLAGS: Long = AgentControl.AT_POS
+
+/**
+ * The follow's run control flags: AT_POS + FAST_AT — past
+ * [FOLLOW_RUN_M] the avatar runs after the target instead
+ * of walking, so a resident walking away at walk speed does
+ * not stay ahead of the follow forever.
+ */
+val FOLLOW_RUN_CONTROL_FLAGS: Long = AgentControl.AT_POS or AgentControl.FAST_AT
+
+/**
+ * Past this horizontal distance the follow runs instead of
+ * walking: 10 m. Inside it the avatar walks, so the approach
+ * to the 2 m arrive circle stays smooth; past it the avatar
+ * runs at roughly twice walk speed, closing a walking
+ * target's lead. A starting value to tune on-device.
+ */
+const val FOLLOW_RUN_M: Float = 10f
 
 /** The autopilot's state: idle, walking, arrived, or lost. */
 enum class FollowStatus {
@@ -105,11 +129,12 @@ data class FollowControl(
     val yawOffsetRadians: Float,
 )
 
-/** One tick's outcome: the next state, the steering for this frame (null while not walking), and whether the tick is waiting for a steerable fix (no solved pose or no region position yet). */
+/** One tick's outcome: the next state, the steering for this frame (null while not walking), whether the tick is waiting for a steerable fix (no solved pose or no region position yet), and whether this frame runs (past [FOLLOW_RUN_M]) — false while waiting, arrived, or lost. */
 data class FollowTick(
     val state: FollowState,
     val control: FollowControl?,
     val waiting: Boolean = false,
+    val running: Boolean = false,
 )
 
 /**
@@ -124,19 +149,29 @@ fun startFollow(agentId: UUID, displayName: String, position: Vec3, nowMs: Long)
 /**
  * The steering for one frame: the target's bearing from our
  * position becomes the yaw offset that turns our body yaw
- * onto it, and AT_POS walks forward along that facing. [ourYaw]
- * is the body yaw the update would carry without follow (torso
- * yaw + snap-turn + calibration) — the offset is the bearing
- * minus that yaw, wrapped to (-π, π], so the body faces the
- * target exactly. Horizontal only: the target's height never
+ * onto it, and the walk/run flags move forward along that
+ * facing. [ourYaw] is the body yaw the update would carry
+ * without follow (torso yaw + snap-turn + calibration) — the
+ * offset is the bearing minus that yaw, wrapped to (-π, π],
+ * so the body faces the target exactly. [running] carries
+ * FAST_AT on top of AT_POS; the tick sets it past
+ * [FOLLOW_RUN_M]. Horizontal only: the target's height never
  * steers us.
  */
-fun followControlFor(ourPosition: Vec3, ourYaw: Float, targetPosition: Vec3): FollowControl {
+fun followControlFor(
+    ourPosition: Vec3,
+    ourYaw: Float,
+    targetPosition: Vec3,
+    running: Boolean = false,
+): FollowControl {
     val bearing = atan2(
         (targetPosition.y - ourPosition.y).toDouble(),
         (targetPosition.x - ourPosition.x).toDouble(),
     ).toFloat()
-    return FollowControl(FOLLOW_CONTROL_FLAGS, wrapAngle(bearing - ourYaw))
+    return FollowControl(
+        if (running) FOLLOW_RUN_CONTROL_FLAGS else FOLLOW_CONTROL_FLAGS,
+        wrapAngle(bearing - ourYaw),
+    )
 }
 
 private fun Vec3.isFinite(): Boolean = x.isFinite() && y.isFinite() && z.isFinite()
@@ -169,8 +204,11 @@ private fun Vec3.isFinite(): Boolean = x.isFinite() && y.isFinite() && z.isFinit
  * - Within [FOLLOW_ARRIVE_M] the follow is ARRIVED and
  *   stands still; if the target walks on past it, the next
  *   tick walks after them again — arrival is a pause, not an
- *   end. Never throws: a non-finite position waits, never a
- *   steering at a garbage bearing.
+ *   end. Past [FOLLOW_RUN_M] the tick runs (FAST_AT on top
+ *   of AT_POS) so a walking target does not stay ahead of
+ *   the follow; inside it the tick walks. Never throws: a
+ *   non-finite position waits, never a steering at a garbage
+ *   bearing.
  */
 fun followTick(
     state: FollowState,
@@ -206,25 +244,31 @@ fun followTick(
     if (distance <= FOLLOW_ARRIVE_M) {
         return FollowTick(state.copy(target = refreshed, status = FollowStatus.ARRIVED), null)
     }
+    val running = distance > FOLLOW_RUN_M
     return FollowTick(
         state.copy(target = refreshed, status = FollowStatus.FOLLOWING),
-        followControlFor(ourPosition, ourYaw, refreshed.position),
+        followControlFor(ourPosition, ourYaw, refreshed.position, running),
+        running = running,
     )
 }
 
 /**
  * The flat status line's follow part: "" while idle, " —
  * Following <name>" while walking (plus " (waiting)" while
- * the tick waits for a steerable fix), " — Arrived at <name>"
- * on arrival, " — Follow lost: <name>" when the target goes
- * unseen. The name is the thread's peer name — never a UUID.
+ * the tick waits for a steerable fix, " (running)" while it
+ * runs past [FOLLOW_RUN_M] — waiting wins over running,
+ * since a waiting tick carries no control at all), " —
+ * Arrived at <name>" on arrival, " — Follow lost: <name>"
+ * when the target goes unseen. The name is the thread's peer
+ * name — never a UUID.
  */
-fun followLine(state: FollowState, waiting: Boolean = false): String {
+fun followLine(state: FollowState, waiting: Boolean = false, running: Boolean = false): String {
     val target = state.target ?: return ""
     return when (state.status) {
         FollowStatus.IDLE -> ""
         FollowStatus.FOLLOWING ->
-            " — Following ${target.displayName}" + if (waiting) " (waiting)" else ""
+            " — Following ${target.displayName}" +
+                if (waiting) " (waiting)" else if (running) " (running)" else ""
 
         FollowStatus.ARRIVED -> " — Arrived at ${target.displayName}"
         FollowStatus.LOST -> " — Follow lost: ${target.displayName}"

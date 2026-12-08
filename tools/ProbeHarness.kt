@@ -637,6 +637,8 @@ import app.linkpoint.quest.xr.TeleportRequestSend
 import app.linkpoint.quest.xr.VrTeleportRequestLog
 import app.linkpoint.quest.xr.FOLLOW_ARRIVE_M
 import app.linkpoint.quest.xr.FOLLOW_CONTROL_FLAGS
+import app.linkpoint.quest.xr.FOLLOW_RUN_CONTROL_FLAGS
+import app.linkpoint.quest.xr.FOLLOW_RUN_M
 import app.linkpoint.quest.xr.FOLLOW_STALE_MS
 import app.linkpoint.quest.xr.FollowState
 import app.linkpoint.quest.xr.FollowStatus
@@ -33552,10 +33554,11 @@ fun main(args: Array<String>) {
         val tick = followTick(lost, followUs, 0f, followPynPos, false, followNowMs + FOLLOW_STALE_MS + 2)
         tick.state.status == FollowStatus.LOST && tick.control == null
     }
-    check("follow steers with AT_POS only — walk, never run") {
+    check("follow walk flags are AT_POS only; run flags add FAST_AT past ten metres") {
         FOLLOW_CONTROL_FLAGS == AgentControl.AT_POS &&
             (FOLLOW_CONTROL_FLAGS and AgentControl.FAST_AT) == 0L &&
-            FOLLOW_ARRIVE_M == 2f && FOLLOW_STALE_MS == 10_000L
+            FOLLOW_RUN_CONTROL_FLAGS == (AgentControl.AT_POS or AgentControl.FAST_AT) &&
+            FOLLOW_RUN_M == 10f && FOLLOW_ARRIVE_M == 2f && FOLLOW_STALE_MS == 10_000L
     }
     check("follow line names the follow, the arrival, the loss, and the wait") {
         val following = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
@@ -33652,6 +33655,65 @@ fun main(args: Array<String>) {
             }
         }
         outsideDiffers == 0 && !withFollow.contentEquals(without)
+    }
+
+    // Section 179 — M6 step 125: follow FAST_AT run tuning (docs/M6-FOLLOW-RUN.md).
+    val followFarPos = Vec3(148f, 128f, 30f)
+    val followNearPos = Vec3(133f, 128f, 30f)
+    check("follow tick runs past ten metres and walks inside it") {
+        val state = startFollow(chatOther, "Pyn", followFarPos, followNowMs)
+        val far = followTick(state, followUs, 0f, followFarPos, false, followNowMs)
+        val near = followTick(state, followUs, 0f, followNearPos, false, followNowMs)
+        far.state.status == FollowStatus.FOLLOWING && far.control != null &&
+            far.control.controlFlags == (AgentControl.AT_POS or AgentControl.FAST_AT) &&
+            far.running && kotlin.math.abs(far.control.yawOffsetRadians) < 0.001f &&
+            near.state.status == FollowStatus.FOLLOWING && near.control != null &&
+            near.control.controlFlags == AgentControl.AT_POS && !near.running
+    }
+    check("follow tick walks at exactly ten metres and runs just past it") {
+        val state = startFollow(chatOther, "Pyn", followPynPos, followNowMs)
+        val at = followTick(state, followUs, 0f, followPynPos, false, followNowMs)
+        val past = followTick(state, followUs, 0f, Vec3(138.5f, 128f, 30f), false, followNowMs)
+        at.state.status == FollowStatus.FOLLOWING && at.control != null &&
+            at.control.controlFlags == AgentControl.AT_POS && !at.running &&
+            past.state.status == FollowStatus.FOLLOWING && past.control != null &&
+            past.control.controlFlags == (AgentControl.AT_POS or AgentControl.FAST_AT) &&
+            past.running
+    }
+    check("followControlFor carries FAST_AT only when running") {
+        val walk = followControlFor(followUs, 0f, followNearPos)
+        val run = followControlFor(followUs, 0f, followFarPos, running = true)
+        walk.controlFlags == AgentControl.AT_POS &&
+            (walk.controlFlags and AgentControl.FAST_AT) == 0L &&
+            run.controlFlags == (AgentControl.AT_POS or AgentControl.FAST_AT) &&
+            kotlin.math.abs(walk.yawOffsetRadians) < 0.001f &&
+            kotlin.math.abs(run.yawOffsetRadians) < 0.001f
+    }
+    check("follow resumes from ARRIVED running when the target is far again") {
+        val arrived = startFollow(chatOther, "Pyn", Vec3(129.5f, 128f, 30f), followNowMs)
+            .let { followTick(it, followUs, 0f, Vec3(129.5f, 128f, 30f), false, followNowMs).state }
+        val tick = followTick(arrived, followUs, 0f, followFarPos, false, followNowMs)
+        arrived.status == FollowStatus.ARRIVED && tick.state.status == FollowStatus.FOLLOWING &&
+            tick.control != null &&
+            tick.control.controlFlags == (AgentControl.AT_POS or AgentControl.FAST_AT) &&
+            tick.running
+    }
+    check("follow tick still stands still on arrival and waits without a pose while far") {
+        val state = startFollow(chatOther, "Pyn", followFarPos, followNowMs)
+        val arrived = followTick(
+            startFollow(chatOther, "Pyn", Vec3(129.5f, 128f, 30f), followNowMs),
+            followUs, 0f, Vec3(129.5f, 128f, 30f), false, followNowMs,
+        )
+        val waiting = followTick(state, followUs, null, followFarPos, false, followNowMs)
+        arrived.state.status == FollowStatus.ARRIVED && arrived.control == null &&
+            !arrived.running && waiting.state.status == FollowStatus.FOLLOWING &&
+            waiting.control == null && waiting.waiting && !waiting.running
+    }
+    check("follow line names the run and waiting still wins over running") {
+        val following = startFollow(chatOther, "Pyn", followFarPos, followNowMs)
+        followLine(following, running = true) == " — Following Pyn (running)" &&
+            followLine(following) == " — Following Pyn" &&
+            followLine(following, waiting = true, running = true) == " — Following Pyn (waiting)"
     }
 
     println()

@@ -1,6 +1,6 @@
 # M6, step 156 — chat log scrollback from VR (Dec 9, 2026)
 
-Dec 9, 2026 (remote TBD). The chat view step 2 built shows
+Dec 9, 2026 (remote 1bef1370). The chat view step 2 built shows
 only the newest nine lines of a log capped at fifty
 (`VrChatLog.panelLines`), so a busy region's earlier lines
 were unreachable: the wearer could see the latest line on

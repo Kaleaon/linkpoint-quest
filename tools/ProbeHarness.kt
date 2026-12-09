@@ -352,6 +352,10 @@ import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.chatExportFileName
 import app.linkpoint.quest.xr.chatExportLines
 import app.linkpoint.quest.xr.formatChatLogExport
+import app.linkpoint.quest.xr.formatGroupLogExport
+import app.linkpoint.quest.xr.formatImLogExport
+import app.linkpoint.quest.xr.groupExportFileName
+import app.linkpoint.quest.xr.imExportFileName
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLine
@@ -38933,6 +38937,269 @@ fun main(args: Array<String>) {
             // centred SAVE label: the fill, not the glyphs.
             formIs(formPx(lit, 1024, 565, 25), 45, 212, 191) &&
             formIs(formPx(dimmed, 1024, 565, 25), 24, 90, 84)
+    }
+
+    // --- 215. M6, IM + group log export as plain text, step 161
+    // (docs/M6-IM-GROUP-EXPORT.md): the step-160 doc's named
+    // later chunk — the flat viewer's plain-text export, on the
+    // step-160 model, one file per conversation ("IM · <partner>",
+    // "Group · <name>"), the SAVE button on the thread / session
+    // views riding the bottom-row BALANCE gap (their centred
+    // titles are the peer's / group's name, and a name of five
+    // characters already draws over the title-row SAVE rect).
+    // The logs stamp an arrival time at append (0 only for a
+    // line restored from a pre-timestamp store); the stores
+    // carry it as a sixth IM / seventh group field and still
+    // read the legacy five- / six-field lines; the export
+    // prints an undated line "[unknown]".
+    check("im append stamps the passed arrival time, and the default stamp is a real time") {
+        val at = 1796790600000L // 2026-12-09 04:30:00 UTC
+        val incoming = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+            chatOwn, at,
+        )
+        val own = VrImLog.EMPTY.appendOwn(chatOther, "Pyn", "hi", "Me", at)
+        val defaulted = VrImLog.EMPTY.appendOwn(chatOther, "Pyn", "hi", "Me")
+        incoming.thread(chatOther)?.lines?.single()?.atEpochMs == at &&
+            own.thread(chatOther)?.lines?.single()?.atEpochMs == at &&
+            (defaulted.thread(chatOther)?.lines?.single()?.atEpochMs ?: 0L) > 0L
+    }
+    check("group append stamps the passed arrival time, and the default stamp is a real time") {
+        val at = 1796790600000L // 2026-12-09 04:30:00 UTC
+        val incoming = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming(
+                "Pyn", chatOther, groupA, groupSessionOther,
+                ImDialog.SESSION_SEND, "hello",
+            ),
+            chatOwn, at,
+        )
+        val own = VrGroupLog.EMPTY.appendOwn(groupSessionOther, groupA, "hi", "Me", at)
+        val defaulted = VrGroupLog.EMPTY.appendOwn(groupSessionOther, groupA, "hi", "Me")
+        incoming.session(groupSessionOther)?.lines?.single()?.atEpochMs == at &&
+            own.session(groupSessionOther)?.lines?.single()?.atEpochMs == at &&
+            (defaulted.session(groupSessionOther)?.lines?.single()?.atEpochMs ?: 0L) > 0L
+    }
+    check("im echo dedup still holds when the restored own line carries a timestamp") {
+        val at = 1796790600000L
+        val sent = VrImLog.EMPTY.appendOwn(chatOther, "Pyn", "hello", "Me", at)
+        val restored = restoredImLog(parseImLines(serializeImLog(sent)))
+        val after = restored.appendIncoming(
+            imIncoming("Me", chatOwn, chatOther, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+            chatOwn, at + 1000L,
+        )
+        after == restored
+    }
+    check("group echo dedup still holds when the restored own line carries a timestamp") {
+        val at = 1796790600000L
+        val sent = VrGroupLog.EMPTY.appendOwn(groupSessionOther, groupA, "hello", "Me", at)
+        val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(sent)))
+        val after = restored.appendIncoming(
+            groupIncoming(
+                "Me", chatOwn, groupA, groupSessionOther,
+                ImDialog.SESSION_SEND, "hello",
+            ),
+            chatOwn, at + 1000L,
+        )
+        after == restored
+    }
+    check("im log store serializes six fields and round-trips the arrival time") {
+        val line = StoredImLine(
+            chatOther, "Pyn", "Pyn", "hello", own = false,
+            atEpochMs = 1796790600000L,
+        )
+        val stored = serializeImLine(line)
+        stored.count { it == '|' } == 5 &&
+            parseImLines(stored) == listOf(line)
+    }
+    check("im log store reads a legacy five-field line with atEpochMs 0") {
+        // Base64: "Pyn" is UHlu, "hello" is aGVsbG8= — a store
+        // written before step 161 carried no sixth field.
+        val parsed = parseImLines("$chatOther|UHlu|UHlu|aGVsbG8=|false")
+        parsed == listOf(
+            StoredImLine(chatOther, "Pyn", "Pyn", "hello", own = false, atEpochMs = 0L),
+        )
+    }
+    check("im log store drops a six-field line whose sixth field is not a number") {
+        val good = StoredImLine(
+            chatOther, "Pyn", "Pyn", "hello", own = false,
+            atEpochMs = 1796790600000L,
+        )
+        val text = serializeImLine(good) + "\n" +
+            "$chatOther|UHlu|UHlu|aGVsbG8=|false|not-a-number"
+        parseImLines(text) == listOf(good)
+    }
+    check("group log store serializes seven fields and round-trips the arrival time") {
+        val line = StoredGroupLine(
+            groupSessionOther, groupA, "Titans", "Pyn", "hello", own = false,
+            atEpochMs = 1796790600000L,
+        )
+        val stored = serializeGroupLine(line)
+        stored.count { it == '|' } == 6 &&
+            parseGroupLines(stored) == listOf(line)
+    }
+    check("group log store reads a legacy six-field line with atEpochMs 0") {
+        // Base64: "Titans" is VGl0YW5z, "Pyn" is UHlu, "hello"
+        // is aGVsbG8= — a store written before step 161 carried
+        // no seventh field.
+        val parsed = parseGroupLines("$groupSessionOther|$groupA|VGl0YW5z|UHlu|aGVsbG8=|false")
+        parsed == listOf(
+            StoredGroupLine(
+                groupSessionOther, groupA, "Titans", "Pyn", "hello",
+                own = false, atEpochMs = 0L,
+            ),
+        )
+    }
+    check("group log store drops a seven-field line whose seventh field is not a number") {
+        val good = StoredGroupLine(
+            groupSessionOther, groupA, "Titans", "Pyn", "hello", own = false,
+            atEpochMs = 1796790600000L,
+        )
+        val text = serializeGroupLine(good) + "\n" +
+            "$groupSessionOther|$groupA|VGl0YW5z|UHlu|aGVsbG8=|false|not-a-number"
+        parseGroupLines(text) == listOf(good)
+    }
+    check("im export prints the flat viewer's header, count and dated line with the IM channel label") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val thread = VrImLog.EMPTY.appendIncoming(
+            imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+            chatOwn, 1796790600000L,
+        ).thread(chatOther)!!
+        val export = formatImLogExport(thread, "Pyn Resident", utc)
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (IM · Pyn)",
+            "# Entries: 1",
+            "",
+            "[2026-12-09 04:30:00] [IM · Pyn] Pyn: hello",
+            "",
+        )
+    }
+    check("group export prints the flat viewer's header, count and dated line with the group channel label") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val session = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming(
+                "Pyn", chatOther, groupA, groupSessionOther,
+                ImDialog.SESSION_SEND, "hello",
+            ),
+            chatOwn, 1796790600000L,
+        ).session(groupSessionOther)!!.named("Titans")
+        val export = formatGroupLogExport(session, "Pyn Resident", utc)
+        val unnamed = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming(
+                "Pyn", chatOther, groupA, groupSessionOther,
+                ImDialog.SESSION_SEND, "hello",
+            ),
+            chatOwn, 1796790600000L,
+        ).session(groupSessionOther)!!
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (Group · Titans)",
+            "# Entries: 1",
+            "",
+            "[2026-12-09 04:30:00] [Group · Titans] Pyn: hello",
+            "",
+        ) &&
+            formatGroupLogExport(unnamed, "Pyn Resident", utc).lines()[0] ==
+            "# Linkpoint Chat Log — Pyn Resident (Group · Group)"
+    }
+    check("im export renders own as You, a blank sender as Unknown, an undated line as [unknown]") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val thread = ImThread(
+            peerId = chatOther,
+            peerName = "Pyn",
+            lines = listOf(
+                ImLine("Me", "mine", own = true, atEpochMs = 1796790600000L),
+                ImLine("", "nameless", own = false, atEpochMs = 1796790600000L),
+                ImLine("Pyn", "old", own = false, atEpochMs = 0L),
+            ),
+        )
+        val export = formatImLogExport(thread, "Pyn Resident", utc)
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (IM · Pyn)",
+            "# Entries: 3",
+            "",
+            "[2026-12-09 04:30:00] [IM · Pyn] You: mine",
+            "[2026-12-09 04:30:00] [IM · Pyn] Unknown: nameless",
+            "[unknown] [IM · Pyn] Pyn: old",
+            "",
+        )
+    }
+    check("group export of an empty session is the header with zero entries") {
+        val session = GroupSession.forGroup(groupSessionOther, groupA)
+        val export = formatGroupLogExport(session, "Pyn Resident", TimeZone.getTimeZone("UTC"))
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (Group · Group)",
+            "# Entries: 0",
+            "",
+            "",
+        )
+    }
+    check("im and group export filenames sanitize the conversation name the flat viewer's way") {
+        imExportFileName("Pyn Resident") == "linkpoint_im_Pyn_Resident.txt" &&
+            imExportFileName("a/b:c?d") == "linkpoint_im_a_b_c_d.txt" &&
+            imExportFileName("") == "linkpoint_im_linkpoint.txt" &&
+            groupExportFileName("Group chat") == "linkpoint_group_Group_chat.txt" &&
+            groupExportFileName("Titans") == "linkpoint_group_Titans.txt" &&
+            groupExportFileName("a/b:c?d") == "linkpoint_group_a_b_c_d.txt" &&
+            groupExportFileName("") == "linkpoint_group_linkpoint.txt"
+    }
+    check("thread view draws SAVE teal at the bottom-row gap and dims it while the thread is empty") {
+        val lit = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD,
+                peerName = "Pyn",
+                lines = listOf(ImLine("Pyn", "hello", own = false)),
+                saveDimmed = false,
+            ),
+            1024, 512,
+        )
+        val dimmed = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD,
+                peerName = "Pyn",
+                lines = emptyList(),
+                saveDimmed = true,
+            ),
+            1024, 512,
+        )
+        lit.size == 1024 * 512 * 4 && dimmed.size == 1024 * 512 * 4 &&
+            // Probed at the button's left edge, clear of the
+            // centred SAVE label: the fill, not the glyphs.
+            // The gap is the BALANCE rect (632..736 × 392..436).
+            formIs(formPx(lit, 1024, 640, 420), 45, 212, 191) &&
+            formIs(formPx(dimmed, 1024, 640, 420), 24, 90, 84) &&
+            // The title-row SAVE rect draws nothing here —
+            // the centred peer name owns the title row.
+            !formIs(formPx(lit, 1024, 565, 25), 45, 212, 191)
+    }
+    check("session view draws SAVE teal at the bottom-row gap and dims it while the session is empty") {
+        val lit = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION,
+                groupName = "Titans",
+                lines = listOf(GroupLine("Pyn", "hello", own = false)),
+                saveDimmed = false,
+            ),
+            1024, 512,
+        )
+        val dimmed = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION,
+                groupName = "Titans",
+                lines = emptyList(),
+                saveDimmed = true,
+            ),
+            1024, 512,
+        )
+        lit.size == 1024 * 512 * 4 && dimmed.size == 1024 * 512 * 4 &&
+            formIs(formPx(lit, 1024, 640, 420), 45, 212, 191) &&
+            formIs(formPx(dimmed, 1024, 640, 420), 24, 90, 84) &&
+            // The title-row SAVE rect draws nothing here —
+            // the centred group name owns the title row.
+            !formIs(formPx(lit, 1024, 565, 25), 45, 212, 191)
+    }
+    check("chat layout: the BALANCE gap's centre hits BALANCE, the rect SAVE rides in the thread and session views") {
+        ChatPanelLayout.itemAt(0.668f, 0.8086f) == ChatPanelItem.BALANCE &&
+            ChatPanelLayout.itemAt(0.62f, 0.8086f) == ChatPanelItem.BALANCE &&
+            ChatPanelLayout.rect(ChatPanelItem.BALANCE) == ChatPanelLayout.balanceButton
     }
 
     println()

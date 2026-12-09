@@ -125,6 +125,13 @@ data class GroupPanelState(
     val page: Int = 0,
     val pageCount: Int = 1,
     val showScrollback: Boolean = false,
+    /**
+     * The open session holds no lines (M6 step 161) — the
+     * session view's SAVE button draws dimmed, the flat
+     * viewer's `enabled = filtered.isNotEmpty()`. The
+     * list view never passes it: it draws no SAVE.
+     */
+    val saveDimmed: Boolean = false,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -232,11 +239,21 @@ fun renderGroupPanelPixels(
                 page = state.page,
                 pageCount = state.pageCount,
                 showScrollback = state.showScrollback,
+                // SAVE (M6 step 161): the session view's SAVE
+                // exports this session's log — dimmed while
+                // the session holds no lines.
+                saveDimmed = state.saveDimmed,
             ),
             width, height,
             title = state.groupName.ifBlank { GROUP_FALLBACK_NAME },
             doneLabel = "BACK",
             showImButton = false,
+            // SAVE (M6 step 161): the session view draws SAVE
+            // at the bottom-row BALANCE gap — the centred
+            // title is the group's display name, and a name of
+            // five characters already draws over the title-row
+            // SAVE rect.
+            saveInBottomGap = true,
             leaveLabel = state.leaveLabel,
             leaveArmed = state.leaveArmed,
             muteLabel = state.muteLabel,

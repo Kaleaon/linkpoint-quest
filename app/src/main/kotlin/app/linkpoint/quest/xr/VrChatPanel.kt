@@ -143,6 +143,12 @@ enum class ChatPanelItem {
      * ledger view's TAB idiom. It draws dimmed while the
      * log holds nothing exportable (no non-system line):
      * the flat viewer's `enabled = filtered.isNotEmpty()`.
+     * The IM thread view and the group session view draw
+     * it too (M6 step 161 — docs/M6-IM-GROUP-EXPORT.md),
+     * at the bottom-row BALANCE gap instead: their
+     * centred titles are the peer's / group's name, and a
+     * name of five characters already draws over the
+     * title-row rect.
      */
     SAVE,
 }
@@ -264,9 +270,11 @@ object ChatPanelLayout {
      * abuts FRIENDS at the shared edge, the
      * INVENTORY / LEDGER idiom, and FRIENDS wins a click
      * exactly on that edge (it is earlier in the enum).
-     * The sub-views hide it: they are already inside the
-     * chat's views, and the thread / session views have
-     * no log of their own to save.
+     * The IM thread view and the group session view draw
+     * SAVE at the bottom-row BALANCE gap instead (M6 step
+     * 161): their centred titles are the peer's / group's
+     * name, and a name of five characters already draws
+     * over this rect — drawTextCentred clips nothing.
      */
     val saveButton = PanelRect(0.5469f, 0.0195f, 0.0625f, 0.0586f)
 
@@ -512,6 +520,20 @@ fun renderChatPanelPixels(
      * has no peer to teleport to.
      */
     teleportLabel: String? = null,
+    /**
+     * Whether SAVE draws at the bottom-row BALANCE gap
+     * instead of the title row (M6 step 161 —
+     * docs/M6-IM-GROUP-EXPORT.md): the IM thread view and
+     * the group session view pass true — their centred
+     * titles are the peer's / group's name, and a name of
+     * five characters already draws over the title-row
+     * SAVE rect (drawTextCentred clips nothing), while the
+     * bottom-row BALANCE gap is clear of every title and
+     * free in both views (they hide BALANCE). The chat view
+     * leaves it false — SAVE stays in the title row there,
+     * where the title is the short "CHAT".
+     */
+    saveInBottomGap: Boolean = false,
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
@@ -701,24 +723,32 @@ fun renderChatPanelPixels(
         }
         val ledgerY = ly + (lh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, "LEDGER", lineScale, lx + lw / 2, ledgerY, BUTTON_TEXT)
+    }
 
-        // SAVE — title row, in the right-hand gap between the
-        // centred title and FRIENDS, saves the nearby-chat log
-        // as a plain-text file (M6 step 160). The label draws
-        // at line type — the rect is 64 px wide at 1024 and
-        // "SAVE" is 48 px at line type, where it would not fit
-        // at value type. Dimmed while the log holds nothing
-        // exportable (the in-flight guard's idiom), so a tap
-        // then sends nothing and the wearer sees it is empty.
-        // The sub-views hide it: they are already inside the
-        // chat's views.
+    // SAVE — saves the log this view shows as a plain-text
+    // file (M6 step 160 the nearby-chat log, M6 step 161
+    // the open thread / session). The chat view draws it in
+    // the title row, in the right-hand gap between the
+    // centred title and FRIENDS; the thread / session views
+    // draw it at the bottom-row BALANCE gap instead — their
+    // centred titles are the peer's / group's name, and a
+    // name of five characters already draws over the
+    // title-row rect. The label draws at line type — the
+    // title-row rect is 64 px wide at 1024 and "SAVE" is 48
+    // px at line type, the BALANCE gap 104 px, where it
+    // would not fit at value type in the title row. Dimmed
+    // while the log holds nothing exportable (the in-flight
+    // guard's idiom), so a tap then sends nothing and the
+    // wearer sees it is empty.
+    run {
+        val saveRect = if (saveInBottomGap) ChatPanelLayout.balanceButton else ChatPanelLayout.saveButton
         val (vx, vy, vw, vh) = intArrayOf(
-            (ChatPanelLayout.saveButton.x * width).toInt(),
-            (ChatPanelLayout.saveButton.y * height).toInt(),
-            (ChatPanelLayout.saveButton.w * width).toInt(),
-            (ChatPanelLayout.saveButton.h * height).toInt(),
+            (saveRect.x * width).toInt(),
+            (saveRect.y * height).toInt(),
+            (saveRect.w * width).toInt(),
+            (saveRect.h * height).toInt(),
         )
-        val saveHovered = state.hover?.let { ChatPanelLayout.saveButton.contains(it.u, it.v) } ?: false
+        val saveHovered = state.hover?.let { saveRect.contains(it.u, it.v) } ?: false
         val saveFill = when {
             state.saveDimmed -> BUTTON_FILL_BUSY
             saveHovered -> BUTTON_FILL_HOVER

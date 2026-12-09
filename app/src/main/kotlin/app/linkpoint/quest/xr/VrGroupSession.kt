@@ -87,6 +87,16 @@ data class GroupLine(
     val text: String,
     /** True when the line is our own send (or a copy of it arriving from another viewer). */
     val own: Boolean,
+    /**
+     * When the line arrived, epoch millis (M6 step 161 —
+     * the export's timestamp, docs/M6-IM-GROUP-EXPORT.md):
+     * the flat viewer's plain-text export prints a timestamp
+     * per line, and a log that never recorded arrival times
+     * could not print one honestly. 0 means no time was
+     * recorded: a line restored from a store written before
+     * this step, which the export prints as "[unknown]".
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /** "Pyn: hello" — an own line renders with our name, like anyone else's. */
     fun describe(): String = "$senderName: $text"
@@ -137,12 +147,17 @@ data class GroupSession(
      * unread. The caller routes by session: this session only
      * ever sees messages for its own sessionId.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): GroupSession {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        /** When the line arrived — the caller stamps it; the default is now (the step-160 idiom). */
+        nowMs: Long = System.currentTimeMillis(),
+    ): GroupSession {
         if (m.dialog != ImDialog.SESSION_SEND) return this
         if (m.message.isBlank()) return this
         val own = ownAgentId != null && m.fromAgentId == ownAgentId
         val sender = m.fromName.ifBlank { CHAT_FALLBACK_SENDER }
-        val line = GroupLine(sender, m.message.trim(), own)
+        val line = GroupLine(sender, m.message.trim(), own, atEpochMs = nowMs)
         val last = lines.lastOrNull()
         if (own && last != null && last.own && last.text == line.text) {
             return this
@@ -157,10 +172,15 @@ data class GroupSession(
      * carries our avatar name; a blank name reads as
      * [CHAT_FALLBACK_SENDER].
      */
-    fun appendOwn(text: String, ownName: String): GroupSession {
+    fun appendOwn(
+        text: String,
+        ownName: String,
+        /** When the send went out — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): GroupSession {
         if (text.isBlank()) return this
         val sender = ownName.ifBlank { CHAT_FALLBACK_SENDER }
-        return append(GroupLine(sender, text.trim(), own = true), countUnread = false)
+        return append(GroupLine(sender, text.trim(), own = true, atEpochMs = nowMs), countUnread = false)
     }
 
     /** All lines in this session read — the count clears, the lines stay. */
@@ -213,12 +233,17 @@ data class VrGroupLog(
      * while the session id matches; the session id is the key,
      * the group id is the address.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): VrGroupLog {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        /** When the line arrived — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrGroupLog {
         if (m.dialog != ImDialog.SESSION_SEND) return this
         if (m.message.isBlank()) return this
         val existing = sessions[m.sessionId]
         val session = existing ?: GroupSession.forGroup(m.sessionId, m.toAgentId)
-        val updated = session.appendIncoming(m, ownAgentId)
+        val updated = session.appendIncoming(m, ownAgentId, nowMs)
         if (updated === session) return this
         return copy(sessions = sessions + (m.sessionId to updated), latestSessionId = m.sessionId)
     }
@@ -229,11 +254,18 @@ data class VrGroupLog(
      * the group id is what the caller knows). A blank text
      * logs nothing.
      */
-    fun appendOwn(sessionId: UUID, groupId: UUID, text: String, ownName: String): VrGroupLog {
+    fun appendOwn(
+        sessionId: UUID,
+        groupId: UUID,
+        text: String,
+        ownName: String,
+        /** When the send went out — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrGroupLog {
         if (text.isBlank()) return this
         val existing = sessions[sessionId]
         val session = existing ?: GroupSession.forGroup(sessionId, groupId)
-        val updated = session.appendOwn(text, ownName)
+        val updated = session.appendOwn(text, ownName, nowMs)
         return copy(sessions = sessions + (sessionId to updated), latestSessionId = sessionId)
     }
 

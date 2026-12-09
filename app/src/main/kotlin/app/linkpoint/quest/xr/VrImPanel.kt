@@ -118,6 +118,13 @@ data class ImPanelState(
     val page: Int = 0,
     val pageCount: Int = 1,
     val showScrollback: Boolean = false,
+    /**
+     * The open thread holds no lines (M6 step 161) — the
+     * thread view's SAVE button draws dimmed, the flat
+     * viewer's `enabled = filtered.isNotEmpty()`. The
+     * list view never passes it: it draws no SAVE.
+     */
+    val saveDimmed: Boolean = false,
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -266,11 +273,21 @@ fun renderImPanelPixels(
                 page = state.page,
                 pageCount = state.pageCount,
                 showScrollback = state.showScrollback,
+                // SAVE (M6 step 161): the thread view's SAVE
+                // exports this thread's log — dimmed while
+                // the thread holds no lines.
+                saveDimmed = state.saveDimmed,
             ),
             width, height,
             title = state.peerName.ifBlank { CHAT_FALLBACK_SENDER },
             doneLabel = "BACK",
             showImButton = false,
+            // SAVE (M6 step 161): the thread view draws SAVE
+            // at the bottom-row BALANCE gap — the centred
+            // title is the peer's name, and a name of five
+            // characters already draws over the title-row
+            // SAVE rect.
+            saveInBottomGap = true,
             // PROFILE (M6 step 46): the thread view hides the
             // IMS button, so the top-right rect is free — it
             // opens this peer's profile.

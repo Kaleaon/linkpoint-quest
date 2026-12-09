@@ -164,6 +164,10 @@ import app.linkpoint.quest.xr.chatPageDown
 import app.linkpoint.quest.xr.chatPageRows
 import app.linkpoint.quest.xr.chatPageUp
 import app.linkpoint.quest.xr.formatChatLogExport
+import app.linkpoint.quest.xr.formatGroupLogExport
+import app.linkpoint.quest.xr.formatImLogExport
+import app.linkpoint.quest.xr.groupExportFileName
+import app.linkpoint.quest.xr.imExportFileName
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
@@ -6376,6 +6380,10 @@ class QuestVrActivity : Activity() {
                     // once (the one-tap rule, step 53).
                     muteLabel = if (mutedObjects.isGroupMuted(session.groupId)) "MUTED" else "MUTE",
                     muteDimmed = mutedObjects.isGroupMuted(session.groupId),
+                    // SAVE (M6 step 161): the session view's
+                    // SAVE exports this session's log — dimmed
+                    // while the session holds no lines.
+                    saveDimmed = session.lines.isEmpty(),
                 )
             } else {
                 GroupPanelState(
@@ -6549,6 +6557,10 @@ class QuestVrActivity : Activity() {
                     // TELEPORT (M6 step 139): the thread view's
                     // bottom-right button teleports to this peer.
                     teleportLabel = TELEPORT_TO_RESIDENT_LABEL,
+                    // SAVE (M6 step 161): the thread view's SAVE
+                    // exports this thread's log — dimmed while
+                    // the thread holds no lines.
+                    saveDimmed = thread.lines.isEmpty(),
                 )
             } else {
                 ImPanelState(
@@ -10195,16 +10207,20 @@ class QuestVrActivity : Activity() {
                     // The TELEPORT button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
                     ChatPanelItem.TELEPORT -> return
-                    // The BALANCE button is the chat view's too —
-                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT (M6 step 106).
-                    ChatPanelItem.BALANCE -> return
+                    // SAVE (M6 step 161) rides the BALANCE rect:
+                    // the session view hides BALANCE, so the
+                    // bottom-gap button is SAVE — one tap exports
+                    // this session's log as a plain-text file.
+                    // A tap on the BALANCE rect in this view is
+                    // a tap on SAVE (the LEAVE idiom, M6 step 54).
+                    ChatPanelItem.BALANCE -> exportGroupLog()
                     // The LEDGER button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT / BALANCE (M6 step 147).
                     ChatPanelItem.LEDGER -> return
-                    // The SAVE button is the chat view's too —
-                    // same discipline (M6 step 160): the session
-                    // view hides it, and the session has no log
-                    // of its own to save.
+                    // The title-row SAVE rect draws nothing in
+                    // this view (M6 step 161: SAVE rides the
+                    // BALANCE gap here) — a tap on it is a tap
+                    // on empty title row.
                     ChatPanelItem.SAVE -> return
                 }
                 return
@@ -10582,16 +10598,20 @@ class QuestVrActivity : Activity() {
                     // The TELEPORT button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY (M6 step 19).
                     ChatPanelItem.TELEPORT -> return
-                    // The BALANCE button is the chat view's too —
-                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT (M6 step 106).
-                    ChatPanelItem.BALANCE -> return
+                    // SAVE (M6 step 161) rides the BALANCE rect:
+                    // the thread view hides BALANCE, so the
+                    // bottom-gap button is SAVE — one tap exports
+                    // this thread's log as a plain-text file.
+                    // A tap on the BALANCE rect in this view is
+                    // a tap on SAVE (the LEAVE idiom, M6 step 54).
+                    ChatPanelItem.BALANCE -> exportImLog()
                     // The LEDGER button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT / BALANCE (M6 step 147).
                     ChatPanelItem.LEDGER -> return
-                    // The SAVE button is the chat view's too —
-                    // same discipline (M6 step 160): the thread
-                    // view hides it, and the thread has no log
-                    // of its own to save.
+                    // The title-row SAVE rect draws nothing in
+                    // this view (M6 step 161: SAVE rides the
+                    // BALANCE gap here) — a tap on it is a tap
+                    // on empty title row.
                     ChatPanelItem.SAVE -> return
                 }
                 return
@@ -13073,6 +13093,110 @@ class QuestVrActivity : Activity() {
                 } else {
                     chatStatus = "EXPORT FAILED"
                     chatStatusError = true
+                }
+                renderStatus()
+            }
+        }
+    }
+
+    /**
+     * Saves the open IM thread's log as a plain-text file
+     * (M6 step 161 — docs/M6-IM-GROUP-EXPORT.md): the flat
+     * viewer's `linkpoint_im_<peer>.txt`, the step-160
+     * export's model for one conversation — the header
+     * carrying the thread's "IM · <partner>" label, one
+     * dated line per line — written to the app's external
+     * files dir and named on the thread view's status line.
+     * The write runs on the region scope (Dispatchers.IO),
+     * and the status lands on the UI thread afterwards, the
+     * balance-refresh reply's idiom. An empty thread writes
+     * nothing — the dimmed button's guard — and an
+     * unavailable external dir answers "EXPORT FAILED"
+     * instead of throwing. One-shot, no view state: nothing
+     * to reset on close or a fresh login. A thread that
+     * vanished under the view (the log cleared under it)
+     * exports nothing.
+     */
+    private fun exportImLog() {
+        val peer = imPeer ?: return
+        val thread = imLog.thread(peer) ?: return
+        if (thread.lines.isEmpty()) {
+            imStatus = "NOTHING TO SAVE"
+            imStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatImLogExport(thread, label)
+        val fileName = imExportFileName(thread.peerName)
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            imStatus = "EXPORT FAILED"
+            imStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    imStatus = "SAVED $fileName"
+                    imStatusError = false
+                } else {
+                    imStatus = "EXPORT FAILED"
+                    imStatusError = true
+                }
+                renderStatus()
+            }
+        }
+    }
+
+    /**
+     * Saves the open group session's log as a plain-text
+     * file (M6 step 161 — docs/M6-IM-GROUP-EXPORT.md): the
+     * flat viewer's `linkpoint_group_<group>.txt`, the
+     * step-160 export's model for one conversation — the
+     * header carrying the session's "Group · <name>" label,
+     * one dated line per line — written to the app's
+     * external files dir and named on the session view's
+     * status line. The write runs on the region scope
+     * (Dispatchers.IO), and the status lands on the UI
+     * thread afterwards, the balance-refresh reply's idiom.
+     * An empty session writes nothing — the dimmed button's
+     * guard — and an unavailable external dir answers
+     * "EXPORT FAILED" instead of throwing. One-shot, no
+     * view state: nothing to reset on close or a fresh
+     * login. A session that vanished under the view (the
+     * log cleared under it) exports nothing.
+     */
+    private fun exportGroupLog() {
+        val sessionId = groupSessionId ?: return
+        val session = groupLog.session(sessionId) ?: return
+        if (session.lines.isEmpty()) {
+            groupStatus = "NOTHING TO SAVE"
+            groupStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatGroupLogExport(session, label)
+        val fileName = groupExportFileName(session.displayName())
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            groupStatus = "EXPORT FAILED"
+            groupStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    groupStatus = "SAVED $fileName"
+                    groupStatusError = false
+                } else {
+                    groupStatus = "EXPORT FAILED"
+                    groupStatusError = true
                 }
                 renderStatus()
             }

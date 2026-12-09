@@ -73,6 +73,16 @@ data class ImLine(
     val text: String,
     /** True when the line is our own send (or a copy of it arriving from another viewer). */
     val own: Boolean,
+    /**
+     * When the line arrived, epoch millis (M6 step 161 —
+     * the export's timestamp, docs/M6-IM-GROUP-EXPORT.md):
+     * the flat viewer's plain-text export prints a timestamp
+     * per line, and a log that never recorded arrival times
+     * could not print one honestly. 0 means no time was
+     * recorded: a line restored from a store written before
+     * this step, which the export prints as "[unknown]".
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /** "Pyn: hello" — an own line renders with our name, like anyone else's. */
     fun describe(): String = "$senderName: $text"
@@ -106,12 +116,17 @@ data class ImThread(
      * unread. The caller routes by peer: this thread only ever
      * sees messages for its own peerId.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): ImThread {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        /** When the line arrived — the caller stamps it; the default is now (the step-160 idiom). */
+        nowMs: Long = System.currentTimeMillis(),
+    ): ImThread {
         if (m.dialog != ImDialog.MESSAGE_FROM_AGENT) return this
         if (m.message.isBlank()) return this
         val own = ownAgentId != null && m.fromAgentId == ownAgentId
         val sender = m.fromName.ifBlank { CHAT_FALLBACK_SENDER }
-        val line = ImLine(sender, m.message.trim(), own)
+        val line = ImLine(sender, m.message.trim(), own, atEpochMs = nowMs)
         val last = lines.lastOrNull()
         if (own && last != null && last.own && last.text == line.text) {
             return this
@@ -125,10 +140,15 @@ data class ImThread(
      * does not echo IMs back). The line carries our avatar
      * name; a blank name reads as [CHAT_FALLBACK_SENDER].
      */
-    fun appendOwn(text: String, ownName: String): ImThread {
+    fun appendOwn(
+        text: String,
+        ownName: String,
+        /** When the send went out — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): ImThread {
         if (text.isBlank()) return this
         val sender = ownName.ifBlank { CHAT_FALLBACK_SENDER }
-        return append(ImLine(sender, text.trim(), own = true), countUnread = false)
+        return append(ImLine(sender, text.trim(), own = true, atEpochMs = nowMs), countUnread = false)
     }
 
     /** All lines in this thread read — the count clears, the lines stay. */
@@ -180,7 +200,12 @@ data class VrImLog(
      * name is still the "Resident" fallback upgrades to the
      * real name when the message carries one.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): VrImLog {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        /** When the line arrived — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrImLog {
         if (m.dialog != ImDialog.MESSAGE_FROM_AGENT) return this
         if (m.message.isBlank()) return this
         val own = ownAgentId != null && m.fromAgentId == ownAgentId
@@ -195,7 +220,7 @@ data class VrImLog(
         } else {
             thread
         }
-        val updated = named.appendIncoming(m, ownAgentId)
+        val updated = named.appendIncoming(m, ownAgentId, nowMs)
         if (updated === named) return this
         return copy(threads = threads + (peerId to updated), latestPeerId = peerId)
     }
@@ -206,11 +231,18 @@ data class VrImLog(
      * is what the caller knows, or "Resident" when blank).
      * A blank text logs nothing.
      */
-    fun appendOwn(toId: UUID, toName: String, text: String, ownName: String): VrImLog {
+    fun appendOwn(
+        toId: UUID,
+        toName: String,
+        text: String,
+        ownName: String,
+        /** When the send went out — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrImLog {
         if (text.isBlank()) return this
         val existing = threads[toId]
         val thread = existing ?: ImThread.forPeer(toId, toName)
-        val updated = thread.appendOwn(text, ownName)
+        val updated = thread.appendOwn(text, ownName, nowMs)
         return copy(threads = threads + (toId to updated), latestPeerId = toId)
     }
 

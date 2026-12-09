@@ -25,15 +25,20 @@ import java.util.UUID
  * the chat store's `|`-separated shape, one line per line,
  * arrival order (oldest first — the order IS the log, so
  * nothing is re-sorted on load):
- *   IM:    peerId | peerName (base64) | sender (base64) | text (base64) | own
- *   group: sessionId | groupId | groupName (base64) | sender (base64) | text (base64) | own
+ *   IM:    peerId | peerName (base64) | sender (base64) | text (base64) | own | atEpochMs
+ *   group: sessionId | groupId | groupName (base64) | sender (base64) | text (base64) | own | atEpochMs
  * — the ids ride bare (a UUID has no `|` in it), the names
  * and the texts base64'd because either can carry the
  * separator and newlines (a chat text can carry anything;
  * the Llsd.kt base64 idiom). The unread count is NOT a
  * field: a restored thread / session always starts read
  * (unread 0) — lines from a prior session are history,
- * never a badge — the step-153 rule.
+ * never a badge — the step-153 rule. The last field is the
+ * line's arrival time, epoch millis (M6 step 161 — the
+ * export's timestamp): a store written before this step
+ * carries five IM / six group fields, and those lines
+ * still read, with atEpochMs 0 — the export prints them
+ * as "[unknown]".
  *
  * Bounds: each thread / session keeps its model's cap
  * ([IM_MAX_LINES_PER_THREAD] / [GROUP_MAX_LINES_PER_SESSION],
@@ -68,11 +73,17 @@ const val GROUP_LOG_STORE_MAX_SESSIONS: Int = 20
 /** The stored line's field separator — base64 names / texts never carry it, UUIDs never carry it. */
 private const val IM_GROUP_LOG_FIELD_SEPARATOR: String = "|"
 
-/** How many fields a stored IM line carries. */
-private const val IM_LOG_FIELD_COUNT: Int = 5
+/** How many fields a stored IM line carries (M6 step 161 — the sixth is the arrival time). */
+private const val IM_LOG_FIELD_COUNT: Int = 6
 
-/** How many fields a stored group line carries. */
-private const val GROUP_LOG_FIELD_COUNT: Int = 6
+/** How many fields a store written before step 161 carries — those lines still read, with atEpochMs 0. */
+private const val IM_LOG_FIELD_COUNT_LEGACY: Int = 5
+
+/** How many fields a stored group line carries (M6 step 161 — the seventh is the arrival time). */
+private const val GROUP_LOG_FIELD_COUNT: Int = 7
+
+/** How many fields a store written before step 161 carries — those lines still read, with atEpochMs 0. */
+private const val GROUP_LOG_FIELD_COUNT_LEGACY: Int = 6
 
 /**
  * One IM line as stored: the thread it belongs to (its
@@ -87,6 +98,8 @@ data class StoredImLine(
     val senderName: String,
     val text: String,
     val own: Boolean,
+    /** When the line arrived, epoch millis — 0 when no time was recorded (M6 step 161). */
+    val atEpochMs: Long = 0L,
 )
 
 /**
@@ -104,6 +117,8 @@ data class StoredGroupLine(
     val senderName: String,
     val text: String,
     val own: Boolean,
+    /** When the line arrived, epoch millis — 0 when no time was recorded (M6 step 161). */
+    val atEpochMs: Long = 0L,
 )
 
 private fun base64(text: String): String =
@@ -112,16 +127,17 @@ private fun base64(text: String): String =
 private fun unbase64(text: String): String =
     String(Base64.getDecoder().decode(text), Charsets.UTF_8)
 
-/** One IM line as one stored line — the five fields in the file's order. */
+/** One IM line as one stored line — the six fields in the file's order. */
 fun serializeImLine(line: StoredImLine): String = listOf(
     line.peerId.toString(),
     base64(line.peerName),
     base64(line.senderName),
     base64(line.text),
     line.own.toString(),
+    line.atEpochMs.toString(),
 ).joinToString(IM_GROUP_LOG_FIELD_SEPARATOR)
 
-/** One group line as one stored line — the six fields in the file's order. */
+/** One group line as one stored line — the seven fields in the file's order. */
 fun serializeGroupLine(line: StoredGroupLine): String = listOf(
     line.sessionId.toString(),
     line.groupId.toString(),
@@ -129,6 +145,7 @@ fun serializeGroupLine(line: StoredGroupLine): String = listOf(
     base64(line.senderName),
     base64(line.text),
     line.own.toString(),
+    line.atEpochMs.toString(),
 ).joinToString(IM_GROUP_LOG_FIELD_SEPARATOR)
 
 /**
@@ -142,7 +159,7 @@ fun serializeImLog(log: VrImLog): String {
     val threads = log.threads.values.toList().takeLast(IM_LOG_STORE_MAX_THREADS)
     return threads.flatMap { thread ->
         thread.lines.takeLast(IM_MAX_LINES_PER_THREAD).map { line ->
-            StoredImLine(thread.peerId, thread.peerName, line.senderName, line.text, line.own)
+            StoredImLine(thread.peerId, thread.peerName, line.senderName, line.text, line.own, line.atEpochMs)
         }
     }.joinToString("\n") { serializeImLine(it) }
 }
@@ -161,7 +178,7 @@ fun serializeGroupLog(log: VrGroupLog): String {
         session.lines.takeLast(GROUP_MAX_LINES_PER_SESSION).map { line ->
             StoredGroupLine(
                 session.sessionId, session.groupId, session.groupName,
-                line.senderName, line.text, line.own,
+                line.senderName, line.text, line.own, line.atEpochMs,
             )
         }
     }.joinToString("\n") { serializeGroupLine(it) }
@@ -198,14 +215,22 @@ fun parseGroupLines(text: String): List<StoredGroupLine> {
 /** One stored IM line back into a StoredImLine, or null when the line is malformed. */
 private fun parseImLine(line: String): StoredImLine? {
     val fields = line.split(IM_GROUP_LOG_FIELD_SEPARATOR)
-    if (fields.size != IM_LOG_FIELD_COUNT) return null
+    if (fields.size != IM_LOG_FIELD_COUNT && fields.size != IM_LOG_FIELD_COUNT_LEGACY) return null
     return try {
         val peerId = UUID.fromString(fields[0])
         val peerName = unbase64(fields[1])
         val sender = unbase64(fields[2])
         val text = unbase64(fields[3])
         val own = fields[4].toBooleanStrictOrNull() ?: return null
-        StoredImLine(peerId, peerName, sender, text, own)
+        // A five-field line is a store written before step
+        // 161: no arrival time was recorded, so the line
+        // reads 0 and the export prints it "[unknown]".
+        val atEpochMs = if (fields.size == IM_LOG_FIELD_COUNT) {
+            fields[5].toLongOrNull() ?: return null
+        } else {
+            0L
+        }
+        StoredImLine(peerId, peerName, sender, text, own, atEpochMs)
     } catch (e: IllegalArgumentException) {
         // An id that is not a UUID, or base64 that does not
         // parse — the line is dropped, never fatal.
@@ -216,7 +241,7 @@ private fun parseImLine(line: String): StoredImLine? {
 /** One stored group line back into a StoredGroupLine, or null when the line is malformed. */
 private fun parseGroupLine(line: String): StoredGroupLine? {
     val fields = line.split(IM_GROUP_LOG_FIELD_SEPARATOR)
-    if (fields.size != GROUP_LOG_FIELD_COUNT) return null
+    if (fields.size != GROUP_LOG_FIELD_COUNT && fields.size != GROUP_LOG_FIELD_COUNT_LEGACY) return null
     return try {
         val sessionId = UUID.fromString(fields[0])
         val groupId = UUID.fromString(fields[1])
@@ -224,7 +249,15 @@ private fun parseGroupLine(line: String): StoredGroupLine? {
         val sender = unbase64(fields[3])
         val text = unbase64(fields[4])
         val own = fields[5].toBooleanStrictOrNull() ?: return null
-        StoredGroupLine(sessionId, groupId, groupName, sender, text, own)
+        // A six-field line is a store written before step
+        // 161: no arrival time was recorded, so the line
+        // reads 0 and the export prints it "[unknown]".
+        val atEpochMs = if (fields.size == GROUP_LOG_FIELD_COUNT) {
+            fields[6].toLongOrNull() ?: return null
+        } else {
+            0L
+        }
+        StoredGroupLine(sessionId, groupId, groupName, sender, text, own, atEpochMs)
     } catch (e: IllegalArgumentException) {
         // An id that is not a UUID, or base64 that does not
         // parse — the line is dropped, never fatal.
@@ -291,7 +324,7 @@ fun restoredImLog(lines: List<StoredImLine>): VrImLog {
         val thread = ImThread(
             peerId = peerId,
             peerName = peerName,
-            lines = peerLines.map { ImLine(it.senderName, it.text, it.own) },
+            lines = peerLines.map { ImLine(it.senderName, it.text, it.own, atEpochMs = it.atEpochMs) },
             unread = 0,
         )
         log = log.copy(
@@ -328,7 +361,7 @@ fun restoredGroupLog(lines: List<StoredGroupLine>): VrGroupLog {
             sessionId = sessionId,
             groupId = last.groupId,
             groupName = last.groupName,
-            lines = sessionLines.map { GroupLine(it.senderName, it.text, it.own) },
+            lines = sessionLines.map { GroupLine(it.senderName, it.text, it.own, atEpochMs = it.atEpochMs) },
             unread = 0,
         )
         log = log.copy(

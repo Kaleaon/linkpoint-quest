@@ -40878,6 +40878,76 @@ fun main(args: Array<String>) {
             !owned.contentEquals(returned)
     }
 
+    // --- 225. M6, mark derendered objects in Area Search
+    // results, step 171 (docs/M6-AREA-SEARCH-HIDDEN.md): the
+    // step-150 doc's named non-goal — the objects list
+    // marked a hidden row "(HIDDEN)" and dimmed it, but a
+    // search hit for the same object read like any other
+    // row. The hit now carries the derendered set's mark,
+    // its row reads " (HIDDEN)" and draws dim, the objects
+    // list's rule — and the filter never drops a hit, so a
+    // hidden object still lists and still opens its
+    // inspector, whose button reads SHOW.
+    check("areaSearchHits marks a hit hidden from the derendered set, and leaves the other shown") {
+        val chair = areaObj(1, 3f, 4f, 30f)
+        val table = areaObj(2, 0f, 0f, 30f)
+        val inspect = areaInspect(
+            areaEntry(areaId(1), "Red Chair"),
+            areaEntry(areaId(2), "Oak Table"),
+        )
+        val hits = areaSearchHits(
+            areaSearchCandidates(listOf(chair, table), objectsSelf),
+            inspect, objectsSelf, AreaSearchQuery(), derendered = setOf(areaId(2)),
+        )
+        hits.size == 2 &&
+            hits.first { it.localId == 2L }.hidden &&
+            !hits.first { it.localId == 1L }.hidden
+    }
+    check("areaSearchHits without a set leaves every hit shown") {
+        val chair = areaObj(1, 3f, 4f, 30f)
+        val table = areaObj(2, 0f, 0f, 30f)
+        val inspect = areaInspect(
+            areaEntry(areaId(1), "Red Chair"),
+            areaEntry(areaId(2), "Oak Table"),
+        )
+        val hits = areaSearchHits(
+            areaSearchCandidates(listOf(chair, table), objectsSelf),
+            inspect, objectsSelf, AreaSearchQuery(),
+        )
+        hits.size == 2 && hits.none { it.hidden }
+    }
+    check("areaSearchRowText appends (HIDDEN) for a hidden hit, named or not, and leaves a shown hit alone") {
+        val named = AreaSearchHit(12, areaId(12), "Red Chair", "Prim", "hover", 12.6f, hidden = true)
+        val plain = AreaSearchHit(3, areaId(3), null, "Prim", null, null, hidden = true)
+        val shown = AreaSearchHit(12, areaId(12), "Red Chair", "Prim", "hover", 12.6f)
+        areaSearchRowText(named) == "\"Red Chair\" - Prim #12 - 12 m (HIDDEN)" &&
+            areaSearchRowText(plain) == "Prim #3 (HIDDEN)" &&
+            areaSearchRowText(shown) == "\"Red Chair\" - Prim #12 - 12 m"
+    }
+    check("a hidden hit is a different row from the same hit shown, so the pixel cache re-renders on a hide") {
+        val shown = AreaSearchHit(12, areaId(12), "Red Chair", "Prim", "hover", 12.6f)
+        val hidden = shown.copy(hidden = true)
+        shown != hidden &&
+            AreaSearchResultsState(rows = listOf(shown)) !=
+            AreaSearchResultsState(rows = listOf(hidden))
+    }
+    check("the results render draws a hidden row dim and a shown row bright") {
+        val hidden = AreaSearchHit(12, areaId(12), "Red Chair", "Prim", "hover", 12.6f, hidden = true)
+        val shown = AreaSearchHit(3, areaId(3), "Oak Table", "Prim", null, 5.0f)
+        val pixels = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(rows = listOf(hidden, shown), header = "BROWSE - 2 RESULTS"),
+            1024, 512,
+        )
+        // The rows sit in the thread area (x 48, w 928) at a
+        // 28 px pitch from y 48 — row 0's band 48..76, row
+        // 1's 76..104 — LABEL_TEXT (203, 213, 225) dim,
+        // VALUE_TEXT (235, 240, 245) bright.
+        formCount(pixels, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 48, 48, 928, 28, 235, 240, 245) == 0 &&
+            formCount(pixels, 1024, 48, 76, 928, 28, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 76, 928, 28, 203, 213, 225) == 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

@@ -7731,6 +7731,7 @@ class QuestVrActivity : Activity() {
                 val candidates = areaSearchCandidates(snapshotObjects, selfPosition, query)
                 val hits = areaSearchHits(
                     candidates, objectInspect, selfPosition, query,
+                    derendered = derendered.ids,
                 ) { id -> regionConnect?.displayNames?.names?.get(id) }
                 val pageCount = areaSearchPageCount(hits)
                 if (areaSearchPage >= pageCount) areaSearchPage = pageCount - 1
@@ -11772,6 +11773,7 @@ class QuestVrActivity : Activity() {
                 val candidates = areaSearchCandidates(snapshotObjects, selfPosition, query)
                 val hits = areaSearchHits(
                     candidates, objectInspect, selfPosition, query,
+                    derendered = derendered.ids,
                 ) { id -> regionConnect?.displayNames?.names?.get(id) }
                 val pageRows = areaSearchPageRows(hits, areaSearchPage)
                 when (val hit = AreaSearchPanelLayout.resultsHitAt(click.u, click.v, pageRows.size)) {

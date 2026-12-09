@@ -166,7 +166,12 @@ data class AreaSearchQuery(
  * Every hit carries a full id — a candidate without one has
  * no properties to filter on, so it never reaches the
  * results (the base's note, and the objects list's dim-row
- * rule for the same gap).
+ * rule for the same gap). [hidden] is true while the hit's
+ * full id stands in this session's derendered set (M6 step
+ * 171 — docs/M6-AREA-SEARCH-HIDDEN.md): the row reads
+ * " (HIDDEN)" and draws dim, the objects list's rule, so
+ * the wearer sees at a glance what is hidden — and a tap
+ * still opens its inspector, whose button reads SHOW.
  */
 data class AreaSearchHit(
     val localId: Long,
@@ -175,6 +180,7 @@ data class AreaSearchHit(
     val kind: String,
     val hoverText: String?,
     val distanceM: Float?,
+    val hidden: Boolean = false,
 )
 
 /**
@@ -278,7 +284,12 @@ fun areaSearchMissingProperties(
  * (the 3D Euclidean rule, the objects list's — the radar's
  * are horizontal, these are not). [ownerNameOf] resolves an
  * owner id to a name (the activity passes its display-name
- * cache). The filters are the base's `searchArea` rules,
+ * cache). [derendered] is this session's hidden full ids
+ * (M6 step 171): a hit whose id stands in it carries
+ * `hidden`, so its row reads " (HIDDEN)" and draws dim —
+ * the objects list's rule, and the filter never drops a
+ * hit, so a hidden object still lists and still opens its
+ * inspector. The filters are the base's `searchArea` rules,
  * field for field: a name filter matches the entry's name
  * as a case-insensitive substring, an owner filter matches
  * the resolved owner name the same way, a description filter
@@ -297,6 +308,7 @@ fun areaSearchHits(
     inspect: VrObjectInspect,
     selfPosition: FloatArray?,
     query: AreaSearchQuery,
+    derendered: Set<UUID> = emptySet(),
     ownerNameOf: (UUID) -> String? = { null },
 ): List<AreaSearchHit> {
     val nameNeedle = query.name?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()
@@ -328,6 +340,7 @@ fun areaSearchHits(
             kind = objectKindLabel(obj),
             hoverText = obj.text?.takeIf { it.isNotBlank() },
             distanceM = distance,
+            hidden = id in derendered,
         )
     }
     return if (out.size > OBJECTS_MAX_ROWS) out.subList(0, OBJECTS_MAX_ROWS) else out
@@ -341,18 +354,22 @@ fun areaSearchHits(
  * objects-list text verbatim (kind + local id + hover +
  * distance), never a guessed name. No distance yet reads
  * without the distance — a missing fact reads as absent,
- * never as a guessed "0 m".
+ * never as a guessed "0 m". A hidden hit (M6 step 171)
+ * reads " (HIDDEN)" at the end, the objects list's rule —
+ * in the named branch as its own suffix, in the nameless
+ * branch through the list text's own hidden mark.
  */
 fun areaSearchRowText(hit: AreaSearchHit): String {
     val name = hit.name
     if (name == null) {
         return objectRowText(
-            ObjectRow(hit.localId, hit.fullId, hit.kind, hit.hoverText, hit.distanceM),
+            ObjectRow(hit.localId, hit.fullId, hit.kind, hit.hoverText, hit.distanceM, hidden = hit.hidden),
         )
     }
     val sb = StringBuilder()
     sb.append("\"").append(name).append("\" - ").append(hit.kind).append(" #").append(hit.localId)
     hit.distanceM?.let { sb.append(" - ").append(it.toInt()).append(" m") }
+    if (hit.hidden) sb.append(" (HIDDEN)")
     return sb.toString()
 }
 

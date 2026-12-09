@@ -251,7 +251,8 @@ fun renderAreaSearchFormPixels(
  * rows at the list pitch, the same header band, the same
  * footer. One row per hit — the name first (that is what
  * the wearer searched for), then kind + local id +
- * distance — bright, every hit carrying a full id. An
+ * distance — bright, a hidden hit dim (M6 step 171), every
+ * hit carrying a full id. An
  * empty list reads "SEARCHING..." while the properties are
  * still in flight and "NO OBJECTS FOUND" once the search
  * ran and nothing matched (the people search's empty
@@ -287,7 +288,9 @@ fun renderAreaSearchResultsPixels(
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
-    // The result rows: one row each, bright — every hit
+    // The result rows: one row each — a hidden hit draws
+    // dim (LABEL_TEXT, the objects list's rule — M6 step
+    // 171), a shown one bright (VALUE_TEXT) — every hit
     // carries a full id, so every row opens an inspector.
     // The hovered row wears the outline, the way the
     // objects list's rows do.
@@ -325,7 +328,7 @@ fun renderAreaSearchResultsPixels(
             }
             drawText(
                 pixels, width, height, areaSearchRowText(hit).take(maxChars),
-                lineScale, lx, y, VALUE_TEXT,
+                lineScale, lx, y, if (hit.hidden) LABEL_TEXT else VALUE_TEXT,
             )
         }
     }

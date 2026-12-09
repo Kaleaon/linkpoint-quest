@@ -136,10 +136,11 @@ stats while drawing nothing.
   is not derendered, and a fresh login starts
   empty. The blacklist is a later chunk, per
   account and persisted, when Joe wants it.
-- No marking in Area Search results: the objects
-  list is the way back, and the search results
-  already carry their own rows. A search hit for
-  a derendered object still opens its inspector,
+- No marking in Area Search results — landed as step
+  171 (docs/M6-AREA-SEARCH-HIDDEN.md): a search hit
+  for a derendered object now reads " (HIDDEN)" and
+  draws dim, the objects list's rule. A search hit
+  for a derendered object still opens its inspector,
   whose button reads SHOW.
 - No instant hide: the object drops out of the
   draw list on the next sync, within 500 ms — the

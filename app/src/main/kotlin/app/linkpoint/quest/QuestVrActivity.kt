@@ -96,7 +96,9 @@ import app.linkpoint.quest.xr.ledgerPageRows
 import app.linkpoint.quest.xr.ledgerPageUp
 import app.linkpoint.quest.xr.ledgerRowText
 import app.linkpoint.quest.xr.ledgerSummaryLine
+import app.linkpoint.quest.xr.parseLedgerEntries
 import app.linkpoint.quest.xr.renderTransactionsPanelPixels
+import app.linkpoint.quest.xr.serializeLedgerEntries
 import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
@@ -4313,6 +4315,38 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The Transactions ledger's external-ingest path (M6 step 148 —
+     * docs/M6-LEDGER-EXTERNAL.md): the ledger persisted per
+     * account in SharedPreferences, one line per entry (see
+     * [serializeLedgerEntries]), so a fresh login for a
+     * returning account starts from that account's prior
+     * entries, merged as EXTERNAL — never from another
+     * account's books (the key is the agent id, the mute
+     * cache's idiom). A null id, a missing key, a blank
+     * value, or a value that parses to nothing loads as
+     * no entries.
+     */
+    private fun loadLedgerExternal(agentId: UUID?): List<TransactionLedgerEntry> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(LEDGER_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseLedgerEntries(raw)
+    }
+
+    /**
+     * Persist this login's ledger for [agentId] (M6 step 148):
+     * the whole ledger — session entries plus the external
+     * ones already merged — newest 200, written through on
+     * every record, so a crash loses nothing and the next
+     * login re-reads exactly what this one recorded.
+     */
+    private fun saveLedgerExternal(agentId: UUID) {
+        getSharedPreferences(LEDGER_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeLedgerEntries(transactions.entries))
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4344,6 +4378,9 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the cached mute list (text + CRC). */
         private const val MUTE_CACHE_PREFS = "linkpoint_quest_mute_cache"
+
+        /** SharedPreferences file for the persisted Transactions ledger (M6 step 148). */
+        private const val LEDGER_PREFS = "linkpoint_quest_ledger"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -20687,7 +20724,16 @@ class QuestVrActivity : Activity() {
                         // record, so a new account never reads the
                         // old one's books — the ledger clears, and
                         // the view closes with the panel above.
-                        transactions = TransactionLedger.EMPTY
+                        // (M6 step 148 — docs/M6-LEDGER-EXTERNAL.md):
+                        // a returning account starts from its own
+                        // prior entries instead of an empty ledger
+                        // — the persisted rows merge in as
+                        // EXTERNAL, keyed by this login's agent
+                        // id, so another account's books can
+                        // never ride along.
+                        transactions = TransactionLedger.EMPTY.withExternal(
+                            loadLedgerExternal(viewerSession?.agentUuid),
+                        )
                         transactionsOpen = false
                         transactionsPage = 0
                         transactionsTab = TransactionTab.ALL
@@ -22214,6 +22260,13 @@ class QuestVrActivity : Activity() {
                                     )
                                     if (ledgerEntry != null) {
                                         transactions = transactions.withEntry(ledgerEntry)
+                                        // The external-ingest path (M6 step 148 —
+                                        // docs/M6-LEDGER-EXTERNAL.md): write
+                                        // the ledger through on every record,
+                                        // so the next login re-reads exactly
+                                        // what this one recorded — a crash
+                                        // loses nothing.
+                                        viewerSession?.agentUuid?.let { saveLedgerExternal(it) }
                                     }
                                     // A manual balance refresh's
                                     // answer (M6 step 106 —

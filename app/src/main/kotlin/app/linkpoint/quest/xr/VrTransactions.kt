@@ -37,7 +37,11 @@ import kotlin.math.max
  * send that returns older rows. A fresh login clears it
  * (the base's `ViewerSession` clears its store on each
  * new login), so a new account never reads the old one's
- * books.
+ * books — and a returning account starts from its own
+ * persisted entries instead of an empty ledger (M6 step
+ * 148 — the external-ingest path, see
+ * `VrLedgerExternal.kt`): the rows are still this
+ * account's, only from its prior sessions.
  *
  * The record rule is the base's (`ViewerSession`'s
  * money-transactions flow): a reply carrying a real
@@ -170,6 +174,28 @@ fun transactionKindName(code: Int): String = when (code) {
 }
 
 /**
+ * Where a ledger entry came from — the base's
+ * `TransactionHistorySource`, rebuilt for the shell:
+ * SESSION is what this session observed live, EXTERNAL
+ * is what the shell obtained outside this session's
+ * protocol (the step-148 store — the ledger's own prior
+ * sessions, persisted on-device — merged through
+ * [TransactionLedger.withExternal]).
+ */
+enum class TransactionLedgerSource {
+    /** Observed live by this session, in a MoneyBalanceReply's TransactionInfo block. */
+    SESSION,
+
+    /**
+     * Supplied from outside this session's protocol (see
+     * [TransactionLedger.withExternal]) — a shell cannot
+     * mint session observations, so a merged entry always
+     * reads EXTERNAL, whatever its stored form said.
+     */
+    EXTERNAL,
+}
+
+/**
  * One row of the Transactions ledger (design §14 U-21):
  * a `MoneyTransaction` placed on our side of the books
  * — the base's `TransactionHistoryEntry`, rebuilt for
@@ -189,6 +215,10 @@ fun transactionKindName(code: Int): String = when (code) {
  * stamped with its arrival, never with an invented grid
  * time. [description] is the transaction's description
  * (a payment memo, an object's name, a fee label).
+ * [source] is SESSION for a live observation; an entry
+ * merged from outside this session reads EXTERNAL (the
+ * step-148 store) — the row text does not mark it, the
+ * ledger reads the same either way.
  */
 data class TransactionLedgerEntry(
     val typeCode: Int,
@@ -200,6 +230,7 @@ data class TransactionLedgerEntry(
     val atEpochMs: Long,
     val success: Boolean,
     val description: String,
+    val source: TransactionLedgerSource = TransactionLedgerSource.SESSION,
 ) {
     /** The kind word this entry reads as on a ledger row. */
     val kindName: String get() = transactionKindName(typeCode)
@@ -302,6 +333,25 @@ data class TransactionLedger(
     ): TransactionLedger {
         val entry = ledgerEntryFor(reply, selfId, atEpochMs) ?: return this
         return withEntry(entry)
+    }
+
+    /**
+     * Merge records obtained outside this session's
+     * protocol — the base's `TransactionHistoryStore
+     * .addExternal` rule, rebuilt for the shell (M6 step
+     * 148 — docs/M6-LEDGER-EXTERNAL.md): the source is
+     * forced EXTERNAL on every merged entry — a shell
+     * cannot mint session observations, so a stored
+     * SESSION label never survives the merge — and the
+     * merged list stays newest-first by [TransactionLedgerEntry.atEpochMs]
+     * (the sort is stable, so a session entry and an
+     * external one stamped the same millisecond keep the
+     * session entry first). An empty merge stands pat.
+     */
+    fun withExternal(entries: List<TransactionLedgerEntry>): TransactionLedger {
+        if (entries.isEmpty()) return this
+        val forced = entries.map { it.copy(source = TransactionLedgerSource.EXTERNAL) }
+        return copy(entries = (this.entries + forced).sortedByDescending { it.atEpochMs })
     }
 
     /**

@@ -743,10 +743,12 @@ import app.linkpoint.quest.xr.objectsPageDown
 import app.linkpoint.quest.xr.objectsPageRows
 import app.linkpoint.quest.xr.objectsPageUp
 import app.linkpoint.quest.xr.renderObjectsPanelPixels
+import app.linkpoint.quest.xr.LEDGER_EXTERNAL_CAP
 import app.linkpoint.quest.xr.LedgerRow
 import app.linkpoint.quest.xr.TRANSACTIONS_LIST_ROWS
 import app.linkpoint.quest.xr.TransactionLedger
 import app.linkpoint.quest.xr.TransactionLedgerEntry
+import app.linkpoint.quest.xr.TransactionLedgerSource
 import app.linkpoint.quest.xr.TransactionTab
 import app.linkpoint.quest.xr.TransactionTotals
 import app.linkpoint.quest.xr.TransactionsPanelHit
@@ -759,7 +761,9 @@ import app.linkpoint.quest.xr.ledgerPageRows
 import app.linkpoint.quest.xr.ledgerPageUp
 import app.linkpoint.quest.xr.ledgerRowText
 import app.linkpoint.quest.xr.ledgerSummaryLine
+import app.linkpoint.quest.xr.parseLedgerEntries
 import app.linkpoint.quest.xr.renderTransactionsPanelPixels
+import app.linkpoint.quest.xr.serializeLedgerEntries
 import app.linkpoint.quest.xr.transactionKindName
 import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
@@ -36747,6 +36751,194 @@ fun main(args: Array<String>) {
         pixels.size == 1024 * 512 * 4 &&
             formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
             formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+
+    // --- 202. M6, step 148 — the Transactions ledger's
+    // external-ingest path (docs/M6-LEDGER-EXTERNAL.md):
+    // the shell's own prior sessions as the first verified
+    // source — persisted per account, merged back on a
+    // fresh login as EXTERNAL through the base's
+    // addExternal rule — so a returning account's ledger
+    // reaches back past this login while a new account
+    // still starts empty. The account-website export the
+    // design names stays unbuilt: no format could be
+    // verified against a primary source.
+    check("withExternal forces EXTERNAL on a merged session entry") {
+        val session = ledgerEntryFor(
+            payReply(source = paySourceId, dest = paySelfId, amount = 50, balance = 1184),
+            paySelfId, 1000L,
+        )
+        val merged = if (session == null) TransactionLedger.EMPTY
+        else TransactionLedger.EMPTY.withExternal(listOf(session))
+        session != null && merged.entries.size == 1 &&
+            merged.entries.single().source == TransactionLedgerSource.EXTERNAL &&
+            merged.entries.single().copy(source = TransactionLedgerSource.SESSION) == session
+    }
+    check("withExternal merges newest-first by observation time") {
+        val session = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "",
+        )
+        val late = TransactionLedgerEntry(
+            typeCode = 5000, incoming = false,
+            counterpartId = payPeerId, counterpartIsGroup = false,
+            signedAmount = -250, balanceAfter = 934, atEpochMs = 3000L,
+            success = true, description = "",
+        )
+        val early = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 25, balanceAfter = 1209, atEpochMs = 500L,
+            success = true, description = "",
+        )
+        val merged = TransactionLedger.EMPTY.withEntry(session)
+            .withExternal(listOf(late, early))
+        merged.entries.map { it.atEpochMs } == listOf(3000L, 1000L, 500L) &&
+            merged.entries[0].source == TransactionLedgerSource.EXTERNAL &&
+            merged.entries[1].source == TransactionLedgerSource.SESSION &&
+            merged.entries[2].source == TransactionLedgerSource.EXTERNAL
+    }
+    check("withExternal keeps session entries first on equal times") {
+        val session = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "",
+        )
+        val external = TransactionLedgerEntry(
+            typeCode = 5000, incoming = false,
+            counterpartId = payPeerId, counterpartIsGroup = false,
+            signedAmount = -250, balanceAfter = 934, atEpochMs = 1000L,
+            success = true, description = "",
+        )
+        val merged = TransactionLedger.EMPTY.withEntry(session)
+            .withExternal(listOf(external))
+        merged.entries[0].typeCode == PaymentValidator.TRANS_GIFT &&
+            merged.entries[0].source == TransactionLedgerSource.SESSION &&
+            merged.entries[1].typeCode == 5000 &&
+            merged.entries[1].source == TransactionLedgerSource.EXTERNAL
+    }
+    check("ledger external round-trip keeps every field") {
+        val entry = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = true,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = false, description = "happy birthday | pipes\nand newlines",
+        )
+        val parsed = parseLedgerEntries(serializeLedgerEntries(listOf(entry)))
+        parsed.size == 1 &&
+            parsed.single() == entry.copy(source = TransactionLedgerSource.EXTERNAL)
+    }
+    check("ledger external parse drops malformed lines and keeps the good ones") {
+        val good = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "",
+        )
+        val text = serializeLedgerEntries(listOf(good)) + "\n" +
+            "short|line\n" +
+            "notanint|true|50||1000|true|false|${paySourceId}|AAAA\n" +
+            "5001|true|50||1000|true|false|not-a-uuid|AAAA\n" +
+            "5001|true|50||1000|true|false|${paySourceId}|!!!not-base64!!!"
+        val parsed = parseLedgerEntries(text)
+        parsed.size == 1 &&
+            parsed.single() == good.copy(source = TransactionLedgerSource.EXTERNAL)
+    }
+    check("ledger external parse of empty or blank text is empty; serialize of an empty list is empty") {
+        parseLedgerEntries("") == emptyList<TransactionLedgerEntry>() &&
+            parseLedgerEntries("  \n ") == emptyList<TransactionLedgerEntry>() &&
+            serializeLedgerEntries(emptyList()) == ""
+    }
+    check("ledger external serialize and parse keep only the newest 200") {
+        fun extEntry(t: Long) = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = t,
+            success = true, description = "",
+        )
+        val newestFirst = (205 downTo 1).map { extEntry(it.toLong()) }
+        val stored = serializeLedgerEntries(newestFirst)
+        // The ascending file — 205 lines, oldest first —
+        // exercises the parse cap without the serialize
+        // cap eating the newest rows first.
+        val ascendingText = (1..205).joinToString("\n") { t ->
+            serializeLedgerEntries(listOf(extEntry(t.toLong())))
+        }
+        val parsedStored = parseLedgerEntries(stored)
+        val parsedAscending = parseLedgerEntries(ascendingText)
+        stored.lines().size == LEDGER_EXTERNAL_CAP &&
+            parsedStored.size == LEDGER_EXTERNAL_CAP &&
+            parsedStored.first().atEpochMs == 205L &&
+            parsedStored.last().atEpochMs == 6L &&
+            parsedAscending.size == LEDGER_EXTERNAL_CAP &&
+            parsedAscending.first().atEpochMs == 205L &&
+            parsedAscending.last().atEpochMs == 6L
+    }
+    check("ledger external parse sorts a shuffled file newest-first") {
+        val entries = listOf(500L, 3000L, 1000L).map { t ->
+            TransactionLedgerEntry(
+                typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+                counterpartId = paySourceId, counterpartIsGroup = false,
+                signedAmount = 50, balanceAfter = 1184, atEpochMs = t,
+                success = true, description = "",
+            )
+        }
+        parseLedgerEntries(serializeLedgerEntries(entries))
+            .map { it.atEpochMs } == listOf(3000L, 1000L, 500L)
+    }
+    check("ledger totals and query read external entries like session ones") {
+        val external = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "",
+        )
+        val ledger = TransactionLedger.EMPTY.withExternal(listOf(external))
+            .withReply(
+                payReply(type = 5000, source = paySelfId, dest = payPeerId, amount = 250),
+                paySelfId, 2000L,
+            )
+        ledger.query().size == 2 &&
+            ledger.totals() == TransactionTotals(earned = 50, spent = 250, count = 2) &&
+            ledger.query(true).size == 1 && ledger.query(false).size == 1
+    }
+    check("ledgerRowText reads an external entry like a session one") {
+        val entry = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "happy birthday",
+        )
+        ledgerRowText(entry, "Sen") ==
+            ledgerRowText(entry.copy(source = TransactionLedgerSource.EXTERNAL), "Sen") &&
+            ledgerRowText(entry, "Sen") == "+L\$ 50 GIFT Sen - happy birthday"
+    }
+    check("a refused external entry stays visible and out of the totals") {
+        val external = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 100, balanceAfter = 1184, atEpochMs = 1000L,
+            success = false, description = "",
+        )
+        val ledger = TransactionLedger.EMPTY.withExternal(listOf(external))
+        ledger.query().size == 1 &&
+            ledger.totals() == TransactionTotals(earned = 0, spent = 0, count = 0)
+    }
+    check("ledger external parse reads a null balance as null and a zero balance as zero") {
+        val noBalance = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = null, atEpochMs = 2000L,
+            success = true, description = "",
+        )
+        val zeroBalance = noBalance.copy(balanceAfter = 0, atEpochMs = 1000L)
+        val parsed = parseLedgerEntries(
+            serializeLedgerEntries(listOf(noBalance, zeroBalance)),
+        )
+        parsed.size == 2 && parsed[0].balanceAfter == null && parsed[1].balanceAfter == 0
     }
 
     println()

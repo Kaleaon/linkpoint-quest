@@ -94,9 +94,11 @@ UNVERIFIED-ON-DEVICE: first run on a Quest.
   history lives only on the account website). The
   external-ingest path the design names — records
   obtained outside the protocol merging into the ledger
-  — is not built: there is no source to ingest from yet,
-  and the ledger records what the grid told this session
-  only.
+  — landed as step 148 (docs/M6-LEDGER-EXTERNAL.md):
+  the first verified source is the shell's own prior
+  sessions, persisted on-device per account and merged
+  back as EXTERNAL on a fresh login; the account-website
+  export stays unbuilt, no format verified.
 - No per-row action: a row is a record, not a control —
   no re-send, no dispute, no profile jump from a row.
   The counterpart's name is the row's link to the
@@ -139,14 +141,15 @@ the Android compile.
 ## Still owed
 
 - First run on a Quest.
-- The external-ingest path (design §14 U-21): records
-  obtained outside the protocol merging into the ledger
-  — no source to ingest from yet.
+- The account-website export as a second ingest source,
+  if a format is ever verified against a primary source.
 - A per-row action, if Joe wants one: opening the
   counterpart's profile / group / object from a row.
 
 ## Next
 
 Unlisted — the ledger now keeps this login's books
-wherever the money moves, whoever sent it; the next
-genuinely workable M6 piece is the next run's call.
+wherever the money moves, whoever sent it, and reaches
+back past this login for a returning account (step 148);
+the next genuinely workable M6 piece is the next run's
+call.

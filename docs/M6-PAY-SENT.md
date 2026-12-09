@@ -1,6 +1,6 @@
 # M6 step 145 — a payment we sent elsewhere, surfaced from VR
 
-Dec 8, 2026 (remote TBD). The step-48 balance doc's
+Dec 8, 2026 (remote 69b685f1f04dcbcd503ebc1dae3b6ff11db2c681). The step-48 balance doc's
 still-owed "surfacing payment notices" closes in two
 halves: the received half landed as step 49's pay line
 ("L$ 50 FROM Pyn"), and this step is the outgoing half.

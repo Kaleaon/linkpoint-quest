@@ -527,6 +527,11 @@ import app.linkpoint.quest.xr.LoginFormField
 import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
+import app.linkpoint.quest.xr.LoginPrefill
+import app.linkpoint.quest.xr.LOGIN_PREFILL_GRID_KEY
+import app.linkpoint.quest.xr.LOGIN_PREFILL_USERNAME_KEY
+import app.linkpoint.quest.xr.loginPrefillFor
+import app.linkpoint.quest.xr.loginPrefillToSave
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.CHAT_FALLBACK_SENDER
@@ -4750,6 +4755,41 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The remembered login pair (M6 step 164 —
+     * docs/M6-LOGIN-PREFILL.md): the last successful login's
+     * grid + avatar name, two plain strings, so the next
+     * launch opens on them instead of a blank name and a
+     * hard-set grid. The password is never in this file.
+     * A missing pair reads as no prefill (the default grid
+     * + a blank name); a stored grid the shell does not
+     * know reads as the default — the model's rules, never
+     * the raw stored text.
+     */
+    private fun loadLoginPrefill(): LoginPrefill {
+        val prefs = getSharedPreferences(LOGIN_PREFS, Context.MODE_PRIVATE)
+        return loginPrefillFor(
+            prefs.getString(LOGIN_PREFILL_GRID_KEY, null),
+            prefs.getString(LOGIN_PREFILL_USERNAME_KEY, null),
+        )
+    }
+
+    /**
+     * Remember this login's grid + avatar name (M6 step
+     * 164): the pair a successful login stores, overwriting
+     * whatever the last login stored. The stored grid is
+     * the resolved key, never the raw typed text; the
+     * username is verbatim. Called only on a successful
+     * login — a failed attempt remembers nothing.
+     */
+    private fun saveLoginPrefill(gridKey: String, username: String) {
+        val prefill = loginPrefillToSave(gridKey, username)
+        getSharedPreferences(LOGIN_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(LOGIN_PREFILL_GRID_KEY, prefill.grid)
+            .putString(LOGIN_PREFILL_USERNAME_KEY, prefill.username)
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4805,6 +4845,9 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the persisted teleport history (M6 step 163). */
         private const val TELEPORT_HISTORY_PREFS = "linkpoint_quest_teleport_history"
+
+        /** SharedPreferences file for the remembered login pair (M6 step 164). */
+        private const val LOGIN_PREFS = "linkpoint_quest_login"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -4975,6 +5018,15 @@ class QuestVrActivity : Activity() {
         mfaField.addTextChangedListener(formWatcher)
         tosBox.setOnCheckedChangeListener { _, _ -> refreshFormSnapshot() }
         criticalBox.setOnCheckedChangeListener { _, _ -> refreshFormSnapshot() }
+        // The remembered login pair (M6 step 164): the form
+        // opens on the last successful login's grid + avatar
+        // name instead of a blank name and a hard-set grid.
+        // The setText calls fire the watcher above, so the
+        // panel's snapshot follows; the password is never
+        // prefilled.
+        val loginPrefill = loadLoginPrefill()
+        userField.setText(loginPrefill.username)
+        gridField.setText(loginPrefill.grid)
         refreshFormSnapshot()
 
         setContentView(root)
@@ -21470,6 +21522,11 @@ class QuestVrActivity : Activity() {
                         bakedTextures = null
                         attachmentFaceTextures = null
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
+                        // The login pair is remembered now (M6 step
+                        // 164 — docs/M6-LOGIN-PREFILL.md): the next
+                        // launch opens on this grid + avatar name.
+                        // The password is never stored.
+                        saveLoginPrefill(request.gridKey, request.username)
                         // A fresh login is a fresh chat log (M6
                         // chat, step 1 — docs/M6-CHAT.md): a new
                         // region is a new conversation.

@@ -136,6 +136,7 @@ import app.linkpoint.quest.session.WornMeshEntry
 import app.linkpoint.quest.session.WornMeshState
 import app.linkpoint.quest.session.WornMeshStatus
 import app.linkpoint.core.login.Buddy
+import app.linkpoint.core.login.Grid
 import app.linkpoint.quest.login.CoreLogin
 import app.linkpoint.quest.login.CoreLoginResult
 import app.linkpoint.quest.login.LoginRegionFacts
@@ -323,6 +324,15 @@ import app.linkpoint.quest.xr.LoginFormField
 import app.linkpoint.quest.xr.LoginFormHover
 import app.linkpoint.quest.xr.LoginFormLayout
 import app.linkpoint.quest.xr.LoginFormState
+import app.linkpoint.quest.xr.LoginPrefill
+import app.linkpoint.quest.xr.LOGIN_PREFILL_DEFAULT_GRID
+import app.linkpoint.quest.xr.LOGIN_PREFILL_GRID_KEY
+import app.linkpoint.quest.xr.LOGIN_PREFILL_KNOWN_GRIDS
+import app.linkpoint.quest.xr.LOGIN_PREFILL_USERNAME_KEY
+import app.linkpoint.quest.xr.loginPrefillFor
+import app.linkpoint.quest.xr.loginPrefillToSave
+import app.linkpoint.quest.xr.prefillGridFor
+import app.linkpoint.quest.xr.prefillUsernameFor
 import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
@@ -39606,6 +39616,67 @@ fun main(args: Array<String>) {
         restored.listedEntries().first().region == "Babbage" &&
             teleportHistoryPageCount(restored.listedEntries()) == 1 &&
             teleportHistoryPageRows(restored.listedEntries(), 0) == restored.listedEntries()
+    }
+
+    // --- 218. M6, the login form remembers the last grid + avatar name, step 164
+    // (docs/M6-LOGIN-PREFILL.md): one remembered pair, the last successful
+    // login's grid + avatar name — the grid restores only when the shell knows
+    // the key (the trunk's Grid.PRESET_KEYS), anything else reading as the
+    // "agni" default, and the name restores verbatim, exactly as the login
+    // typed it. The password is never stored; the save applies the same
+    // rules as the restore, so the store never holds a grid the restore
+    // would refuse.
+    check("login prefill keeps every known grid key") {
+        listOf("agni", "aditi", "osgrid", "kitely", "mock")
+            .all { prefillGridFor(it) == it }
+    }
+    check("login prefill reads an unknown, blank or missing grid as the default") {
+        prefillGridFor("foobar") == LOGIN_PREFILL_DEFAULT_GRID &&
+            prefillGridFor("secondlife") == LOGIN_PREFILL_DEFAULT_GRID &&
+            prefillGridFor("") == LOGIN_PREFILL_DEFAULT_GRID &&
+            prefillGridFor(null) == LOGIN_PREFILL_DEFAULT_GRID &&
+            LOGIN_PREFILL_DEFAULT_GRID == "agni"
+    }
+    check("login prefill reads an uppercase grid key as the default, the same grid normalized") {
+        prefillGridFor("AGNI") == "agni" &&
+            prefillGridFor("Osgrid") == "agni"
+    }
+    check("login prefill keeps the avatar name verbatim, including a trailing space") {
+        prefillUsernameFor("Pyn Resident") == "Pyn Resident" &&
+            prefillUsernameFor("Pyn Resident ") == "Pyn Resident "
+    }
+    check("login prefill reads a blank or missing name as no name") {
+        prefillUsernameFor("") == "" &&
+            prefillUsernameFor(null) == ""
+    }
+    check("login prefill composes the grid and name rules, and nothing remembered is EMPTY") {
+        loginPrefillFor("osgrid", "Pyn Resident") == LoginPrefill("osgrid", "Pyn Resident") &&
+            loginPrefillFor(null, null) == LoginPrefill.EMPTY &&
+            loginPrefillFor("foobar", null) == LoginPrefill("agni", "")
+    }
+    check("login prefill EMPTY is the default grid with no name") {
+        LoginPrefill.EMPTY == LoginPrefill("agni", "") &&
+            LoginPrefill.EMPTY.grid == LOGIN_PREFILL_DEFAULT_GRID
+    }
+    check("the login save resolves an unknown grid before storing") {
+        loginPrefillToSave("foobar", "Pyn Resident") == LoginPrefill("agni", "Pyn Resident") &&
+            loginPrefillToSave("", "Pyn Resident") == LoginPrefill("agni", "Pyn Resident")
+    }
+    check("the login save keeps a known grid with the name verbatim") {
+        loginPrefillToSave("kitely", "Pyn Resident") == LoginPrefill("kitely", "Pyn Resident") &&
+            loginPrefillToSave("mock", "Test User") == LoginPrefill("mock", "Test User")
+    }
+    check("the login prefill known grids are the trunk's preset keys") {
+        LOGIN_PREFILL_KNOWN_GRIDS == Grid.PRESET_KEYS
+    }
+    check("the login prefill store keys are grid and username") {
+        LOGIN_PREFILL_GRID_KEY == "grid" &&
+            LOGIN_PREFILL_USERNAME_KEY == "username"
+    }
+    check("a saved login pair restores as the same pair") {
+        val saved = loginPrefillToSave("aditi", "Pyn Resident")
+        loginPrefillFor(saved.grid, saved.username) == saved &&
+            loginPrefillFor(saved.grid, saved.username) == LoginPrefill("aditi", "Pyn Resident")
     }
 
     println()

@@ -1,0 +1,130 @@
+package app.linkpoint.quest.xr
+
+/**
+ * M6 parity, step 164 — the login form remembers the last
+ * grid + avatar name (docs/M6-LOGIN-PREFILL.md).
+ *
+ * Pure Kotlin, no Android imports: every launch the form
+ * started blank — the grid field hard-set to "agni", the
+ * avatar-name field empty — so a returning wearer retyped
+ * their avatar name on the VR keyboard at every login, and
+ * a wearer on any grid but agni retyped that too. The flat
+ * viewer (2.0.4) keeps saved accounts; this shell keeps
+ * one remembered pair, the last successful login's grid +
+ * avatar name, and the form opens on it. That is the whole
+ * of this step: the last login overwrites the pair, so a
+ * second account is a later chunk (a multi-account picker),
+ * and the pair is the only thing remembered.
+ *
+ * What is remembered, and what is never remembered: the
+ * grid key and the avatar name only. The password is never
+ * stored — the login attempt already clears it (and the
+ * single-use MFA code) from the fields in its `finally`
+ * block, and this step does not take that decision: saving
+ * a password, even encrypted, is Joe's call (the flat
+ * viewer's own rule is opt-in, AES-256-GCM behind the
+ * Keystore). The start location is not remembered either
+ * — it already defaults to "last" — and the two checkboxes
+ * are per-login attestations (the Terms, the grid's
+ * critical message), never prefilled.
+ *
+ * The grid rule: a stored grid restores only when the
+ * shell knows the key — the trunk's `Grid.PRESET_KEYS`
+ * (agni, aditi, osgrid, kitely, mock), pinned by the
+ * harness — and anything else reads as "agni", the
+ * shell's existing default and `Grid.byKey`'s own
+ * fallback. The match is exact: "AGNI" is not a key, so
+ * it restores as "agni" — the same grid, normalized.
+ * The save applies the same rule, so the store never
+ * holds a key the restore would refuse: a login on an
+ * unknown grid stores "agni" beside the name that logged
+ * in on it.
+ *
+ * The username rule: verbatim, exactly as the successful
+ * login typed it. The login request sends the name
+ * verbatim (no trim), so the stored name is the name that
+ * worked — trimming it on restore would change what the
+ * grid accepted. A blank or missing stored name restores
+ * as no name, never a guess.
+ *
+ * The store is the activity's SharedPreferences file
+ * (two plain strings, the keys below); the model owns
+ * only the rules, so the harness pins them without
+ * Android. A hand-edited store can hold anything — the
+ * rules above are the whole defence, and they make every
+ * stored value restorable.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The grid the form shows when nothing is remembered — the shell's existing default. */
+const val LOGIN_PREFILL_DEFAULT_GRID: String = "agni"
+
+/**
+ * The grid keys the shell knows — the trunk's
+ * `Grid.PRESET_KEYS`, pinned by the harness (a key added
+ * to the trunk without a line here fails loudly, never
+ * silently unremembered).
+ */
+val LOGIN_PREFILL_KNOWN_GRIDS: Set<String> = setOf("agni", "aditi", "osgrid", "kitely", "mock")
+
+/** SharedPreferences key for the remembered grid (the file name lives in the activity). */
+const val LOGIN_PREFILL_GRID_KEY: String = "grid"
+
+/** SharedPreferences key for the remembered avatar name (the file name lives in the activity). */
+const val LOGIN_PREFILL_USERNAME_KEY: String = "username"
+
+/**
+ * One remembered login pair: the grid key + the avatar
+ * name, exactly as the last successful login typed them.
+ * The grid is always a known key (see [prefillGridFor]);
+ * the username is verbatim, blank when nothing is
+ * remembered.
+ */
+data class LoginPrefill(
+    val grid: String,
+    val username: String,
+) {
+    companion object {
+        val EMPTY = LoginPrefill(LOGIN_PREFILL_DEFAULT_GRID, "")
+    }
+}
+
+/**
+ * The grid key to show for a stored grid — the stored key
+ * when the shell knows it, the default otherwise. Null,
+ * blank, and unknown all read as the default: the form
+ * never opens on a grid the login cannot resolve.
+ */
+fun prefillGridFor(storedGrid: String?): String =
+    if (storedGrid != null && storedGrid in LOGIN_PREFILL_KNOWN_GRIDS) storedGrid
+    else LOGIN_PREFILL_DEFAULT_GRID
+
+/**
+ * The avatar name to show for a stored name — verbatim,
+ * exactly as the successful login typed it. Null reads as
+ * no name; a blank stored name stays blank, never a guess.
+ */
+fun prefillUsernameFor(storedUsername: String?): String = storedUsername ?: ""
+
+/**
+ * The remembered pair for a stored grid + name — the two
+ * rules above, composed. This is what the form opens on.
+ */
+fun loginPrefillFor(storedGrid: String?, storedUsername: String?): LoginPrefill =
+    LoginPrefill(
+        grid = prefillGridFor(storedGrid),
+        username = prefillUsernameFor(storedUsername),
+    )
+
+/**
+ * The pair a successful login stores — the same rules as
+ * the restore, applied at the save, so the store never
+ * holds a grid the restore would refuse. The caller passes
+ * the login request's grid key (already trimmed, "agni"
+ * when blank) and username verbatim; a blank username
+ * stores as no name, though the login's own validation
+ * refuses a blank name before a save can ever happen.
+ */
+fun loginPrefillToSave(gridKey: String, username: String): LoginPrefill =
+    loginPrefillFor(gridKey, username)

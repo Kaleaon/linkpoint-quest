@@ -31,11 +31,11 @@ import kotlin.math.max
  * empty history reads "NO TELEPORTS YET" — the wearer
  * has not arrived anywhere by teleport this login — which
  * is a different state from a list that exists, and the
- * wearer can tell which one they are in. The view has no
- * status of its own: nothing about it is asynchronous,
- * so its status line stays blank and the form view's
- * status carries the "FILLED IN <region>" confirmation
- * after a row tap.
+ * wearer can tell which one they are in. The view's status
+ * line carries the export result (M6 step 175 — "SAVED
+ * <file>" / "NOTHING TO SAVE" / "EXPORT FAILED"); a row tap
+ * closes the view, so the form view's status still carries
+ * the "FILLED IN <region>" confirmation after one.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -69,6 +69,8 @@ sealed interface TeleportHistoryHit {
     object Next : TeleportHistoryHit
     /** BACK — closes the picker back to the teleport view. */
     object Back : TeleportHistoryHit
+    /** SAVE — exports the whole history as a plain-text file (M6 step 175). */
+    object Save : TeleportHistoryHit
 }
 
 /**
@@ -79,6 +81,20 @@ sealed interface TeleportHistoryHit {
  * the same footer band. The hit type is the picker's own
  * ([TeleportHistoryHit]) so the activity's `when` reads
  * as history, not landmark.
+ *
+ * CORRECTION (M6 step 175 — docs/M6-TELEPORT-HISTORY-EXPORT.md):
+ * the picker carries a SAVE button for the history's plain-text
+ * export. It sits in the footer gap right of BACK (0.6172, the
+ * chat view's BALANCE rect) — the title row is not free, the
+ * centred title draws over any title-row rect (the step-161
+ * lesson: a five-character name already covers it, and
+ * "TELEPORT HISTORY (2/3)" is longer still), and the gap left
+ * of BACK is PREV's neighbour, not a button of its own — PREV
+ * sits at the footer's left end, so the right-hand gap is the
+ * free one. The button is the gap-button idiom (LEDGER /
+ * BALANCE on the chat view): 0.1016 wide, the label at line
+ * type, teal while the history holds an arrival, dimmed while
+ * empty.
  */
 object TeleportHistoryPanelLayout {
     /** PREV — left of BACK in the footer band, the form's button rect. */
@@ -87,6 +103,19 @@ object TeleportHistoryPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * SAVE — in the footer gap right of BACK (M6 step 175),
+     * the chat view's BALANCE rect: the gap is 0.1016 wide
+     * (104 px at 1024) — the label ("SAVE", 4 characters)
+     * fits at line type (4 × 6 × 2 px = 48 px at 512 tall)
+     * with room, where it would not at value type (72 px).
+     * It sits clear of BACK (which ends at 0.6172) and NEXT
+     * (which starts at 0.7188); it abuts BACK at the shared
+     * edge, the INVENTORY / LEDGER idiom, and BACK wins a
+     * click exactly on that edge (it is earlier in the hit
+     * test).
+     */
+    val saveButton = PanelRect(0.6172f, 0.7656f, 0.1016f, 0.0859f)
 
     /**
      * The picker hit at a click's UV, or null when the click
@@ -100,6 +129,7 @@ object TeleportHistoryPanelLayout {
         if (backButton.contains(u, v)) return TeleportHistoryHit.Back
         if (prevButton.contains(u, v)) return TeleportHistoryHit.Prev
         if (nextButton.contains(u, v)) return TeleportHistoryHit.Next
+        if (saveButton.contains(u, v)) return TeleportHistoryHit.Save
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TeleportHistoryHit.HistoryRow(row)
     }
@@ -211,6 +241,13 @@ fun renderTeleportHistoryPanelPixels(
     drawFooterButton(TeleportHistoryPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(TeleportHistoryPanelLayout.backButton, "BACK", false)
     drawFooterButton(TeleportHistoryPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+    // SAVE (M6 step 175): teal while the history holds an
+    // arrival, dimmed while empty — the empty history has
+    // nothing to save, and the dimmed button says so before
+    // it is tapped. The state carries only the page's slice,
+    // and an empty history reads empty on every page, so the
+    // slice is the whole-history test.
+    drawFooterButton(TeleportHistoryPanelLayout.saveButton, "SAVE", state.entries.isEmpty())
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

@@ -31,17 +31,23 @@ import java.util.Base64
  * the chat store's `|`-separated shape, one line per
  * entry, arrival order (oldest first — the order IS the
  * log, so nothing is re-sorted on load):
- *   region (base64) | x | y | z
+ *   region (base64) | x | y | z | atEpochMs
  * — the region base64'd because a region name can carry
  * the separator (and a newline, which a stored line must
  * never contain); the coordinates ride bare as whole
- * metres, the form's own units. The model stores newest
- * first, so the serialize reverses to arrival order and
- * the restore folds [TeleportHistory.withArrival] over
- * the arrival-order rows, which re-applies the model's
- * own dedup (a re-arrival moves to the top) and cap on
- * the way back in — a hand-edited store with a duplicate
- * row still loads as the model would have recorded it.
+ * metres, the form's own units. The arrival time is the
+ * fifth field (M6 step 175 — docs/M6-TELEPORT-HISTORY-EXPORT.md):
+ * a store written before this step carries four fields, and
+ * its lines read with no time (0), the chat export's
+ * "[unknown]" rule. The model stores newest first, so the
+ * serialize reverses to arrival order and the restore folds
+ * [TeleportHistory.withArrival] over the arrival-order rows,
+ * which re-applies the model's own dedup (a re-arrival moves
+ * to the top) and cap on the way back in — a hand-edited store
+ * with a duplicate row still loads as the model would have
+ * recorded it. The restore passes each row's stored time
+ * through, so a restored entry keeps the time it was
+ * recorded with, never the restore's.
  *
  * What the restore keeps: the entries stand exactly as
  * recorded — region as the grid sent it, whole-metre
@@ -65,8 +71,11 @@ import java.util.Base64
 /** The stored line's field separator — a base64 region never carries it, ints never carry it. */
 private const val TELEPORT_HISTORY_FIELD_SEPARATOR: String = "|"
 
-/** How many fields a stored teleport-history entry carries. */
-private const val TELEPORT_HISTORY_ENTRY_FIELD_COUNT: Int = 4
+/** How many fields a stored teleport-history entry carries — five since M6 step 175 (four before it). */
+private const val TELEPORT_HISTORY_ENTRY_FIELD_COUNT: Int = 5
+
+/** How many fields a stored teleport-history entry carried before M6 step 175 (no arrival time). */
+private const val TELEPORT_HISTORY_ENTRY_LEGACY_FIELD_COUNT: Int = 4
 
 private fun base64(text: String): String =
     Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
@@ -74,12 +83,13 @@ private fun base64(text: String): String =
 private fun unbase64(text: String): String =
     String(Base64.getDecoder().decode(text), Charsets.UTF_8)
 
-/** One teleport-history entry as one stored line — the four fields in the file's order. */
+/** One teleport-history entry as one stored line — the five fields in the file's order. */
 fun serializeTeleportHistoryEntry(entry: TeleportHistoryEntry): String = listOf(
     base64(entry.region),
     entry.x.toString(),
     entry.y.toString(),
     entry.z.toString(),
+    entry.atEpochMs.toString(),
 ).joinToString(TELEPORT_HISTORY_FIELD_SEPARATOR)
 
 /**
@@ -98,6 +108,10 @@ fun serializeTeleportHistory(history: TeleportHistory): String =
  * [TELEPORT_HISTORY_CAP]. A malformed line is dropped,
  * never fatal: a torn write or a hand edit costs that
  * entry, not the history. Blank text reads as no entries.
+ * A four-field line — a store written before M6 step 175 —
+ * reads with no arrival time (0); a fifth field that is
+ * not a long drops the line, like any other malformed
+ * field.
  */
 fun parseTeleportHistoryEntries(text: String): List<TeleportHistoryEntry> {
     if (text.isBlank()) return emptyList()
@@ -107,13 +121,20 @@ fun parseTeleportHistoryEntries(text: String): List<TeleportHistoryEntry> {
 /** One stored teleport-history line back into a [TeleportHistoryEntry], or null when the line is malformed. */
 private fun parseTeleportHistoryEntry(line: String): TeleportHistoryEntry? {
     val fields = line.split(TELEPORT_HISTORY_FIELD_SEPARATOR)
-    if (fields.size != TELEPORT_HISTORY_ENTRY_FIELD_COUNT) return null
+    if (fields.size != TELEPORT_HISTORY_ENTRY_FIELD_COUNT &&
+        fields.size != TELEPORT_HISTORY_ENTRY_LEGACY_FIELD_COUNT
+    ) return null
     return try {
         TeleportHistoryEntry(
             region = unbase64(fields[0]),
             x = fields[1].toIntOrNull() ?: return null,
             y = fields[2].toIntOrNull() ?: return null,
             z = fields[3].toIntOrNull() ?: return null,
+            atEpochMs = if (fields.size == TELEPORT_HISTORY_ENTRY_FIELD_COUNT) {
+                fields[4].toLongOrNull() ?: return null
+            } else {
+                0L
+            },
         )
     } catch (e: IllegalArgumentException) {
         // Base64 that does not parse — the line is dropped,
@@ -130,12 +151,15 @@ private fun parseTeleportHistoryEntry(line: String): TeleportHistoryEntry? {
  * re-arrival at a recorded destination moves it to the
  * top), and capped at [TELEPORT_HISTORY_CAP]. A restored
  * entry refills the teleport form with the same
- * destination it refilled last login.
+ * destination it refilled last login — and keeps the
+ * arrival time it was recorded with, passed through to
+ * [TeleportHistory.withArrival], never the restore's.
  */
 fun restoredTeleportHistory(entries: List<TeleportHistoryEntry>): TeleportHistory =
     entries.takeLast(TELEPORT_HISTORY_CAP).fold(TeleportHistory.EMPTY) { history, entry ->
         history.withArrival(
             entry.region,
             floatArrayOf(entry.x.toFloat(), entry.y.toFloat(), entry.z.toFloat()),
+            entry.atEpochMs,
         )
     }

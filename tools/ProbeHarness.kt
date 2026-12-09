@@ -383,12 +383,14 @@ import app.linkpoint.quest.xr.formatGroupInviteLogExport
 import app.linkpoint.quest.xr.formatGroupLogExport
 import app.linkpoint.quest.xr.formatImLogExport
 import app.linkpoint.quest.xr.formatOfferLogExport
+import app.linkpoint.quest.xr.formatTeleportHistoryExport
 import app.linkpoint.quest.xr.friendExportFileName
 import app.linkpoint.quest.xr.groupInviteExportFileName
 import app.linkpoint.quest.xr.groupInviteExportGroupText
 import app.linkpoint.quest.xr.imExportFileName
 import app.linkpoint.quest.xr.offerExportFileName
 import app.linkpoint.quest.xr.offerExportItemText
+import app.linkpoint.quest.xr.teleportHistoryExportFileName
 import app.linkpoint.quest.xr.groupExportFileName
 import app.linkpoint.quest.xr.imExportFileName
 import app.linkpoint.quest.xr.parseChatLines
@@ -24471,12 +24473,13 @@ fun main(args: Array<String>) {
     // picker refills the teleport form with a tapped row,
     // and the row never teleports by itself.
     check("withArrival records a region and its landed spot, newest first") {
+        val at = 1796790600000L
         val history = TeleportHistory.EMPTY
-            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
-            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at)
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f), nowMs = at + 1000L)
         history.entries.size == 2 &&
-            history.entries[0] == TeleportHistoryEntry("Babbage", 64, 200, 25) &&
-            history.entries[1] == TeleportHistoryEntry("Ahern", 128, 128, 30) &&
+            history.entries[0] == TeleportHistoryEntry("Babbage", 64, 200, 25, at + 1000L) &&
+            history.entries[1] == TeleportHistoryEntry("Ahern", 128, 128, 30, at) &&
             history.listedEntries() == history.entries
     }
     check("withArrival refuses a blank region and a bad position") {
@@ -24488,25 +24491,28 @@ fun main(args: Array<String>) {
             base.withArrival("Babbage", floatArrayOf(1f, 2f, Float.POSITIVE_INFINITY)) == base
     }
     check("withArrival rounds the landed spot to whole metres") {
+        val at = 1796790600000L
         val history = TeleportHistory.EMPTY
-            .withArrival("Ahern", floatArrayOf(128.4f, 127.6f, 30.5f))
-        history.entries == listOf(TeleportHistoryEntry("Ahern", 128, 128, 31))
+            .withArrival("Ahern", floatArrayOf(128.4f, 127.6f, 30.5f), nowMs = at)
+        history.entries == listOf(TeleportHistoryEntry("Ahern", 128, 128, 31, at))
     }
     check("a re-arrival at the same destination refreshes it to the top, never duplicating it") {
+        val at = 1796790600000L
         val history = TeleportHistory.EMPTY
-            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
-            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
-            .withArrival("AHERN", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at)
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f), nowMs = at + 1000L)
+            .withArrival("AHERN", floatArrayOf(128f, 128f, 30f), nowMs = at + 2000L)
         history.entries.size == 2 &&
-            history.entries[0] == TeleportHistoryEntry("AHERN", 128, 128, 30) &&
+            history.entries[0] == TeleportHistoryEntry("AHERN", 128, 128, 30, at + 2000L) &&
             history.entries[1].region == "Babbage"
     }
     check("the same region at a different spot is a different row") {
+        val at = 1796790600000L
         val history = TeleportHistory.EMPTY
-            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
-            .withArrival("Ahern", floatArrayOf(200f, 64f, 30f))
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at)
+            .withArrival("Ahern", floatArrayOf(200f, 64f, 30f), nowMs = at + 1000L)
         history.entries.size == 2 &&
-            history.entries[0] == TeleportHistoryEntry("Ahern", 200, 64, 30)
+            history.entries[0] == TeleportHistoryEntry("Ahern", 200, 64, 30, at + 1000L)
     }
     check("the history caps at 20, dropping the oldest") {
         var history = TeleportHistory.EMPTY
@@ -39582,11 +39588,11 @@ fun main(args: Array<String>) {
     // restored entry refills the teleport form with the same destination it
     // refilled last login. The step-60 rule is gone: the history no longer
     // clears on a fresh login, it merges back from the per-account store.
-    check("teleport history store serializes four fields and round-trips a region carrying the separator") {
+    check("teleport history store serializes five fields and round-trips a region carrying the separator") {
         val history = TeleportHistory.EMPTY
             .withArrival("Ahern|Bay", floatArrayOf(128f, 128f, 30f))
         val stored = serializeTeleportHistory(history)
-        stored.count { it == '|' } == 3 &&
+        stored.count { it == '|' } == 4 &&
             parseTeleportHistoryEntries(stored) == history.entries &&
             restoredTeleportHistory(parseTeleportHistoryEntries(stored)) == history
     }
@@ -41440,6 +41446,117 @@ fun main(args: Array<String>) {
             friendEmpty.first == 0 && friendEmpty.second > 0 &&
             inviteLive.first > 0 && inviteLive.second == 0 &&
             inviteEmpty.first == 0 && inviteEmpty.second > 0
+    }
+
+    // --- 229. M6, export the teleport history as plain text,
+    // step 175 (docs/M6-TELEPORT-HISTORY-EXPORT.md): the last
+    // persisted per-account log with no way out of the headset.
+    // Each arrival now carries its arrival time, the store
+    // carries it as a fifth field, and the history picker
+    // exports the whole log from its SAVE button, on the
+    // step-160/161/174 export model — the shell's own format,
+    // there being no flat-viewer export format for a teleport
+    // history to verify against.
+    check("an arrival stamps the pinned arrival time, and a re-arrival re-stamps it and moves to the top") {
+        val at = 1796790600000L
+        val arrived = TeleportHistory.EMPTY.withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at)
+        val reArrived = arrived
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f), nowMs = at + 1000L)
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at + 2000L)
+        arrived.entries[0].atEpochMs == at &&
+            reArrived.entries[0].region == "Ahern" && reArrived.entries[0].atEpochMs == at + 2000L &&
+            reArrived.entries[1].region == "Babbage" && reArrived.entries[1].atEpochMs == at + 1000L
+    }
+    check("the store writes the arrival time as a fifth field and reads it back") {
+        val entry = TeleportHistoryEntry("Ahern", 128, 128, 30, 1796790600000L)
+        serializeTeleportHistoryEntry(entry) == "QWhlcm4=|128|128|30|1796790600000" &&
+            parseTeleportHistoryEntries(serializeTeleportHistoryEntry(entry)).let {
+                it.size == 1 && it[0] == entry
+            }
+    }
+    check("the store reads a four-field legacy line with atEpochMs 0") {
+        val parsed = parseTeleportHistoryEntries("QWhlcm4=|128|128|30")
+        parsed.size == 1 && parsed[0].atEpochMs == 0L && parsed[0] == TeleportHistoryEntry("Ahern", 128, 128, 30)
+    }
+    check("an arrival-time field that is not a long drops the line, like any malformed field") {
+        parseTeleportHistoryEntries("QWhlcm4=|128|128|30|not-a-number").isEmpty()
+    }
+    check("a restore keeps the recorded arrival time, never the restore's") {
+        val at = 1796790600000L
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at)
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f), nowMs = at + 1000L)
+        val restored = restoredTeleportHistory(parseTeleportHistoryEntries(serializeTeleportHistory(history)))
+        restored.entries[0].region == "Babbage" && restored.entries[0].atEpochMs == at + 1000L &&
+            restored.entries[1].region == "Ahern" && restored.entries[1].atEpochMs == at
+    }
+    check("the export prints the header, count and dated lines in arrival order") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val at = 1796790600000L
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f), nowMs = at)
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f), nowMs = at + 1000L)
+        val export = formatTeleportHistoryExport(history, "Pyn Resident", utc)
+        export.lines() == listOf(
+            "# Linkpoint Teleport History — Pyn Resident",
+            "# Entries: 2",
+            "",
+            "[2026-12-09 04:30:00] Ahern - 128, 128, 30",
+            "[2026-12-09 04:30:01] Babbage - 64, 200, 25",
+            "",
+        )
+    }
+    check("an undated arrival exports as [unknown], never a stamped time it did not observe") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val history = TeleportHistory(listOf(TeleportHistoryEntry("Ahern", 128, 128, 30)))
+        formatTeleportHistoryExport(history, "Pyn Resident", utc).lines()[3] ==
+            "[unknown] Ahern - 128, 128, 30"
+    }
+    check("the export of an empty history is the header with zero entries") {
+        val utc = TimeZone.getTimeZone("UTC")
+        formatTeleportHistoryExport(TeleportHistory.EMPTY, "Pyn Resident", utc).lines() == listOf(
+            "# Linkpoint Teleport History — Pyn Resident",
+            "# Entries: 0",
+            "",
+            "",
+        )
+    }
+    check("the export file name sanitizes the account label, a blank label reading linkpoint") {
+        teleportHistoryExportFileName("Pyn Resident") == "linkpoint_teleport_history_Pyn_Resident.txt" &&
+            teleportHistoryExportFileName("") == "linkpoint_teleport_history_linkpoint.txt" &&
+            teleportHistoryExportFileName("a/b") == "linkpoint_teleport_history_a_b.txt"
+    }
+    check("SAVE sits in the footer gap right of BACK, outside the rows and BACK and NEXT, and the hit test claims it") {
+        val (sx, sy, sw, sh) = formRectPx(TeleportHistoryPanelLayout.saveButton, 1024, 512)
+        val cu = TeleportHistoryPanelLayout.saveButton.x + TeleportHistoryPanelLayout.saveButton.w / 2
+        val cv = TeleportHistoryPanelLayout.saveButton.y + TeleportHistoryPanelLayout.saveButton.h / 2
+        TeleportHistoryPanelLayout.saveButton.contains(cu, cv) &&
+            !TeleportHistoryPanelLayout.backButton.contains(cu, cv) &&
+            !TeleportHistoryPanelLayout.nextButton.contains(cu, cv) &&
+            !ImPanelLayout.threadArea.contains(cu, cv) &&
+            TeleportHistoryPanelLayout.hitAt(cu, cv) == TeleportHistoryHit.Save &&
+            !TeleportHistoryPanelLayout.saveButton.contains(Float.NaN, cv) &&
+            // 0.6172 × 1024 is 632.01, 0.7656 × 512 is 391.99,
+            // 0.1016 × 1024 is 104.03, 0.0859 × 512 is 43.98 —
+            // the truncated pixel rect, the float product
+            // ruling, not the decimal one.
+            sx == 632 && sw == 104 && sy == 391 && sh == 43
+    }
+    check("the history render draws SAVE teal with arrivals and dimmed when empty") {
+        val live = TeleportHistoryPanelState(
+            entries = listOf(TeleportHistoryEntry("Ahern", 128, 128, 30, 1796790600000L)),
+        )
+        fun saveCounts(pixels: ByteArray): Pair<Int, Int> {
+            val (x, y, w, h) = formRectPx(TeleportHistoryPanelLayout.saveButton, 1024, 512)
+            // Live = BUTTON_FILL teal (45, 212, 191); dimmed =
+            // BUTTON_FILL_BUSY (24, 90, 84).
+            return formCount(pixels, 1024, x, y, w, h, 45, 212, 191) to
+                formCount(pixels, 1024, x, y, w, h, 24, 90, 84)
+        }
+        val liveCounts = saveCounts(renderTeleportHistoryPanelPixels(live, 1024, 512))
+        val emptyCounts = saveCounts(renderTeleportHistoryPanelPixels(TeleportHistoryPanelState(), 1024, 512))
+        liveCounts.first > 0 && liveCounts.second == 0 &&
+            emptyCounts.first == 0 && emptyCounts.second > 0
     }
 
     println()

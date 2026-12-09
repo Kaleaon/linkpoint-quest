@@ -44,6 +44,14 @@ import kotlin.math.roundToInt
  * login. The landmark picker stays the keep-forever route;
  * the history still caps at 20 and still drops the oldest.
  *
+ * CORRECTION (M6 step 175 — docs/M6-TELEPORT-HISTORY-EXPORT.md):
+ * each arrival now carries its arrival time, so the history
+ * can leave the headset as plain text on the step-160/161/174
+ * export model. The time is stamped at record time and rides
+ * the store as a fifth field; a line restored from a store
+ * written before this step reads with no time (0) and exports
+ * as "[unknown]", never a stamped time it did not observe.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -59,6 +67,13 @@ data class TeleportHistoryEntry(
     val x: Int,
     val y: Int,
     val z: Int,
+    /**
+     * The arrival's epoch time in milliseconds — stamped at
+     * record time (M6 step 175), so the export can date the
+     * line. 0 is an undated entry: one restored from a store
+     * written before step 175, which carried no time.
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /** The row's text: the region, then the spot — "Ahern - 128, 128, 30". */
     val label: String get() = "$region - $x, $y, $z"
@@ -105,8 +120,14 @@ data class TeleportHistory(
      * are the same region — and the coordinates must
      * match exactly, so the same region at a different
      * spot is a different row); the cap drops the oldest.
+     * A re-arrival re-stamps the time — the newest arrival
+     * is the one the export dates (M6 step 175) — and
+     * [nowMs] defaults to the clock so the call sites at
+     * the arrivals need no argument; the restore passes
+     * the stored time so a restored entry keeps the time
+     * it was recorded with, never the restore's.
      */
-    fun withArrival(region: String, position: FloatArray): TeleportHistory {
+    fun withArrival(region: String, position: FloatArray, nowMs: Long = System.currentTimeMillis()): TeleportHistory {
         if (region.isBlank()) return this
         if (position.size != 3) return this
         if (!position.all { it.isFinite() }) return this
@@ -115,6 +136,7 @@ data class TeleportHistory(
             x = position[0].roundToInt(),
             y = position[1].roundToInt(),
             z = position[2].roundToInt(),
+            atEpochMs = nowMs,
         )
         val kept = entries.filterNot {
             it.region.equals(entry.region, ignoreCase = true) &&

@@ -170,11 +170,13 @@ import app.linkpoint.quest.xr.formatGroupInviteLogExport
 import app.linkpoint.quest.xr.formatGroupLogExport
 import app.linkpoint.quest.xr.formatImLogExport
 import app.linkpoint.quest.xr.formatOfferLogExport
+import app.linkpoint.quest.xr.formatTeleportHistoryExport
 import app.linkpoint.quest.xr.friendExportFileName
 import app.linkpoint.quest.xr.groupExportFileName
 import app.linkpoint.quest.xr.groupInviteExportFileName
 import app.linkpoint.quest.xr.imExportFileName
 import app.linkpoint.quest.xr.offerExportFileName
+import app.linkpoint.quest.xr.teleportHistoryExportFileName
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
@@ -3993,11 +3995,12 @@ class QuestVrActivity : Activity() {
      * ([historyOpen]) is a sub-view of the teleport view —
      * it replaces the form while open, and BACK returns to
      * it; the page + the pixel cache are loop-thread only,
-     * like the landmark picker. The picker has no status of
-     * its own: nothing about it is asynchronous, so its
-     * status line stays blank and the form view's status
-     * carries the "FILLED IN <region>" confirmation after a
-     * row tap.
+     * like the landmark picker. The picker carries a status
+     * line since M6 step 175 (docs/M6-TELEPORT-HISTORY-EXPORT.md):
+     * the export result ("SAVED <file>" / "NOTHING TO SAVE" /
+     * "EXPORT FAILED") — the one asynchronous thing the view
+     * does, so the form view's status still carries the
+     * "FILLED IN <region>" confirmation after a row tap.
      */
     @Volatile
     private var teleportHistory: TeleportHistory = TeleportHistory.EMPTY
@@ -4005,6 +4008,10 @@ class QuestVrActivity : Activity() {
     var historyOpen: Boolean = false
         private set
     private var historyPage: Int = 0
+
+    /** The history picker's status line (M6 step 175) — loop-thread only, like the view flags above. */
+    private var historyStatus: String = ""
+    private var historyStatusError: Boolean = false
 
     /** The last history-picker pixels rendered + the state they were rendered from (M6 step 60). */
     private var lastHistoryPixels: ByteArray? = null
@@ -7528,6 +7535,8 @@ class QuestVrActivity : Activity() {
                 page = page,
                 pageCount = count,
                 hover = hover,
+                status = historyStatus,
+                statusError = historyStatusError,
             )
             val cached = lastHistoryPixels
             if (cached != null && lastHistoryState == state) return cached
@@ -11582,6 +11591,7 @@ class QuestVrActivity : Activity() {
                     if (historyPage < count - 1) historyPage++
                 }
                 TeleportHistoryHit.Back -> historyOpen = false
+                TeleportHistoryHit.Save -> exportTeleportHistory()
             }
             return
         }
@@ -11746,9 +11756,14 @@ class QuestVrActivity : Activity() {
                     // panel switches from the teleport view to
                     // the login's arrivals; BACK returns here.
                     // The page resets to the first, so a stale
-                    // page never reads as this visit's.
+                    // page never reads as this visit's — and the
+                    // export status clears too (M6 step 175), so
+                    // a "SAVED ..." from the last visit never
+                    // greets the wearer on this one.
                     historyOpen = true
                     historyPage = 0
+                    historyStatus = ""
+                    historyStatusError = false
                 }
                 TeleportPanelItem.PLACES -> {
                     // PLACES (M6, step 119): opens the places
@@ -14140,6 +14155,53 @@ class QuestVrActivity : Activity() {
                 } else {
                     groupInviteStatus = "EXPORT FAILED"
                     groupInviteStatusError = true
+                }
+                renderStatus()
+            }
+        }
+    }
+
+    /**
+     * Saves the teleport history as a plain-text file
+     * (M6 step 175 — docs/M6-TELEPORT-HISTORY-EXPORT.md): the
+     * shell's own `linkpoint_teleport_history_<account>.txt`,
+     * the step-160 export's model for a whole log — the header,
+     * one dated line per arrival in arrival order — written to
+     * the app's external files dir and named on the history
+     * picker's status line. The write runs on the region scope
+     * (Dispatchers.IO), and the status lands on the UI thread
+     * afterwards, the balance-refresh reply's idiom. An empty
+     * history writes nothing — the dimmed button's guard — and
+     * an unavailable external dir answers "EXPORT FAILED"
+     * instead of throwing. One-shot, no view state: nothing to
+     * reset on close or a fresh login.
+     */
+    private fun exportTeleportHistory() {
+        if (teleportHistory.entries.isEmpty()) {
+            historyStatus = "NOTHING TO SAVE"
+            historyStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatTeleportHistoryExport(teleportHistory, label)
+        val fileName = teleportHistoryExportFileName(label)
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            historyStatus = "EXPORT FAILED"
+            historyStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    historyStatus = "SAVED $fileName"
+                    historyStatusError = false
+                } else {
+                    historyStatus = "EXPORT FAILED"
+                    historyStatusError = true
                 }
                 renderStatus()
             }
@@ -22290,9 +22352,12 @@ class QuestVrActivity : Activity() {
                     landmarkLoading = false
                     // The history picker goes with it too (M6
                     // step 60) — a picker from the old login
-                    // never rides into the new one.
+                    // never rides into the new one — and its
+                    // export status with it (M6 step 175).
                     historyOpen = false
                     historyPage = 0
+                    historyStatus = ""
+                    historyStatusError = false
                     // The sit view's pose goes with it too (M6
                     // step 31) — a fresh login's avatar starts
                     // standing, and the old login's touched object

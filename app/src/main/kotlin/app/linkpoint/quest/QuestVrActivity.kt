@@ -149,10 +149,14 @@ import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
+import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.parseChatLines
+import app.linkpoint.quest.xr.restoredChatLog
+import app.linkpoint.quest.xr.serializeChatLines
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_SESSIONS
 import app.linkpoint.quest.xr.GroupPanelHit
 import app.linkpoint.quest.xr.GroupPanelLayout
@@ -4434,6 +4438,37 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The nearby-chat log's per-account store (M6 step 153 —
+     * docs/M6-CHAT-LOG-PERSIST.md): the log persisted per
+     * account in SharedPreferences, one line per ChatLine (see
+     * [serializeChatLines]), so a fresh login for a
+     * returning account starts from that account's prior
+     * lines — never from another account's conversation (the
+     * key is the agent id, the mute cache's idiom). A null id,
+     * a missing key, a blank value, or a value that parses
+     * to nothing loads as no lines.
+     */
+    private fun loadChatLogExternal(agentId: UUID?): List<ChatLine> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(CHAT_LOG_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseChatLines(raw)
+    }
+
+    /**
+     * Persist this login's chat log for [agentId] (M6 step 153):
+     * the whole log — this login's lines plus the restored
+     * ones already merged — newest 50, written through on
+     * every append, so a crash loses nothing and the next
+     * login re-reads exactly what this one recorded.
+     */
+    private fun saveChatLogExternal(agentId: UUID) {
+        getSharedPreferences(CHAT_LOG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeChatLines(chatLog.lines))
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4468,6 +4503,9 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the persisted Transactions ledger (M6 step 148). */
         private const val LEDGER_PREFS = "linkpoint_quest_ledger"
+
+        /** SharedPreferences file for the persisted nearby-chat log (M6 step 153). */
+        private const val CHAT_LOG_PREFS = "linkpoint_quest_chat_log"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -12643,6 +12681,11 @@ class QuestVrActivity : Activity() {
             return
         }
         chatLog = chatLog.appendOwn(send, viewerSession?.avatarName ?: "")
+        // The chat log's per-account store (M6 step 153 —
+        // docs/M6-CHAT-LOG-PERSIST.md): write the log through
+        // on every append, so the next login re-reads exactly
+        // what this one recorded — a crash loses nothing.
+        viewerSession?.agentUuid?.let { saveChatLogExternal(it) }
         chatDraft = ""
         chatCursor = 0
         chatStatus = ""
@@ -20651,7 +20694,17 @@ class QuestVrActivity : Activity() {
                         // A fresh login is a fresh chat log (M6
                         // chat, step 1 — docs/M6-CHAT.md): a new
                         // region is a new conversation.
-                        chatLog = VrChatLog.EMPTY
+                        // (M6 step 153 — docs/M6-CHAT-LOG-PERSIST.md):
+                        // a returning account starts from its own
+                        // prior lines instead of an empty log —
+                        // the persisted rows merge back in,
+                        // keyed by this login's agent id, so
+                        // another account's conversation can
+                        // never ride along. The restored lines
+                        // start read — history, never a badge.
+                        chatLog = restoredChatLog(
+                            loadChatLogExternal(viewerSession?.agentUuid),
+                        )
                         // The IM log goes with it (M6 chat, step
                         // 3): same fresh-conversation rule, one
                         // thread per correspondent.
@@ -21517,6 +21570,15 @@ class QuestVrActivity : Activity() {
                                         // looking at them, so they
                                         // never count as unread.
                                         .let { if (chatOpen) it.markRead() else it }
+                                    // The chat log's per-account
+                                    // store (M6 step 153 —
+                                    // docs/M6-CHAT-LOG-PERSIST.md):
+                                    // write the log through on
+                                    // every append, so the next
+                                    // login re-reads exactly what
+                                    // this one recorded — a crash
+                                    // loses nothing.
+                                    viewerSession?.agentUuid?.let { saveChatLogExternal(it) }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // Instant messages (M6 chat, step

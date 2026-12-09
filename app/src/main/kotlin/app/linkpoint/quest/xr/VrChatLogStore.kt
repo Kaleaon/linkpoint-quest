@@ -1,0 +1,129 @@
+package app.linkpoint.quest.xr
+
+import java.util.Base64
+
+/**
+ * M6 parity, step 153 — the nearby-chat log persists per
+ * account across logins (docs/M6-CHAT-LOG-PERSIST.md).
+ *
+ * Pure Kotlin, no Android imports: the step-1 log records
+ * only what this login's simulator feed reports, so a fresh
+ * login started empty — the coverage the design names as
+ * since-login by protocol necessity (the viewer protocol
+ * serves no grid history on any grid, and full history lives
+ * only on the account website, behind a web login the viewer
+ * never performs). The base's own answer to that limit is
+ * the external-ingest seam, and the step-148 ledger proved
+ * the shape on this shell: the source that exists and is
+ * verifiable now is the shell's own prior sessions. This
+ * file is the on-device store for the chat log — one line
+ * per ChatLine, newest 50 per account — and the activity
+ * merges the stored rows back on a fresh login, so a
+ * returning account's chat panel reaches back past this
+ * login while a new account still starts empty.
+ *
+ * The wire format is the log's own, not a grid format:
+ * four `|`-separated fields per line, arrival order
+ * (oldest first — the order IS the log, so unlike the
+ * ledger nothing is re-sorted on load) —
+ *   sender (base64) | text (base64) | kind | own
+ * — the sender and the text both base64'd because either
+ * can carry the separator and newlines (a chat text can
+ * carry anything; the Llsd.kt base64 idiom). The kind
+ * rides as its enum name; the unread count is NOT a field:
+ * a restored log always starts read (unread 0) — lines
+ * from a prior session are history, never a badge.
+ *
+ * A torn or hand-edited store never poisons the log:
+ * the parser drops a malformed line (wrong field count,
+ * a kind name that is not a ChatKind, a boolean / base64
+ * that does not parse) and keeps the good ones, an empty
+ * or blank store parses to no lines, and the parse caps
+ * at [CHAT_LOG_STORE_CAP] so a file that grew past the
+ * cap still loads bounded.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many chat lines the on-device store keeps — the newest that many, per account. */
+const val CHAT_LOG_STORE_CAP: Int = CHAT_MAX_LINES
+
+/** The stored line's field separator — base64 sender / text never carry it. */
+private const val CHAT_LOG_FIELD_SEPARATOR: String = "|"
+
+/** How many fields a stored chat line carries. */
+private const val CHAT_LOG_FIELD_COUNT: Int = 4
+
+/**
+ * One chat line as one stored line — the four fields in
+ * the file's order, sender and text base64'd, the kind as
+ * its enum name. The unread count is not written: a
+ * restored log always starts read.
+ */
+fun serializeChatLine(line: ChatLine): String {
+    val sender = Base64.getEncoder()
+        .encodeToString(line.sender.toByteArray(Charsets.UTF_8))
+    val text = Base64.getEncoder()
+        .encodeToString(line.text.toByteArray(Charsets.UTF_8))
+    return listOf(
+        sender,
+        text,
+        line.kind.name,
+        line.own.toString(),
+    ).joinToString(CHAT_LOG_FIELD_SEPARATOR)
+}
+
+/**
+ * A log's stored form — one line per ChatLine, arrival
+ * order, capped at [CHAT_LOG_STORE_CAP] (the log itself
+ * is capped in memory; the store bounds what a login
+ * re-reads). An empty log stores as an empty string,
+ * never a blank line.
+ */
+fun serializeChatLines(lines: List<ChatLine>): String =
+    lines.takeLast(CHAT_LOG_STORE_CAP).joinToString("\n") { serializeChatLine(it) }
+
+/**
+ * Read a stored log back — every line a ChatLine, arrival
+ * order kept, capped at [CHAT_LOG_STORE_CAP]. A malformed
+ * line is dropped, never fatal: a torn write or a hand
+ * edit costs that line, not the log. Blank text reads as
+ * no lines.
+ */
+fun parseChatLines(text: String): List<ChatLine> {
+    if (text.isBlank()) return emptyList()
+    return text.lines().mapNotNull { parseChatLine(it) }.takeLast(CHAT_LOG_STORE_CAP)
+}
+
+/** One stored line back into a ChatLine, or null when the line is malformed. */
+private fun parseChatLine(line: String): ChatLine? {
+    val fields = line.split(CHAT_LOG_FIELD_SEPARATOR)
+    if (fields.size != CHAT_LOG_FIELD_COUNT) return null
+    return try {
+        val sender = String(
+            Base64.getDecoder().decode(fields[0]), Charsets.UTF_8,
+        )
+        val text = String(
+            Base64.getDecoder().decode(fields[1]), Charsets.UTF_8,
+        )
+        val kind = ChatKind.valueOf(fields[2])
+        val own = fields[3].toBooleanStrictOrNull() ?: return null
+        ChatLine(sender, text, kind, own)
+    } catch (e: IllegalArgumentException) {
+        // A kind name that is not a ChatKind, or base64 that
+        // does not parse — the line is dropped, never fatal.
+        null
+    }
+}
+
+/**
+ * A stored log back into a live log — the lines stand in
+ * arrival order, the unread count starts at zero: lines
+ * from a prior session are history, never a badge. The
+ * echo dedup still holds on the restored log: an echo
+ * arriving for a restored own last line is dropped by
+ * [VrChatLog.appendIncoming], because the send was
+ * already logged before the login ended.
+ */
+fun restoredChatLog(lines: List<ChatLine>): VrChatLog =
+    VrChatLog(lines = lines.takeLast(CHAT_LOG_STORE_CAP), unread = 0)

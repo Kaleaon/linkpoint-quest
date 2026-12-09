@@ -344,10 +344,14 @@ import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.toggleEyeBones
 import app.linkpoint.quest.xr.toggleEyeLookAt
 import app.linkpoint.quest.xr.toggleFace
+import app.linkpoint.quest.xr.CHAT_LOG_STORE_CAP
 import app.linkpoint.quest.xr.CHAT_MAX_LINES
 import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
+import app.linkpoint.quest.xr.parseChatLines
+import app.linkpoint.quest.xr.restoredChatLog
+import app.linkpoint.quest.xr.serializeChatLines
 import app.linkpoint.quest.xr.IM_MAX_LINES_PER_THREAD
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
@@ -37731,6 +37735,82 @@ fun main(args: Array<String>) {
         loading.size == 1024 * 512 * 4 && empty.size == 1024 * 512 * 4 &&
             !loading.contentEquals(empty) && !loading.contentEquals(roles) &&
             !empty.contentEquals(roles)
+    }
+
+    // --- 207. M6, step 153 — the nearby-chat log persists per
+    // account across logins (docs/M6-CHAT-LOG-PERSIST.md): the
+    // step-148 ledger's shape for chat — the shell's own prior
+    // sessions as the first verified source, one base64'd line
+    // per ChatLine, newest 50 per account, merged back on a
+    // fresh login as history that starts read. The unread
+    // count is never stored; the order is never re-sorted.
+    check("chat log store round-trip keeps every field") {
+        val lines = listOf(
+            ChatLine("Py|n\nX", "a|b\nc", ChatKind.SAY, own = false),
+            ChatLine("Pyn", "hi", ChatKind.WHISPER, own = false),
+            ChatLine("Pyn", "hey", ChatKind.SHOUT, own = false),
+            ChatLine("Pyn", "waves", ChatKind.EMOTE, own = true),
+            ChatLine("Resident", "Chat cleared", ChatKind.SYSTEM, own = false),
+        )
+        parseChatLines(serializeChatLines(lines)) == lines
+    }
+    check("chat log store parse drops malformed lines and keeps the good ones") {
+        val good = ChatLine("Pyn", "hello", ChatKind.SAY, own = false)
+        val text = serializeChatLines(listOf(good)) + "\n" +
+            "short|line\n" +
+            "AAAA|AAAA|NOT_A_KIND|false\n" +
+            "AAAA|AAAA|SAY|maybe\n" +
+            "!!!not-base64!!!|AAAA|SAY|false"
+        val parsed = parseChatLines(text)
+        parsed.size == 1 && parsed.single() == good
+    }
+    check("chat log store parse of empty or blank text is empty; serialize of an empty list is empty") {
+        parseChatLines("") == emptyList<ChatLine>() &&
+            parseChatLines("  \n ") == emptyList<ChatLine>() &&
+            serializeChatLines(emptyList()) == ""
+    }
+    check("chat log store serialize and parse keep only the newest 50") {
+        val lines = (1..55).map { ChatLine("A", "line $it", ChatKind.SAY, own = false) }
+        val parsed = parseChatLines(serializeChatLines(lines))
+        parsed.size == CHAT_LOG_STORE_CAP &&
+            parsed.first().text == "line 6" && parsed.last().text == "line 55"
+    }
+    check("chat log store parse keeps arrival order, never re-sorts") {
+        val lines = listOf(
+            ChatLine("Zed", "third", ChatKind.SAY, own = false),
+            ChatLine("Amy", "first", ChatKind.WHISPER, own = false),
+            ChatLine("Bob", "second", ChatKind.SHOUT, own = true),
+        )
+        parseChatLines(serializeChatLines(lines)).map { it.text } ==
+            listOf("third", "first", "second")
+    }
+    check("restored chat log carries the lines and starts read") {
+        val log = VrChatLog.EMPTY
+            .appendIncoming(chatIncoming("Pyn", chatOther, 1, "hello"), chatOwn)
+            .appendIncoming(chatIncoming("Pyn", chatOther, 1, "again"), chatOwn)
+        val restored = restoredChatLog(log.lines)
+        restored.lines == log.lines && restored.unread == 0
+    }
+    check("restored chat log still drops our own echo") {
+        val sent = VrChatLog.EMPTY.appendOwn(
+            ChatSend("hello", ChatKind.SAY, 1), "Pyn",
+        )
+        val restored = restoredChatLog(sent.lines)
+        val after = restored.appendIncoming(
+            chatIncoming("Pyn", chatOwn, 1, "hello"), chatOwn,
+        )
+        after.lines == restored.lines && after.unread == 0
+    }
+    check("chat log store round-trips a system line") {
+        val line = ChatLine("Resident", "Chat cleared", ChatKind.SYSTEM, own = false)
+        parseChatLines(serializeChatLines(listOf(line))) == listOf(line)
+    }
+    check("restored chat log caps at 50 lines") {
+        val lines = (1..55).map { ChatLine("A", "line $it", ChatKind.SAY, own = false) }
+        val restored = restoredChatLog(lines)
+        restored.lines.size == CHAT_LOG_STORE_CAP &&
+            restored.lines.first().text == "line 6" &&
+            restored.lines.last().text == "line 55" && restored.unread == 0
     }
 
     println()

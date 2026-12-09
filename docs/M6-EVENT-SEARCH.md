@@ -205,7 +205,7 @@ usual. First run on a Quest is still owed.
 - Teleport to an event from its row — landed as step 121 (docs/M6-EVENT-TELEPORT.md).
 - A manual refresh while our own profile is open (the edit band is full — the
   halves — so it stays a layout decision).
-- The base mask on the inspector stays unrendered.
+- The base mask on the inspector — landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md).
 
 ## Next
 

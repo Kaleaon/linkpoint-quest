@@ -56,8 +56,7 @@ were, so no SEAM entry is owed.
   band left for it in the log's area (the next row down
   would touch BACK), unchanged from step 82. A group line
   is a later chunk's layout decision, not a squeeze.
-- The base mask: not a permission anyone holds, so it
-  reads nowhere — unchanged from step 82.
+- The base mask: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — it reads as BASE PERMS, the ceiling the other masks sit under.
 - Clearing the status line when the reply lands: landed as
   step 90 (docs/M6-STATUS-CLEAR-ON-LANDING.md) — the
   reply's listener clears the loading narration

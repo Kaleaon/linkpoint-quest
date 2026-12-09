@@ -1,6 +1,6 @@
 # M6, step 155 — the base permission line on the object inspector (Dec 9, 2026)
 
-Dec 9, 2026. The step-81 inspector answered what a touched
+Dec 9, 2026 (remote 10ccbfaf). The step-81 inspector answered what a touched
 object is — its name, description, owner, group, owner
 permissions and sale state — and steps 82 and 116 rendered
 the masks beside the owner mask that answer what a wearer

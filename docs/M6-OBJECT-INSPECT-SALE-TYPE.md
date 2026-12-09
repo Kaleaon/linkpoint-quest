@@ -69,8 +69,7 @@ the shell does not ride, so no SEAM entry is owed.
   band left for it (the next row down would touch BACK),
   unchanged from step 82. A group line is a later chunk's
   layout decision, not a squeeze.
-- The base mask: not a permission anyone holds, so it
-  reads nowhere — unchanged from step 82.
+- The base mask: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — it reads as BASE PERMS, the ceiling the other masks sit under.
 - A refresh for a re-inspected object: LANDED as step 84
   (docs/M6-OBJECT-INSPECT-REFRESH.md) — a cached entry
   re-asks on reopen, the old record staying visible while

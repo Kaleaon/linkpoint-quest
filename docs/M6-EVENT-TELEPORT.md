@@ -164,7 +164,7 @@ owed.
 - First run on a Quest.
 - A manual refresh while our own profile is open (the edit band
   is full — the halves — so it stays a layout decision).
-- The base mask on the inspector stays unrendered.
+- The base mask on the inspector — landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md).
 - Teleport to a place from its search row — landed as step 120.
 
 ## Next

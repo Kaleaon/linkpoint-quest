@@ -55,8 +55,7 @@ exactly where they were, so no SEAM entry is owed.
   band left for it (the next row down would touch BACK),
   unchanged from step 82. A group line is a later chunk's
   layout decision, not a squeeze.
-- The base mask: not a permission anyone holds, so it
-  reads nowhere — unchanged from step 82.
+- The base mask: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — it reads as BASE PERMS, the ceiling the other masks sit under.
 - A manual refresh while the inspector is open: landed as
   step 89 (docs/M6-OBJECT-INSPECT-MANUAL-REFRESH.md) — a
   REFRESH button in the free band between BACK and the

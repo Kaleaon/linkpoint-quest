@@ -48,9 +48,7 @@ properties floater shows beside the owner mask.
   squeeze. The group mask answers what the object's group
   may do with it, which is a different question from what
   the wearer or the next owner may do.
-- The base mask: the record carries it, the wire's
-  everything-granted mask — it is not a permission anyone
-  holds, so it reads nowhere.
+- The base mask: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — it reads as BASE PERMS, the ceiling the other masks sit under.
 - The sale-type word (original / copy / contents): LANDED as
   step 83 (docs/M6-OBJECT-INSPECT-SALE-TYPE.md) — verified
   three ways against the wiki, linkpoint-base and the trunk,

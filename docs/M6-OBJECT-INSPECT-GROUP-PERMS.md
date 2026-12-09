@@ -53,9 +53,7 @@ BACK. This step is that layout decision.
 
 ## What is NOT here
 
-- The base mask: the record carries it, the wire's
-  everything-granted mask — it is not a permission anyone
-  holds, so it reads nowhere.
+- The base mask: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — it reads as BASE PERMS, the ceiling the other masks sit under.
 - A group line anywhere else: the inspector is the only
   view that renders an object's masks; no other view grows
   one.

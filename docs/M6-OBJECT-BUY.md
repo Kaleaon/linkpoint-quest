@@ -116,8 +116,7 @@ the balance already carries, so no SEAM entry is owed.
   band left for it in the log's area (the next row down
   would touch BACK), unchanged from step 82. A group line
   is a later chunk's layout decision, not a squeeze.
-- The base mask: not a permission anyone holds, so it
-  reads nowhere — unchanged from step 82.
+- The base mask: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — it reads as BASE PERMS, the ceiling the other masks sit under.
 - Buying from anywhere but the inspector: the radar, the
   chat view, and the inventory have no BUY button — the
   inspector is where the wearer meets the listing (one

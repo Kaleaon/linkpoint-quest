@@ -217,7 +217,7 @@ dirFindQuery arithmetic: str1 carries a NUL, so "Builders" is 66 bytes, not 65.)
 - Places / events directory search from VR.
 - A manual refresh while our own profile is open (the edit band is full — the
   halves — so it stays a layout decision).
-- The base mask on the inspector stays unrendered.
+- The base mask on the inspector — landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md).
 
 ## Next
 

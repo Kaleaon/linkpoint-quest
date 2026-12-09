@@ -110,8 +110,7 @@ untouched.
 - The group mask on the inspector: still unrendered — the
   panel has no free band left for it, unchanged from step
   82.
-- The base mask on the inspector: not a permission anyone
-  holds, unchanged from step 81.
+- The base mask on the inspector: landed as step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md).
 - First run on a Quest.
 
 ## Verification

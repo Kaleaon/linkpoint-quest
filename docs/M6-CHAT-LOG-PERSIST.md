@@ -62,9 +62,10 @@ UNVERIFIED-ON-DEVICE: first run on a Quest.
   still clear on a fresh login (their step-3 / step-5
   rule, unchanged). Persisting them is the same shape —
   one store per log — if the wearer wants it.
-- No chat export: the log lives on-device only, the same
-  as the ledger's store. Exporting it is a later chunk
-  (the flat viewer's plain-text export, cycle 340).
+- Chat export, closed by step 160 (docs/M6-CHAT-EXPORT.md):
+  the log now leaves the headset as a plain-text file in
+  the flat viewer's own format, from the SAVE button on
+  the chat view.
 - No unread restore: the unread count is deliberately
   not stored. A returning account's panel shows its
   history with no badge until new lines arrive.

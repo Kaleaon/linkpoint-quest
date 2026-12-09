@@ -1,6 +1,6 @@
 # M6 step 153 — the nearby-chat log persists per account across logins from VR
 
-Dec 9, 2026 (remote TBD). The step-148 ledger's shape for
+Dec 9, 2026 (remote f8e56ea1). The step-148 ledger's shape for
 chat: the step-1 log records only what this login's
 simulator feed reports, so a fresh login started empty —
 the coverage the design names as since-login by protocol

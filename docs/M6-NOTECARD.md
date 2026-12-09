@@ -1,6 +1,6 @@
 # M6 step 176 — read a notecard from the inventory view
 
-Dec 9, 2026 (remote TBD — filled on landing). The one
+Dec 9, 2026 (remote 8013f13043560ecfc9d8af2a7d738a89836d243e). The one
 inventory kind no wear branch claimed: a tap on a
 notecard row answered "NOT WEARABLE", while every other
 kind opened, wore, played or gestured. Notecards are

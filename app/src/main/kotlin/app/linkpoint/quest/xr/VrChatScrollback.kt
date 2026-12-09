@@ -29,11 +29,12 @@ package app.linkpoint.quest.xr
  * log in again.
  *
  * The IM thread view and the group session view share the
- * chat view's renderer ([renderChatPanelPixels]) but keep
- * their nine lines and no paging row for now — they adopt
- * this file's paging in their own steps, the same way the
- * chat view adopts it here. No new wire rides this step:
- * the lines are already in the log.
+ * chat view's renderer ([renderChatPanelPixels]) — from M6
+ * step 157 they adopt this file's paging too
+ * (docs/M6-IM-GROUP-SCROLLBACK.md): the same eight-line
+ * pages, the same ninth-row paging row, the same page 0 is
+ * the newest. No new wire rides this step: the lines are
+ * already in the logs.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -56,9 +57,13 @@ fun chatPageCount(totalLines: Int): Int =
  * log reads page 0 as lines 4..11 and page 1 as lines
  * 0..3. A page past either end clamps to the nearest
  * real page, never reads past the list, and an empty log
- * reads empty on every page.
+ * reads empty on every page. The paging is over the list,
+ * not over chat lines: the IM thread view pages its
+ * [ImLine]s and the group session view its [GroupLine]s
+ * through this same function (M6 step 157), so the three
+ * conversation views can never drift.
  */
-fun chatPageRows(lines: List<ChatLine>, page: Int): List<ChatLine> {
+fun <T> chatPageRows(lines: List<T>, page: Int): List<T> {
     val count = chatPageCount(lines.size)
     val clamped = page.coerceIn(0, count - 1)
     val fromEnd = clamped * CHAT_SCROLLBACK_PAGE_LINES

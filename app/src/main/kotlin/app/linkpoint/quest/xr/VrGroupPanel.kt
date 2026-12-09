@@ -111,6 +111,20 @@ data class GroupPanelState(
      */
     val muteLabel: String? = null,
     val muteDimmed: Boolean = false,
+    /**
+     * The scrollback page the session shows (M6 step 157 —
+     * docs/M6-IM-GROUP-SCROLLBACK.md) — page 0 is the
+     * newest page, and [pageCount] is how many pages the
+     * session holds. [showScrollback] says the paging row
+     * draws: the session view only — the list view leaves
+     * it false and keeps its nine rows, so a caller that
+     * never passes these three fields renders exactly as
+     * before. The same three fields the chat view gained
+     * in step 156, on the same model.
+     */
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val showScrollback: Boolean = false,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -211,6 +225,13 @@ fun renderGroupPanelPixels(
                 hover = state.hover,
                 status = state.status,
                 statusError = state.statusError,
+                // Scrollback (M6 step 157): the session pages
+                // its lines in eights, the paging row in the
+                // log area's ninth row — the chat view's
+                // step-156 shape, passed straight through.
+                page = state.page,
+                pageCount = state.pageCount,
+                showScrollback = state.showScrollback,
             ),
             width, height,
             title = state.groupName.ifBlank { GROUP_FALLBACK_NAME },

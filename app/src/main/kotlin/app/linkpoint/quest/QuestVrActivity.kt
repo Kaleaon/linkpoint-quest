@@ -2413,6 +2413,22 @@ class QuestVrActivity : Activity() {
      */
     private var chatPage: Int = 0
 
+    /**
+     * The IM thread view's scrollback page (M6 step 157) —
+     * page 0 is the newest page, and the pixels provider
+     * clamps it against the live thread before slicing, so
+     * a page that outlived its lines can never read past
+     * the thread. Loop-thread only, like the view flag above.
+     */
+    private var imPage: Int = 0
+
+    /**
+     * The group session view's scrollback page (M6 step
+     * 157) — the same rule as the IM thread's, against the
+     * live session.
+     */
+    private var groupPage: Int = 0
+
     /** The chat composer's unsent draft (M6 step 2) — loop-thread only, like the view flag above. */
     private var chatDraft: String = ""
     private var chatCursor: Int = 0
@@ -6259,10 +6275,20 @@ class QuestVrActivity : Activity() {
             val sessionId = groupSessionId
             val session = sessionId?.let { groupLog.session(it) }
             val state = if (session != null) {
+                // The scrollback page rides the live session
+                // (M6 step 157): a page that outlived its
+                // lines clamps to the oldest page before the
+                // slice, the same guard the chat view's
+                // provider carries.
+                val groupPageCount = chatPageCount(session.lines.size)
+                if (groupPage >= groupPageCount) groupPage = groupPageCount - 1
                 GroupPanelState(
                     mode = GroupPanelMode.SESSION,
                     groupName = session.displayName(),
-                    lines = session.panelLines(),
+                    lines = chatPageRows(session.lines, groupPage),
+                    page = groupPage,
+                    pageCount = groupPageCount,
+                    showScrollback = true,
                     draft = groupDraft,
                     cursor = groupCursor,
                     hover = hover,
@@ -6432,10 +6458,20 @@ class QuestVrActivity : Activity() {
             val peer = imPeer
             val thread = peer?.let { imLog.thread(it) }
             val state = if (thread != null) {
+                // The scrollback page rides the live thread
+                // (M6 step 157): a page that outlived its
+                // lines clamps to the oldest page before the
+                // slice, the same guard the chat view's
+                // provider carries.
+                val imPageCount = chatPageCount(thread.lines.size)
+                if (imPage >= imPageCount) imPage = imPageCount - 1
                 ImPanelState(
                     mode = ImPanelMode.THREAD,
                     peerName = thread.peerName,
-                    lines = thread.panelLines(),
+                    lines = chatPageRows(thread.lines, imPage),
+                    page = imPage,
+                    pageCount = imPageCount,
+                    showScrollback = true,
                     draft = imDraft,
                     cursor = imCursor,
                     hover = hover,
@@ -9971,6 +10007,20 @@ class QuestVrActivity : Activity() {
             if (sessionId != null) {
                 // One session: the chat view's shape — the log,
                 // the composer, SEND, and BACK (its DONE slot).
+                // The scrollback paging row (M6 step 157) —
+                // checked before itemAt, which would read the
+                // row's band as the log (the band sits inside
+                // the log area, and the log is read, not
+                // pressed). PREV goes one page newer, NEXT one
+                // page older; either is a no-op past its end.
+                val sessionLineCount = groupLog.session(sessionId)?.lines?.size ?: 0
+                ChatPanelLayout.scrollbackItemAt(click.u, click.v, chatPageCount(sessionLineCount))?.let { scroll ->
+                    when (scroll) {
+                        ChatScrollbackItem.PREV -> groupPage = chatPageUp(groupPage)
+                        ChatScrollbackItem.NEXT -> groupPage = chatPageDown(groupPage, sessionLineCount)
+                    }
+                    return
+                }
                 val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
                 when (item) {
                     ChatPanelItem.LOG -> return // the log is read, not pressed
@@ -9995,6 +10045,10 @@ class QuestVrActivity : Activity() {
                         // the new session with one tap.
                         groupSessionId = null
                         groupLeave = groupLeave.clearPending()
+                        // The scrollback page goes with the
+                        // view (M6 step 157): the next open
+                        // starts on the newest page.
+                        groupPage = 0
                         groupStatus = ""
                     }
                     // LEAVE (M6 step 54) rides the IMS rect: the
@@ -10113,6 +10167,11 @@ class QuestVrActivity : Activity() {
                     // wearer is looking at it.
                     groupSessionId = session.sessionId
                     groupLog = groupLog.markRead(session.sessionId)
+                    // The scrollback page resets with the read
+                    // mark (M6 step 157): opening a session
+                    // shows its newest page, never the page the
+                    // wearer left behind on the last open.
+                    groupPage = 0
                     groupStatus = ""
                 }
             }
@@ -10298,6 +10357,10 @@ class QuestVrActivity : Activity() {
                             imOpen = true
                             imPeer = row.id
                             imLog = imLog.markRead(row.id)
+                            // The scrollback page resets with the
+                            // read mark (M6 step 157): opening a
+                            // thread shows its newest page.
+                            imPage = 0
                             friendsOpen = false
                             friendRemove = FriendRemove.EMPTY
                             // The add flow closes with the list (M6
@@ -10357,6 +10420,20 @@ class QuestVrActivity : Activity() {
                     teleportToResidentFromThread(peer)
                     return
                 }
+                // The scrollback paging row (M6 step 157) —
+                // checked before itemAt, which would read the
+                // row's band as the log (the band sits inside
+                // the log area, and the log is read, not
+                // pressed). PREV goes one page newer, NEXT one
+                // page older; either is a no-op past its end.
+                val threadLineCount = imLog.thread(peer)?.lines?.size ?: 0
+                ChatPanelLayout.scrollbackItemAt(click.u, click.v, chatPageCount(threadLineCount))?.let { scroll ->
+                    when (scroll) {
+                        ChatScrollbackItem.PREV -> imPage = chatPageUp(imPage)
+                        ChatScrollbackItem.NEXT -> imPage = chatPageDown(imPage, threadLineCount)
+                    }
+                    return
+                }
                 // One thread: the chat view's shape — the log,
                 // the composer, SEND, and BACK (its DONE slot).
                 val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
@@ -10377,6 +10454,10 @@ class QuestVrActivity : Activity() {
                         // stands, like the chat draft across
                         // close.
                         imPeer = null
+                        // The scrollback page goes with the
+                        // view (M6 step 157): the next open
+                        // starts on the newest page.
+                        imPage = 0
                         imStatus = ""
                     }
                     // The IMS button is the chat view's, not the
@@ -10443,6 +10524,11 @@ class QuestVrActivity : Activity() {
                     // wearer is looking at it.
                     imPeer = thread.peerId
                     imLog = imLog.markRead(thread.peerId)
+                    // The scrollback page resets with the read
+                    // mark (M6 step 157): opening a thread
+                    // shows its newest page, never the page the
+                    // wearer left behind on the last open.
+                    imPage = 0
                     imStatus = ""
                 }
             }
@@ -18749,6 +18835,11 @@ class QuestVrActivity : Activity() {
         // login's log, not the log, so it resets with the
         // view — the next open starts on the newest page.
         chatPage = 0
+        // The thread's and the session's pages go with it
+        // too (M6 step 157): the same rule, against their
+        // own logs — the next open starts on the newest page.
+        imPage = 0
+        groupPage = 0
         // The Transactions ledger goes with it too (M6, step
         // 147) — it is a sub-view of the chat view, so it closes
         // with the chat panel; the ledger itself stands (the
@@ -20862,6 +20953,13 @@ class QuestVrActivity : Activity() {
                         // conversation's history, and the view
                         // opens on its newest page.
                         chatPage = 0
+                        // The thread's and the session's pages go
+                        // with their logs too (M6 step 157): the
+                        // same rule, against their own restored
+                        // logs — the views open on their newest
+                        // pages.
+                        imPage = 0
+                        groupPage = 0
                         // The IM log goes with it (M6 chat, step
                         // 3): same fresh-conversation rule, one
                         // thread per correspondent.
@@ -21397,6 +21495,11 @@ class QuestVrActivity : Activity() {
                         // with the log, and the page clears with
                         // the view.
                         chatPage = 0
+                        // The thread's and the session's pages go
+                        // with the view too (M6 step 157): the
+                        // same rule, against their own logs.
+                        imPage = 0
+                        groupPage = 0
                         // The objects list goes with it too (M6
                         // step 141) — it is a view of the old
                         // region's objects, so it closes with the

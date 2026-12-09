@@ -139,8 +139,9 @@ enum class ChatPanelItem {
  * the log area's ninth row, which the page's eight lines
  * leave free, so it is hit-tested before the log, never
  * through it. The IM thread view and the group session
- * view share this panel's renderer but leave the row
- * undrawn, so the row is a chat-view hit only.
+ * view share this panel's renderer and draw the same row
+ * from step 157 (docs/M6-IM-GROUP-SCROLLBACK.md) — the
+ * hit is one shared function for all three views.
  */
 enum class ChatScrollbackItem {
     /** One page newer — a no-op on the newest page. */
@@ -330,10 +331,11 @@ data class ChatPanelState(
      * The scrollback page the log shows (M6 step 156) —
      * page 0 is the newest page, and [pageCount] is how
      * many pages the log holds. [showScrollback] says the
-     * paging row draws: the chat view only — the IM thread
-     * view and the group session view leave it false and
-     * keep their nine lines, so a caller that never passes
-     * these three fields renders exactly as before.
+     * paging row draws: the IM thread view and the group
+     * session view pass their own pages through the same
+     * three fields from step 157
+     * (docs/M6-IM-GROUP-SCROLLBACK.md), so a caller that
+     * never passes them renders exactly as before.
      */
     val page: Int = 0,
     val pageCount: Int = 1,

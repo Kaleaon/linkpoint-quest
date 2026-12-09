@@ -368,11 +368,13 @@ import app.linkpoint.quest.xr.serializeImLine
 import app.linkpoint.quest.xr.serializeImLog
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
+import app.linkpoint.quest.xr.ImLine
 import app.linkpoint.quest.xr.ImPanelHit
 import app.linkpoint.quest.xr.ImPanelLayout
 import app.linkpoint.quest.xr.ImPanelMode
 import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
+import app.linkpoint.quest.xr.ImThread
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.TYPING_TIMEOUT_MS
 import app.linkpoint.quest.xr.VrTyping
@@ -38123,7 +38125,7 @@ fun main(args: Array<String>) {
         val older = chatPageRows(log.lines, 1)
         newest.size == 8 && newest.first().text == "line 4" && newest.last().text == "line 11" &&
             older.size == 4 && older.first().text == "line 0" && older.last().text == "line 3" &&
-            chatPageRows(emptyList(), 0).isEmpty() &&
+            chatPageRows(emptyList<ChatLine>(), 0).isEmpty() &&
             chatPageRows(log.lines, 0).none { it.text == "line 0" }
     }
     check("chatPageRows clamps a page past either end") {
@@ -38270,6 +38272,242 @@ fun main(args: Array<String>) {
         // The ninth line draws in the ninth row when no
         // paging row takes it — the thread / session views
         // render exactly as before.
+        formCount(nine, 1024, 48, 272, 928, 28, 235, 240, 245) > 0
+    }
+
+    // --- 211. M6, step 157 — IM thread + group session
+    // scrollback from VR (docs/M6-IM-GROUP-SCROLLBACK.md):
+    // the step-156 doc named this chunk — the IM thread view
+    // and the group session view showed only the newest nine
+    // lines of their fifty-line logs, so a busy correspondent
+    // or a busy group's earlier lines were unreachable. They
+    // adopt step 156's paging now: the same eight-line pages,
+    // the same ninth-row paging row, the same page 0 is the
+    // newest — through the same chatPageRows, now generic
+    // over the line list, and the same ChatPanelState fields
+    // passed through ImPanelState / GroupPanelState.
+    fun twelveLineThread(): ImThread {
+        val lines = (0 until 12).map { i -> ImLine("Pyn", "line $i", false) }
+        return ImThread(chatOther, "Pyn", lines)
+    }
+    fun twelveLineSession(): GroupSession {
+        val lines = (0 until 12).map { i -> GroupLine("Pyn", "line $i", false) }
+        return GroupSession(groupSessionOther, groupA, "Titans", lines)
+    }
+    check("chatPageRows pages ImLine lists, eight a page") {
+        val thread = twelveLineThread()
+        val newest = chatPageRows(thread.lines, 0)
+        val older = chatPageRows(thread.lines, 1)
+        newest.size == 8 && newest.first().text == "line 4" && newest.last().text == "line 11" &&
+            older.size == 4 && older.first().text == "line 0" && older.last().text == "line 3" &&
+            chatPageRows(emptyList<ImLine>(), 0).isEmpty() &&
+            chatPageRows(thread.lines, 0).none { it.text == "line 0" }
+    }
+    check("chatPageRows pages GroupLine lists, eight a page") {
+        val session = twelveLineSession()
+        val newest = chatPageRows(session.lines, 0)
+        val older = chatPageRows(session.lines, 1)
+        newest.size == 8 && newest.first().text == "line 4" && newest.last().text == "line 11" &&
+            older.size == 4 && older.first().text == "line 0" && older.last().text == "line 3" &&
+            chatPageRows(emptyList<GroupLine>(), 0).isEmpty() &&
+            chatPageRows(session.lines, 0).none { it.text == "line 0" }
+    }
+    check("im thread render draws the paging row only past one page") {
+        val thread = twelveLineThread()
+        val pageCount = chatPageCount(thread.lines.size)
+        val on = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val onePage = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = 1, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val off = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = false,
+            ),
+            1024, 512,
+        )
+        !on.contentEquals(onePage) && !on.contentEquals(off)
+    }
+    check("im thread render dims PREV on the newest page and NEXT on the oldest") {
+        val thread = twelveLineThread()
+        val pageCount = chatPageCount(thread.lines.size)
+        val newest = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val oldest = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 1), page = 1,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ChatPanelLayout.scrollPrevButton, 1024, 512)
+        val (nx, ny, _, _) = formRectPx(ChatPanelLayout.scrollNextButton, 1024, 512)
+        formIs(formPx(newest, 1024, px + 3, py + 2), 24, 90, 84) &&
+            formIs(formPx(newest, 1024, nx + 3, ny + 2), 45, 212, 191) &&
+            formIs(formPx(oldest, 1024, px + 3, py + 2), 45, 212, 191) &&
+            formIs(formPx(oldest, 1024, nx + 3, ny + 2), 24, 90, 84)
+    }
+    check("im thread render draws the page label between the paging buttons") {
+        val thread = twelveLineThread()
+        val pageCount = chatPageCount(thread.lines.size)
+        val on = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val onePage = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = 1, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        // The label band: between the two buttons, on the
+        // paging row (y 272..300 at 512 tall).
+        formCount(on, 1024, 288, 272, 448, 28, 203, 213, 225) > 0 &&
+            formCount(onePage, 1024, 288, 272, 448, 28, 203, 213, 225) == 0
+    }
+    check("im thread render shows at most eight lines on a scrollback page") {
+        val thread = twelveLineThread()
+        val pageCount = chatPageCount(thread.lines.size)
+        val page = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = chatPageRows(thread.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        // The ninth row (y 272..300) carries the paging row,
+        // whose label is LABEL_TEXT and whose buttons are
+        // fills + dark text — no VALUE_TEXT line may draw
+        // there on a scrollback page.
+        formCount(page, 1024, 48, 272, 928, 28, 235, 240, 245) == 0
+    }
+    check("im thread render keeps nine lines when scrollback is off") {
+        val thread = twelveLineThread()
+        val nine = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = thread.panelLines(),
+            ),
+            1024, 512,
+        )
+        // The ninth line draws in the ninth row when no
+        // paging row takes it — the defaults leave a caller
+        // that never passes the page fields rendering
+        // exactly as before.
+        formCount(nine, 1024, 48, 272, 928, 28, 235, 240, 245) > 0
+    }
+    check("group session render draws the paging row only past one page") {
+        val session = twelveLineSession()
+        val pageCount = chatPageCount(session.lines.size)
+        val on = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = chatPageRows(session.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val onePage = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = chatPageRows(session.lines, 0), page = 0,
+                pageCount = 1, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val off = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = chatPageRows(session.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = false,
+            ),
+            1024, 512,
+        )
+        !on.contentEquals(onePage) && !on.contentEquals(off)
+    }
+    check("group session render dims PREV on the newest page and NEXT on the oldest") {
+        val session = twelveLineSession()
+        val pageCount = chatPageCount(session.lines.size)
+        val newest = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = chatPageRows(session.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val oldest = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = chatPageRows(session.lines, 1), page = 1,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ChatPanelLayout.scrollPrevButton, 1024, 512)
+        val (nx, ny, _, _) = formRectPx(ChatPanelLayout.scrollNextButton, 1024, 512)
+        formIs(formPx(newest, 1024, px + 3, py + 2), 24, 90, 84) &&
+            formIs(formPx(newest, 1024, nx + 3, ny + 2), 45, 212, 191) &&
+            formIs(formPx(oldest, 1024, px + 3, py + 2), 45, 212, 191) &&
+            formIs(formPx(oldest, 1024, nx + 3, ny + 2), 24, 90, 84)
+    }
+    check("group session render shows at most eight lines on a scrollback page") {
+        val session = twelveLineSession()
+        val pageCount = chatPageCount(session.lines.size)
+        val page = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = chatPageRows(session.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        // The ninth row (y 272..300) carries the paging row,
+        // whose label is LABEL_TEXT and whose buttons are
+        // fills + dark text — no VALUE_TEXT line may draw
+        // there on a scrollback page.
+        formCount(page, 1024, 48, 272, 928, 28, 235, 240, 245) == 0
+    }
+    check("group session render keeps nine lines when scrollback is off") {
+        val session = twelveLineSession()
+        val nine = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = session.panelLines(),
+            ),
+            1024, 512,
+        )
+        // The ninth line draws in the ninth row when no
+        // paging row takes it — the defaults leave a caller
+        // that never passes the page fields rendering
+        // exactly as before.
         formCount(nine, 1024, 48, 272, 928, 28, 235, 240, 245) > 0
     }
 

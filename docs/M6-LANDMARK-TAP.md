@@ -1,6 +1,6 @@
 # M6 step 178 — teleport to a landmark from the inventory view
 
-Dec 9, 2026 (remote —). The one inventory kind no wear
+Dec 9, 2026 (remote decb89680983b36dce1205b14f00afa7f9424621). The one inventory kind no wear
 branch claimed after the script (step 177): a tap on a
 landmark row answered "NOT WEARABLE", while every other
 kind opened, wore, played, gestured or read — and the

@@ -22143,6 +22143,55 @@ class QuestVrActivity : Activity() {
                                                     }
                                                 }
                                             }
+                                            is PayNotice.Sent -> {
+                                                // A payment we made
+                                                // elsewhere (M6 step 145 —
+                                                // docs/M6-PAY-SENT.md): the
+                                                // flat line reads it exactly
+                                                // like a confirmation, and
+                                                // the open profile /
+                                                // membership detail of the
+                                                // peer reads it too — each
+                                                // no-ops unless its own
+                                                // view is open on that id,
+                                                // so a group payment never
+                                                // writes onto a resident's
+                                                // profile and a resident
+                                                // payment never writes onto
+                                                // a group's detail. The name
+                                                // resolves the same way the
+                                                // received branch resolves
+                                                // its payer: a group
+                                                // destination through the
+                                                // group-profile cache, a
+                                                // resident destination
+                                                // through the display-name
+                                                // cache, so the line renames
+                                                // itself once the lookup
+                                                // answers.
+                                                paymentNotice = notice
+                                                showPaymentOnProfile(
+                                                    notice, notice.destId, false,
+                                                )
+                                                showPaymentOnMembership(
+                                                    notice, notice.destId, false,
+                                                )
+                                                if (notice.isDestGroup) {
+                                                    if (groupProfiles.nameFor(notice.destId) == null &&
+                                                        groupMembership.member(notice.destId) == null
+                                                    ) {
+                                                        requestGroupProfileFor(notice.destId)
+                                                    }
+                                                } else {
+                                                    if (regionConnect?.displayNames?.names?.get(notice.destId) == null) {
+                                                        regionScope.launch {
+                                                            regionConnect?.resolveDisplayNames(
+                                                                setOf(notice.destId),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             PayNotice.Other -> {}
                                         }
                                         renderStatus()

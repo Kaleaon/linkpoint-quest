@@ -3647,7 +3647,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "571df63a5a8fe1ef0dc89f9fffb1f08ff26a35cf"
+        gitBlobSha(bytes) == "5422cc66874d736efe2ae28ed48f0514d66a21da"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -21871,12 +21871,14 @@ fun main(args: Array<String>) {
         success: Boolean = true,
         description: String = "Balance: L$ 1,234",
         withTxBlock: Boolean = false,
+        srcGroup: Boolean = false,
+        dstGroup: Boolean = false,
     ): ByteArray {
         val w = WireWriter()
             .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
             .uuid(moneyTxId).bool(success).s32(balance).s32(0).s32(0).str1(description)
         if (withTxBlock) {
-            w.s32(2).uuid(moneySourceId).bool(false).uuid(moneyDestId).bool(false)
+            w.s32(2).uuid(moneySourceId).bool(srcGroup).uuid(moneyDestId).bool(dstGroup)
                 .s32(50).str1("Test payment")
         }
         return w.toByteArray()
@@ -21927,7 +21929,15 @@ fun main(args: Array<String>) {
             parsed.balance == 1234 && parsed.success &&
             parsed.transactionId == moneyTxId && parsed.transactionType == 2 &&
             parsed.sourceId == moneySourceId && parsed.destId == moneyDestId &&
-            parsed.amount == 50 && parsed.itemDescription == "Test payment"
+            parsed.amount == 50 && parsed.itemDescription == "Test payment" &&
+            !parsed.isSourceGroup && !parsed.isDestGroup
+    }
+    check("Messages.parse carries the TransactionInfo group flags, not just the ids") {
+        val parsed = Messages.parse(
+            Msg.MoneyBalanceReply,
+            moneyReplyBody(withTxBlock = true, srcGroup = true, dstGroup = true),
+        )
+        parsed is Incoming.MoneyBalance && parsed.isSourceGroup && parsed.isDestGroup
     }
     check("connect asks for the balance once per connect, reliable Low 313") {
         val created = mutableListOf<FakeRegionCircuit>()
@@ -22021,8 +22031,11 @@ fun main(args: Array<String>) {
         amount: Int = 50,
         success: Boolean = true,
         balance: Int = 1184,
+        srcGroup: Boolean = false,
+        dstGroup: Boolean = false,
     ) = Incoming.MoneyBalance(
         balance, success, "", moneyTxId, type, source, dest, amount, "",
+        isSourceGroup = srcGroup, isDestGroup = dstGroup,
     )
     check("validatePayAmount accepts a whole amount within the balance") {
         validatePayAmount("50", 100, payPeerId, paySelfId) ==
@@ -22139,17 +22152,31 @@ fun main(args: Array<String>) {
             classifyPayNotice(payReply(success = false), paySelfId, pending) ==
             PayNotice.Failed(payPeerId, 50)
     }
-    check("classifyPayNotice ignores a mismatch and a plain balance answer") {
+    check("a pending mismatch reads as its own notice, never as the pending confirmation") {
         val pending = PendingPayment(payPeerId, 50)
+        // A different destination, a different amount, or a
+        // different type is not the pending gift — but the
+        // money still went out from us, so it reads Sent
+        // (M6 step 145), and the pending gift stands for
+        // its own confirmation.
         classifyPayNotice(payReply(dest = payOtherId), paySelfId, pending) ==
-            PayNotice.Other &&
+            PayNotice.Sent(payOtherId, 50, false) &&
             classifyPayNotice(payReply(amount = 51), paySelfId, pending) ==
-            PayNotice.Other &&
+            PayNotice.Sent(payPeerId, 51, false) &&
             classifyPayNotice(payReply(type = 5008), paySelfId, pending) ==
-            PayNotice.Other &&
+            PayNotice.Sent(payPeerId, 50, false) &&
+            // A plain balance answer is still no notice,
+            // and a stranger's money is still not ours.
             classifyPayNotice(payReply(type = 0), paySelfId, pending) ==
             PayNotice.Other &&
-            classifyPayNotice(payReply(), paySelfId, null) == PayNotice.Other
+            classifyPayNotice(
+                payReply(source = paySourceId, dest = payOtherId), paySelfId, pending,
+            ) == PayNotice.Other &&
+            // A self-to-self notice with no pending payment is
+            // still no notice (M6 step 145: the same reply with
+            // a real destination reads Sent — section 199).
+            classifyPayNotice(payReply(source = paySelfId, dest = paySelfId), paySelfId, null) ==
+            PayNotice.Other
     }
     check("classifyPayNotice names an inbound gift to us, and ignores a self-payment and a stranger's") {
         classifyPayNotice(
@@ -36280,6 +36307,76 @@ fun main(args: Array<String>) {
         )
         candidates.size == OBJECTS_MAX_ROWS && candidates[0].localId == 1L &&
             candidates.last().localId == 300L
+    }
+
+    // --- 199. M6, step 145 — a payment we sent elsewhere,
+    // surfaced (docs/M6-PAY-SENT.md): the step-48 balance
+    // doc's still-owed "surfacing payment notices" closes
+    // in two halves — the received half landed as step 49's
+    // pay line ("L$ 50 FROM Pyn"), and this step is the
+    // outgoing half. The simulator sends a MoneyBalanceReply
+    // whenever money moves, not only in answer to a request
+    // the shell made — a gift from the flat viewer while in
+    // VR, a group-join fee, group dues the grid deducted —
+    // and until now those replies updated the balance number
+    // in silence: the wearer never learned money had left.
+    // A settled reply whose source is ourselves, whose
+    // destination is a real id that is not ourselves, and
+    // whose amount is positive reads Sent — "PAID L$ 50 TO
+    // Pyn", the confirmation line's own words — with the
+    // reply's own IsDestGroup flag deciding whether the line
+    // names a group or a resident (the base's
+    // `MoneyTransaction.isDestGroup`; the vendored decode
+    // read both group flags and dropped them, so
+    // `Incoming.MoneyBalance` now carries them, docs/SEAM.md).
+    // The pending match still wins for a payment this shell
+    // sent; a notice naming the grid itself, of zero amount,
+    // or failed stays silent.
+    check("classifyPayNotice names a resident gift we sent elsewhere as Sent") {
+        classifyPayNotice(payReply(), paySelfId, null) ==
+            PayNotice.Sent(payPeerId, 50, false) &&
+            classifyPayNotice(payReply(type = 5000), paySelfId, null) ==
+            PayNotice.Sent(payPeerId, 50, false)
+    }
+    check("classifyPayNotice names a group gift we sent elsewhere as Sent, flagged by the reply") {
+        classifyPayNotice(payReply(dstGroup = true), paySelfId, null) ==
+            PayNotice.Sent(payPeerId, 50, true) &&
+            classifyPayNotice(payReply(dstGroup = false), paySelfId, null) ==
+            PayNotice.Sent(payPeerId, 50, false)
+    }
+    check("classifyPayNotice still confirms the pending gift instead of reading Sent") {
+        val pending = PendingPayment(payPeerId, 50)
+        classifyPayNotice(payReply(), paySelfId, pending) ==
+            PayNotice.Confirmed(payPeerId, 50) &&
+            // ... but a payment elsewhere, while one of ours
+            // is pending, reads Sent and leaves the pending
+            // gift standing for its own confirmation.
+            classifyPayNotice(payReply(dest = payOtherId), paySelfId, pending) ==
+            PayNotice.Sent(payOtherId, 50, false)
+    }
+    check("classifyPayNotice stays silent for a zero destination, a zero amount, a failure, and a self-payment") {
+        classifyPayNotice(payReply(dest = UUID(0, 0)), paySelfId, null) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(amount = 0), paySelfId, null) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(success = false), paySelfId, null) ==
+            PayNotice.Other &&
+            classifyPayNotice(payReply(dest = paySelfId), paySelfId, null) ==
+            PayNotice.Other
+    }
+    check("payNoticeLine reads PAID L\$ 50 TO for a Sent notice, the group name for a group destination") {
+        val names = mapOf(payPeerId to "Pyn", paySourceId to "Sen")
+        val nameOf: (UUID) -> String = { id -> names[id] ?: "Resident" }
+        val groups = mapOf(payPeerId to "Builders Guild")
+        val groupOf: (UUID) -> String = { id -> groups[id] ?: "Group ${id.toString().take(8)}" }
+        payNoticeLine(PayNotice.Sent(payPeerId, 50), nameOf, groupName = groupOf) ==
+            "PAID L\$ 50 TO Pyn" &&
+            payNoticeLine(PayNotice.Sent(payPeerId, 50, true), nameOf, groupName = groupOf) ==
+            "PAID L\$ 50 TO Builders Guild" &&
+            payNoticeLine(PayNotice.Sent(payOtherId, 50), nameOf, groupName = groupOf) ==
+            "PAID L\$ 50 TO Resident" &&
+            payNoticeLine(PayNotice.Sent(payOtherId, 50, true), nameOf, groupName = groupOf) ==
+            "PAID L\$ 50 TO Group 14141414"
     }
 
     println()

@@ -51,20 +51,20 @@ it.
 ## What is NOT here
 
 - The views neither the teardown nor `closeChatPanel`
-  closes still survive Exit VR: the object-pay view
+  closed still survived Exit VR — CLOSED as step 115
+  (docs/M6-REST-EXIT-VR.md): the object-pay view
   (`payObjectOpen`, step 109), the group-notice view, the
   notice composer and its attachment picker, the
   group-members view, the group-roles views (list, powers
   view, powers editor, role create + picker), the
   membership list view, and the mute-list view — with the
   group-pay arm on the membership detail and the object-pay
-  arm on the inspector. Each needs its own close block
-  first (the chat-panel family had one; these do not yet),
-  so each is a named later chunk, view by view, in this
-  step's shape.
-- The group mask on the inspector stays unrendered — no
-  free band left — and a manual refresh while our own
-  profile is open stays a later chunk's layout decision.
+  arm on the inspector — each got its own close block in
+  this step's shape.
+- The group mask on the inspector — CLOSED as step 116
+  (docs/M6-OBJECT-INSPECT-GROUP-PERMS.md) — and a manual
+  refresh while our own profile is open — CLOSED as step
+  122 (docs/M6-OWN-PROFILE-REFRESH.md).
 - The -2 preset discrepancy: the grid's actual bytes for
   an unset price are unverified — a live-grid check
   settles it.

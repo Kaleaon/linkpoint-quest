@@ -187,6 +187,8 @@ sealed class Incoming {
         val destId: UUID = UUID(0, 0),
         val amount: Int = 0,
         val itemDescription: String = "",
+        val isSourceGroup: Boolean = false,
+        val isDestGroup: Boolean = false,
     ) : Incoming()
     /** PayPriceReply (Low 162): configured default L$ pay price and quick-pay button slots for an object. */
     data class PayPriceReply(
@@ -2376,12 +2378,15 @@ object Messages {
                 if (r.remaining >= 43) {
                     val txType = r.s32()
                     val sourceId = r.uuid()
-                    r.bool() // IsSourceGroup
+                    val srcGroup = r.bool() // IsSourceGroup
                     val destId = r.uuid()
-                    r.bool() // IsDestGroup
+                    val dstGroup = r.bool() // IsDestGroup
                     val amt = r.s32()
                     val itemDesc = r.str1()
-                    Incoming.MoneyBalance(bal, ok, desc, txId, txType, sourceId, destId, amt, itemDesc)
+                    Incoming.MoneyBalance(
+                        bal, ok, desc, txId, txType, sourceId, destId, amt, itemDesc,
+                        isSourceGroup = srcGroup, isDestGroup = dstGroup,
+                    )
                 } else {
                     Incoming.MoneyBalance(bal, ok, desc, txId)
                 }

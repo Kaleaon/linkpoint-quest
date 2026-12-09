@@ -76,9 +76,13 @@ and the status line reads it.
 
 ## Still owed
 
-- Surfacing payment notices ("L$ 50 from Pyn") on the status
-  line — the fields are already in the decoded reply; the
-  display is a later chunk.
+- Surfacing payment notices on the status line — CLOSED
+  in two halves: the received half ("L$ 50 from Pyn")
+  landed as step 49's pay line (docs/M6-PAY.md), and
+  the outgoing half (a payment we sent elsewhere — "PAID
+  L$ 50 TO Pyn") landed as step 145
+  (docs/M6-PAY-SENT.md). The fields were already in the
+  decoded reply; the display is what each step added.
 - A manual refresh from VR landed as step 106
   (docs/M6-BALANCE-REFRESH.md): the chat view's BALANCE
   button re-asks the balance on demand.

@@ -714,7 +714,19 @@ Dec 4, 2026 — the remote main head read this run).
   android trunk parses no inbound `GroupTitlesReply` and
   carries no builder for either — same divergence class as
   the step-16 port. New blob
-  `571df63a5a8fe1ef0dc89f9fffb1f08ff26a35cf`.
+  `571df63a5a8fe1ef0dc89f9fffb1f08ff26a35cf`. The blob moved
+  again Dec 8, 2026 (M6 step 145): `Incoming.MoneyBalance`
+  now carries the TransactionInfo block's two group flags
+  (`isSourceGroup` / `isDestGroup`, defaulted false) — the
+  decode already read both bools in the base's order (type,
+  source, IsSourceGroup, destination, IsDestGroup, amount,
+  item) and dropped them; it now passes them through, so
+  the shell can tell a group party from a resident one
+  without guessing from its own records. No wire change —
+  the read order is the base's `MoneyTransaction` read
+  field-for-field — same divergence class as the step-16
+  port until a trunk re-vendor brings it in. New blob
+  `5422cc66874d736efe2ae28ed48f0514d66a21da`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

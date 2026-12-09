@@ -52,12 +52,17 @@ import java.util.UUID
  * a TransactionInfo block: the trunk's decode defaults the
  * type to 0 when the block is absent (step 48's harness
  * pins that), so type 0 is a plain balance answer, never
- * a payment. A notice to someone else, or with no pending
- * payment behind it, is not ours — the balance still
- * updates (the step-48 record), the notice itself is not
- * surfaced. A notice whose destination is ourselves, from
+ * a payment. A notice whose destination is ourselves, from
  * someone else, is a received payment ("L$ 50 FROM Pyn");
- * a self-to-self notice reads as no notice at all.
+ * a self-to-self notice reads as no notice at all. A
+ * notice whose source is ourselves, to someone else, with
+ * no pending payment behind it, is a payment we made
+ * elsewhere (M6 step 145 — docs/M6-PAY-SENT.md): it reads
+ * "PAID L$ 50 TO Pyn" on the flat status line, exactly
+ * like one we made here, because from the wearer's side
+ * of the books it is the same event. A notice between two
+ * strangers is not ours — the balance still updates (the
+ * step-48 record), the notice itself is not surfaced.
  *
  * Step 59 (docs/M6-PAY-GROUP.md) extends the same model
  * to a group gift: the region connect's `payGroup` sends
@@ -130,6 +135,27 @@ import java.util.UUID
  * names it — and the activity asks the dataserver for
  * the group's profile when no name stands anywhere, so
  * the line renames itself once the reply lands.
+ *
+ * Step 145 (docs/M6-PAY-SENT.md) surfaces the payments
+ * the shell did not send: a settled MoneyBalanceReply
+ * whose source is ourselves and whose destination is
+ * someone else, with no pending payment behind it — a
+ * gift from the flat viewer while in VR, a group-join
+ * fee, group dues the grid deducted — reads "PAID L$
+ * 50 TO Pyn" on the flat status line, the confirmation
+ * line's own words, because the wearer needs to know
+ * money left even when this viewer did not send it. The
+ * destination's group flag rides the reply itself (the
+ * TransactionInfo block's IsDestGroup bool, the base's
+ * `MoneyTransaction.isDestGroup` — the vendored decode
+ * read both group flags and dropped them; `Incoming
+ * .MoneyBalance` now carries them, docs/SEAM.md), so a
+ * group destination names the group and a resident
+ * destination names the resident, and the activity asks
+ * for whichever name is missing. A notice naming the
+ * grid itself (the zero UUID — an upload, a teleport, a
+ * tax), a zero amount, or a failed send stays silent:
+ * nothing was paid to anyone the wearer knows.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -251,6 +277,8 @@ sealed interface PayNotice {
     data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
     /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. [isGroupDividend] says the source is a group id (a type-6004 GROUP_DIVIDEND notice, M6 step 111 — docs/M6-GROUP-DIVIDEND.md), not a resident: the line names it from the group's name, never from the display-name cache. The two flags never stand together — one reply carries one type. */
     data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false, val isGroupDividend: Boolean = false) : PayNotice
+    /** We paid someone else, and the shell did not send it (M6 step 145 — docs/M6-PAY-SENT.md): the destination and the amount. [isDestGroup] says the destination is a group id (the reply's own IsDestGroup flag, the base's `MoneyTransaction.isDestGroup`) — the line names it from the group's name, never from the display-name cache. A payment the shell sent matches the pending record first and reads Confirmed, never Sent; a payment from another viewer or session, an automatic deduction the grid reports (group dues, a join fee), or any other settled outgoing transfer with a real destination reads Sent. */
+    data class Sent(val destId: UUID, val amount: Int, val isDestGroup: Boolean = false) : PayNotice
     /** No payment in this reply — a plain balance answer or someone else's money. */
     data object Other : PayNotice
 }
@@ -354,6 +382,18 @@ fun payApplyLine(amount: Int, displayName: String, memo: String = ""): String =
  * sale TO us (type 5000, the buyer a resident) still
  * reads as a received payment from that resident, and a
  * type-5008 notice to us still reads as one too.
+ * A successful notice whose source is ourselves, to
+ * someone else, with a real destination and a positive
+ * amount, is a payment we sent elsewhere ([PayNotice.Sent],
+ * M6 step 145 — docs/M6-PAY-SENT.md) — a gift from the
+ * flat viewer, a join fee, group dues — and reads on the
+ * flat line exactly like a confirmation; the destination's
+ * group flag ([Incoming.MoneyBalance.isDestGroup]) decides
+ * whether the line names a group or a resident. A notice
+ * to the zero UUID, of zero amount, or failed, is not a
+ * payment to anyone and stays silent; anything else — a
+ * notice between two strangers, a self-to-self notice — is
+ * not ours.
  */
 fun classifyPayNotice(
     reply: Incoming.MoneyBalance,
@@ -382,6 +422,28 @@ fun classifyPayNotice(
             reply.transactionType == TRANSACTION_TYPE_GROUP_DIVIDEND,
         )
     }
+    // A settled payment we made that the shell did not send
+    // (M6 step 145 — docs/M6-PAY-SENT.md): the source is us,
+    // the destination is someone else, and the amount moved.
+    // The pending match above already took the payments this
+    // shell sent, so anything reaching here went out from
+    // another viewer or session, or the grid deducted it
+    // (group dues, a join fee). The guards are the ones that
+    // keep the line true: the destination must be a real id
+    // (charges the grid keeps — an upload, a teleport, a tax
+    // — name the grid itself, the zero UUID, and read as no
+    // payment to anyone), the amount must be positive (a
+    // zero-amount notice moved nothing), and the reply must
+    // have succeeded (a failed send from elsewhere is the
+    // other viewer's news — the balance never moved, and
+    // this shell has no pending record to fail). A
+    // self-to-self notice still reads as no notice at all.
+    if (selfId != null && reply.success &&
+        reply.sourceId == selfId && reply.destId != selfId &&
+        reply.destId != UUID(0, 0) && reply.amount > 0
+    ) {
+        return PayNotice.Sent(reply.destId, reply.amount, reply.isDestGroup)
+    }
     return PayNotice.Other
 }
 
@@ -393,6 +455,11 @@ fun classifyPayNotice(
  * confirmation names the peer the wearer paid; a received
  * payment names the payer; a failed payment names no one
  * (the failure is the news, and the balance is unchanged).
+ * A payment sent elsewhere names its destination the same
+ * way a confirmation names its peer (M6 step 145) — a
+ * group destination through [groupName] instead, so a
+ * join fee reads "PAID L$ 50 TO Builders Guild", never
+ * "PAID L$ 50 TO Resident".
  * A received payment from an object ([PayNotice.Received.isObject])
  * names it through [objectName] instead — the inspect
  * cache's name when one stands, "Object <first 8 hex>"
@@ -418,5 +485,17 @@ fun payNoticeLine(
         if (notice.isObject) objectName(notice.sourceId)
         else if (notice.isGroupDividend) groupName(notice.sourceId)
         else displayName(notice.sourceId)
+    // A payment we made elsewhere reads exactly like one
+    // we made here — "PAID L$ 50 TO Pyn" — because from
+    // the wearer's side of the books it is the same event:
+    // the money left, and the peer is who got it. A group
+    // destination names the group through [groupName]
+    // (the membership first, the group-profile cache
+    // second, "Group <first 8 hex>" when neither names
+    // it — the dividend's chain), never through the
+    // display-name cache, which holds residents only.
+    is PayNotice.Sent -> "PAID L\$ ${notice.amount} TO " +
+        if (notice.isDestGroup) groupName(notice.destId)
+        else displayName(notice.destId)
     PayNotice.Other -> null
 }

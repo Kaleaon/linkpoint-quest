@@ -26,6 +26,7 @@ import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.model.ObjectPayPrice
+import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
@@ -81,6 +82,21 @@ import app.linkpoint.quest.xr.objectsPageDown
 import app.linkpoint.quest.xr.objectsPageRows
 import app.linkpoint.quest.xr.objectsPageUp
 import app.linkpoint.quest.xr.renderObjectsPanelPixels
+import app.linkpoint.quest.xr.LedgerRow
+import app.linkpoint.quest.xr.TransactionLedger
+import app.linkpoint.quest.xr.TransactionLedgerEntry
+import app.linkpoint.quest.xr.TransactionTab
+import app.linkpoint.quest.xr.TransactionsPanelHit
+import app.linkpoint.quest.xr.TransactionsPanelLayout
+import app.linkpoint.quest.xr.TransactionsPanelState
+import app.linkpoint.quest.xr.ledgerEntryFor
+import app.linkpoint.quest.xr.ledgerPageCount
+import app.linkpoint.quest.xr.ledgerPageDown
+import app.linkpoint.quest.xr.ledgerPageRows
+import app.linkpoint.quest.xr.ledgerPageUp
+import app.linkpoint.quest.xr.ledgerRowText
+import app.linkpoint.quest.xr.ledgerSummaryLine
+import app.linkpoint.quest.xr.renderTransactionsPanelPixels
 import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
@@ -207,9 +223,11 @@ import app.linkpoint.quest.xr.BALANCE_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterLanding
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterTimeout
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
+import app.linkpoint.quest.xr.PAY_GRID_SOURCE_NAME
 import app.linkpoint.quest.xr.PAY_MEMO_MAX_LENGTH
 import app.linkpoint.quest.xr.PayNotice
 import app.linkpoint.quest.xr.PendingPayment
+import app.linkpoint.quest.xr.TRANSACTION_TYPE_OBJECT_PAYS
 import app.linkpoint.quest.xr.classifyPayNotice
 import app.linkpoint.quest.xr.groupDividendSourceName
 import app.linkpoint.quest.xr.objectPaySourceName
@@ -1304,6 +1322,26 @@ class QuestVrActivity : Activity() {
     private var paymentNotice: PayNotice = PayNotice.Other
 
     /**
+     * The Transactions ledger (M6 step 147 —
+     * docs/M6-TRANSACTIONS.md): every transaction this
+     * session's MoneyBalanceReply confirmations reported,
+     * recorded from our side of the books (direction,
+     * signed amount, counterpart, settling balance,
+     * observation time) — the base's `TransactionHistoryStore`
+     * (design §14 U-21) rebuilt for the shell. Volatile,
+     * like balance: the region scope writes it (the
+     * onMoneyBalance listener) while the loop thread reads
+     * it (the ledger view), and the record is an immutable
+     * value, so one volatile write swaps the whole ledger
+     * — no torn reads. A fresh login clears it — a new
+     * account never reads the old one's books — and the
+     * coverage is since-login by protocol necessity: the
+     * grid serves no older history to any viewer.
+     */
+    @Volatile
+    private var transactions: TransactionLedger = TransactionLedger.EMPTY
+
+    /**
      * The one purchase in flight (M6 object buy, step 95 —
      * docs/M6-OBJECT-BUY.md): the object + owner + price +
      * name the MoneyBalanceReply's TransactionInfo block must
@@ -2319,6 +2357,30 @@ class QuestVrActivity : Activity() {
     private var objectsStatusError: Boolean = false
 
     /**
+     * Whether the panel shows the Transactions ledger
+     * instead of the chat view (M6 step 147 —
+     * docs/M6-TRANSACTIONS.md): the flat viewer's
+     * Transactions screen over this login's ledger, a
+     * sub-view of the chat view — BACK on the list returns
+     * to the chat, and the chat closing closes it. Volatile:
+     * the frame loop thread reads it (the pixels provider)
+     * while the loop thread writes it (a panel click); the
+     * loop thread also writes it so the next frame's pixels
+     * switch at once. The rows are read fresh from the
+     * ledger each frame, never stored — only the tab and
+     * the page stand here.
+     */
+    @Volatile
+    var transactionsOpen: Boolean = false
+        private set
+
+    /** The ledger view's tab (M6 step 147) — loop-thread only, like the view flag above. */
+    private var transactionsTab: TransactionTab = TransactionTab.ALL
+
+    /** The ledger view's page (M6 step 147) — loop-thread only, like the view flag above. */
+    private var transactionsPage: Int = 0
+
+    /**
      * The Area Search form + results (M6 step 143 —
      * docs/M6-AREA-SEARCH.md): a sub-view of the objects
      * list, so it opens over the list and closes with it.
@@ -2409,6 +2471,15 @@ class QuestVrActivity : Activity() {
      */
     private var lastObjectsPixels: ByteArray? = null
     private var lastObjectsState: ObjectsPanelState? = null
+
+    /**
+     * The last ledger pixels rendered for the panel +
+     * the state they were rendered from (M6 step 147) —
+     * loop-thread only, the ledger half of the chat's
+     * cache above.
+     */
+    private var lastTransactionsPixels: ByteArray? = null
+    private var lastTransactionsState: TransactionsPanelState? = null
 
     /**
      * The last area-search pixels rendered for the panel +
@@ -6808,6 +6879,42 @@ class QuestVrActivity : Activity() {
             lastRadarState = state
             return pixels
         }
+        if (transactionsOpen) {
+            // The Transactions ledger (M6 step 147): the flat
+            // viewer's Transactions screen over this login's
+            // ledger — the rows are read fresh each frame, so
+            // a payment landing moves the list the frame the
+            // grid's confirmation arrives, and the page clamps
+            // here (a page that emptied under the wearer never
+            // reads past the list). The summary strip reads
+            // the same tab's totals as the list, so the numbers
+            // and the rows can never disagree about what they
+            // cover; the counterpart names resolve live from
+            // the caches, so a row renames itself the frame its
+            // name lands.
+            val slice = transactions.query(transactionsTab.incoming)
+            val allRows = slice.map { entry ->
+                LedgerRow(ledgerRowText(entry, ledgerCounterpartName(entry)), !entry.success)
+            }
+            val pageCount = ledgerPageCount(allRows.size)
+            if (transactionsPage >= pageCount) transactionsPage = pageCount - 1
+            val state = TransactionsPanelState(
+                rows = ledgerPageRows(allRows, transactionsPage),
+                page = transactionsPage,
+                pageCount = pageCount,
+                tab = transactionsTab,
+                summary = ledgerSummaryLine(transactions.totals(transactionsTab.incoming)),
+                hover = hover,
+            )
+            val cached = lastTransactionsPixels
+            if (cached != null && lastTransactionsState == state) return cached
+            val pixels = renderTransactionsPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastTransactionsPixels = pixels
+            lastTransactionsState = state
+            return pixels
+        }
         if (chatOpen) {
             val state = ChatPanelState(
                 lines = chatLog.panelLines(),
@@ -9516,6 +9623,9 @@ class QuestVrActivity : Activity() {
                     // The BALANCE button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT (M6 step 106).
                     ChatPanelItem.BALANCE -> return
+                    // The LEDGER button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT / BALANCE (M6 step 147).
+                    ChatPanelItem.LEDGER -> return
                 }
                 return
             }
@@ -9868,6 +9978,9 @@ class QuestVrActivity : Activity() {
                     // The BALANCE button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT (M6 step 106).
                     ChatPanelItem.BALANCE -> return
+                    // The LEDGER button is the chat view's too —
+                    // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT / BALANCE (M6 step 147).
+                    ChatPanelItem.LEDGER -> return
                 }
                 return
             }
@@ -10615,6 +10728,39 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The Transactions ledger (M6 step 147): TAB cycles
+        // the tab ALL → PAYMENTS → RECEIPTS (and the page
+        // resets — a tab's first page is where the wearer
+        // starts reading it), PREV / NEXT walk the pages,
+        // and BACK returns to the chat view. The rows are
+        // read, not pressed — there is nothing to do with a
+        // past transaction — so a row tap does nothing, the
+        // chat log's idiom. The rows are the ledger's, re-read
+        // here like the pixels provider reads them — a
+        // payment landing since the last frame is here to
+        // page through.
+        if (transactionsOpen && keyboardField == null) {
+            when (val hit = TransactionsPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                TransactionsPanelHit.Tab -> {
+                    transactionsTab = transactionsTab.next()
+                    transactionsPage = 0
+                }
+                TransactionsPanelHit.Prev -> {
+                    transactionsPage = ledgerPageUp(transactionsPage)
+                }
+                TransactionsPanelHit.Next -> {
+                    val rowCount = transactions.query(transactionsTab.incoming).size
+                    transactionsPage = ledgerPageDown(transactionsPage, rowCount)
+                }
+                TransactionsPanelHit.Back -> {
+                    transactionsOpen = false
+                    transactionsPage = 0
+                    transactionsTab = TransactionTab.ALL
+                }
+            }
+            return
+        }
         // The chat view (M6 step 2): the log, the composer, SEND,
         // DONE — but only when the keyboard is not up from it (the
         // keyboard's keys are panel clicks too, and they belong to
@@ -10700,6 +10846,16 @@ class QuestVrActivity : Activity() {
                     teleportStatusError = false
                 }
                 ChatPanelItem.BALANCE -> refreshBalanceFromChat()
+                ChatPanelItem.LEDGER -> {
+                    // The Transactions ledger (M6 step 147) — the panel
+                    // switches from the chat view to this login's ledger;
+                    // BACK returns here. Opening it starts on ALL, on the
+                    // first page — the tab and the page stand across a
+                    // panel close only while the view is open.
+                    transactionsOpen = true
+                    transactionsTab = TransactionTab.ALL
+                    transactionsPage = 0
+                }
             }
             return
         }
@@ -17849,6 +18005,15 @@ class QuestVrActivity : Activity() {
         // the teardown (M6 step 115, the send-names rule).
         objectsOpen = false
         objectsPage = 0
+        // The Transactions ledger goes with it too (M6, step
+        // 147) — it is a sub-view of the chat view, so it closes
+        // with the chat panel; the ledger itself stands (the
+        // rows are this login's record, not the view's), and the
+        // tab + page reset, so the next open starts on ALL, on
+        // the first page.
+        transactionsOpen = false
+        transactionsPage = 0
+        transactionsTab = TransactionTab.ALL
         // The Area Search goes with it too (M6 step 143) —
         // it is a sub-view of the objects list, so it closes
         // with the chat panel; the drafts, the query and the
@@ -18792,6 +18957,85 @@ class QuestVrActivity : Activity() {
         groupMembership.member(id)?.displayName()
             ?: groupProfiles.nameFor(id)
             ?: groupDividendSourceName(id)
+
+    /**
+     * A ledger entry's counterpart name for its row (M6
+     * step 147 — docs/M6-TRANSACTIONS.md): the grid reads
+     * [PAY_GRID_SOURCE_NAME] (a stipend, a Linden grant —
+     * the step-146 rule, checked first so a reply whose
+     * type and source disagree still reads as the grid);
+     * an object counterpart (an object paying us, type
+     * 5009, or an object we paid, type 5008 — the object
+     * is the other party on both) reads its object's name
+     * from the inspect cache, "Object <first 8 hex>"
+     * when none stands; a group counterpart reads the
+     * dividend's name chain (the live membership, then
+     * the group-profile cache); a resident reads the
+     * display-name cache, "Resident" while unresolved —
+     * the friends-list discipline, never a UUID. A sale
+     * reads as a resident: a purchase's destination is the
+     * seller, not the object (the buy match's rule), so
+     * the object branch never fires for it. Loop-thread
+     * safe: it reads the caches, never writes them — the
+     * onMoneyBalance listener asks for a missing name
+     * when the entry lands.
+     */
+    private fun ledgerCounterpartName(entry: TransactionLedgerEntry): String {
+        val id = entry.counterpartId
+        if (id == UUID(0, 0)) return PAY_GRID_SOURCE_NAME
+        if (entry.typeCode == TRANSACTION_TYPE_OBJECT_PAYS ||
+            entry.typeCode == PaymentValidator.TRANS_PAY_OBJECT
+        ) {
+            return objectInspect.entryFor(id)?.name?.takeIf { it.isNotBlank() }
+                ?: objectPaySourceName(id)
+        }
+        if (entry.counterpartIsGroup) return groupDividendName(id)
+        return regionConnect?.displayNames?.names?.get(id) ?: "Resident"
+    }
+
+    /**
+     * Ask for a ledger entry's counterpart name when no
+     * cache stands (M6 step 147): the pay branches'
+     * asks, reused for the ledger's rows — an object
+     * counterpart asks the grid for its properties (the
+     * inspector's own request; the reply merges into the
+     * same cache, so the row renames itself once it
+     * lands), a group counterpart asks the dataserver for
+     * its profile (the step-52 request, deduped one per
+     * group per login), a resident counterpart asks the
+     * display-name lookup. The grid asks for nothing: the
+     * zero UUID can never answer a lookup. The step-91
+     * clock is not set: this ask is background name
+     * resolution, not a view the wearer is watching.
+     * Called from the onMoneyBalance listener's
+     * UI-thread post, the Received branch's shape.
+     */
+    private fun askLedgerCounterpartName(entry: TransactionLedgerEntry) {
+        val id = entry.counterpartId
+        if (id == UUID(0, 0)) return
+        if (entry.typeCode == TRANSACTION_TYPE_OBJECT_PAYS ||
+            entry.typeCode == PaymentValidator.TRANS_PAY_OBJECT
+        ) {
+            if (objectInspect.entryFor(id) == null && !objectInspect.isLoading(id)) {
+                objectInspect = objectInspect.markLoading(id)
+                if (regionConnect?.requestObjectProperties(id) != true) {
+                    objectInspect = objectInspect.markFailed(id)
+                }
+            }
+            return
+        }
+        if (entry.counterpartIsGroup) {
+            if (groupProfiles.nameFor(id) == null && groupMembership.member(id) == null) {
+                requestGroupProfileFor(id)
+            }
+            return
+        }
+        if (regionConnect?.displayNames?.names?.get(id) == null) {
+            regionScope.launch {
+                regionConnect?.resolveDisplayNames(setOf(id))
+            }
+        }
+    }
 
     private fun payLine(): String {
         val notice = paymentNotice
@@ -20438,6 +20682,15 @@ class QuestVrActivity : Activity() {
                         // with the panel above.
                         pendingPayment = null
                         paymentNotice = PayNotice.Other
+                        // The Transactions ledger goes with it too
+                        // (M6 step 147): the rows are this login's
+                        // record, so a new account never reads the
+                        // old one's books — the ledger clears, and
+                        // the view closes with the panel above.
+                        transactions = TransactionLedger.EMPTY
+                        transactionsOpen = false
+                        transactionsPage = 0
+                        transactionsTab = TransactionTab.ALL
                         payArmed = false
                         payDraft = ""
                         payCursor = 0
@@ -21940,6 +22193,28 @@ class QuestVrActivity : Activity() {
                                 // reply, notice or not.
                                 onMoneyBalance = { reply ->
                                     balance = balance.withReply(reply)
+                                    // The Transactions ledger (M6 step 147 —
+                                    // docs/M6-TRANSACTIONS.md): the reply
+                                    // joins this login's ledger when it
+                                    // carries a real transaction — a pure
+                                    // balance update (both ids the zero
+                                    // UUID) records nothing, the base's
+                                    // rule — stamped with its arrival,
+                                    // never with an invented grid time.
+                                    // The entry stands here for the pay
+                                    // classification below: a reply the
+                                    // pay line reads as no notice of ours
+                                    // may still be a transaction the
+                                    // ledger recorded, and its row still
+                                    // names a counterpart (the Other
+                                    // branch asks for that name).
+                                    val ledgerEntry = ledgerEntryFor(
+                                        reply, viewerSession?.agentUuid,
+                                        System.currentTimeMillis(),
+                                    )
+                                    if (ledgerEntry != null) {
+                                        transactions = transactions.withEntry(ledgerEntry)
+                                    }
                                     // A manual balance refresh's
                                     // answer (M6 step 106 —
                                     // docs/M6-BALANCE-REFRESH.md):
@@ -22203,7 +22478,22 @@ class QuestVrActivity : Activity() {
                                                     }
                                                 }
                                             }
-                                            PayNotice.Other -> {}
+                                            PayNotice.Other -> {
+                                                // The ledger's counterpart (M6 step 147 —
+                                                // docs/M6-TRANSACTIONS.md): the pay line
+                                                // asked for nothing — this reply is no
+                                                // notice of ours — but the ledger may
+                                                // still have recorded a transaction (a
+                                                // failed payment from elsewhere, a
+                                                // deduction the grid reports), and its
+                                                // row still names a counterpart; ask for
+                                                // the name when no cache stands, the pay
+                                                // branches' discipline, so the row
+                                                // renames itself once the lookup lands.
+                                                if (ledgerEntry != null) {
+                                                    askLedgerCounterpartName(ledgerEntry)
+                                                }
+                                            }
                                         }
                                         renderStatus()
                                     }

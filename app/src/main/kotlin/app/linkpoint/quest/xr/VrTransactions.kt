@@ -1,0 +1,389 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.net.Incoming
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * M6 parity, step 147 — the Transactions ledger from VR
+ * (docs/M6-TRANSACTIONS.md).
+ *
+ * Pure Kotlin, no Android imports: the pay steps (49, 145,
+ * 146) surface the latest money notice on the flat status
+ * line — "L$ 50 FROM Pyn", "PAID L$ 50 TO Pyn", "L$ 50
+ * FROM THE GRID" — but the wearer had no way to see what
+ * moved before that, and the grid keeps no history a
+ * viewer can ask for (design §14 U-21: the viewer
+ * protocol serves no grid history on any grid — no
+ * message, no cap — and full history lives only on the
+ * account website, behind a web login the viewer never
+ * performs). This step closes the gap with the base's own
+ * answer: the session ledger (`TransactionHistoryStore`,
+ * design §14 U-21 — Firestorm's session money tracker
+ * as a proper ledger) rebuilt for the shell — every
+ * transaction this session's MoneyBalanceReply
+ * confirmations report, recorded from our side of the
+ * books (direction, signed amount, counterpart, settling
+ * balance, observation time) behind the query / totals
+ * surfaces the Transactions screen maps onto.
+ *
+ * Coverage, stated plainly (the base's rule, not a
+ * backlog item): the ledger holds what this session has
+ * observed since login — payments we made or received
+ * and every other balance-affecting transaction the grid
+ * confirmed to us (fees, stipends, sales) — and nothing
+ * from before login. There is no request a viewer can
+ * send that returns older rows. A fresh login clears it
+ * (the base's `ViewerSession` clears its store on each
+ * new login), so a new account never reads the old one's
+ * books.
+ *
+ * The record rule is the base's (`ViewerSession`'s
+ * money-transactions flow): a reply carrying a real
+ * transaction is recorded — a pure balance update (both
+ * ids the zero UUID — the viewer's rule) is not a
+ * transaction and is never recorded, and the session
+ * filters it before it reaches the store. The direction
+ * is from our id: incoming when the destination is us,
+ * outgoing when the source is us (a transaction neither
+ * to nor from us — not producible by our own balance
+ * replies — records unsigned, from the destination's
+ * side, the base's rule, rather than being dropped).
+ * A refused transaction (success false) is recorded
+ * too — the grid refused it, the balance never moved —
+ * and it stays visible in the list with its status but
+ * never reaches the totals: only settled entries move
+ * money (the base's `TransactionHistoryTotals` rule).
+ * The observation time is the arrival, never an
+ * invented grid time — a MoneyBalanceReply carries no
+ * transaction time of its own.
+ *
+ * The kind name is the transaction's own kind (the
+ * base's `MoneyTransactionType`): the flat line names
+ * the counterparty, not the kind, but the ledger row
+ * carries both — a stipend and a Linden grant both read
+ * "FROM THE GRID" on the line, and here they read
+ * STIPEND and LINDEN GRANT. The six STIPEND_* codes
+ * are one kind (the step-146 family — the grid paying
+ * us); every other code reads its own name, underscores
+ * to spaces; a code this build does not know reads
+ * "TYPE <code>", never a guessed name.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many ledger rows the panel shows — the list idiom's nine. */
+const val TRANSACTIONS_LIST_ROWS: Int = 9
+
+/**
+ * The ledger's tab — the Transactions screen's ALL /
+ * PAYMENTS / RECEIPTS (design §7), the base's query
+ * shape: ALL is [incoming] unset, PAYMENTS is false,
+ * RECEIPTS is true. The tab cycles on the view's TAB
+ * button (the Area Search SCOPE button's idiom — one
+ * button, labelled with the tab it stands on).
+ */
+enum class TransactionTab {
+    /** Every entry, newest first. */
+    ALL,
+    /** Money we paid out. */
+    PAYMENTS,
+    /** Money that came to us. */
+    RECEIPTS;
+
+    /** The query's [incoming] filter for this tab — null for ALL. */
+    val incoming: Boolean?
+        get() = when (this) {
+            ALL -> null
+            PAYMENTS -> false
+            RECEIPTS -> true
+        }
+
+    /** The next tab in the cycle — ALL → PAYMENTS → RECEIPTS → ALL. */
+    fun next(): TransactionTab = when (this) {
+        ALL -> PAYMENTS
+        PAYMENTS -> RECEIPTS
+        RECEIPTS -> ALL
+    }
+}
+
+/**
+ * The kind word a transaction type code reads as on a
+ * ledger row — the base's `MoneyTransactionType`
+ * (`core/money/Money.kt`), the official viewer's
+ * `lltransactiontypes.h` values, underscores to spaces.
+ * The six STIPEND_* codes (10000–10005) are one kind:
+ * the grid paying us is one kind of payment, whatever
+ * the grid calls it this week (the step-146 family).
+ * A code this build does not know reads "TYPE <code>":
+ * the grid may add types, and the ledger never invents
+ * a name for one.
+ */
+fun transactionKindName(code: Int): String = when (code) {
+    0 -> "NONE"
+    1 -> "SIM TIMEOUT"
+    2 -> "DATASERVER TIMEOUT"
+    1000 -> "OBJECT CLAIM"
+    1001 -> "LAND CLAIM"
+    1002 -> "GROUP CREATE"
+    1003 -> "OBJECT PUBLIC CLAIM"
+    1004 -> "GROUP JOIN"
+    1100 -> "TELEPORT CHARGE"
+    1101 -> "UPLOAD CHARGE"
+    1102 -> "LAND AUCTION"
+    1103 -> "CLASSIFIED CHARGE"
+    2000 -> "OBJECT TAX"
+    2001 -> "LAND TAX"
+    2002 -> "LIGHT TAX"
+    2003 -> "PARCEL DIR FEE"
+    2004 -> "GROUP TAX"
+    2005 -> "CLASSIFIED RENEW"
+    3000 -> "GIVE INVENTORY"
+    5000 -> "OBJECT SALE"
+    5001 -> "GIFT"
+    5002 -> "LAND SALE"
+    5003 -> "REFER BONUS"
+    5004 -> "INVENTORY SALE"
+    5005 -> "REFUND PURCHASE"
+    5006 -> "LAND PASS SALE"
+    5007 -> "DWELL BONUS"
+    5008 -> "PAY OBJECT"
+    5009 -> "OBJECT PAYS"
+    6001 -> "GROUP LAND DEED"
+    6002 -> "GROUP OBJECT DEED"
+    6003 -> "GROUP LIABILITY"
+    6004 -> "GROUP DIVIDEND"
+    6005 -> "GROUP MEMBERSHIP DUES"
+    8000 -> "OBJECT RELEASE"
+    8001 -> "LAND RELEASE"
+    8002 -> "OBJECT DELETE"
+    8003 -> "OBJECT PUBLIC DECAY"
+    8004 -> "OBJECT PUBLIC DELETE"
+    9000 -> "LINDEN ADJUSTMENT"
+    9001 -> "LINDEN GRANT"
+    9002 -> "LINDEN PENALTY"
+    9003 -> "EVENT FEE"
+    9004 -> "EVENT PRIZE"
+    in 10000..10005 -> "STIPEND"
+    else -> "TYPE $code"
+}
+
+/**
+ * One row of the Transactions ledger (design §14 U-21):
+ * a `MoneyTransaction` placed on our side of the books
+ * — the base's `TransactionHistoryEntry`, rebuilt for
+ * the shell. [incoming] is true when the money came to
+ * us (we are the transaction's destination);
+ * [signedAmount] is the amount from our point of view —
+ * positive when we gained, negative when we paid.
+ * [counterpartId] is the other party (the source when
+ * incoming, the destination when outgoing) and
+ * [counterpartIsGroup] its group flag from the
+ * transaction's own flag bits. [balanceAfter] is the
+ * balance the confirming reply carried — our balance
+ * once this transaction settled, or the unchanged
+ * balance when it was refused. [atEpochMs] is when the
+ * entry was observed: a MoneyBalanceReply carries no
+ * transaction time of its own, so a session entry is
+ * stamped with its arrival, never with an invented grid
+ * time. [description] is the transaction's description
+ * (a payment memo, an object's name, a fee label).
+ */
+data class TransactionLedgerEntry(
+    val typeCode: Int,
+    val incoming: Boolean,
+    val counterpartId: UUID,
+    val counterpartIsGroup: Boolean,
+    val signedAmount: Int,
+    val balanceAfter: Int?,
+    val atEpochMs: Long,
+    val success: Boolean,
+    val description: String,
+) {
+    /** The kind word this entry reads as on a ledger row. */
+    val kindName: String get() = transactionKindName(typeCode)
+}
+
+/**
+ * The entry [reply] records in the ledger, or null when
+ * the reply records nothing — a pure balance update
+ * (both ids the zero UUID, the base's
+ * `MoneyTransaction.isPureBalanceUpdate`) or a reply
+ * with no self id to place the books against (not
+ * logged in — the feed only runs connected, so this is
+ * the guard, never the path). The direction, the
+ * counterpart and the signed amount follow the base's
+ * `TransactionHistoryStore.record` exactly: incoming
+ * when the destination is us, the counterpart the
+ * source then and the destination otherwise, the amount
+ * positive when we gained and negative when we paid
+ * (a transaction neither to nor from us records
+ * unsigned, from the destination's side). The settling
+ * balance is the reply's own balance field — the new
+ * balance on success, the unchanged one on a refusal —
+ * so a refused entry still carries the balance it left
+ * us at.
+ */
+fun ledgerEntryFor(
+    reply: Incoming.MoneyBalance,
+    selfId: UUID?,
+    atEpochMs: Long,
+): TransactionLedgerEntry? {
+    if (selfId == null) return null
+    if (reply.sourceId == UUID(0, 0) && reply.destId == UUID(0, 0)) return null
+    val incoming = reply.destId == selfId
+    return TransactionLedgerEntry(
+        typeCode = reply.transactionType,
+        incoming = incoming,
+        counterpartId = if (incoming) reply.sourceId else reply.destId,
+        counterpartIsGroup = if (incoming) reply.isSourceGroup else reply.isDestGroup,
+        signedAmount = when {
+            incoming -> reply.amount
+            reply.sourceId == selfId -> -reply.amount
+            else -> reply.amount
+        },
+        balanceAfter = reply.balance,
+        atEpochMs = atEpochMs,
+        success = reply.success,
+        description = reply.itemDescription,
+    )
+}
+
+/**
+ * Earned / spent / count over a ledger slice (design
+ * §14 U-21) — the Transactions screen's summary strip.
+ * Only settled ([TransactionLedgerEntry.success])
+ * entries move money, so only they are summed; refused
+ * entries stay visible in the list with their status
+ * but never reach the totals (the base's
+ * `TransactionHistoryTotals` rule).
+ */
+data class TransactionTotals(val earned: Int, val spent: Int, val count: Int) {
+    val net: Int get() = earned - spent
+}
+
+/**
+ * The transaction-history ledger (design §14 U-21) — the
+ * data source behind the Transactions screen, the shell's
+ * rebuild of the base's `TransactionHistoryStore`. An
+ * immutable value (the profiles discipline): the
+ * activity holds it in one volatile var and swaps the
+ * whole ledger on each record, so the loop thread never
+ * reads a torn list. Entries are observations, newest
+ * first. A retransmitted reply is recorded once — the
+ * circuit suppresses duplicates before the listener
+ * ever sees them, the same dedup the pay classification
+ * relies on — and two genuinely separate transactions
+ * with identical fields are two entries, as they should
+ * be.
+ */
+data class TransactionLedger(
+    val entries: List<TransactionLedgerEntry> = emptyList(),
+) {
+    companion object {
+        /** The empty ledger — a fresh login starts here. */
+        val EMPTY: TransactionLedger = TransactionLedger()
+    }
+
+    /** Record [entry], newest first. */
+    fun withEntry(entry: TransactionLedgerEntry): TransactionLedger =
+        copy(entries = listOf(entry) + entries)
+
+    /**
+     * Record what [reply] means for the ledger, or stand
+     * pat when the reply records nothing (a pure balance
+     * update — [ledgerEntryFor] returns null).
+     */
+    fun withReply(
+        reply: Incoming.MoneyBalance,
+        selfId: UUID?,
+        atEpochMs: Long,
+    ): TransactionLedger {
+        val entry = ledgerEntryFor(reply, selfId, atEpochMs) ?: return this
+        return withEntry(entry)
+    }
+
+    /**
+     * A filtered slice of the ledger, newest first — the
+     * Transactions screen's shape: its ALL / PAYMENTS /
+     * RECEIPTS tabs are [incoming] unset / false / true.
+     */
+    fun query(incoming: Boolean? = null): List<TransactionLedgerEntry> =
+        if (incoming == null) entries else entries.filter { it.incoming == incoming }
+
+    /**
+     * Earned / spent / count over a tab's slice (all
+     * time, the tab's filter); settled entries only.
+     * The summary strip reads the same slice the list
+     * shows, so the numbers and the rows can never
+     * disagree about what they cover.
+     */
+    fun totals(incoming: Boolean? = null): TransactionTotals {
+        var earned = 0
+        var spent = 0
+        var count = 0
+        for (e in query(incoming)) {
+            if (!e.success) continue
+            count++
+            if (e.signedAmount >= 0) earned += e.signedAmount else spent += -e.signedAmount
+        }
+        return TransactionTotals(earned, spent, count)
+    }
+
+    /** Drop every entry (the activity calls this on each new login). */
+    fun clear(): TransactionLedger = EMPTY
+}
+
+/** One ledger row as the panel draws it — the text and whether it failed. */
+data class LedgerRow(val text: String, val failed: Boolean)
+
+/**
+ * One ledger entry's line: "+L$ 50 GIFT Pyn" — the
+ * signed amount, the kind word, the counterpart's name
+ * (resolved by the caller, never a UUID — the
+ * friends-list discipline). The description rides
+ * after a hyphen when one stands (a payment memo, an
+ * object's name — the base's entry carries it, and the
+ * row shows it the way the design screen's rows show
+ * theirs), and a refused entry reads " FAILED" at the
+ * end, so a refusal is visible in the list even though
+ * it never reaches the totals. A row longer than the
+ * list area clips to its prefix, the lists' idiom.
+ */
+fun ledgerRowText(entry: TransactionLedgerEntry, counterpartName: String): String {
+    val sign = if (entry.signedAmount >= 0) "+" else "-"
+    val base = "$sign" + "L\$ ${abs(entry.signedAmount)} ${entry.kindName} $counterpartName"
+    val withDescription = if (entry.description.isBlank()) base else "$base - ${entry.description}"
+    return if (entry.success) withDescription else "$withDescription FAILED"
+}
+
+/**
+ * The summary strip for a tab's totals: "EARNED L$
+ * 1200 - SPENT L$ 350 - 3 TRANSACTIONS" — the earned /
+ * spent / count the base's totals carry, over the same
+ * slice the list shows. The hyphen is the panel font's
+ * "-" (it has no em-dash — the step-105 note).
+ */
+fun ledgerSummaryLine(totals: TransactionTotals): String =
+    "EARNED L\$ ${totals.earned} - SPENT L\$ ${totals.spent} - ${totals.count} TRANSACTIONS"
+
+/** How many pages [rowCount] rows fill at [TRANSACTIONS_LIST_ROWS] a page — one, never zero. */
+fun ledgerPageCount(rowCount: Int): Int =
+    max(1, (rowCount + TRANSACTIONS_LIST_ROWS - 1) / TRANSACTIONS_LIST_ROWS)
+
+/** The page's slice of [rows] — a page past either end clamps, never reads past the list. */
+fun ledgerPageRows(rows: List<LedgerRow>, page: Int): List<LedgerRow> {
+    val count = ledgerPageCount(rows.size)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * TRANSACTIONS_LIST_ROWS
+    val to = minOf(rows.size, from + TRANSACTIONS_LIST_ROWS)
+    return if (from >= to) emptyList() else rows.subList(from, to)
+}
+
+/** One page back — a no-op on the first page. */
+fun ledgerPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward — a no-op on the last page. */
+fun ledgerPageDown(page: Int, rowCount: Int): Int =
+    (page + 1).coerceAtMost(ledgerPageCount(rowCount) - 1)

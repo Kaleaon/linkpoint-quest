@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, TELEPORT, or BALANCE. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, TELEPORT, BALANCE, or LEDGER. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -100,8 +100,10 @@ enum class ChatPanelItem {
      * inventory's. The bottom row's left-hand gap — between
      * INVENTORY and DONE — is the last free slot on the chat
      * view: BALANCE (M6 step 106) took the right-hand gap
-     * between DONE and TELEPORT, so the next view lives inside
-     * another view.
+     * between DONE and TELEPORT, and LEDGER (M6 step 147)
+     * took the left-hand gap between INVENTORY and DONE —
+     * the bottom row is full now, so the next view lives
+     * inside another view.
      */
     TELEPORT,
     /**
@@ -112,11 +114,23 @@ enum class ChatPanelItem {
      * gap between DONE and TELEPORT: the balance is what the
      * pay flow validates against, and the chat view is the hub
      * the wearer reaches the profile from — every other panel
-     * is full, and the left-hand gap stays free. It draws
+     * is full, and the left-hand gap was free then. It draws
      * dimmed while a refresh is out (the in-flight guard's
      * idiom), and a tap while one is out sends nothing.
      */
     BALANCE,
+    /**
+     * Opens the Transactions ledger view (M6 step 147 —
+     * docs/M6-TRANSACTIONS.md): the session's money
+     * history since login, newest first, over the ALL /
+     * PAYMENTS / RECEIPTS tabs. It sits on the bottom row,
+     * in the left-hand gap between INVENTORY and DONE —
+     * the last free slot on the chat view, which the
+     * BALANCE doc used to call free. It carries no badge:
+     * there is nothing to count in a ledger that the
+     * summary strip does not already count.
+     */
+    LEDGER,
 }
 
 /**
@@ -189,10 +203,23 @@ object ChatPanelLayout {
      * it would not at value type (126 px). It sits clear of
      * DONE (which ends at 0.6172), TELEPORT (which starts at
      * 0.7188), the composer row above it, and the log area.
-     * The left-hand gap — between INVENTORY and DONE — stays
-     * free: the last free slot on the chat view.
+     * The left-hand gap — between INVENTORY and DONE — is
+     * LEDGER's now (M6 step 147): the bottom row is full.
      */
     val balanceButton = PanelRect(0.6172f, 0.7656f, 0.1016f, 0.0859f)
+    /**
+     * LEDGER — bottom row, in the left-hand gap between
+     * INVENTORY and DONE (M6 step 147): opens the
+     * Transactions ledger view. The gap is 0.1015 wide
+     * (103 px at 1024) — the label ("LEDGER", 6 characters)
+     * fits at line type (6 × 6 × 2 px = 72 px at 512 tall)
+     * with room, where it would not at value type (108 px).
+     * It sits clear of INVENTORY (which ends at 0.2813),
+     * DONE (which starts at 0.3828), the composer row above
+     * it, and the log area. The bottom row is full now:
+     * INVENTORY / LEDGER / DONE / BALANCE / TELEPORT.
+     */
+    val ledgerButton = PanelRect(0.2813f, 0.7656f, 0.1015f, 0.0859f)
 
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
@@ -206,6 +233,7 @@ object ChatPanelLayout {
         ChatPanelItem.INVENTORY -> inventoryButton
         ChatPanelItem.TELEPORT -> teleportButton
         ChatPanelItem.BALANCE -> balanceButton
+        ChatPanelItem.LEDGER -> ledgerButton
     }
 
     /**
@@ -549,6 +577,27 @@ fun renderChatPanelPixels(
         }
         val balanceY = by + (bh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, "BALANCE", lineScale, bx + bw / 2, balanceY, BUTTON_TEXT)
+
+        // LEDGER — bottom row, in the left-hand gap between
+        // INVENTORY and DONE, opens the Transactions ledger
+        // view (M6 step 147). The label draws at line type —
+        // the rect is 104 px wide at 1024 and "LEDGER" is 72 px
+        // at line type, where it would not fit at value type.
+        // The sub-views hide it: they are already inside the
+        // chat's views.
+        val (lx, ly, lw, lh) = intArrayOf(
+            (ChatPanelLayout.ledgerButton.x * width).toInt(),
+            (ChatPanelLayout.ledgerButton.y * height).toInt(),
+            (ChatPanelLayout.ledgerButton.w * width).toInt(),
+            (ChatPanelLayout.ledgerButton.h * height).toInt(),
+        )
+        val ledgerHovered = state.hover?.let { ChatPanelLayout.ledgerButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, lx, ly, lw, lh, if (ledgerHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (ledgerHovered) {
+            drawRectOutline(pixels, width, height, lx, ly, lw, lh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val ledgerY = ly + (lh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "LEDGER", lineScale, lx + lw / 2, ledgerY, BUTTON_TEXT)
     }
 
     // PROFILE — top-right, the IMS button's rect (M6 step 46):

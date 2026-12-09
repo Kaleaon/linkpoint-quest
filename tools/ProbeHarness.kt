@@ -743,6 +743,24 @@ import app.linkpoint.quest.xr.objectsPageDown
 import app.linkpoint.quest.xr.objectsPageRows
 import app.linkpoint.quest.xr.objectsPageUp
 import app.linkpoint.quest.xr.renderObjectsPanelPixels
+import app.linkpoint.quest.xr.LedgerRow
+import app.linkpoint.quest.xr.TRANSACTIONS_LIST_ROWS
+import app.linkpoint.quest.xr.TransactionLedger
+import app.linkpoint.quest.xr.TransactionLedgerEntry
+import app.linkpoint.quest.xr.TransactionTab
+import app.linkpoint.quest.xr.TransactionTotals
+import app.linkpoint.quest.xr.TransactionsPanelHit
+import app.linkpoint.quest.xr.TransactionsPanelLayout
+import app.linkpoint.quest.xr.TransactionsPanelState
+import app.linkpoint.quest.xr.ledgerEntryFor
+import app.linkpoint.quest.xr.ledgerPageCount
+import app.linkpoint.quest.xr.ledgerPageDown
+import app.linkpoint.quest.xr.ledgerPageRows
+import app.linkpoint.quest.xr.ledgerPageUp
+import app.linkpoint.quest.xr.ledgerRowText
+import app.linkpoint.quest.xr.ledgerSummaryLine
+import app.linkpoint.quest.xr.renderTransactionsPanelPixels
+import app.linkpoint.quest.xr.transactionKindName
 import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
@@ -22033,8 +22051,9 @@ fun main(args: Array<String>) {
         balance: Int = 1184,
         srcGroup: Boolean = false,
         dstGroup: Boolean = false,
+        itemDescription: String = "",
     ) = Incoming.MoneyBalance(
-        balance, success, "", moneyTxId, type, source, dest, amount, "",
+        balance, success, "", moneyTxId, type, source, dest, amount, itemDescription,
         isSourceGroup = srcGroup, isDestGroup = dstGroup,
     )
     check("validatePayAmount accepts a whole amount within the balance") {
@@ -31335,11 +31354,16 @@ fun main(args: Array<String>) {
             rect.x >= done.x + done.w && rect.x + rect.w <= teleport.x &&
             rect.y == done.y && rect.h == done.h && rect.y == teleport.y
     }
-    check("chat panel itemAt hits BALANCE at its centre and the left-hand gap stays free") {
+    check("chat panel itemAt hits BALANCE at its centre and the left-hand gap is LEDGER now") {
         val rect = ChatPanelLayout.balanceButton
         ChatPanelLayout.itemAt(rect.x + rect.w / 2f, rect.y + rect.h / 2f) == ChatPanelItem.BALANCE &&
             ChatPanelLayout.rect(ChatPanelItem.BALANCE) == rect &&
-            ChatPanelLayout.itemAt(0.332f, 0.8086f) == null
+            // The left-hand gap is LEDGER's now (M6 step 147):
+            // the probe that used to read null there reads
+            // LEDGER, and the free gap above it still reads
+            // null — the bottom row is full.
+            ChatPanelLayout.itemAt(0.332f, 0.8086f) == ChatPanelItem.LEDGER &&
+            ChatPanelLayout.itemAt(0.332f, 0.74f) == null
     }
     check("BALANCE fits its rect at line type, where it would not at value type") {
         val (_, _, w, _) = formRectPx(ChatPanelLayout.balanceButton, 1024, 512)
@@ -36448,6 +36472,281 @@ fun main(args: Array<String>) {
             PayNotice.Received(paySourceId, 50),
             { id -> if (id == paySourceId) "Sen" else "Resident" },
         ) == "L\$ 50 FROM Sen"
+    }
+
+    // --- 201. M6, step 147 — the Transactions ledger
+    // (docs/M6-TRANSACTIONS.md): the flat viewer's
+    // Transactions screen over this login's ledger — every
+    // transaction the session's MoneyBalanceReply
+    // confirmations report, recorded from our side of the
+    // books, with the tab, the totals and the summary strip
+    // reading the same slice, and the LEDGER button in the
+    // chat view's left-hand gap opening it. The coverage
+    // is since-login by protocol necessity (design §14
+    // U-21); the record is what the grid told us, nothing
+    // more.
+    check("ledgerEntryFor records a gift to us as an incoming entry") {
+        val entry = ledgerEntryFor(
+            payReply(source = paySourceId, dest = paySelfId, amount = 50, balance = 1184),
+            paySelfId, 1000L,
+        )
+        entry == TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "",
+        )
+    }
+    check("ledgerEntryFor records a gift we sent as a negative outgoing entry") {
+        val entry = ledgerEntryFor(
+            payReply(source = paySelfId, dest = payPeerId, amount = 50, balance = 1134),
+            paySelfId, 1000L,
+        )
+        entry?.incoming == false && entry.counterpartId == payPeerId &&
+            entry.counterpartIsGroup == false && entry.signedAmount == -50 &&
+            entry.balanceAfter == 1134 && entry.typeCode == PaymentValidator.TRANS_GIFT
+    }
+    check("ledgerEntryFor records nothing for a pure balance update or with no self id") {
+        ledgerEntryFor(
+            payReply(source = UUID(0, 0), dest = UUID(0, 0)),
+            paySelfId, 1000L,
+        ) == null &&
+            ledgerEntryFor(payReply(), null, 1000L) == null &&
+            TransactionLedger.EMPTY.withReply(
+                payReply(source = UUID(0, 0), dest = UUID(0, 0)), paySelfId, 1000L,
+            ) == TransactionLedger.EMPTY
+    }
+    check("ledgerEntryFor records a refused gift with its status and the unchanged balance") {
+        val entry = ledgerEntryFor(
+            payReply(
+                source = paySelfId, dest = payPeerId, amount = 100,
+                success = false, balance = 1184,
+            ),
+            paySelfId, 1000L,
+        )
+        entry?.success == false && entry.balanceAfter == 1184 &&
+            entry.signedAmount == -100 && entry.typeCode == PaymentValidator.TRANS_GIFT
+    }
+    check("ledgerEntryFor records a stranger-to-stranger transaction unsigned from the destination's side") {
+        // Neither side is us: the record is still ours to
+        // keep (the grid confirmed it to us), but the sign
+        // is unsigned — from the destination's side, like
+        // the base store's rule.
+        val entry = ledgerEntryFor(
+            payReply(source = paySourceId, dest = payOtherId, amount = 50),
+            paySelfId, 1000L,
+        )
+        entry?.incoming == false && entry.counterpartId == payOtherId &&
+            entry.signedAmount == 50
+    }
+    check("ledgerEntryFor carries the group flags onto the counterpart") {
+        val incoming = ledgerEntryFor(
+            payReply(source = paySourceId, dest = paySelfId, srcGroup = true),
+            paySelfId, 1000L,
+        )
+        val outgoing = ledgerEntryFor(
+            payReply(source = paySelfId, dest = payPeerId, dstGroup = true),
+            paySelfId, 1000L,
+        )
+        incoming?.counterpartIsGroup == true &&
+            outgoing?.counterpartIsGroup == true && outgoing.incoming == false
+    }
+    check("transactionKindName names the common kinds, collapses the stipends and never invents one") {
+        transactionKindName(PaymentValidator.TRANS_GIFT) == "GIFT" &&
+            transactionKindName(5000) == "OBJECT SALE" &&
+            transactionKindName(TRANSACTION_TYPE_GROUP_DIVIDEND) == "GROUP DIVIDEND" &&
+            transactionKindName(10000) == "STIPEND" &&
+            transactionKindName(10005) == "STIPEND" &&
+            transactionKindName(9001) == "LINDEN GRANT" &&
+            transactionKindName(1100) == "TELEPORT CHARGE" &&
+            transactionKindName(0) == "NONE" &&
+            transactionKindName(99999) == "TYPE 99999"
+    }
+    check("ledger totals sum settled entries only, over the tab's slice") {
+        val ledger = TransactionLedger.EMPTY
+            .withReply(
+                payReply(source = paySourceId, dest = paySelfId, amount = 50),
+                paySelfId, 1000L,
+            )
+            .withReply(
+                payReply(type = 5000, source = paySelfId, dest = payPeerId, amount = 250),
+                paySelfId, 2000L,
+            )
+            .withReply(
+                payReply(source = paySelfId, dest = payOtherId, amount = 100, success = false),
+                paySelfId, 3000L,
+            )
+        ledger.query().size == 3 &&
+            ledger.totals() == TransactionTotals(earned = 50, spent = 250, count = 2) &&
+            ledger.totals().net == -200 &&
+            ledger.totals(true) == TransactionTotals(earned = 50, spent = 0, count = 1) &&
+            ledger.totals(true).net == 50 &&
+            ledger.totals(false) == TransactionTotals(earned = 0, spent = 250, count = 1) &&
+            ledger.totals(false).net == -250
+    }
+    check("ledger query filters by tab") {
+        val ledger = TransactionLedger.EMPTY
+            .withReply(
+                payReply(source = paySourceId, dest = paySelfId, amount = 50),
+                paySelfId, 1000L,
+            )
+            .withReply(
+                payReply(type = 5000, source = paySelfId, dest = payPeerId, amount = 250),
+                paySelfId, 2000L,
+            )
+        ledger.query().size == 2 && ledger.query(true).size == 1 &&
+            ledger.query(false).size == 1 &&
+            ledger.query(true).first().incoming &&
+            !ledger.query(false).first().incoming &&
+            // Newest first: the sale out is the first row.
+            ledger.query().first().typeCode == 5000
+    }
+    check("ledgerRowText reads the signed amount, kind, name, description and failure") {
+        val gift = TransactionLedgerEntry(
+            typeCode = PaymentValidator.TRANS_GIFT, incoming = true,
+            counterpartId = paySourceId, counterpartIsGroup = false,
+            signedAmount = 50, balanceAfter = 1184, atEpochMs = 1000L,
+            success = true, description = "happy birthday",
+        )
+        val sale = TransactionLedgerEntry(
+            typeCode = 5000, incoming = false,
+            counterpartId = payPeerId, counterpartIsGroup = false,
+            signedAmount = -250, balanceAfter = 934, atEpochMs = 2000L,
+            success = true, description = "",
+        )
+        val failed = gift.copy(success = false, description = "")
+        ledgerRowText(gift, "Sen") == "+L\$ 50 GIFT Sen - happy birthday" &&
+            ledgerRowText(sale, "Pyn") == "-L\$ 250 OBJECT SALE Pyn" &&
+            ledgerRowText(failed, "Sen") == "+L\$ 50 GIFT Sen FAILED"
+    }
+    check("ledgerSummaryLine reads earned, spent and count") {
+        ledgerSummaryLine(TransactionTotals(earned = 50, spent = 250, count = 2)) ==
+            "EARNED L\$ 50 - SPENT L\$ 250 - 2 TRANSACTIONS" &&
+            ledgerSummaryLine(TransactionTotals(0, 0, 0)) ==
+            "EARNED L\$ 0 - SPENT L\$ 0 - 0 TRANSACTIONS"
+    }
+    check("ledger paging clamps and slices nine a page") {
+        val rows = (1..10).map { LedgerRow("ROW $it", false) }
+        ledgerPageCount(0) == 1 && ledgerPageCount(9) == 1 && ledgerPageCount(10) == 2 &&
+            ledgerPageRows(rows, 0).size == 9 && ledgerPageRows(rows, 1).size == 1 &&
+            ledgerPageRows(rows, 5).size == 1 &&
+            ledgerPageUp(0) == 0 && ledgerPageUp(2) == 1 &&
+            ledgerPageDown(0, 10) == 1 && ledgerPageDown(1, 10) == 1 &&
+            ledgerPageDown(0, 0) == 0 && TRANSACTIONS_LIST_ROWS == 9
+    }
+    check("TransactionTab cycles ALL - PAYMENTS - RECEIPTS - ALL with the query's incoming") {
+        TransactionTab.ALL.incoming == null &&
+            TransactionTab.PAYMENTS.incoming == false &&
+            TransactionTab.RECEIPTS.incoming == true &&
+            TransactionTab.ALL.next() == TransactionTab.PAYMENTS &&
+            TransactionTab.PAYMENTS.next() == TransactionTab.RECEIPTS &&
+            TransactionTab.RECEIPTS.next() == TransactionTab.ALL
+    }
+    check("LEDGER sits in the left-hand gap between INVENTORY and DONE, on their row") {
+        val rect = ChatPanelLayout.ledgerButton
+        val inventory = ChatPanelLayout.inventoryButton
+        val done = ChatPanelLayout.doneButton
+        rect.x == 0.2813f && rect.y == 0.7656f && rect.w == 0.1015f && rect.h == 0.0859f &&
+            rect.x >= inventory.x + inventory.w && rect.x + rect.w <= done.x &&
+            rect.y == done.y && rect.h == done.h && rect.y == inventory.y &&
+            ChatPanelLayout.rect(ChatPanelItem.LEDGER) == rect &&
+            ChatPanelLayout.itemAt(rect.x + rect.w / 2f, rect.y + rect.h / 2f) == ChatPanelItem.LEDGER
+    }
+    check("LEDGER fits its rect at line type, where it would not at value type") {
+        val (_, _, w, _) = formRectPx(ChatPanelLayout.ledgerButton, 1024, 512)
+        val lineWidth = "LEDGER".length * 6 * pxScale(2, 512)
+        val valueWidth = "LEDGER".length * 6 * pxScale(3, 512)
+        lineWidth <= w && valueWidth > w
+    }
+    check("chat panel render draws the LEDGER button label, teal while idle") {
+        val pixels = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        val (x, y, w, h) = formRectPx(ChatPanelLayout.ledgerButton, 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
+    }
+    check("transactions panel hit test: TAB top-right, rows are not hits, footer PREV/BACK/NEXT") {
+        val tab = TransactionsPanelLayout.tabButton
+        val back = TransactionsPanelLayout.backButton
+        val prev = TransactionsPanelLayout.prevButton
+        val next = TransactionsPanelLayout.nextButton
+        TransactionsPanelLayout.hitAt(tab.x + tab.w / 2f, tab.y + tab.h / 2f) ==
+            TransactionsPanelHit.Tab &&
+            TransactionsPanelLayout.hitAt(back.x + back.w / 2f, back.y + back.h / 2f) ==
+            TransactionsPanelHit.Back &&
+            TransactionsPanelLayout.hitAt(prev.x + prev.w / 2f, prev.y + prev.h / 2f) ==
+            TransactionsPanelHit.Prev &&
+            TransactionsPanelLayout.hitAt(next.x + next.w / 2f, next.y + next.h / 2f) ==
+            TransactionsPanelHit.Next &&
+            TransactionsPanelLayout.hitAt(0.5f, 0.3f) == null &&
+            TransactionsPanelLayout.hitAt(0.5f, 0.05f) == null &&
+            TransactionsPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("transactions render returns width*height*4 RGBA bytes at any size") {
+        renderTransactionsPanelPixels(TransactionsPanelState(), 1024, 512).size == 1024 * 512 * 4 &&
+            renderTransactionsPanelPixels(TransactionsPanelState(), 256, 128).size == 256 * 128 * 4
+    }
+    check("transactions render draws a bright row for a settled entry and dim for a refused one") {
+        val settled = renderTransactionsPanelPixels(
+            TransactionsPanelState(
+                rows = listOf(LedgerRow("+L\$ 50 GIFT Sen", false)),
+                summary = "EARNED L\$ 50 - SPENT L\$ 0 - 1 TRANSACTIONS",
+            ),
+            1024, 512,
+        )
+        val refused = renderTransactionsPanelPixels(
+            TransactionsPanelState(
+                rows = listOf(LedgerRow("+L\$ 50 GIFT Sen FAILED", true)),
+                summary = "EARNED L\$ 50 - SPENT L\$ 0 - 1 TRANSACTIONS",
+            ),
+            1024, 512,
+        )
+        // The first row's band (x 48..976, y 48..76): the
+        // settled row draws in VALUE_TEXT, the refused row
+        // in LABEL_TEXT — and the two panels differ only
+        // there.
+        settled.size == 1024 * 512 * 4 && refused.size == 1024 * 512 * 4 &&
+            formCount(settled, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
+            formCount(settled, 1024, 48, 48, 928, 28, 203, 213, 225) == 0 &&
+            formCount(refused, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(refused, 1024, 48, 48, 928, 28, 235, 240, 245) == 0 &&
+            !settled.contentEquals(refused)
+    }
+    check("transactions render shows NO TRANSACTIONS YET and the summary strip on an empty list") {
+        val empty = renderTransactionsPanelPixels(
+            TransactionsPanelState(summary = "EARNED L\$ 0 - SPENT L\$ 0 - 0 TRANSACTIONS"),
+            1024, 512,
+        )
+        // "NO TRANSACTIONS YET" in the first row's band, the
+        // summary strip in its band below the rows (y
+        // 340..384) — both in LABEL_TEXT.
+        empty.size == 1024 * 512 * 4 &&
+            formCount(empty, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, 48, 340, 928, 44, 203, 213, 225) > 0
+    }
+    check("transactions render dims PREV on the first page and NEXT on the last") {
+        val first = renderTransactionsPanelPixels(
+            TransactionsPanelState(page = 0, pageCount = 2), 1024, 512,
+        )
+        val last = renderTransactionsPanelPixels(
+            TransactionsPanelState(page = 1, pageCount = 2), 1024, 512,
+        )
+        // A pixel inside each footer button, clear of its
+        // centred label: PREV's left edge, NEXT's left edge.
+        first.size == 1024 * 512 * 4 && last.size == 1024 * 512 * 4 &&
+            formIs(formPx(first, 1024, 52, 414), 24, 90, 84) &&
+            formIs(formPx(first, 1024, 740, 414), 45, 212, 191) &&
+            formIs(formPx(last, 1024, 52, 414), 45, 212, 191) &&
+            formIs(formPx(last, 1024, 740, 414), 24, 90, 84)
+    }
+    check("transactions render draws the TAB button teal with the current tab's label") {
+        val pixels = renderTransactionsPanelPixels(
+            TransactionsPanelState(tab = TransactionTab.PAYMENTS), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(TransactionsPanelLayout.tabButton, 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191) &&
+            formCount(pixels, 1024, x, y, w, h, 13, 17, 23) > 0
     }
 
     println()

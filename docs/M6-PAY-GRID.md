@@ -90,8 +90,8 @@ the Android compile.
 ## Still owed
 
 - First run on a Quest.
-- The Transactions ledger (design §14 U-21) — the next
-  chunk, named above.
+- The Transactions ledger (design §14 U-21) — landed as
+  step 147 (docs/M6-TRANSACTIONS.md).
 
 ## Next
 

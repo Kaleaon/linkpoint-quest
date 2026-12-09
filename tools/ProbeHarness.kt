@@ -38511,6 +38511,84 @@ fun main(args: Array<String>) {
         formCount(nine, 1024, 48, 272, 928, 28, 235, 240, 245) > 0
     }
 
+    // --- 212. M6, step 158 — chat on a channel from VR
+    // (docs/M6-CHAT-CHANNEL.md): the composer could only
+    // ever send public chat — ChatSend already carried a
+    // channel and RegionConnect.sendChat already took one,
+    // but the parse never produced a non-zero channel, so
+    // a scripted object listening on a channel was
+    // unreachable from VR. The parse now takes Lumiya's
+    // SendLocalChatMessage rule: "/<digits> <text>" sends
+    // the text as SAY on that channel; a channel send is
+    // script traffic, never public chat, so it logs no own
+    // line — the simulator echoes nothing — and the
+    // activity confirms it on the view's status line.
+    check("chat parse channel form sends SAY on that channel") {
+        val send = ChatSend.parse("/5 hello")
+        send?.kind == ChatKind.SAY && send?.chatType == 1 &&
+            send?.text == "hello" && send?.sentText == "hello" &&
+            send?.channel == 5
+    }
+    check("chat parse channel form needs no space after the digits") {
+        val send = ChatSend.parse("/5hello")
+        send?.channel == 5 && send?.text == "hello" &&
+            send?.kind == ChatKind.SAY
+    }
+    check("chat parse channel zero is public chat") {
+        val send = ChatSend.parse("/0 hello")
+        send?.channel == 0 && send?.text == "hello" &&
+            send?.kind == ChatKind.SAY
+    }
+    check("chat parse leading zeros still read the channel") {
+        val send = ChatSend.parse("/05 hello")
+        send?.channel == 5 && send?.text == "hello"
+    }
+    check("chat parse bare channel sends nothing") {
+        ChatSend.parse("/5") == null &&
+            ChatSend.parse("/5 ") == null
+    }
+    check("chat parse overflowing channel goes out verbatim as SAY") {
+        val send = ChatSend.parse("/9999999999 hello")
+        val bare = ChatSend.parse("/9999999999")
+        send?.kind == ChatKind.SAY && send?.chatType == 1 &&
+            send?.channel == 0 && send?.text == "/9999999999 hello" &&
+            send?.sentText == "/9999999999 hello" &&
+            bare?.kind == ChatKind.SAY && bare?.channel == 0 &&
+            bare?.text == "/9999999999"
+    }
+    check("chat parse negative channel goes out verbatim as SAY") {
+        val send = ChatSend.parse("/-1 hello")
+        send?.kind == ChatKind.SAY && send?.chatType == 1 &&
+            send?.channel == 0 && send?.text == "/-1 hello"
+    }
+    check("chat parse channel form keeps the rest verbatim") {
+        val send = ChatSend.parse("/5 /me waves")
+        send?.channel == 5 && send?.text == "/me waves" &&
+            send?.kind == ChatKind.SAY && send?.sentText == "/me waves"
+    }
+    check("chat parse channel form treats a non-digit after the digits as text") {
+        val send = ChatSend.parse("/5x hello")
+        send?.channel == 5 && send?.text == "x hello"
+    }
+    check("chat parse channel form does not swallow shout whisper me") {
+        val shout = ChatSend.parse("/shout hello")
+        val whisper = ChatSend.parse("/whisper hi")
+        val me = ChatSend.parse("/me waves")
+        shout?.kind == ChatKind.SHOUT && shout?.channel == 0 &&
+            whisper?.kind == ChatKind.WHISPER && whisper?.channel == 0 &&
+            me?.kind == ChatKind.EMOTE && me?.channel == 0 &&
+            me?.sentText == "/me waves"
+    }
+    check("chat channel send builds a reliable ChatFromViewer on that channel") {
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val send = ChatSend.parse("/5 hello")!!
+        val out = send.toOutgoing(chatOwn, session)
+        val r = out.let { WireReader(it.body) }
+        out.id == Msg.ChatFromViewer && out.reliable &&
+            r?.uuid() == chatOwn && r?.uuid() == session &&
+            r?.str2() == "hello" && r?.u8() == 1 && r?.s32() == 5
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

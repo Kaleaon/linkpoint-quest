@@ -144,6 +144,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
+import app.linkpoint.quest.xr.CHAT_CHANNEL_PUBLIC
 import app.linkpoint.quest.xr.CapturePermissions
 import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.CaptureSettingsItem
@@ -12865,10 +12866,15 @@ class QuestVrActivity : Activity() {
      * says so too. A sent line is logged at once (the
      * simulator's echo is deduped by the log) and the draft
      * clears — the wearer sees the line in the log, which is the
-     * confirmation. The send itself rides the circuit's
-     * thread-safe `send` (atomic sequence + channel), so the
-     * loop thread may call it; the log write is one volatile
-     * swap, like the region scope's own appends.
+     * confirmation. A channel send (M6 step 158 —
+     * docs/M6-CHAT-CHANNEL.md) logs no line — the simulator
+     * echoes nothing on a non-zero channel, so a logged line
+     * would claim a public line that was never said — and the
+     * view's status line reads "SENT ON CHANNEL n" instead,
+     * the dialog textbox's "SENT". The send itself rides the
+     * circuit's thread-safe `send` (atomic sequence + channel),
+     * so the loop thread may call it; the log write is one
+     * volatile swap, like the region scope's own appends.
      */
     private fun sendChatDraft() {
         val send = ChatSend.parse(chatDraft)
@@ -12883,16 +12889,25 @@ class QuestVrActivity : Activity() {
             chatStatusError = true
             return
         }
-        chatLog = chatLog.appendOwn(send, viewerSession?.avatarName ?: "")
-        // The chat log's per-account store (M6 step 153 —
-        // docs/M6-CHAT-LOG-PERSIST.md): write the log through
-        // on every append, so the next login re-reads exactly
-        // what this one recorded — a crash loses nothing.
-        viewerSession?.agentUuid?.let { saveChatLogExternal(it) }
+        if (send.channel != CHAT_CHANNEL_PUBLIC) {
+            // A channel send is script traffic, never public
+            // chat: the simulator echoes nothing, so there is
+            // no own line to log — the status line is the
+            // confirmation, the dialog textbox's "SENT".
+            chatStatus = "SENT ON CHANNEL ${send.channel}"
+            chatStatusError = false
+        } else {
+            chatLog = chatLog.appendOwn(send, viewerSession?.avatarName ?: "")
+            // The chat log's per-account store (M6 step 153 —
+            // docs/M6-CHAT-LOG-PERSIST.md): write the log through
+            // on every append, so the next login re-reads exactly
+            // what this one recorded — a crash loses nothing.
+            viewerSession?.agentUuid?.let { saveChatLogExternal(it) }
+            chatStatus = ""
+            chatStatusError = false
+        }
         chatDraft = ""
         chatCursor = 0
-        chatStatus = ""
-        chatStatusError = false
     }
 
     /**

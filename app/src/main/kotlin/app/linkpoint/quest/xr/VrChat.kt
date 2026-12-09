@@ -43,14 +43,17 @@ import java.util.UUID
  *   still shows.
  * - The log caps at [CHAT_MAX_LINES] lines, oldest dropped —
  *   a busy region never grows the log without bound.
- * - Send parsing interprets only the three commands this step
- *   knows — /shout, /whisper, /me — and passes anything else
+ * - Send parsing interprets the three commands this step
+ *   knows — /shout, /whisper, /me — plus the channel form
+ *   "/<digits> <text>", which sends the text on that channel
+ *   (Lumiya's SendLocalChatMessage rule — M6 step 158,
+ *   docs/M6-CHAT-CHANNEL.md) — and passes anything else
  *   through verbatim as SAY. The trunk's composer slash
  *   commands (/tp, /home, /follow — trunk c1c850b5) are viewer
  *   commands, not chat, and are NOT interpreted here: "/tp
  *   home" typed in VR goes out as the chat text "/tp home",
  *   which is what the wearer typed. A command with no text
- *   after it sends nothing.
+ *   after it sends nothing — including a bare "/5".
  *
  * NOT in this step: the chat panel view + composer (the VR
  * keyboard is tied to the login form's fields today, and the
@@ -221,7 +224,10 @@ data class ChatSend(
     /** What goes on the wire (an emote keeps its "/me " prefix). */
     val sentText: String get() = if (kind == ChatKind.EMOTE) "/me $text" else text
 
-    /** The ChatFromViewer message for this send (reliable, channel 0 = public chat). */
+    /** The ChatFromViewer message for this send (reliable;
+     * channel 0 is public chat; any other channel is script
+     * traffic — a channel send is never logged as an own line,
+     * see docs/M6-CHAT-CHANNEL.md). */
     fun toOutgoing(agentId: UUID, sessionId: UUID): Outgoing =
         Messages.chatFromViewer(agentId, sessionId, sentText, chatType, channel)
 
@@ -229,15 +235,18 @@ data class ChatSend(
         /**
          * Parse raw composer text into a send, or null when
          * there is nothing to send: blank text, or a known
-         * command with no text after it ("/shout", "/me").
-         * "/shout <text>" → SHOUT, "/whisper <text>" →
-         * WHISPER, "/me <text>" → EMOTE; anything else — plain
-         * text, or an unknown "/command ..." — goes out
-         * verbatim as SAY.
+         * command with no text after it ("/shout", "/me",
+         * "/5"). "/shout <text>" → SHOUT, "/whisper <text>" →
+         * WHISPER, "/me <text>" → EMOTE, "/<digits> <text>"
+         * → the text as SAY on that channel ([channelSendOf]);
+         * anything else — plain text, or an unknown
+         * "/command ..." — goes out verbatim as SAY.
          */
         fun parse(raw: String): ChatSend? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
+            channelSendOf(trimmed)?.let { return it }
+            if (isBareChannel(trimmed)) return null
             val (command, rest) = splitCommand(trimmed)
             return when (command) {
                 "/shout" -> rest?.let { ChatSend(it, ChatKind.SHOUT, CHAT_TYPE_SHOUT) }
@@ -245,6 +254,55 @@ data class ChatSend(
                 "/me" -> rest?.let { ChatSend(it, ChatKind.EMOTE, CHAT_TYPE_SAY) }
                 else -> ChatSend(trimmed, ChatKind.SAY, CHAT_TYPE_SAY)
             }
+        }
+
+        /**
+         * The channel form "/<digits> <text>" (M6 step 158 —
+         * docs/M6-CHAT-CHANNEL.md): Lumiya's
+         * SendLocalChatMessage rule — the leading digits
+         * after the slash are the channel, the rest is the
+         * text, sent as SAY on that channel. No space is
+         * needed after the digits ("/5hello" sends "hello"
+         * on channel 5); a bare "/5" sends nothing, the same
+         * empty-send rule as a bare "/shout" — enforced by
+         * [isBareChannel], since a null here also means "not
+         * a channel form" and would otherwise fall through
+         * to the verbatim SAY. A token with no
+         * digits after the slash ("/-1") or a number too big
+         * for an Int is not a channel form at all — null
+         * here, and the caller falls through to the verbatim
+         * SAY, exactly as Lumiya's failed parseInt leaves
+         * the text untouched on channel 0. A non-digit after
+         * the digits is just text: "/5x hello" sends
+         * "x hello" on channel 5.
+         */
+        private fun channelSendOf(trimmed: String): ChatSend? {
+            if (!trimmed.startsWith("/")) return null
+            var end = 1
+            while (end < trimmed.length && trimmed[end].isDigit()) end++
+            if (end == 1) return null
+            val channel = trimmed.substring(1, end).toIntOrNull() ?: return null
+            val text = trimmed.substring(end).trim()
+            if (text.isEmpty()) return null
+            return ChatSend(text, ChatKind.SAY, CHAT_TYPE_SAY, channel)
+        }
+
+        /**
+         * A bare channel form "/<digits>" with no text after
+         * it: [channelSendOf] returns null for it — the same
+         * empty-send rule as a bare "/shout" — but a null
+         * there also means "not a channel form", so without
+         * this check the caller would fall through to the
+         * verbatim SAY and send "/5" as public chat. A number
+         * too big for an Int is not a bare channel either —
+         * Lumiya's failed parseInt leaves it as public text.
+         */
+        private fun isBareChannel(trimmed: String): Boolean {
+            if (!trimmed.startsWith("/")) return false
+            var end = 1
+            while (end < trimmed.length && trimmed[end].isDigit()) end++
+            return end > 1 && end == trimmed.length &&
+                trimmed.substring(1, end).toIntOrNull() != null
         }
 
         /**

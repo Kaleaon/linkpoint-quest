@@ -1,6 +1,6 @@
 # M6 step 148 — the Transactions ledger's external-ingest path from VR
 
-Dec 8, 2026 (remote —). The step-147 doc's named next
+Dec 8, 2026 (remote 879a3f72). The step-147 doc's named next
 chunk — the external-ingest path design §14 U-21 names:
 records obtained outside the protocol merging into the
 ledger. The source that exists and is verifiable now is

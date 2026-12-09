@@ -128,6 +128,7 @@ import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionChange
 import app.linkpoint.quest.session.RegionConnect
+import app.linkpoint.quest.session.RegionConnectState
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.RegionLookup
@@ -310,11 +311,19 @@ import app.linkpoint.quest.xr.recordStatusAfterLanding
 import app.linkpoint.quest.xr.BuyNotice
 import app.linkpoint.quest.xr.ObjectBuyArm
 import app.linkpoint.quest.xr.ObjectBuyTap
+import app.linkpoint.quest.xr.ObjectTakeArm
+import app.linkpoint.quest.xr.ObjectTakeTap
 import app.linkpoint.quest.xr.PendingBuy
+import app.linkpoint.quest.xr.PendingTake
+import app.linkpoint.quest.xr.TakeNotice
+import app.linkpoint.quest.xr.TakeTickOutcome
 import app.linkpoint.quest.xr.buyNoticeLine
 import app.linkpoint.quest.xr.buyRefusal
 import app.linkpoint.quest.xr.buyVisible
 import app.linkpoint.quest.xr.classifyBuyNotice
+import app.linkpoint.quest.xr.takeNoticeLine
+import app.linkpoint.quest.xr.takeTickOutcome
+import app.linkpoint.quest.xr.takeVisible
 import app.linkpoint.quest.xr.validateBuy
 import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
@@ -1582,6 +1591,53 @@ class QuestVrActivity : Activity() {
      * listing it was armed on.
      */
     private var buyArm: ObjectBuyArm = ObjectBuyArm.EMPTY
+
+    /**
+     * The take arm on the object inspector (M6 object take,
+     * step 167): whether TAKE is latched and which object id
+     * is waiting for its confirming second tap. Loop-thread
+     * only, like the buy arm: the first TAKE tap arms it,
+     * the second confirms and sends. BACK, REFRESH, closing
+     * the inspector, opening another object, or a fresh
+     * login disarm it — a refresh re-asks the properties,
+     * so an armed confirm must not outlive the ownership it
+     * was armed on.
+     */
+    private var takeArm: ObjectTakeArm = ObjectTakeArm.EMPTY
+
+    /**
+     * The one take in flight (M6 object take, step 167 —
+     * docs/M6-OBJECT-TAKE.md): the object + name + region
+     * handle the frame tick must match before the wearer is
+     * told the take landed (the object leaving the live
+     * world snapshot, in the region the send went out in,
+     * while still connected). Volatile, like the pending
+     * buy: the loop thread writes it (the TAKE tap that
+     * sends, and the frame tick that confirms or drops it)
+     * and the loop thread reads it (the tick, the inspector
+     * pixels), one volatile write swapping the whole
+     * record. A fresh login clears it — a new account never
+     * confirms the old one's take. A take in flight does
+     * not block a buy or a gift (and neither blocks it):
+     * the take confirms on the snapshot, the others on
+     * their replies, so they cannot confuse each other.
+     */
+    @Volatile
+    private var pendingTake: PendingTake? = null
+
+    /**
+     * The last classified take notice (M6 object take,
+     * step 167): the confirmation of our own take — the
+     * flat status line composes its text from this at
+     * render time (the buy notice's discipline). Volatile,
+     * like the pending take: the loop thread writes it
+     * (the frame tick that confirms the take) and reads it
+     * (the status line). None (no notice) is the empty
+     * state — the line reads "" and the buy line stands
+     * alone. A fresh login clears it.
+     */
+    @Volatile
+    private var takeNotice: TakeNotice = TakeNotice.None
 
     /**
      * The pay arm on the profile view (M6 pay, step 49):
@@ -5593,6 +5649,15 @@ class QuestVrActivity : Activity() {
                     // (PAY dimmed then).
                     payVisible = payObjectVisible(objectInspect.payPriceFor(id)),
                     payInFlight = pendingObjectPayment?.objectId == id,
+                    // M6 step 167 — whether the wearer owns
+                    // this object (the TAKE button shows then,
+                    // taking BUY's rect), whether the take arm
+                    // is pending on it (the TAKE label reads
+                    // "TAKE?" then), and whether a take of it
+                    // is in flight (TAKE dimmed then).
+                    takeVisible = takeVisible(entry, viewerSession?.agentUuid),
+                    takePending = takeArm.pendingId == id,
+                    takeInFlight = pendingTake?.objectId == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -7943,7 +8008,7 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null)) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid))) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
                 ObjectInspectPanelHit.Hide -> {
@@ -7974,6 +8039,12 @@ class QuestVrActivity : Activity() {
                         // outlive the listing it was armed on:
                         // the buy arm disarms with the tap.
                         buyArm = buyArm.disarm()
+                        // M6 step 167 — a refresh re-asks the
+                        // properties, so an armed confirm must
+                        // not outlive the ownership it was
+                        // armed on: the take arm disarms with
+                        // the tap.
+                        takeArm = takeArm.disarm()
                         refreshObjectInspect()
                     }
                 }
@@ -7981,6 +8052,11 @@ class QuestVrActivity : Activity() {
                     val id = inspectObjectId
                     val entry = id?.let { objectInspect.entryFor(it) }
                     if (id != null && entry != null && buyVisible(entry)) buyFromInspect(id, entry)
+                }
+                ObjectInspectPanelHit.Take -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null && takeVisible(entry, viewerSession?.agentUuid)) takeFromInspect(id, entry)
                 }
                 ObjectInspectPanelHit.Pay -> {
                     val id = inspectObjectId
@@ -14756,6 +14832,10 @@ class QuestVrActivity : Activity() {
         // arm never carries a pending confirm into another
         // object's inspector.
         buyArm = buyArm.disarm()
+        // M6 step 167 — a new object is a new arm: the take
+        // arm never carries a pending confirm into another
+        // object's inspector.
+        takeArm = takeArm.disarm()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -14867,6 +14947,46 @@ class QuestVrActivity : Activity() {
                 inspectStatusError = error
                 inspectRequestedAtMs = 0
                 inspectObjectId?.let { objectInspect = objectInspect.markFailed(it) }
+            }
+        }
+    }
+
+    /**
+     * Confirms or drops a take in flight (M6 object take,
+     * step 167 — docs/M6-OBJECT-TAKE.md) — frame-loop
+     * thread, on the frame loop's `onFrameTick` hook, beside
+     * the record-request tick. The grid sends no reply for
+     * a take, so the tick watches the live world snapshot:
+     * the sim's derez drops the object id, and the drop is
+     * the confirmation — but only while still connected in
+     * the region the send went out in. A region change or a
+     * dropped connection drops the pending take silently
+     * instead: the new region's snapshot never carries the
+     * old id, and a stale snapshot confirms nothing. A
+     * confirmed take writes its notice (the flat status
+     * line reads it at render time) and, when the
+     * inspector is still open on the object, its status
+     * line too — the UI-thread rewrite is the buy
+     * confirmation's idiom.
+     */
+    private fun onTakeTick() {
+        val pending = pendingTake ?: return
+        val connected = regionConnect?.state == RegionConnectState.CONNECTED
+        val regionMatches = regionConnect?.region?.regionHandle == pending.regionHandle
+        val snapshotHasObject = viewerSession?.snapshotProvider?.snapshot()?.objects
+            ?.any { it.fullId == pending.objectId } ?: false
+        when (takeTickOutcome(pending, snapshotHasObject, connected, regionMatches)) {
+            TakeTickOutcome.None -> return
+            TakeTickOutcome.Dropped -> {
+                pendingTake = null
+            }
+            TakeTickOutcome.Confirmed -> {
+                pendingTake = null
+                takeNotice = TakeNotice.Confirmed(pending.name)
+                runOnUiThread {
+                    showTakeOnInspect(takeNotice, pending.objectId)
+                    renderStatus()
+                }
             }
         }
     }
@@ -15308,6 +15428,8 @@ class QuestVrActivity : Activity() {
         inspectStatus = ""
         // M6 step 95 — the buy arm goes with the view.
         buyArm = buyArm.disarm()
+        // M6 step 167 — the take arm goes with the view.
+        takeArm = takeArm.disarm()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -15391,6 +15513,71 @@ class QuestVrActivity : Activity() {
                 pendingBuy = PendingBuy(objectId, entry.ownerId, tap.price, entry.name)
                 buyArm = buyArm.disarm()
                 inspectStatus = "BUYING L$ ${tap.price}..."
+                inspectStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Takes the open inspector's object into our own
+     * inventory (M6 object take, step 167 —
+     * docs/M6-OBJECT-TAKE.md) — loop thread. The TAKE tap
+     * of the inspector: the button shows only while the
+     * wearer owns the object (the dispatch guards on the
+     * same rule), and a take already in flight refuses
+     * with "TAKE IN FLIGHT" (one take at a time — the
+     * confirmation match needs it; a gift or a buy in
+     * flight does not block a take — the take confirms on
+     * the snapshot, the others on their replies). The local
+     * id is resolved fresh from the live world snapshot by
+     * the object's full id at send time — a tap's local id
+     * goes stale on a region crossing — and a snapshot
+     * that no longer carries the object refuses "OBJECT
+     * GONE", sending nothing. A sent take records the
+     * pending take (object + name + region handle — the
+     * frame tick's confirmation match), disarms, and says
+     * "TAKING..." — the confirmation itself arrives on the
+     * frame tick, when the object leaves the snapshot, and
+     * rewrites the status (and the flat line) from there.
+     * A send with nowhere to go (not connected) stays
+     * armed too. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it.
+     */
+    private fun takeFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        if (pendingTake != null) {
+            inspectStatus = "TAKE IN FLIGHT"
+            inspectStatusError = true
+            return
+        }
+        val (arm, tap) = takeArm.tap(objectId)
+        takeArm = arm
+        when (tap) {
+            ObjectTakeTap.NotArmed -> return
+            is ObjectTakeTap.FirstTap -> {
+                inspectStatus = "TAKE — TAP AGAIN"
+                inspectStatusError = false
+            }
+            is ObjectTakeTap.Confirm -> {
+                val regionHandle = regionConnect?.region?.regionHandle
+                val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+                    ?.firstOrNull { it.fullId == objectId }?.localId
+                if (localId == null || regionHandle == null) {
+                    inspectStatus = "OBJECT GONE"
+                    inspectStatusError = true
+                    return
+                }
+                val sent = regionConnect?.takeObject(
+                    localId,
+                    groupId = activeGroup.activeId ?: UUID(0, 0),
+                ) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                pendingTake = PendingTake(objectId, entry.name, regionHandle)
+                takeArm = takeArm.disarm()
+                inspectStatus = "TAKING..."
                 inspectStatusError = false
             }
         }
@@ -17437,6 +17624,23 @@ class QuestVrActivity : Activity() {
         if (!inspectOpen || inspectObjectId != objectId) return
         inspectStatus = buyNoticeLine(notice) ?: ""
         inspectStatusError = notice is BuyNotice.Failed
+    }
+
+    /**
+     * Writes a classified take notice onto the object
+     * inspector's status line (M6, step 167) — UI thread
+     * only. Only when the inspector is open on the object
+     * the notice names: a confirmation landing while
+     * another object's inspector is up (or none is) stays
+     * on the flat status line only, never on the wrong
+     * object's view. The name rides the pending take (the
+     * name as the wearer saw it when they confirmed), so
+     * no lookup is needed.
+     */
+    private fun showTakeOnInspect(notice: TakeNotice, objectId: UUID) {
+        if (!inspectOpen || inspectObjectId != objectId) return
+        inspectStatus = takeNoticeLine(notice) ?: ""
+        inspectStatusError = false
     }
 
     /**
@@ -19754,6 +19958,11 @@ class QuestVrActivity : Activity() {
         // its confirmation still lands on the flat status
         // line).
         buyArm = buyArm.disarm()
+        // M6 step 167 — the take arm goes with the view (a
+        // take in flight, already sent, is untouched — its
+        // confirmation still lands on the flat status line
+        // from the frame tick).
+        takeArm = takeArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // The pay arm goes with the profile (M6 step 49) —
@@ -20398,6 +20607,7 @@ class QuestVrActivity : Activity() {
             balanceLine() +
             payLine() +
             buyLine() +
+            takeLine() +
             objectPayLine() +
             chatLine() +
             imLine() +
@@ -20732,6 +20942,18 @@ class QuestVrActivity : Activity() {
      */
     private fun buyLine(): String {
         val line = buyNoticeLine(buyNotice) ?: return ""
+        return " — $line"
+    }
+
+    /**
+     * " — TAKEN Oak Table" after a take confirms (M6 object
+     * take, step 167 — docs/M6-OBJECT-TAKE.md), or "" with no
+     * take notice — the buy line's discipline: the line
+     * stands until the next notice or a fresh login — a take
+     * is account history, not a momentary event.
+     */
+    private fun takeLine(): String {
+        val line = takeNoticeLine(takeNotice) ?: return ""
         return " — $line"
     }
 
@@ -21624,7 +21846,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -22535,6 +22757,15 @@ class QuestVrActivity : Activity() {
                         pendingBuy = null
                         buyNotice = BuyNotice.Other
                         buyArm = buyArm.disarm()
+                        // A take in flight and its notice go
+                        // with it too (M6 step 167): a new
+                        // account never confirms the old one's
+                        // take, and the take arm disarms with
+                        // the inspector — the inspector itself
+                        // closes with the panel above.
+                        pendingTake = null
+                        takeNotice = TakeNotice.None
+                        takeArm = takeArm.disarm()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

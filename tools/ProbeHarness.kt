@@ -692,6 +692,16 @@ import app.linkpoint.quest.xr.buyRefusal
 import app.linkpoint.quest.xr.buyVisible
 import app.linkpoint.quest.xr.classifyBuyNotice
 import app.linkpoint.quest.xr.validateBuy
+import app.linkpoint.quest.xr.TAKE_DESTINATION
+import app.linkpoint.quest.xr.ObjectTakeArm
+import app.linkpoint.quest.xr.ObjectTakeTap
+import app.linkpoint.quest.xr.PendingTake
+import app.linkpoint.quest.xr.TakeNotice
+import app.linkpoint.quest.xr.TakeTickOutcome
+import app.linkpoint.quest.xr.takeLabel
+import app.linkpoint.quest.xr.takeNoticeLine
+import app.linkpoint.quest.xr.takeTickOutcome
+import app.linkpoint.quest.xr.takeVisible
 import app.linkpoint.quest.xr.ObjectPayNotice
 import app.linkpoint.quest.xr.ObjectPayPanelHit
 import app.linkpoint.quest.xr.ObjectPayPanelLayout
@@ -39991,6 +40001,213 @@ fun main(args: Array<String>) {
         )
         formCount(withStatus, 1024, 0, 460, 1024, 52, 203, 213, 225) > 0 &&
             formCount(withoutStatus, 1024, 0, 460, 1024, 52, 203, 213, 225) == 0
+    }
+
+    // --- 221. M6, take an object into inventory from the
+    // inspector, step 167 (docs/M6-OBJECT-TAKE.md): the
+    // inspector could buy an object and pay one, but the
+    // wearer's own objects had no action — a chair the
+    // wearer built could only be left where it stood. TAKE
+    // shows for an object the wearer owns, takes BUY's
+    // rect (buying our own object is refused anyway), and
+    // sends the grid's DeRezObject with the take
+    // destination; the object's leaving the world snapshot
+    // confirms it.
+    val takeSelfId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    val takeOtherId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+    val takeObjectId = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    val ownListed = ObjectInspectEntry(
+        objectId = takeObjectId, ownerId = takeSelfId, groupId = UUID(0, 0),
+        name = "Oak Table", description = "", saleType = 1, salePrice = 250,
+    )
+    val othersListed = ownListed.copy(ownerId = takeOtherId)
+    check("the take destination is 4, Lumiya's DRD_TAKE_INTO_AGENT_INVENTORY") {
+        TAKE_DESTINATION == 4
+    }
+    check("deRezObject is a reliable Low 291 with Lumiya's field order, 88 body bytes") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.deRezObject(
+            agent, session, listOf(7),
+            destination = TAKE_DESTINATION, groupId = buyGroupId,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.DeRezObject && out.reliable && out.body.size == 88 &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == buyGroupId && r.u8() == TAKE_DESTINATION &&
+            r.uuid() == UUID(0, 0) && r.uuid() != UUID(0, 0) &&
+            r.u8() == 1 && r.u8() == 0 && r.u8() == 1 && r.u32() == 7L &&
+            r.remaining == 0
+    }
+    check("deRezObject defaults the group and destination folder to the zero UUID, Lumiya's no-group shape") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.deRezObject(agent, session, listOf(7))
+        val r = WireReader(out.body)
+        r.uuid(); r.uuid()
+        r.uuid() == UUID(0, 0) && r.u8() == TAKE_DESTINATION &&
+            r.uuid() == UUID(0, 0) && out.body.size == 88
+    }
+    check("takeObject sends a reliable DeRezObject and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.takeObject(7, buyGroupId)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.DeRezObject }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 88 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == buyGroupId && r?.u8() == TAKE_DESTINATION &&
+            r?.uuid() == UUID(0, 0) && r?.uuid() != UUID(0, 0) &&
+            r?.u8() == 1 && r?.u8() == 0 && r?.u8() == 1 &&
+            r?.u32() == 7L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.takeObject(7, buyGroupId)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("TAKE shows exactly for an object the wearer owns") {
+        takeVisible(ownListed, takeSelfId) &&
+            takeVisible(ownListed.copy(saleType = 0), takeSelfId) &&
+            !takeVisible(othersListed, takeSelfId) &&
+            !takeVisible(null, takeSelfId) &&
+            !takeVisible(ownListed, null) &&
+            !takeVisible(ownListed, takeOtherId)
+    }
+    check("the take arm starts disarmed and a tap arms it with the object pending") {
+        val arm = ObjectTakeArm.EMPTY
+        val (armed, tap) = arm.tap(takeObjectId)
+        !arm.armed && arm.pendingId == null &&
+            tap == ObjectTakeTap.FirstTap(takeObjectId) &&
+            armed.armed && armed.pendingId == takeObjectId
+    }
+    check("a second tap on the same object confirms the take") {
+        val (pending, _) = ObjectTakeArm.EMPTY.tap(takeObjectId)
+        val (_, tap) = pending.tap(takeObjectId)
+        tap == ObjectTakeTap.Confirm(takeObjectId)
+    }
+    check("a tap on a different object re-targets the pending mark") {
+        val otherId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        val (pending, _) = ObjectTakeArm.EMPTY.tap(takeObjectId)
+        val (retargeted, tap) = pending.tap(otherId)
+        tap == ObjectTakeTap.FirstTap(otherId) &&
+            retargeted.pendingId == otherId && retargeted.armed
+    }
+    check("clearPending clears only the pending mark and the arm stands") {
+        val (pending, _) = ObjectTakeArm.EMPTY.tap(takeObjectId)
+        val cleared = pending.clearPending()
+        cleared.armed && cleared.pendingId == null
+    }
+    check("disarm drops the arm and the pending mark") {
+        val (pending, _) = ObjectTakeArm.EMPTY.tap(takeObjectId)
+        pending.disarm() == ObjectTakeArm.EMPTY
+    }
+    check("the TAKE label gains ? while the arm is pending") {
+        takeLabel(false) == "TAKE" && takeLabel(true) == "TAKE?"
+    }
+    check("the take notice names the object, and a blank name reads OBJECT") {
+        takeNoticeLine(TakeNotice.Confirmed("Oak Table")) == "TAKEN Oak Table" &&
+            takeNoticeLine(TakeNotice.Confirmed("")) == "TAKEN OBJECT" &&
+            takeNoticeLine(TakeNotice.None) == null
+    }
+    check("the tick confirms when the object leaves the snapshot in the same region, still connected") {
+        val pending = PendingTake(takeObjectId, "Oak Table", 1234L)
+        takeTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = true) ==
+            TakeTickOutcome.Confirmed
+    }
+    check("the tick stands while the object still stands in the snapshot") {
+        val pending = PendingTake(takeObjectId, "Oak Table", 1234L)
+        takeTickOutcome(pending, snapshotHasObject = true, connected = true, regionMatches = true) ==
+            TakeTickOutcome.None
+    }
+    check("the tick drops the pending take on a region change or a dropped connection, never confirming") {
+        val pending = PendingTake(takeObjectId, "Oak Table", 1234L)
+        takeTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = false) ==
+            TakeTickOutcome.Dropped &&
+            takeTickOutcome(pending, snapshotHasObject = false, connected = false, regionMatches = true) ==
+            TakeTickOutcome.Dropped &&
+            takeTickOutcome(pending, snapshotHasObject = false, connected = false, regionMatches = false) ==
+            TakeTickOutcome.Dropped
+    }
+    check("the tick is a no-op with no take pending") {
+        takeTickOutcome(null, snapshotHasObject = false, connected = true, regionMatches = true) ==
+            TakeTickOutcome.None
+    }
+    check("inspector layout: TAKE wins BUY's rect while it shows, and BUY still maps while it hides") {
+        val buy = ObjectInspectPanelLayout.buyButton
+        ObjectInspectPanelLayout.hitAt(
+            buy.x + buy.w / 2, buy.y + buy.h / 2,
+            buyVisible = true, takeVisible = true,
+        ) == ObjectInspectPanelHit.Take &&
+            ObjectInspectPanelLayout.hitAt(
+                buy.x + buy.w / 2, buy.y + buy.h / 2,
+                buyVisible = true, takeVisible = false,
+            ) == ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(
+                ObjectInspectPanelLayout.refreshButtonHalf.x +
+                    ObjectInspectPanelLayout.refreshButtonHalf.w / 2,
+                ObjectInspectPanelLayout.refreshButtonHalf.y +
+                    ObjectInspectPanelLayout.refreshButtonHalf.h / 2,
+                buyVisible = true, takeVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector layout: TAKE wins BUY's third while TAKE and PAY both show") {
+        val buyThird = ObjectInspectPanelLayout.buyButtonThird
+        val payThird = ObjectInspectPanelLayout.payButtonThird
+        val refreshThird = ObjectInspectPanelLayout.refreshButtonThird
+        ObjectInspectPanelLayout.hitAt(
+            buyThird.x + buyThird.w / 2, buyThird.y + buyThird.h / 2,
+            buyVisible = true, payVisible = true, takeVisible = true,
+        ) == ObjectInspectPanelHit.Take &&
+            ObjectInspectPanelLayout.hitAt(
+                payThird.x + payThird.w / 2, payThird.y + payThird.h / 2,
+                buyVisible = true, payVisible = true, takeVisible = true,
+            ) == ObjectInspectPanelHit.Pay &&
+            ObjectInspectPanelLayout.hitAt(
+                refreshThird.x + refreshThird.w / 2, refreshThird.y + refreshThird.h / 2,
+                buyVisible = true, payVisible = true, takeVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector render: TAKE is teal in BUY's slot while it shows, and the band halves like BUY's") {
+        val take = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ObjectInspectPanelLayout.buyButton, 1024, 512)
+        // (512, 442) is the 24 px gap between the halves:
+        // background while TAKE shows, REFRESH teal while it
+        // hides and the band stays whole.
+        formIs(formPx(take, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            !formIs(formPx(take, 1024, 512, 442), 45, 212, 191)
+    }
+    check("inspector render: TAKE is lit while the arm is pending and dimmed while a take is in flight") {
+        val pending = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true, takePending = true),
+            1024, 512,
+        )
+        val inFlight = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true, takeInFlight = true),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ObjectInspectPanelLayout.buyButton, 1024, 512)
+        formIs(formPx(pending, 1024, bx + 3, by + 2), 94, 234, 212) &&
+            formIs(formPx(inFlight, 1024, bx + 3, by + 2), 24, 90, 84) &&
+            !pending.contentEquals(inFlight)
+    }
+    check("inspector render: BUY hides while TAKE shows — the same listed own object draws a different label") {
+        val take = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true),
+            1024, 512,
+        )
+        val buy = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed),
+            1024, 512,
+        )
+        !take.contentEquals(buy)
     }
 
     println()

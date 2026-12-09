@@ -82,6 +82,17 @@ import kotlin.math.max
  * draws only while a record stands — without one there is
  * no object to hide.
  *
+ * Step 167 (docs/M6-OBJECT-TAKE.md) adds TAKE for an object
+ * the wearer owns: it takes BUY's rect (the band's buy
+ * slot — the same halves / thirds the band already knows)
+ * and BUY hides while it shows, because buying our own
+ * object is refused anyway ("CANNOT BUY YOUR OWN", step
+ * 95), so hiding BUY loses nothing and no rect moves for
+ * it. The label reads "TAKE" and gains "?" while the arm
+ * is pending, the button dims while a take of this object
+ * is in flight. An object owned by someone else never
+ * shows TAKE, however its masks read.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -151,6 +162,17 @@ data class ObjectInspectPanelState(
     /** While a payment to this object is in flight (M6 step 109 — PAY dimmed then). */
     val payInFlight: Boolean = false,
     /**
+     * While the wearer owns this object (M6 step 167 — the
+     * TAKE button shows then, taking BUY's rect, and BUY
+     * hides; the activity computes it from the entry's
+     * owner id against our own id).
+     */
+    val takeVisible: Boolean = false,
+    /** While the take arm is pending on this object (M6 step 167 — the TAKE label reads "TAKE?" then). */
+    val takePending: Boolean = false,
+    /** While a take of this object is in flight (M6 step 167 — TAKE dimmed and inert then). */
+    val takeInFlight: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -158,7 +180,7 @@ data class ObjectInspectPanelState(
     val hidden: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), or HIDE (M6 step 150). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), or HIDE (M6 step 150). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -188,6 +210,16 @@ sealed interface ObjectInspectPanelHit {
      * dimmed while a payment to this object is in flight.
      */
     object Pay : ObjectInspectPanelHit
+    /**
+     * TAKE — takes this object into our own inventory (M6
+     * step 167): the first tap arms the two-tap take arm
+     * (the label gains "?", the button lights), the second
+     * confirms and sends the DeRezObject. Drawn only while
+     * the wearer owns the object ([takeVisible]) — in
+     * BUY's rect, so BUY hides while TAKE shows — dimmed
+     * and inert while a take of this object is in flight.
+     */
+    object Take : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -342,18 +374,24 @@ object ObjectInspectPanelLayout {
      * takes the right third, BUY the middle, REFRESH the
      * left; while PAY shows alone, it takes BUY's right
      * half and REFRESH the left; while it hides, the band
-     * is as before. [hideVisible] is whether a record
-     * stands: while it hides, the title-row button is not
-     * drawn and a tap there is no hit. A non-finite UV is
-     * no hit, never a crash.
+     * is as before. [takeVisible] is the [takeVisible] rule
+     * for the open entry: while TAKE shows it takes BUY's
+     * rect in every band layout — the halves and the thirds
+     * — and the tap reads Take instead of Buy, so BUY never
+     * answers a tap on a button that is not drawn; while it
+     * hides, the band is as before. [hideVisible] is whether
+     * a record stands: while it hides, the title-row button
+     * is not drawn and a tap there is no hit. A non-finite UV
+     * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
-        if (buyVisible && payVisible) {
+        val actionShows = takeVisible || buyVisible
+        if (actionShows && payVisible) {
             if (payButtonThird.contains(u, v)) return ObjectInspectPanelHit.Pay
-            if (buyButtonThird.contains(u, v)) return ObjectInspectPanelHit.Buy
+            if (buyButtonThird.contains(u, v)) return if (takeVisible) ObjectInspectPanelHit.Take else ObjectInspectPanelHit.Buy
             if (refreshButtonThird.contains(u, v)) return ObjectInspectPanelHit.Refresh
             return null
         }
@@ -362,8 +400,8 @@ object ObjectInspectPanelLayout {
             if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
             return null
         }
-        if (buyVisible) {
-            if (buyButton.contains(u, v)) return ObjectInspectPanelHit.Buy
+        if (actionShows) {
+            if (buyButton.contains(u, v)) return if (takeVisible) ObjectInspectPanelHit.Take else ObjectInspectPanelHit.Buy
             if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
             return null
         }
@@ -534,14 +572,20 @@ fun renderObjectInspectPanelPixels(
     // before. While PAY shows too (M6 step 109) the band
     // thirds — REFRESH left, BUY middle, PAY right — and
     // while PAY shows alone it takes BUY's right half.
+    // While TAKE shows (M6 step 167) it takes BUY's slot
+    // in every band layout, so the band halves and thirds
+    // exactly as with BUY — only the label in the slot
+    // changes.
     val buyShows = buyVisible(state.entry)
+    val takeShows = state.takeVisible
+    val actionShows = takeShows || buyShows
     val payShows = state.payVisible
     val refreshRect = when {
-        buyShows && payShows -> ObjectInspectPanelLayout.refreshButtonThird
-        buyShows || payShows -> ObjectInspectPanelLayout.refreshButtonHalf
+        actionShows && payShows -> ObjectInspectPanelLayout.refreshButtonThird
+        actionShows || payShows -> ObjectInspectPanelLayout.refreshButtonHalf
         else -> ObjectInspectPanelLayout.refreshButton
     }
-    val buyRect = if (buyShows && payShows) {
+    val buyRect = if (actionShows && payShows) {
         ObjectInspectPanelLayout.buyButtonThird
     } else {
         ObjectInspectPanelLayout.buyButton
@@ -571,16 +615,19 @@ fun renderObjectInspectPanelPixels(
     drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
 
     // BUY (M6 step 95): the right half of the band, drawn
-    // only while the grid lists the object. Teal while idle,
-    // lit while the arm is pending (the inventory arms' rule
-    // — the wearer sees the arm is live before tapping it to
-    // confirm), dimmed while a purchase of this object is in
-    // flight — the tap is inert then (the activity's dispatch
-    // guards on the same in-flight flag), so the button never
-    // promises a send it will not make. The label carries the
-    // listing's price, and "?" while the arm is pending, so
-    // the confirm's price is the price on the button.
-    if (buyShows) {
+    // only while the grid lists the object — and never while
+    // TAKE shows (M6 step 167): TAKE takes this slot for an
+    // object we own, and buying our own object is refused
+    // anyway. Teal while idle, lit while the arm is pending
+    // (the inventory arms' rule — the wearer sees the arm
+    // is live before tapping it to confirm), dimmed while a
+    // purchase of this object is in flight — the tap is
+    // inert then (the activity's dispatch guards on the same
+    // in-flight flag), so the button never promises a send
+    // it will not make. The label carries the listing's
+    // price, and "?" while the arm is pending, so the
+    // confirm's price is the price on the button.
+    if (buyShows && !takeShows) {
         val label = buyLabel(state.entry, state.buyPendingPrice) ?: ""
         val (bx2, by2, bw2, bh2) = intArrayOf(
             (buyRect.x * width).toInt(),
@@ -600,6 +647,39 @@ fun renderObjectInspectPanelPixels(
         }
         val buyY = by2 + (bh2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, bx2 + bw2 / 2, buyY, BUTTON_TEXT)
+    }
+
+    // TAKE (M6 step 167): BUY's slot — the right half of
+    // the band, or the middle third while PAY shows too —
+    // drawn only while the wearer owns the object. Teal
+    // while idle, lit while the arm is pending (the
+    // inventory arms' rule), dimmed while a take of this
+    // object is in flight — the tap is inert then (the
+    // activity's dispatch guards on the same in-flight
+    // flag), so the button never promises a send it will
+    // not make. The label is plain "TAKE", and "TAKE?"
+    // while the arm is pending, so the confirm's tap is
+    // the tap on the button.
+    if (takeShows) {
+        val label = takeLabel(state.takePending)
+        val (tx2, ty2, tw2, th2) = intArrayOf(
+            (buyRect.x * width).toInt(),
+            (buyRect.y * height).toInt(),
+            (buyRect.w * width).toInt(),
+            (buyRect.h * height).toInt(),
+        )
+        val takeHovered = state.hover?.let { buyRect.contains(it.u, it.v) } ?: false
+        val takeFill = when {
+            state.takeInFlight -> BUTTON_FILL_BUSY
+            state.takePending || takeHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx2, ty2, tw2, th2, takeFill)
+        if (takeHovered && !state.takeInFlight) {
+            drawRectOutline(pixels, width, height, tx2, ty2, tw2, th2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val takeY = ty2 + (th2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, tx2 + tw2 / 2, takeY, BUTTON_TEXT)
     }
 
     // PAY (M6 step 109): the right third of the band while

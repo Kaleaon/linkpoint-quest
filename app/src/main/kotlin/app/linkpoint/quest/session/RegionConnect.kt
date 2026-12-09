@@ -68,6 +68,7 @@ import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
+import app.linkpoint.quest.xr.TAKE_DESTINATION
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
@@ -4499,6 +4500,36 @@ class RegionConnect(
             Messages.objectBuy(
                 agentId(), sessionId(), localId, saleType, salePrice,
                 categoryId = categoryId, groupId = groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Take an object into our own inventory (M6 step 167 —
+     * docs/M6-OBJECT-TAKE.md): a reliable DeRezObject
+     * (Low 291) with destination 4 (Take to Inventory —
+     * Lumiya's DRD_TAKE_INTO_AGENT_INVENTORY, verified
+     * field-for-field against Lumiya's `SLAgentCircuit
+     * .DerezObject`: the active group id, the zero-UUID
+     * destination folder, a fresh random transaction id,
+     * PacketCount 1, PacketNumber 0, one ObjectData block
+     * carrying the object's LOCAL id). The caller owns
+     * the take state (the activity records the pending
+     * take only after this returns true, so a failed send
+     * never reads as taken, and resolves the local id
+     * fresh from the live snapshot before calling — a
+     * tap's local id goes stale on a region crossing).
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun takeObject(localId: Long, groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.deRezObject(
+                agentId(), sessionId(), listOf(localId),
+                destination = TAKE_DESTINATION, groupId = groupId,
             ),
         )
         return true

@@ -387,13 +387,23 @@ import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.TYPING_TIMEOUT_MS
 import app.linkpoint.quest.xr.VrTyping
 import app.linkpoint.quest.xr.OFFER_MAX_ENTRIES
+import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.OfferAnswerState
 import app.linkpoint.quest.xr.OfferSend
 import app.linkpoint.quest.xr.VrOfferLog
+import app.linkpoint.quest.xr.parseOfferEntries
+import app.linkpoint.quest.xr.restoredOfferLog
+import app.linkpoint.quest.xr.serializeOfferEntry
+import app.linkpoint.quest.xr.serializeOfferLog
 import app.linkpoint.quest.xr.FRIEND_MAX_ENTRIES
 import app.linkpoint.quest.xr.FriendAnswerState
 import app.linkpoint.quest.xr.FriendSend
+import app.linkpoint.quest.xr.FriendshipOfferEntry
 import app.linkpoint.quest.xr.VrFriendLog
+import app.linkpoint.quest.xr.parseFriendEntries
+import app.linkpoint.quest.xr.restoredFriendLog
+import app.linkpoint.quest.xr.serializeFriendEntry
+import app.linkpoint.quest.xr.serializeFriendLog
 import app.linkpoint.quest.xr.CALLING_CARD_FOLDER_TYPE
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
@@ -727,6 +737,10 @@ import app.linkpoint.quest.xr.GroupInvitePanelMode
 import app.linkpoint.quest.xr.GroupInvitePanelState
 import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.VrGroupInviteLog
+import app.linkpoint.quest.xr.parseGroupInviteEntries
+import app.linkpoint.quest.xr.restoredGroupInviteLog
+import app.linkpoint.quest.xr.serializeGroupInviteEntry
+import app.linkpoint.quest.xr.serializeGroupInviteLog
 import app.linkpoint.quest.xr.VrGroupProfiles
 import app.linkpoint.quest.xr.listedInvites
 import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
@@ -39200,6 +39214,286 @@ fun main(args: Array<String>) {
         ChatPanelLayout.itemAt(0.668f, 0.8086f) == ChatPanelItem.BALANCE &&
             ChatPanelLayout.itemAt(0.62f, 0.8086f) == ChatPanelItem.BALANCE &&
             ChatPanelLayout.rect(ChatPanelItem.BALANCE) == ChatPanelLayout.balanceButton
+    }
+
+    // --- 216. M6, the offer logs persist per account across logins, step 162
+    // (docs/M6-OFFER-LOG-PERSIST.md): the step-153/154 shape for the
+    // three durable decision logs — inventory offers, friendship offers,
+    // group invitations — one `|`-separated line per entry, arrival
+    // order, capped at each log's 20. The answer state stands across
+    // logins, so a re-delivered offer for an answered session is
+    // dropped and the answer can never be sent twice; the unanswered
+    // count stays live, because a restored offer is an open decision,
+    // not history (the chat rule does not apply here). Teleport lures
+    // stay session-only — a lure is a live invitation, not a durable
+    // decision — so there is no lure store to check.
+    check("offer log store serializes nine fields and round-trips the bucket and the answer") {
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).markAnswered(offerSession, false)
+        val entry = log.entries.values.single()
+        val stored = serializeOfferEntry(entry)
+        stored.count { it == '|' } == 8 &&
+            parseOfferEntries(stored) == listOf(entry) &&
+            restoredOfferLog(parseOfferEntries(serializeOfferLog(log))) == log
+    }
+    check("offer log store carries a null object id as an empty field") {
+        val entry = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, null, offerSession),
+            chatOwn,
+        ).entries.values.single()
+        val stored = serializeOfferEntry(entry)
+        entry.objectId == null &&
+            stored.split("|")[5].isEmpty() &&
+            parseOfferEntries(stored) == listOf(entry)
+    }
+    check("offer log store drops a line with the wrong field count, a bad UUID, a bad asset type and a bad answer, keeping the good line") {
+        val good = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).entries.values.single()
+        val text = listOf(
+            serializeOfferEntry(good),
+            "only-two|fields",
+            "$offerSession|$chatOther|UHlu|YSBnaWZ0|not-a-number||false|AA==|PENDING",
+            "not-a-uuid|$chatOther|UHlu|YSBnaWZ0|6||false|AA==|PENDING",
+            "$offerSession|$chatOther|UHlu|YSBnaWZ0|6||false|AA==|MAYBE",
+        ).joinToString("\n")
+        parseOfferEntries(text) == listOf(good)
+    }
+    check("offer log store caps at twenty entries on serialize and on parse") {
+        val entries = (1..21).map { i ->
+            InventoryOfferEntry(
+                sessionId = UUID(0, i.toLong()),
+                fromId = chatOther,
+                fromName = "Pyn",
+                text = "gift $i",
+                assetType = 6,
+                objectId = offerItem,
+                isTaskOffer = false,
+                bucket = Messages.encodeInventoryOfferBucket(6, offerItem),
+            )
+        }
+        val log = VrOfferLog(
+            entries = entries.associateBy { it.sessionId },
+            latestSessionId = entries.last().sessionId,
+        )
+        val stored = serializeOfferLog(log)
+        val parsed = parseOfferEntries(stored)
+        stored.lines().size == OFFER_MAX_ENTRIES &&
+            parsed.size == OFFER_MAX_ENTRIES &&
+            parsed.first().sessionId == UUID(0, 2L) &&
+            parsed.last().sessionId == UUID(0, 21L)
+    }
+    check("restored offer log keeps the answer state, the latest pointer and the live unanswered count") {
+        val offered = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val offered2 = offered.appendIncoming(
+            offerIncoming("Sen", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "another", 6, offerItem, offerSession2),
+            chatOwn,
+        ).markAnswered(offerSession, true)
+        val restored = restoredOfferLog(parseOfferEntries(serializeOfferLog(offered2)))
+        restored == offered2 && restored.latestSessionId == offerSession2 &&
+            restored.totalUnanswered == 1 &&
+            restored.entry(offerSession)?.answer == OfferAnswerState.ACCEPTED
+    }
+    check("a re-delivered offer for a restored answered session is dropped, so the answer stands across logins") {
+        val offered = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        ).markAnswered(offerSession, false)
+        val restored = restoredOfferLog(parseOfferEntries(serializeOfferLog(offered)))
+        val after = restored.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        after == restored && after.entry(offerSession)?.answer == OfferAnswerState.DECLINED
+    }
+    check("a re-offer for a restored unanswered session refreshes it") {
+        val offered = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        val restored = restoredOfferLog(parseOfferEntries(serializeOfferLog(offered)))
+        val after = restored.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a better gift", 6, offerItem, offerSession),
+            chatOwn,
+        )
+        after.entry(offerSession)?.text == "a better gift" &&
+            after.entry(offerSession)?.answer == OfferAnswerState.PENDING &&
+            after.totalUnanswered == 1
+    }
+    check("offer log store reads a blank store as no entries and writes an empty log as an empty string") {
+        parseOfferEntries("") == emptyList<InventoryOfferEntry>() &&
+            parseOfferEntries("   \n  ") == emptyList<InventoryOfferEntry>() &&
+            serializeOfferLog(VrOfferLog.EMPTY) == ""
+    }
+    check("friend log store serializes five fields and round-trips the answer") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn,
+        ).markAnswered(offerSession, true)
+        val entry = log.entries.values.single()
+        val stored = serializeFriendEntry(entry)
+        stored.count { it == '|' } == 4 &&
+            parseFriendEntries(stored) == listOf(entry) &&
+            restoredFriendLog(parseFriendEntries(serializeFriendLog(log))) == log
+    }
+    check("friend log store drops a line with the wrong field count, a bad UUID and a bad answer, keeping the good line") {
+        val good = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn,
+        ).entries.values.single()
+        val text = listOf(
+            serializeFriendEntry(good),
+            "only-two|fields",
+            "not-a-uuid|$chatOther|UHlu|aGVsbG8=|PENDING",
+            "$offerSession|$chatOther|UHlu|aGVsbG8=|MAYBE",
+        ).joinToString("\n")
+        parseFriendEntries(text) == listOf(good)
+    }
+    check("friend log store caps at twenty entries on serialize and on parse") {
+        val entries = (1..21).map { i ->
+            FriendshipOfferEntry(
+                sessionId = UUID(0, i.toLong()),
+                fromId = chatOther,
+                fromName = "Pyn",
+                text = "hello $i",
+            )
+        }
+        val log = VrFriendLog(
+            entries = entries.associateBy { it.sessionId },
+            latestSessionId = entries.last().sessionId,
+        )
+        val stored = serializeFriendLog(log)
+        val parsed = parseFriendEntries(stored)
+        stored.lines().size == FRIEND_MAX_ENTRIES &&
+            parsed.size == FRIEND_MAX_ENTRIES &&
+            parsed.first().sessionId == UUID(0, 2L) &&
+            parsed.last().sessionId == UUID(0, 21L)
+    }
+    check("a re-delivered friendship offer for a restored answered session is dropped") {
+        val offered = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn,
+        ).markAnswered(offerSession, true)
+        val restored = restoredFriendLog(parseFriendEntries(serializeFriendLog(offered)))
+        val after = restored.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn,
+        )
+        after == restored && after.entry(offerSession)?.answer == FriendAnswerState.ACCEPTED
+    }
+    check("restored friend log keeps the latest pointer and the live unanswered count") {
+        val offered = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn,
+        )
+        val offered2 = offered.appendIncoming(
+            friendIncoming("Sen", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hi", offerSession2),
+            chatOwn,
+        ).markAnswered(offerSession, true)
+        val restored = restoredFriendLog(parseFriendEntries(serializeFriendLog(offered2)))
+        restored == offered2 && restored.latestSessionId == offerSession2 &&
+            restored.totalUnanswered == 1 &&
+            restored.entry(offerSession)?.answer == FriendAnswerState.ACCEPTED
+    }
+    check("invite log store serializes nine fields and round-trips fee, role and an offline invitation") {
+        val online = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        ).entries.values.single()
+        val offline = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).entries.values.single()
+        val storedOnline = serializeGroupInviteEntry(online)
+        val storedOffline = serializeGroupInviteEntry(offline)
+        storedOnline.count { it == '|' } == 8 &&
+            storedOffline.count { it == '|' } == 8 &&
+            parseGroupInviteEntries(storedOnline) == listOf(online) &&
+            parseGroupInviteEntries(storedOffline) == listOf(offline) &&
+            offline.sessionId == inviteGroup && offline.transactionId == null &&
+            offline.roleId == null && offline.offline
+    }
+    check("invite log store drops a line with a bad fee, a bad id and a bad answer, keeping the good line") {
+        val good = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        ).entries.values.single()
+        val text = listOf(
+            serializeGroupInviteEntry(good),
+            "$inviteSession|$inviteGroup|UHlu|am9pbiB1cw==|not-a-number|$inviteRole|$inviteSession|false|PENDING",
+            "$inviteSession|$inviteGroup|UHlu|am9pbiB1cw==|300|not-a-uuid|$inviteSession|false|PENDING",
+            "$inviteSession|$inviteGroup|UHlu|am9pbiB1cw==|300|$inviteRole|$inviteSession|false|MAYBE",
+            "short|line",
+        ).joinToString("\n")
+        parseGroupInviteEntries(text) == listOf(good)
+    }
+    check("invite log store caps at twenty entries on serialize and on parse") {
+        val entries = (1..21).map { i ->
+            GroupInviteEntry(
+                sessionId = UUID(0, i.toLong()),
+                groupId = inviteGroup,
+                fromName = "Pyn",
+                text = "join us $i",
+                fee = 300,
+                roleId = inviteRole,
+                transactionId = UUID(0, i.toLong()),
+                offline = false,
+            )
+        }
+        val log = VrGroupInviteLog(
+            entries = entries.associateBy { it.sessionId },
+            latestSessionId = entries.last().sessionId,
+        )
+        val stored = serializeGroupInviteLog(log)
+        val parsed = parseGroupInviteEntries(stored)
+        stored.lines().size == GROUP_INVITE_MAX_ENTRIES &&
+            parsed.size == GROUP_INVITE_MAX_ENTRIES &&
+            parsed.first().sessionId == UUID(0, 2L) &&
+            parsed.last().sessionId == UUID(0, 21L)
+    }
+    check("a re-delivered invitation for a restored answered session is dropped") {
+        val invited = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        ).markAnswered(inviteSession, true)
+        val restored = restoredGroupInviteLog(parseGroupInviteEntries(serializeGroupInviteLog(invited)))
+        val after = restored.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        )
+        after == restored && after.entry(inviteSession)?.answer == GroupInviteAnswerState.ACCEPTED
+    }
+    check("an offline invitation restored answered is dropped on re-delivery by its group key") {
+        val invited = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        ).markAnswered(inviteGroup, false)
+        val restored = restoredGroupInviteLog(parseGroupInviteEntries(serializeGroupInviteLog(invited)))
+        val after = restored.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 0), inviteBucket(0), offline = 1),
+            chatOwn,
+        )
+        after == restored && after.entry(inviteGroup)?.answer == GroupInviteAnswerState.DECLINED
+    }
+    check("restored invite log keeps the latest pointer and the live unanswered count") {
+        val invited = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn,
+        )
+        val invited2 = invited.appendIncoming(
+            inviteIncoming("Sen", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", UUID(0, 99L), inviteBucket(0)),
+            chatOwn,
+        ).markAnswered(inviteSession, true)
+        val restored = restoredGroupInviteLog(parseGroupInviteEntries(serializeGroupInviteLog(invited2)))
+        restored == invited2 && restored.latestSessionId == UUID(0, 99L) &&
+            restored.totalUnanswered == 1 &&
+            restored.entry(inviteSession)?.answer == GroupInviteAnswerState.ACCEPTED
     }
 
     println()

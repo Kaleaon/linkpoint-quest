@@ -179,6 +179,18 @@ import app.linkpoint.quest.xr.StoredImLine
 import app.linkpoint.quest.xr.parseImLines
 import app.linkpoint.quest.xr.restoredImLog
 import app.linkpoint.quest.xr.serializeImLog
+import app.linkpoint.quest.xr.InventoryOfferEntry
+import app.linkpoint.quest.xr.parseOfferEntries
+import app.linkpoint.quest.xr.restoredOfferLog
+import app.linkpoint.quest.xr.serializeOfferLog
+import app.linkpoint.quest.xr.FriendshipOfferEntry
+import app.linkpoint.quest.xr.parseFriendEntries
+import app.linkpoint.quest.xr.restoredFriendLog
+import app.linkpoint.quest.xr.serializeFriendLog
+import app.linkpoint.quest.xr.GroupInviteEntry
+import app.linkpoint.quest.xr.parseGroupInviteEntries
+import app.linkpoint.quest.xr.restoredGroupInviteLog
+import app.linkpoint.quest.xr.serializeGroupInviteLog
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_SESSIONS
 import app.linkpoint.quest.xr.GroupPanelHit
 import app.linkpoint.quest.xr.GroupPanelLayout
@@ -4610,6 +4622,93 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The inventory-offer log's per-account store (M6 step 162 —
+     * docs/M6-OFFER-LOG-PERSIST.md): the offers persisted per
+     * account in SharedPreferences, one line per entry (see
+     * [serializeOfferLog]), so a fresh login for a returning
+     * account starts from that account's prior offers — never
+     * from another account's decisions (the key is the agent
+     * id, the mute cache's idiom). A null id, a missing key, a
+     * blank value, or a value that parses to nothing loads as
+     * no entries.
+     */
+    private fun loadOfferLogExternal(agentId: UUID?): List<InventoryOfferEntry> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(OFFER_LOG_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseOfferEntries(raw)
+    }
+
+    /**
+     * Persist this login's inventory offers for [agentId] (M6
+     * step 162): the whole log — this login's entries plus the
+     * restored ones already merged — newest 20, written through
+     * on every append, every answer and every drop, so a crash
+     * loses nothing and the next login re-reads exactly what
+     * this one recorded — including an answer, so a
+     * re-delivered offer never reads as unanswered again.
+     */
+    private fun saveOfferLogExternal(agentId: UUID) {
+        getSharedPreferences(OFFER_LOG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeOfferLog(offerLog))
+            .apply()
+    }
+
+    /**
+     * The friendship-offer log's per-account store (M6 step 162):
+     * the same shape as the offer log's, one line per entry (see
+     * [serializeFriendLog]), keyed by the agent id. A null id, a
+     * missing key, a blank value, or a value that parses to
+     * nothing loads as no entries.
+     */
+    private fun loadFriendLogExternal(agentId: UUID?): List<FriendshipOfferEntry> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(FRIEND_LOG_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseFriendEntries(raw)
+    }
+
+    /**
+     * Persist this login's friendship offers for [agentId] (M6
+     * step 162): the whole log, newest 20, written through on
+     * every append, every answer and every drop, so a crash
+     * loses nothing and the next login re-reads exactly what
+     * this one recorded.
+     */
+    private fun saveFriendLogExternal(agentId: UUID) {
+        getSharedPreferences(FRIEND_LOG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeFriendLog(friendLog))
+            .apply()
+    }
+
+    /**
+     * The group-invitation log's per-account store (M6 step 162):
+     * the same shape as the offer log's, one line per entry (see
+     * [serializeGroupInviteLog]), keyed by the agent id. A null
+     * id, a missing key, a blank value, or a value that parses
+     * to nothing loads as no entries.
+     */
+    private fun loadGroupInviteLogExternal(agentId: UUID?): List<GroupInviteEntry> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(GROUP_INVITE_LOG_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseGroupInviteEntries(raw)
+    }
+
+    /**
+     * Persist this login's group invitations for [agentId] (M6
+     * step 162): the whole log, newest 20, written through on
+     * every append and every answer, so a crash loses nothing
+     * and the next login re-reads exactly what this one
+     * recorded.
+     */
+    private fun saveGroupInviteLogExternal(agentId: UUID) {
+        getSharedPreferences(GROUP_INVITE_LOG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeGroupInviteLog(groupInviteLog))
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4653,6 +4752,15 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the persisted group sessions (M6 step 154). */
         private const val GROUP_LOG_PREFS = "linkpoint_quest_group_log"
+
+        /** SharedPreferences file for the persisted inventory-offer log (M6 step 162). */
+        private const val OFFER_LOG_PREFS = "linkpoint_quest_offer_log"
+
+        /** SharedPreferences file for the persisted friendship-offer log (M6 step 162). */
+        private const val FRIEND_LOG_PREFS = "linkpoint_quest_friend_log"
+
+        /** SharedPreferences file for the persisted group-invitation log (M6 step 162). */
+        private const val GROUP_INVITE_LOG_PREFS = "linkpoint_quest_group_invite_log"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -13573,6 +13681,15 @@ class QuestVrActivity : Activity() {
         if (addedGroups.isNotEmpty()) {
             viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
         }
+        // The offer / friend logs' per-account stores (M6
+        // step 162): the same rule — a seeded mute drops
+        // the resident's offers, so the stores are written
+        // through on the drop too, or a dropped offer
+        // resurrects on the next login.
+        if (addedResidents.isNotEmpty()) {
+            viewerSession?.agentUuid?.let { saveOfferLogExternal(it) }
+            viewerSession?.agentUuid?.let { saveFriendLogExternal(it) }
+        }
         // A seeded mute landing on the open session closes
         // it (M6 step 63): the session is gone, so the
         // pixels provider would fall back to the list
@@ -16889,6 +17006,13 @@ class QuestVrActivity : Activity() {
         friendLog = friendLog.withoutResident(peer)
         offerLog = offerLog.withoutResident(peer)
         typing = typing.clearFor(peer)
+        // The offer / friend logs' per-account stores (M6
+        // step 162): the mute drops the resident's offers,
+        // so the stores are written through on the drop too
+        // — a dropped offer must not resurrect on the next
+        // login.
+        viewerSession?.agentUuid?.let { saveOfferLogExternal(it) }
+        viewerSession?.agentUuid?.let { saveFriendLogExternal(it) }
         val synced = regionConnect?.muteResident(peer, name) ?: false
         unsyncedMuteIds = if (synced) unsyncedMuteIds - peer else unsyncedMuteIds + peer
         muteStatus = name
@@ -17656,6 +17780,10 @@ class QuestVrActivity : Activity() {
             return
         }
         offerLog = offerLog.markAnswered(sessionId, accept)
+        // The offer log's per-account store (M6 step 162):
+        // write the log through on every answer, so the
+        // answer stands on the next login too.
+        viewerSession?.agentUuid?.let { saveOfferLogExternal(it) }
         offerStatus = if (accept) "ACCEPTED" else "DECLINED"
         offerStatusError = false
     }
@@ -17813,6 +17941,10 @@ class QuestVrActivity : Activity() {
             return
         }
         friendLog = friendLog.markAnswered(sessionId, accept)
+        // The friend log's per-account store (M6 step 162):
+        // write the log through on every answer, so the
+        // answer stands on the next login too.
+        viewerSession?.agentUuid?.let { saveFriendLogExternal(it) }
         friendStatus = if (accept) "ACCEPTED" else "DECLINED"
         friendStatusError = false
     }
@@ -17949,6 +18081,10 @@ class QuestVrActivity : Activity() {
                     return@launch
                 }
                 groupInviteLog = groupInviteLog.markAnswered(sessionId, accept)
+                // The invite log's per-account store (M6 step 162):
+                // write the log through on every answer, so the
+                // answer stands on the next login too.
+                viewerSession?.agentUuid?.let { saveGroupInviteLogExternal(it) }
                 groupInviteStatus = if (accept) "ACCEPTED" else "DECLINED"
                 groupInviteStatusError = false
                 runOnUiThread { renderStatus() }
@@ -17962,6 +18098,10 @@ class QuestVrActivity : Activity() {
             return
         }
         groupInviteLog = groupInviteLog.markAnswered(sessionId, accept)
+        // The invite log's per-account store (M6 step 162):
+        // write the log through on every answer, so the answer
+        // stands on the next login too.
+        viewerSession?.agentUuid?.let { saveGroupInviteLogExternal(it) }
         groupInviteStatus = if (accept) "ACCEPTED" else "DECLINED"
         groupInviteStatusError = false
     }
@@ -21403,12 +21543,38 @@ class QuestVrActivity : Activity() {
                         // step 8): same fresh-conversation rule —
                         // an offer from the old region is not
                         // waiting in the new one.
-                        offerLog = VrOfferLog.EMPTY
+                        // (M6 step 162 — docs/M6-OFFER-LOG-PERSIST.md):
+                        // a returning account starts from its own
+                        // prior offers instead of an empty log —
+                        // the persisted rows merge back in, keyed
+                        // by this login's agent id, so another
+                        // account's decisions can never ride along.
+                        // The restored entries keep their answer
+                        // states, so a re-delivered offer for an
+                        // answered session is dropped, and the
+                        // unanswered count stays live — the badge
+                        // is the count of decisions still waiting.
+                        // The view stays closed: the log restores,
+                        // the view does not reopen.
+                        offerLog = restoredOfferLog(
+                            loadOfferLogExternal(viewerSession?.agentUuid),
+                        )
                         // The friend log goes with it (M6 chat,
                         // step 10): same fresh-conversation rule —
                         // a friendship offer from the old region
                         // is not waiting in the new one.
-                        friendLog = VrFriendLog.EMPTY
+                        // (M6 step 162 — docs/M6-OFFER-LOG-PERSIST.md):
+                        // a returning account starts from its own
+                        // prior offers instead of an empty log —
+                        // the persisted rows merge back in, keyed
+                        // by this login's agent id, the answer
+                        // states standing and the unanswered count
+                        // live, the offer log's rule. The view
+                        // stays closed: the log restores, the view
+                        // does not reopen.
+                        friendLog = restoredFriendLog(
+                            loadFriendLogExternal(viewerSession?.agentUuid),
+                        )
                         // The lure log goes with it (M6, step 47):
                         // same fresh-conversation rule — a lure
                         // from the old region is not waiting in
@@ -21459,7 +21625,18 @@ class QuestVrActivity : Activity() {
                         // not waiting in the new one. The view
                         // closes with it, and an in-flight
                         // capability answer dies with the log.
-                        groupInviteLog = VrGroupInviteLog.EMPTY
+                        // (M6 step 162 — docs/M6-OFFER-LOG-PERSIST.md):
+                        // a returning account starts from its own
+                        // prior invitations instead of an empty
+                        // log — the persisted rows merge back in,
+                        // keyed by this login's agent id, the
+                        // answer states standing and the
+                        // unanswered count live, the offer log's
+                        // rule. The view stays closed: the log
+                        // restores, the view does not reopen.
+                        groupInviteLog = restoredGroupInviteLog(
+                            loadGroupInviteLogExternal(viewerSession?.agentUuid),
+                        )
                         groupInviteOpen = false
                         groupInviteSessionId = null
                         groupInviteStatus = ""
@@ -22463,6 +22640,14 @@ class QuestVrActivity : Activity() {
                                         !mutedObjects.isResidentMuted(im.fromAgentId)
                                     ) {
                                         offerLog = offerLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        // The offer log's per-account
+                                        // store (M6 step 162): write
+                                        // the log through on every
+                                        // append, so the next login
+                                        // re-reads exactly what this
+                                        // one recorded — a crash loses
+                                        // nothing.
+                                        viewerSession?.agentUuid?.let { saveOfferLogExternal(it) }
                                         runOnUiThread { renderStatus() }
                                     }
                                 },
@@ -22485,6 +22670,14 @@ class QuestVrActivity : Activity() {
                                         !mutedObjects.isResidentMuted(im.fromAgentId)
                                     ) {
                                         friendLog = friendLog.appendIncoming(im, viewerSession?.agentUuid)
+                                        // The friend log's per-account
+                                        // store (M6 step 162): write
+                                        // the log through on every
+                                        // append, so the next login
+                                        // re-reads exactly what this
+                                        // one recorded — a crash loses
+                                        // nothing.
+                                        viewerSession?.agentUuid?.let { saveFriendLogExternal(it) }
                                         runOnUiThread { renderStatus() }
                                     }
                                 },
@@ -22756,6 +22949,13 @@ class QuestVrActivity : Activity() {
                                     // invitation itself stays until
                                     // answered or dismissed.
                                     groupInviteLog = groupInviteLog.appendIncoming(im, viewerSession?.agentUuid)
+                                    // The invite log's per-account
+                                    // store (M6 step 162): write the
+                                    // log through on every append, so
+                                    // the next login re-reads exactly
+                                    // what this one recorded — a crash
+                                    // loses nothing.
+                                    viewerSession?.agentUuid?.let { saveGroupInviteLogExternal(it) }
                                     // The invitation carries no group
                                     // name (step 52): ask the
                                     // dataserver for it now, so the

@@ -1,6 +1,6 @@
 # M6 step 143 — the name-filtered Area Search from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from
+Dec 8, 2026 (remote 5ab975b8b78d1c2a5dc836e4b12439696e2d886e). The named later chunk from
 docs/M6-OBJECTS.md "What is NOT here": "The name-filtered
 Area Search (the base's `AreaSearch.kt`, design §14 U-51):
 this list is the flat screen's unfiltered list, not a search

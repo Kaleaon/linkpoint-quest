@@ -23,16 +23,21 @@ import java.util.Base64
  * login while a new account still starts empty.
  *
  * The wire format is the log's own, not a grid format:
- * four `|`-separated fields per line, arrival order
+ * five `|`-separated fields per line, arrival order
  * (oldest first — the order IS the log, so unlike the
  * ledger nothing is re-sorted on load) —
- *   sender (base64) | text (base64) | kind | own
+ *   sender (base64) | text (base64) | kind | own | atEpochMs
  * — the sender and the text both base64'd because either
  * can carry the separator and newlines (a chat text can
  * carry anything; the Llsd.kt base64 idiom). The kind
  * rides as its enum name; the unread count is NOT a field:
  * a restored log always starts read (unread 0) — lines
- * from a prior session are history, never a badge.
+ * from a prior session are history, never a badge. The
+ * fifth field is the line's arrival time, epoch millis
+ * (M6 step 160 — the export's timestamp): a store written
+ * before this step carries four fields, and those lines
+ * still read, with atEpochMs 0 — the export prints them
+ * as "[unknown]".
  *
  * A torn or hand-edited store never poisons the log:
  * the parser drops a malformed line (wrong field count,
@@ -51,13 +56,16 @@ const val CHAT_LOG_STORE_CAP: Int = CHAT_MAX_LINES
 /** The stored line's field separator — base64 sender / text never carry it. */
 private const val CHAT_LOG_FIELD_SEPARATOR: String = "|"
 
-/** How many fields a stored chat line carries. */
-private const val CHAT_LOG_FIELD_COUNT: Int = 4
+/** How many fields a stored chat line carries (M6 step 160 — the fifth is the arrival time). */
+private const val CHAT_LOG_FIELD_COUNT: Int = 5
+
+/** How many fields a store written before step 160 carries — those lines still read, with atEpochMs 0. */
+private const val CHAT_LOG_FIELD_COUNT_LEGACY: Int = 4
 
 /**
- * One chat line as one stored line — the four fields in
+ * One chat line as one stored line — the five fields in
  * the file's order, sender and text base64'd, the kind as
- * its enum name. The unread count is not written: a
+ * its enum name, the arrival time as epoch millis. The unread count is not written: a
  * restored log always starts read.
  */
 fun serializeChatLine(line: ChatLine): String {
@@ -70,6 +78,7 @@ fun serializeChatLine(line: ChatLine): String {
         text,
         line.kind.name,
         line.own.toString(),
+        line.atEpochMs.toString(),
     ).joinToString(CHAT_LOG_FIELD_SEPARATOR)
 }
 
@@ -98,7 +107,7 @@ fun parseChatLines(text: String): List<ChatLine> {
 /** One stored line back into a ChatLine, or null when the line is malformed. */
 private fun parseChatLine(line: String): ChatLine? {
     val fields = line.split(CHAT_LOG_FIELD_SEPARATOR)
-    if (fields.size != CHAT_LOG_FIELD_COUNT) return null
+    if (fields.size != CHAT_LOG_FIELD_COUNT && fields.size != CHAT_LOG_FIELD_COUNT_LEGACY) return null
     return try {
         val sender = String(
             Base64.getDecoder().decode(fields[0]), Charsets.UTF_8,
@@ -108,7 +117,15 @@ private fun parseChatLine(line: String): ChatLine? {
         )
         val kind = ChatKind.valueOf(fields[2])
         val own = fields[3].toBooleanStrictOrNull() ?: return null
-        ChatLine(sender, text, kind, own)
+        // A four-field line is a store written before step
+        // 160: no arrival time was recorded, so the line
+        // reads 0 and the export prints it "[unknown]".
+        val atEpochMs = if (fields.size == CHAT_LOG_FIELD_COUNT) {
+            fields[4].toLongOrNull() ?: return null
+        } else {
+            0L
+        }
+        ChatLine(sender, text, kind, own, atEpochMs = atEpochMs)
     } catch (e: IllegalArgumentException) {
         // A kind name that is not a ChatKind, or base64 that
         // does not parse — the line is dropped, never fatal.

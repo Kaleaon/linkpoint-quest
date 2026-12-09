@@ -141,6 +141,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 import app.linkpoint.quest.xr.AndroidQuestProbe
 import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
@@ -150,16 +151,19 @@ import app.linkpoint.quest.xr.CaptureSampler
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
+import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatScrollbackItem
 import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.chatExportFileName
 import app.linkpoint.quest.xr.chatPageCount
 import app.linkpoint.quest.xr.chatPageDown
 import app.linkpoint.quest.xr.chatPageRows
 import app.linkpoint.quest.xr.chatPageUp
+import app.linkpoint.quest.xr.formatChatLogExport
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
@@ -7337,6 +7341,7 @@ class QuestVrActivity : Activity() {
                 offerUnanswered = offerLog.totalUnanswered,
                 friendUnanswered = friendLog.totalUnanswered,
                 balanceRefreshing = balanceRequestedAtMs != 0L,
+                saveDimmed = chatLog.lines.none { it.kind != ChatKind.SYSTEM },
                 page = chatPage,
                 pageCount = pageCount,
                 showScrollback = true,
@@ -10196,6 +10201,11 @@ class QuestVrActivity : Activity() {
                     // The LEDGER button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT / BALANCE (M6 step 147).
                     ChatPanelItem.LEDGER -> return
+                    // The SAVE button is the chat view's too —
+                    // same discipline (M6 step 160): the session
+                    // view hides it, and the session has no log
+                    // of its own to save.
+                    ChatPanelItem.SAVE -> return
                 }
                 return
             }
@@ -10578,6 +10588,11 @@ class QuestVrActivity : Activity() {
                     // The LEDGER button is the chat view's too —
                     // same discipline as IMS / GROUPS / OFFERS / FRIENDS / INVENTORY / TELEPORT / BALANCE (M6 step 147).
                     ChatPanelItem.LEDGER -> return
+                    // The SAVE button is the chat view's too —
+                    // same discipline (M6 step 160): the thread
+                    // view hides it, and the thread has no log
+                    // of its own to save.
+                    ChatPanelItem.SAVE -> return
                 }
                 return
             }
@@ -11471,6 +11486,7 @@ class QuestVrActivity : Activity() {
                     transactionsTab = TransactionTab.ALL
                     transactionsPage = 0
                 }
+                ChatPanelItem.SAVE -> exportChatLog()
             }
             return
         }
@@ -13000,6 +13016,67 @@ class QuestVrActivity : Activity() {
         }
         chatDraft = ""
         chatCursor = 0
+    }
+
+    /**
+     * The account label the chat export carries (M6 step 160):
+     * the wearer's resolved display name when the grid has
+     * given one, else the avatar name from login — the flat
+     * viewer's active-account label, this shell's shape of it.
+     */
+    private fun chatExportAccountLabel(): String {
+        val agentId = viewerSession?.agentUuid
+        val display = agentId?.let { regionConnect?.displayNames?.names?.get(it) }
+            ?.takeIf { it.isNotBlank() }
+        return display ?: viewerSession?.avatarName ?: ""
+    }
+
+    /**
+     * Saves the nearby-chat log as a plain-text file (M6 step
+     * 160 — docs/M6-CHAT-EXPORT.md): the flat viewer's
+     * `linkpoint_chat_<name>.txt`, written to the app's
+     * external files dir — no SAF / Share sheet exists in VR,
+     * so the file is written there and named on the status
+     * line, and the wearer pulls it over USB / SideQuest / the
+     * Quest file browser. The write runs on the region scope
+     * (Dispatchers.IO), and the status lands on the UI thread
+     * afterwards, the balance-refresh reply's idiom. A log
+     * with nothing exportable (no non-system line) writes
+     * nothing — the dimmed button's guard — and an unavailable
+     * external dir answers "EXPORT FAILED" instead of throwing.
+     * One-shot, no view state: nothing to reset on close or a
+     * fresh login.
+     */
+    private fun exportChatLog() {
+        if (chatLog.lines.none { it.kind != ChatKind.SYSTEM }) {
+            chatStatus = "NOTHING TO SAVE"
+            chatStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatChatLogExport(chatLog.lines, label)
+        val fileName = chatExportFileName(label)
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            chatStatus = "EXPORT FAILED"
+            chatStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    chatStatus = "SAVED $fileName"
+                    chatStatusError = false
+                } else {
+                    chatStatus = "EXPORT FAILED"
+                    chatStatusError = true
+                }
+                renderStatus()
+            }
+        }
     }
 
     /**

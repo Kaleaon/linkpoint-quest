@@ -349,8 +349,12 @@ import app.linkpoint.quest.xr.CHAT_MAX_LINES
 import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
+import app.linkpoint.quest.xr.chatExportFileName
+import app.linkpoint.quest.xr.chatExportLines
+import app.linkpoint.quest.xr.formatChatLogExport
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
+import app.linkpoint.quest.xr.serializeChatLine
 import app.linkpoint.quest.xr.serializeChatLines
 import app.linkpoint.quest.xr.GROUP_LOG_STORE_MAX_SESSIONS
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
@@ -1243,6 +1247,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.TimeZone
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -38780,6 +38785,154 @@ fun main(args: Array<String>) {
         )
         pixels.size == 1024 * 512 * 4 &&
             formCount(pixels, 1024, 48, 104, 928, 28, 203, 213, 225) > 0
+    }
+
+    // --- 214. M6, chat log export as plain text, step 160
+    // (docs/M6-CHAT-EXPORT.md): the step-153 doc's named later
+    // chunk — the flat viewer's plain-text export, verified
+    // against Linkpoint-Android main
+    // (`ChatLogStore.formatPlainTextExport`, commit d7557524):
+    // the header, the entries count, one `[ts] [Local Chat]
+    // dir: text` line per line. The Quest log stamps an
+    // arrival time at append (0 only for a line restored
+    // from a pre-timestamp store, or a local notice); the
+    // store carries it as a fifth field and still reads the
+    // legacy four-field lines; the export prints an undated
+    // line "[unknown]" and skips system lines, the flat
+    // viewer's rule.
+    check("chat append stamps the passed arrival time, and the default stamp is a real time") {
+        val at = 1796790600000L // 2026-12-09 04:30:00 UTC
+        val incoming = VrChatLog.EMPTY.appendIncoming(
+            chatIncoming("Pyn", chatOther, 1, "hello"), chatOwn, at,
+        )
+        val own = VrChatLog.EMPTY.appendOwn(ChatSend("hi", ChatKind.SAY, 1), "Pyn", at)
+        val defaulted = VrChatLog.EMPTY.appendOwn(ChatSend("hi", ChatKind.SAY, 1), "Pyn")
+        incoming.lines.single().atEpochMs == at &&
+            own.lines.single().atEpochMs == at &&
+            defaulted.lines.single().atEpochMs > 0L
+    }
+    check("chat echo dedup still holds when the restored own line carries a timestamp") {
+        val at = 1796790600000L
+        val sent = VrChatLog.EMPTY.appendOwn(ChatSend("hello", ChatKind.SAY, 1), "Pyn", at)
+        val restored = restoredChatLog(sent.lines)
+        val after = restored.appendIncoming(
+            chatIncoming("Pyn", chatOwn, 1, "hello"), chatOwn, at + 1000L,
+        )
+        after.lines == restored.lines && after.unread == 0
+    }
+    check("chat log store serializes five fields and round-trips the arrival time") {
+        val line = ChatLine("Pyn", "hello", ChatKind.SAY, own = false, atEpochMs = 1796790600000L)
+        val stored = serializeChatLine(line)
+        stored.count { it == '|' } == 4 &&
+            parseChatLines(stored) == listOf(line)
+    }
+    check("chat log store reads a legacy four-field line with atEpochMs 0") {
+        // Base64: "Pyn" is UHlu, "hello" is aGVsbG8= — a store
+        // written before step 160 carried no fifth field.
+        val parsed = parseChatLines("UHlu|aGVsbG8=|SAY|false")
+        parsed == listOf(ChatLine("Pyn", "hello", ChatKind.SAY, own = false, atEpochMs = 0L))
+    }
+    check("chat log store drops a five-field line whose fifth field is not a number") {
+        val good = ChatLine("Pyn", "hello", ChatKind.SAY, own = false, atEpochMs = 1796790600000L)
+        val text = serializeChatLines(listOf(good)) + "\n" +
+            "UHlu|aGVsbG8=|SAY|false|not-a-number"
+        parseChatLines(text) == listOf(good)
+    }
+    check("chat export prints the flat viewer's header, count and dated line") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val export = formatChatLogExport(
+            listOf(
+                ChatLine("Pyn", "hello", ChatKind.SAY, own = false, atEpochMs = 1796790600000L),
+            ),
+            "Pyn Resident", utc,
+        )
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (Local Chat)",
+            "# Entries: 1",
+            "",
+            "[2026-12-09 04:30:00] [Local Chat] Pyn: hello",
+            "",
+        )
+    }
+    check("chat export renders own as You, a blank sender as Unknown, an undated line as [unknown]") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val export = formatChatLogExport(
+            listOf(
+                ChatLine("Pyn", "mine", ChatKind.SAY, own = true, atEpochMs = 1796790600000L),
+                ChatLine("", "nameless", ChatKind.SAY, own = false, atEpochMs = 1796790600000L),
+                ChatLine("Pyn", "old", ChatKind.SAY, own = false, atEpochMs = 0L),
+            ),
+            "Pyn Resident", utc,
+        )
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (Local Chat)",
+            "# Entries: 3",
+            "",
+            "[2026-12-09 04:30:00] [Local Chat] You: mine",
+            "[2026-12-09 04:30:00] [Local Chat] Unknown: nameless",
+            "[unknown] [Local Chat] Pyn: old",
+            "",
+        )
+    }
+    check("chat export skips system lines and counts only exported lines, and carries no kind") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val export = formatChatLogExport(
+            listOf(
+                ChatLine("Resident", "Chat cleared", ChatKind.SYSTEM, own = false),
+                ChatLine("Pyn", "hey", ChatKind.SHOUT, own = false, atEpochMs = 1796790600000L),
+                ChatLine("Pyn", "waves", ChatKind.EMOTE, own = false, atEpochMs = 1796790600000L),
+            ),
+            "Pyn Resident", utc,
+        )
+        chatExportLines(
+            listOf(
+                ChatLine("Resident", "Chat cleared", ChatKind.SYSTEM, own = false),
+                ChatLine("Pyn", "hey", ChatKind.SHOUT, own = false),
+            ),
+        ).size == 1 &&
+            export.lines() == listOf(
+                "# Linkpoint Chat Log — Pyn Resident (Local Chat)",
+                "# Entries: 2",
+                "",
+                "[2026-12-09 04:30:00] [Local Chat] Pyn: hey",
+                "[2026-12-09 04:30:00] [Local Chat] Pyn: waves",
+                "",
+            )
+    }
+    check("chat export of an empty log is the header with zero entries") {
+        val export = formatChatLogExport(emptyList(), "Pyn Resident", TimeZone.getTimeZone("UTC"))
+        export.lines() == listOf(
+            "# Linkpoint Chat Log — Pyn Resident (Local Chat)",
+            "# Entries: 0",
+            "",
+            "",
+        )
+    }
+    check("chat export filename sanitizes the account label the flat viewer's way") {
+        chatExportFileName("Pyn Resident") == "linkpoint_chat_Pyn_Resident.txt" &&
+            chatExportFileName("a/b:c?d") == "linkpoint_chat_a_b_c_d.txt" &&
+            chatExportFileName("") == "linkpoint_chat_linkpoint.txt" &&
+            chatExportFileName("   ") == "linkpoint_chat____.txt"
+    }
+    check("chat layout: SAVE hits in the title-row gap, the gaps beside it are null") {
+        ChatPanelLayout.itemAt(0.5781f, 0.0488f) == ChatPanelItem.SAVE &&
+            ChatPanelLayout.itemAt(0.53f, 0.0488f) == null &&
+            ChatPanelLayout.itemAt(0.62f, 0.0488f) == ChatPanelItem.FRIENDS &&
+            ChatPanelLayout.itemAt(Float.NaN, 0.0488f) == null &&
+            ChatPanelLayout.rect(ChatPanelItem.SAVE) == ChatPanelLayout.saveButton
+    }
+    check("chat render draws SAVE teal and dims it while the log holds nothing exportable") {
+        val lit = renderChatPanelPixels(
+            ChatPanelState(saveDimmed = false), 1024, 512,
+        )
+        val dimmed = renderChatPanelPixels(
+            ChatPanelState(saveDimmed = true), 1024, 512,
+        )
+        lit.size == 1024 * 512 * 4 && dimmed.size == 1024 * 512 * 4 &&
+            // Probed at the button's left edge, clear of the
+            // centred SAVE label: the fill, not the glyphs.
+            formIs(formPx(lit, 1024, 565, 25), 45, 212, 191) &&
+            formIs(formPx(dimmed, 1024, 565, 25), 24, 90, 84)
     }
 
     println()

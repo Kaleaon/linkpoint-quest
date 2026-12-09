@@ -27,7 +27,15 @@ import java.util.UUID
  * convention, kept verbatim when we send one). Object chat
  * (sourceType != agent) shows with the object's name, which
  * the simulator puts in fromName; nothing here filters by
- * source — the wearer sees what the region says.
+ * source — the wearer sees what the region says. Every line
+ * also carries when it arrived ([ChatLine.atEpochMs], epoch
+ * millis — M6 step 160, docs/M6-CHAT-EXPORT.md): the flat
+ * viewer's plain-text export prints a timestamp per line, and
+ * a log that never recorded arrival times could not print one
+ * honestly. 0 means no time was recorded — only a line
+ * restored from a store written before this step, or a local
+ * notice, ever reads 0; the export prints those as
+ * "[unknown]", never a stamped time it did not observe.
  *
  * Honesty rules, all harness-checked:
  * - A blank message appends no line (there is nothing to show).
@@ -101,6 +109,13 @@ data class ChatLine(
     val kind: ChatKind,
     /** True when the line is our own send (or its echo, before the dedup drops it). */
     val own: Boolean,
+    /**
+     * When the line arrived, epoch millis (M6 step 160 — the
+     * export's timestamp). 0 means no time was recorded: a
+     * line restored from a store written before this step, or
+     * a local notice, which the appends below never stamp.
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /**
      * "Pyn: hello", "Pyn (whisper): hello", "Pyn (shout): hello",
@@ -140,13 +155,18 @@ data class VrChatLog(
      * Otherwise appends the line (capped at [CHAT_MAX_LINES])
      * and counts one unread.
      */
-    fun appendIncoming(m: Incoming.ChatFromSimulator, ownAgentId: UUID?): VrChatLog {
+    fun appendIncoming(
+        m: Incoming.ChatFromSimulator,
+        ownAgentId: UUID?,
+        /** When the line arrived — the caller stamps it (the activity passes the arrival time); the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrChatLog {
         val raw = m.message
         if (raw.isBlank()) return this
         val sender = m.fromName.ifBlank { CHAT_FALLBACK_SENDER }
         val own = ownAgentId != null && m.sourceId == ownAgentId
         val (kind, text) = parseIncoming(raw, m.chatType)
-        val line = ChatLine(sender, text, kind, own)
+        val line = ChatLine(sender, text, kind, own, atEpochMs = nowMs)
         val last = lines.lastOrNull()
         if (own && last != null && last.own && last.sender == sender &&
             last.text == text && last.kind == kind
@@ -161,10 +181,18 @@ data class VrChatLog(
      * without waiting for the simulator's echo (which
      * [appendIncoming] then drops). The line carries our avatar
      * name; a blank name reads as [CHAT_FALLBACK_SENDER].
+     * The echo dedup compares sender + text + kind, never the
+     * arrival time — a restored own line stamped in a prior
+     * session still drops its echo this login.
      */
-    fun appendOwn(send: ChatSend, ownName: String): VrChatLog {
+    fun appendOwn(
+        send: ChatSend,
+        ownName: String,
+        /** When the send went out — the caller stamps it; the default is now. */
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrChatLog {
         val sender = ownName.ifBlank { CHAT_FALLBACK_SENDER }
-        return append(ChatLine(sender, send.text, send.kind, own = true), countUnread = false)
+        return append(ChatLine(sender, send.text, send.kind, own = true, atEpochMs = nowMs), countUnread = false)
     }
 
     /** A local notice (never from the grid) — a system line, no unread. */

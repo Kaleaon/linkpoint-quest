@@ -43,7 +43,7 @@ import kotlin.math.max
 /** How many log lines the panel shows — the newest ones, oldest first. */
 const val CHAT_PANEL_VISIBLE_LINES: Int = 9
 
-/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, TELEPORT, BALANCE, or LEDGER. */
+/** One clickable item of the chat view — the log, the composer box, SEND, DONE, IMS, GROUPS, OFFERS, FRIENDS, INVENTORY, TELEPORT, BALANCE, LEDGER, or SAVE. */
 enum class ChatPanelItem {
     /** The log lines — tapping them does nothing (they are read, not pressed). */
     LOG,
@@ -131,6 +131,20 @@ enum class ChatPanelItem {
      * summary strip does not already count.
      */
     LEDGER,
+    /**
+     * Saves the nearby-chat log as a plain-text file (M6
+     * step 160 — docs/M6-CHAT-EXPORT.md): the flat
+     * viewer's `linkpoint_chat_<name>.txt` export, written
+     * to the app's external files dir. It sits in the
+     * title row's right-hand gap, between the centred
+     * title and FRIENDS — the bottom row is full
+     * (INVENTORY / LEDGER / DONE / BALANCE / TELEPORT),
+     * so the next button lives in the title row, the
+     * ledger view's TAB idiom. It draws dimmed while the
+     * log holds nothing exportable (no non-system line):
+     * the flat viewer's `enabled = filtered.isNotEmpty()`.
+     */
+    SAVE,
 }
 
 /**
@@ -237,6 +251,24 @@ object ChatPanelLayout {
      * INVENTORY / LEDGER / DONE / BALANCE / TELEPORT.
      */
     val ledgerButton = PanelRect(0.2813f, 0.7656f, 0.1015f, 0.0859f)
+    /**
+     * SAVE — title row, in the right-hand gap between the
+     * centred title and FRIENDS (M6 step 160): saves the
+     * nearby-chat log as a plain-text file. The gap is
+     * 0.0625 wide (64 px at 1024) — the label ("SAVE", 4
+     * characters) fits at line type (4 × 6 × 2 px = 48 px
+     * at 512 tall) with 8 px clear each side, where it
+     * would not at value type (72 px). The title ("CHAT",
+     * 96 px at 1024, centred) ends at 0.5469 and FRIENDS
+     * starts at 0.6094, so the rect is clear of both; it
+     * abuts FRIENDS at the shared edge, the
+     * INVENTORY / LEDGER idiom, and FRIENDS wins a click
+     * exactly on that edge (it is earlier in the enum).
+     * The sub-views hide it: they are already inside the
+     * chat's views, and the thread / session views have
+     * no log of their own to save.
+     */
+    val saveButton = PanelRect(0.5469f, 0.0195f, 0.0625f, 0.0586f)
 
     /**
      * PREV — the scrollback row's left button (M6 step
@@ -285,6 +317,7 @@ object ChatPanelLayout {
         ChatPanelItem.TELEPORT -> teleportButton
         ChatPanelItem.BALANCE -> balanceButton
         ChatPanelItem.LEDGER -> ledgerButton
+        ChatPanelItem.SAVE -> saveButton
     }
 
     /**
@@ -327,6 +360,12 @@ data class ChatPanelState(
     val typingLine: String = "",
     /** A manual balance refresh is out (M6 step 106) — the BALANCE button draws dimmed while it is. */
     val balanceRefreshing: Boolean = false,
+    /**
+     * The log holds nothing exportable (M6 step 160) — no
+     * non-system line — so the SAVE button draws dimmed.
+     * The flat viewer's `enabled = filtered.isNotEmpty()`.
+     */
+    val saveDimmed: Boolean = false,
     /**
      * The scrollback page the log shows (M6 step 156) —
      * page 0 is the newest page, and [pageCount] is how
@@ -662,6 +701,35 @@ fun renderChatPanelPixels(
         }
         val ledgerY = ly + (lh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, "LEDGER", lineScale, lx + lw / 2, ledgerY, BUTTON_TEXT)
+
+        // SAVE — title row, in the right-hand gap between the
+        // centred title and FRIENDS, saves the nearby-chat log
+        // as a plain-text file (M6 step 160). The label draws
+        // at line type — the rect is 64 px wide at 1024 and
+        // "SAVE" is 48 px at line type, where it would not fit
+        // at value type. Dimmed while the log holds nothing
+        // exportable (the in-flight guard's idiom), so a tap
+        // then sends nothing and the wearer sees it is empty.
+        // The sub-views hide it: they are already inside the
+        // chat's views.
+        val (vx, vy, vw, vh) = intArrayOf(
+            (ChatPanelLayout.saveButton.x * width).toInt(),
+            (ChatPanelLayout.saveButton.y * height).toInt(),
+            (ChatPanelLayout.saveButton.w * width).toInt(),
+            (ChatPanelLayout.saveButton.h * height).toInt(),
+        )
+        val saveHovered = state.hover?.let { ChatPanelLayout.saveButton.contains(it.u, it.v) } ?: false
+        val saveFill = when {
+            state.saveDimmed -> BUTTON_FILL_BUSY
+            saveHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, vx, vy, vw, vh, saveFill)
+        if (saveHovered) {
+            drawRectOutline(pixels, width, height, vx, vy, vw, vh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val saveY = vy + (vh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "SAVE", lineScale, vx + vw / 2, saveY, BUTTON_TEXT)
     }
 
     // PROFILE — top-right, the IMS button's rect (M6 step 46):

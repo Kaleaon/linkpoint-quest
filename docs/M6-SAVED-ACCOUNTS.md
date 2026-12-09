@@ -1,6 +1,6 @@
 # M6 step 165 — the saved accounts picker from VR
 
-Dec 9, 2026 (remote PENDING). Step 164 remembered one pair —
+Dec 9, 2026 (remote 0231c27f2db89b3791d4bad5f4044633e9a130fa). Step 164 remembered one pair —
 the last successful login's grid + avatar name — and the form
 opened on it, which is right for one account and wrong for
 two: the second login overwrote the first, so the first was a

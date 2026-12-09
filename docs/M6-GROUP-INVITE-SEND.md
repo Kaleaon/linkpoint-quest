@@ -1,6 +1,6 @@
 # M6 step 151 — invite a resident to a group from VR
 
-Dec 8, 2026. The outbound half of group invitations — step 51
+Dec 8, 2026 (remote a3e896ef71bbb88d4731834c0bbc63cee85b3b78). The outbound half of group invitations — step 51
 (docs/M6-GROUP-INVITES.md) landed the inbound half (receive +
 answer), step 117 (docs/M6-GROUP-SEARCH.md) landed joining a
 group from the directory; inviting a resident to a group we are

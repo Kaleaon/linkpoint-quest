@@ -1,6 +1,6 @@
 # M6 step 163 — the teleport history persists per account across logins from VR
 
-Dec 9, 2026 (remote TBD). The step-153/154/162 shape for the
+Dec 9, 2026 (remote 4fab3734). The step-153/154/162 shape for the
 teleport history: the step-60 rule cleared the history on
 every fresh login — "a destination the wearer wants to keep
 is a landmark" — so a returning account's history picker

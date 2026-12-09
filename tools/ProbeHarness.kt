@@ -968,6 +968,7 @@ import app.linkpoint.quest.xr.GroupPanelState
 import app.linkpoint.quest.xr.GroupLine
 import app.linkpoint.quest.xr.GroupSend
 import app.linkpoint.quest.xr.GroupSession
+import app.linkpoint.quest.xr.toChatLine
 import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.listedSessions
 import app.linkpoint.quest.xr.listedThreads
@@ -39108,13 +39109,13 @@ fun main(args: Array<String>) {
             "$chatOther|UHlu|UHlu|aGVsbG8=|false|not-a-number"
         parseImLines(text) == listOf(good)
     }
-    check("group log store serializes seven fields and round-trips the arrival time") {
+    check("group log store serializes eight fields and round-trips the arrival time") {
         val line = StoredGroupLine(
             groupSessionOther, groupA, "Titans", "Pyn", "hello", own = false,
             atEpochMs = 1796790600000L,
         )
         val stored = serializeGroupLine(line)
-        stored.count { it == '|' } == 6 &&
+        stored.count { it == '|' } == 7 &&
             parseGroupLines(stored) == listOf(line)
     }
     check("group log store reads a legacy six-field line with atEpochMs 0") {
@@ -41072,6 +41073,100 @@ fun main(args: Array<String>) {
         val resident = ChatLine("Pyn", "hi", ChatKind.SAY, own = false, senderId = chatOther)
         val objectLine = ChatLine("Box", "beep", ChatKind.SAY, own = false)
         resident.profileId != null && objectLine.profileId == null
+    }
+
+    // --- 227. M6, open a resident's profile from a group
+    // session line, step 173 (docs/M6-GROUP-CHAT-PROFILE.md):
+    // the step-172 doc's named later chunk — the group session
+    // view's lines carried no sender id, so a group member
+    // speaking stayed a name with nowhere to go. The line now
+    // carries the speaker's agent id (a dialog-17 message is
+    // always a resident speaking to the group — object IMs ride
+    // dialog 19, never 17 — so fromAgentId is the speaker, no
+    // sourceType to consult), the store carries it as an eighth
+    // field, and a tap on a line opens the step-46 profile over
+    // the session view, the chat view's tap on its model.
+    check("an incoming group line stamps the speaker's fromAgentId, and an own one carries our id") {
+        val log = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+        )
+        val ownLog = VrGroupLog.EMPTY.appendIncoming(
+            groupIncoming("Me", chatOwn, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn,
+        )
+        val line = log.session(groupA)?.lines?.getOrNull(0)
+        val ownLine = ownLog.session(groupA)?.lines?.getOrNull(0)
+        line?.senderId == chatOther && ownLine?.senderId == chatOwn && ownLine?.own == true
+    }
+    check("an own group send carries the passed agent id, and none without it") {
+        val withId = VrGroupLog.EMPTY.appendOwn(groupA, groupA, "hello", "Me", ownAgentId = chatOwn)
+        val withoutId = VrGroupLog.EMPTY.appendOwn(groupA, groupA, "hello", "Me")
+        withId.session(groupA)?.lines?.getOrNull(0)?.senderId == chatOwn &&
+            withoutId.session(groupA)?.lines?.getOrNull(0)?.senderId == null
+    }
+    check("profileId stands for a resident group line and is null for no id and for the zero UUID") {
+        val resident = GroupLine("Pyn", "hi", own = false, senderId = chatOther)
+        val none = GroupLine("Pyn", "hi", own = false)
+        val zero = GroupLine("Pyn", "hi", own = false, senderId = UUID(0, 0))
+        resident.profileId == chatOther && none.profileId == null && zero.profileId == null
+    }
+    check("the group store round-trips a line's sender id in its eighth field") {
+        val stored = StoredGroupLine(groupA, groupA, "Group", "Pyn", "hello", false, 1234L, chatOther)
+        val parsed = parseGroupLines(serializeGroupLine(stored))
+        parsed.size == 1 && parsed[0].senderId == chatOther &&
+            parsed[0].atEpochMs == 1234L && parsed[0].senderName == "Pyn"
+    }
+    check("a seven-field legacy group store line reads with a null sender id and its arrival time") {
+        // groupA | groupA | "Group" | "Pyn" | "hello" base64'd, not own, atEpochMs 1234 — no eighth field.
+        val parsed = parseGroupLines("77777777-7777-7777-7777-777777777777|77777777-7777-7777-7777-777777777777|R3JvdXA=|UHlu|aGVsbG8=|false|1234")
+        parsed.size == 1 && parsed[0].senderId == null && parsed[0].atEpochMs == 1234L
+    }
+    check("a six-field legacy group store line reads with a null sender id and atEpochMs 0") {
+        val parsed = parseGroupLines("77777777-7777-7777-7777-777777777777|77777777-7777-7777-7777-777777777777|R3JvdXA=|UHlu|aGVsbG8=|false")
+        parsed.size == 1 && parsed[0].senderId == null && parsed[0].atEpochMs == 0L
+    }
+    check("an empty eighth field reads as no sender id") {
+        val parsed = parseGroupLines("77777777-7777-7777-7777-777777777777|77777777-7777-7777-7777-777777777777|R3JvdXA=|UHlu|aGVsbG8=|false|1234|")
+        parsed.size == 1 && parsed[0].senderId == null
+    }
+    check("an eighth field that is neither empty nor a UUID drops the line, like any malformed field") {
+        parseGroupLines("77777777-7777-7777-7777-777777777777|77777777-7777-7777-7777-777777777777|R3JvdXA=|UHlu|aGVsbG8=|false|1234|not-a-uuid").isEmpty()
+    }
+    check("toChatLine carries the speaker's id, the text and the own mark across to the chat shape") {
+        val line = GroupLine("Pyn", "hello", own = false, atEpochMs = 1234L, senderId = chatOther)
+        val chat = line.toChatLine()
+        chat.sender == "Pyn" && chat.text == "hello" && chat.kind == ChatKind.SAY &&
+            chat.own == false && chat.atEpochMs == 1234L && chat.senderId == chatOther &&
+            chat.profileId == chatOther
+    }
+    check("a restored group log keeps the sender ids its lines arrived with") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "hello"), chatOwn)
+            .appendOwn(groupA, groupA, "back at you", "Me", ownAgentId = chatOwn)
+        val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(log)))
+        val lines = restored.session(groupA)?.lines ?: emptyList()
+        lines.size == 2 && lines[0].senderId == chatOther && lines[1].senderId == chatOwn
+    }
+    check("chatLineAt on the mapped session slice returns the line at each row's centre, oldest first") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(groupIncoming("Pyn", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "one"), chatOwn)
+            .appendIncoming(groupIncoming("Sen", chatOwn, groupA, groupA, ImDialog.SESSION_SEND, "two"), chatOwn)
+            .appendIncoming(groupIncoming("Jorge", chatOther, groupA, groupA, ImDialog.SESSION_SEND, "three"), chatOwn)
+        val slice = chatPageRows(log.session(groupA)?.lines ?: emptyList(), 0).map { it.toChatLine() }
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        fun atRow(row: Int) = ChatPanelLayout.chatLineAt(
+            0.5f, ChatPanelLayout.logArea.y + (row + 0.5f) * rowH, slice,
+        )
+        atRow(0)?.text == "one" && atRow(0)?.profileId == chatOther &&
+            atRow(1)?.text == "two" && atRow(1)?.profileId == chatOwn &&
+            atRow(2)?.text == "three" && atRow(2)?.profileId == chatOther
+    }
+    check("a tapped group line with a resident id is the profile the activity opens, a line without one is read-only") {
+        // The dispatch rule, pinned at the model: only a line
+        // whose profileId stands opens anything; the activity
+        // passes that id straight to openProfile.
+        val resident = GroupLine("Pyn", "hi", own = false, senderId = chatOther)
+        val restored = GroupLine("Pyn", "hi", own = false)
+        resident.profileId != null && restored.profileId == null
     }
 
     println()

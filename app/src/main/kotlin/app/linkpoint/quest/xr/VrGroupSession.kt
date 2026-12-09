@@ -97,10 +97,47 @@ data class GroupLine(
      * this step, which the export prints as "[unknown]".
      */
     val atEpochMs: Long = 0L,
+    /**
+     * The speaker's agent id (M6 step 173 — the profile tap
+     * on the group session view's lines, docs
+     * /M6-GROUP-CHAT-PROFILE.md): stamped at append for
+     * every line — a group session message (dialog 17) is
+     * always a resident speaking to the group, so there is
+     * no object / system variant to exclude the way public
+     * chat excludes them by sourceType (the base carries
+     * object IMs on their own dialog 19, never 17, and the
+     * step-5 filter already drops every non-17 dialog).
+     * Null for a line restored from a store written before
+     * this step. A tap on a line with an id opens the
+     * speaker's profile; a line without one is read, not
+     * pressed.
+     */
+    val senderId: UUID? = null,
 ) {
+    /**
+     * The id a profile tap opens for this line, or null when
+     * the line has no resident to open: no id at all, or the
+     * zero UUID — never a profile request for nobody.
+     */
+    val profileId: UUID?
+        get() = if (senderId != null && senderId != UUID(0, 0)) senderId else null
     /** "Pyn: hello" — an own line renders with our name, like anyone else's. */
     fun describe(): String = "$senderName: $text"
 }
+
+/**
+ * A group line as the chat view draws it: the session view
+ * renders through the chat rasterizer ([renderChatPanelPixels]
+ * with the group's display name as the title), so the line
+ * crosses as a [ChatLine] — the same "Name: text" shape, with
+ * the speaker's id riding along so the session view's line
+ * tap ([ChatPanelLayout.chatLineAt] on the mapped slice)
+ * reads the same [ChatLine.profileId] the chat view's tap
+ * reads. The kind is always SAY: a group line has no
+ * whisper / shout / emote shape of its own.
+ */
+fun GroupLine.toChatLine(): ChatLine =
+    ChatLine(senderName, text, ChatKind.SAY, own, atEpochMs = atEpochMs, senderId = senderId)
 
 /**
  * One group conversation: the session, its group, their lines
@@ -157,7 +194,14 @@ data class GroupSession(
         if (m.message.isBlank()) return this
         val own = ownAgentId != null && m.fromAgentId == ownAgentId
         val sender = m.fromName.ifBlank { CHAT_FALLBACK_SENDER }
-        val line = GroupLine(sender, m.message.trim(), own, atEpochMs = nowMs)
+        // The speaker's id rides the line (M6 step 173): a
+        // group session message is always a resident speaking
+        // to the group — dialog 17 carries no sourceType, and
+        // the base carries object IMs on dialog 19, never 17
+        // — so the wire's fromAgentId is the speaker, ours
+        // included: an own line opens our own profile on a
+        // tap, like any resident's line.
+        val line = GroupLine(sender, m.message.trim(), own, atEpochMs = nowMs, senderId = m.fromAgentId)
         val last = lines.lastOrNull()
         if (own && last != null && last.own && last.text == line.text) {
             return this
@@ -177,10 +221,17 @@ data class GroupSession(
         ownName: String,
         /** When the send went out — the caller stamps it; the default is now. */
         nowMs: Long = System.currentTimeMillis(),
+        /**
+         * Our own agent id (M6 step 173 — the profile tap):
+         * an own line opens our own profile on a tap, like
+         * any resident's line. Null when the caller does not
+         * know it, and the line reads without an id.
+         */
+        ownAgentId: UUID? = null,
     ): GroupSession {
         if (text.isBlank()) return this
         val sender = ownName.ifBlank { CHAT_FALLBACK_SENDER }
-        return append(GroupLine(sender, text.trim(), own = true, atEpochMs = nowMs), countUnread = false)
+        return append(GroupLine(sender, text.trim(), own = true, atEpochMs = nowMs, senderId = ownAgentId), countUnread = false)
     }
 
     /** All lines in this session read — the count clears, the lines stay. */
@@ -261,11 +312,17 @@ data class VrGroupLog(
         ownName: String,
         /** When the send went out — the caller stamps it; the default is now. */
         nowMs: Long = System.currentTimeMillis(),
+        /**
+         * Our own agent id (M6 step 173 — the profile tap):
+         * carried to the session's [GroupSession.appendOwn],
+         * so an own line opens our own profile on a tap.
+         */
+        ownAgentId: UUID? = null,
     ): VrGroupLog {
         if (text.isBlank()) return this
         val existing = sessions[sessionId]
         val session = existing ?: GroupSession.forGroup(sessionId, groupId)
-        val updated = session.appendOwn(text, ownName, nowMs)
+        val updated = session.appendOwn(text, ownName, nowMs, ownAgentId)
         return copy(sessions = sessions + (sessionId to updated), latestSessionId = sessionId)
     }
 

@@ -224,8 +224,11 @@ fun renderGroupPanelPixels(
                     // "Name: text" shape, rebuilt here so the
                     // session view and the chat view draw one
                     // shape. An own line renders with our name,
-                    // like anyone else's.
-                    ChatLine(line.senderName, line.text, ChatKind.SAY, line.own)
+                    // like anyone else's. The speaker's id rides
+                    // the conversion (M6 step 173), so the
+                    // session view's line tap reads the same
+                    // profileId the chat view's tap reads.
+                    line.toChatLine()
                 },
                 draft = state.draft,
                 cursor = state.cursor,

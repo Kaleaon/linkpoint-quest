@@ -73,7 +73,12 @@ the thread's export would overwrite the chat log's.
   still reads, with atEpochMs 0 — the export prints those
   as "[unknown]". A six-field IM / seven-field group line
   whose last field is not a number is dropped, the malformed
-  rule. `restoredImLog` / `restoredGroupLog` carry the time
+  rule. Since M6 step 173 (docs/M6-GROUP-CHAT-PROFILE.md)
+  the group line carries an eighth field — the speaker's
+  agent id, bare, empty when none; a seven-field group line
+  still reads, with a null sender id, and an eight-field line
+  whose last field is neither empty nor a UUID is dropped.
+  `restoredImLog` / `restoredGroupLog` carry the time
   into the live lines.
 - The pure-Kotlin export (`quest/xr/VrChatExport.kt`):
   `imChannelLabel` ("IM · <partner>", "IM" while unnamed —
@@ -168,8 +173,8 @@ still holds when the restored own line carries a
 timestamp); the stores (six fields serialized, the arrival
 time round-tripped, a legacy five-field IM line reading
 with atEpochMs 0, a six-field line with a bad sixth field
-dropped; seven fields, a legacy six-field group line,
-a bad seventh field dropped); the export (the flat
+dropped; eight fields since step 173, a legacy seven-field
+group line, a bad eighth field dropped); the export (the flat
 viewer's header + count + dated line with the "IM · Pyn"
 and "Group · Titans" labels, an unnamed session reading
 "Group · Group", own as You, a blank sender as Unknown,

@@ -176,6 +176,7 @@ import app.linkpoint.quest.xr.StoredGroupLine
 import app.linkpoint.quest.xr.parseGroupLines
 import app.linkpoint.quest.xr.restoredGroupLog
 import app.linkpoint.quest.xr.serializeGroupLog
+import app.linkpoint.quest.xr.toChatLine
 import app.linkpoint.quest.xr.StoredImLine
 import app.linkpoint.quest.xr.parseImLines
 import app.linkpoint.quest.xr.restoredImLog
@@ -10756,6 +10757,28 @@ class QuestVrActivity : Activity() {
                     }
                     return
                 }
+                // The log line tap (M6 step 173) — checked after
+                // the paging row, which owns the ninth row, and
+                // before itemAt, which would read the whole log
+                // area as LOG. A tap on a line with a resident to
+                // open shows their profile, over the session view
+                // like over the chat view (BACK returns here); a
+                // line with no id — a restored pre-step line — is
+                // read, not pressed, and the tap does nothing.
+                // The slice is the pixels provider's own, so the
+                // tap always lands on the line the wearer sees —
+                // the GroupLines mapped through toChatLine, the
+                // same conversion the renderer draws.
+                val tappedLine = groupLog.session(sessionId)?.let { session ->
+                    ChatPanelLayout.chatLineAt(
+                        click.u, click.v,
+                        chatPageRows(session.lines, groupPage).map { line -> line.toChatLine() },
+                    )
+                }
+                if (tappedLine != null) {
+                    tappedLine.profileId?.let { openProfile(it) }
+                    return
+                }
                 val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
                 when (item) {
                     ChatPanelItem.LOG -> return // the log is read, not pressed
@@ -18263,7 +18286,7 @@ class QuestVrActivity : Activity() {
             groupStatusError = true
             return
         }
-        groupLog = groupLog.appendOwn(send.sessionId, send.groupId, send.text, viewerSession?.avatarName ?: "")
+        groupLog = groupLog.appendOwn(send.sessionId, send.groupId, send.text, viewerSession?.avatarName ?: "", ownAgentId = viewerSession?.agentUuid)
         // The group sessions' per-account store (M6 step
         // 154 — docs/M6-IM-GROUP-LOG-PERSIST.md): write the
         // log through on every append, so the next login

@@ -84,11 +84,10 @@ No new wire, no trunk file changed, so no SEAM entry is owed.
 
 ## What is NOT here
 
-- A profile tap on the group session view's lines: its
-  `GroupLine`s carry no sender id, and the session view
-  already has LEAVE / MUTE for the group itself — a
-  speaker's profile from a group line is a later chunk on
-  this step's model, if the wearer wants it.
+- A profile tap on the group session view's lines: landed
+  as M6 step 173 (docs/M6-GROUP-CHAT-PROFILE.md) — the
+  `GroupLine` now carries the speaker's id, and the session
+  view's line tap opens their profile on this step's model.
 - A profile tap on the IM thread view's lines: the thread
   already has its PROFILE button for the peer, and every
   line in it is the peer's or ours — there is nobody else
@@ -120,8 +119,6 @@ usual. First run on a Quest is still owed.
 ## Still owed
 
 - First run on a Quest.
-- A profile tap on the group session view's lines (the named
-  later chunk above).
 - The Asset Blacklist, per-account and persisted, only if Joe
   wants it (step-150 doc).
 

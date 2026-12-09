@@ -68,6 +68,7 @@ import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
+import app.linkpoint.quest.xr.TAKE_COPY_DESTINATION
 import app.linkpoint.quest.xr.TAKE_DESTINATION
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
@@ -4530,6 +4531,37 @@ class RegionConnect(
             Messages.deRezObject(
                 agentId(), sessionId(), listOf(localId),
                 destination = TAKE_DESTINATION, groupId = groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Take a copy of an object into our own inventory (M6
+     * step 168 — docs/M6-OBJECT-TAKE-COPY.md): a reliable
+     * DeRezObject (Low 291) with destination 1 (Acquire to
+     * Inventory — Lumiya's DRD_ACQUIRE_TO_AGENT_INVENTORY,
+     * the destination its TakeCopy action sends, verified
+     * against Lumiya's `ObjectDerezDialog$DerezAction` this
+     * step: the active group id, the zero-UUID destination
+     * folder, a fresh random transaction id, PacketCount 1,
+     * PacketNumber 0, one ObjectData block carrying the
+     * object's LOCAL id). The grid copies the object into
+     * our inventory and leaves the original standing, so
+     * there is no snapshot drop to confirm on — the caller
+     * owns the take-copy state the take's way (the activity
+     * resolves the local id fresh from the live snapshot
+     * before calling — a tap's local id goes stale on a
+     * region crossing). Returns false — and sends nothing
+     * — when not CONNECTED or with no circuit.
+     */
+    fun takeCopyObject(localId: Long, groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.deRezObject(
+                agentId(), sessionId(), listOf(localId),
+                destination = TAKE_COPY_DESTINATION, groupId = groupId,
             ),
         )
         return true

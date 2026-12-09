@@ -692,12 +692,17 @@ import app.linkpoint.quest.xr.buyRefusal
 import app.linkpoint.quest.xr.buyVisible
 import app.linkpoint.quest.xr.classifyBuyNotice
 import app.linkpoint.quest.xr.validateBuy
+import app.linkpoint.quest.xr.TAKE_COPY_DESTINATION
 import app.linkpoint.quest.xr.TAKE_DESTINATION
 import app.linkpoint.quest.xr.ObjectTakeArm
+import app.linkpoint.quest.xr.ObjectTakeCopyArm
+import app.linkpoint.quest.xr.ObjectTakeCopyTap
 import app.linkpoint.quest.xr.ObjectTakeTap
 import app.linkpoint.quest.xr.PendingTake
 import app.linkpoint.quest.xr.TakeNotice
 import app.linkpoint.quest.xr.TakeTickOutcome
+import app.linkpoint.quest.xr.takeCopyLabel
+import app.linkpoint.quest.xr.takeCopyVisible
 import app.linkpoint.quest.xr.takeLabel
 import app.linkpoint.quest.xr.takeNoticeLine
 import app.linkpoint.quest.xr.takeTickOutcome
@@ -40208,6 +40213,228 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         !take.contentEquals(buy)
+    }
+
+    // --- 222. M6, take a copy of an object into inventory
+    // from the inspector, step 168
+    // (docs/M6-OBJECT-TAKE-COPY.md): the inspector could
+    // buy an object and pay one and take the wearer's own
+    // objects, but an object someone else built that the
+    // wearer is allowed to copy had no action — a free
+    // chair in a sandbox could only be bought, when the
+    // grid lists it, or left where it stood. TAKE COPY
+    // shows for an object we do not own whose next-owner
+    // mask grants copy + transfer, takes its own slot (the
+    // band quarters while BUY and PAY show with it, so
+    // buying the listed original stays available beside
+    // the free copy), and sends the grid's DeRezObject
+    // with the acquire destination; the copy lands in
+    // inventory and the original stays.
+    val copyableOthers = othersListed.copy(
+        nextOwnerMask = ObjectPermBits.COPY or ObjectPermBits.TRANSFER,
+    )
+    val copyOnlyOthers = othersListed.copy(nextOwnerMask = ObjectPermBits.COPY)
+    val transferOnlyOthers = othersListed.copy(nextOwnerMask = ObjectPermBits.TRANSFER)
+    val fullMaskOthers = othersListed.copy(
+        nextOwnerMask = ObjectPermBits.MOVE or ObjectPermBits.MODIFY or
+            ObjectPermBits.COPY or ObjectPermBits.TRANSFER,
+    )
+    check("the take-copy destination is 1, Lumiya's DRD_ACQUIRE_TO_AGENT_INVENTORY") {
+        TAKE_COPY_DESTINATION == 1
+    }
+    check("deRezObject with destination 1 is a reliable Low 291 with Lumiya's field order, 88 body bytes") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.deRezObject(
+            agent, session, listOf(7),
+            destination = TAKE_COPY_DESTINATION, groupId = buyGroupId,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.DeRezObject && out.reliable && out.body.size == 88 &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == buyGroupId && r.u8() == TAKE_COPY_DESTINATION &&
+            r.uuid() == UUID(0, 0) && r.uuid() != UUID(0, 0) &&
+            r.u8() == 1 && r.u8() == 0 && r.u8() == 1 && r.u32() == 7L &&
+            r.remaining == 0
+    }
+    check("takeCopyObject sends a reliable DeRezObject with destination 1 and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.takeCopyObject(7, buyGroupId)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.DeRezObject }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 88 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == buyGroupId && r?.u8() == TAKE_COPY_DESTINATION &&
+            r?.uuid() == UUID(0, 0) && r?.uuid() != UUID(0, 0) &&
+            r?.u8() == 1 && r?.u8() == 0 && r?.u8() == 1 &&
+            r?.u32() == 7L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.takeCopyObject(7, buyGroupId)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("TAKE COPY shows exactly for an object we do not own whose next-owner mask grants copy + transfer") {
+        takeCopyVisible(copyableOthers, takeSelfId) &&
+            takeCopyVisible(fullMaskOthers, takeSelfId) &&
+            !takeCopyVisible(copyOnlyOthers, takeSelfId) &&
+            !takeCopyVisible(transferOnlyOthers, takeSelfId) &&
+            !takeCopyVisible(othersListed, takeSelfId) &&
+            !takeCopyVisible(ownListed, takeSelfId) &&
+            !takeCopyVisible(null, takeSelfId) &&
+            !takeCopyVisible(copyableOthers, null) &&
+            !takeCopyVisible(copyableOthers, takeOtherId)
+    }
+    check("TAKE and TAKE COPY never show together — ownership decides between them") {
+        takeVisible(ownListed, takeSelfId) && !takeCopyVisible(ownListed, takeSelfId) &&
+            !takeVisible(copyableOthers, takeSelfId) && takeCopyVisible(copyableOthers, takeSelfId)
+    }
+    check("the take-copy arm starts disarmed and a tap arms it with the object pending") {
+        val arm = ObjectTakeCopyArm.EMPTY
+        val (armed, tap) = arm.tap(takeObjectId)
+        !arm.armed && arm.pendingId == null &&
+            tap == ObjectTakeCopyTap.FirstTap(takeObjectId) &&
+            armed.armed && armed.pendingId == takeObjectId
+    }
+    check("a second tap on the same object confirms the take copy") {
+        val (pending, _) = ObjectTakeCopyArm.EMPTY.tap(takeObjectId)
+        val (_, tap) = pending.tap(takeObjectId)
+        tap == ObjectTakeCopyTap.Confirm(takeObjectId)
+    }
+    check("a tap on a different object re-targets the pending mark") {
+        val otherId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        val (pending, _) = ObjectTakeCopyArm.EMPTY.tap(takeObjectId)
+        val (retargeted, tap) = pending.tap(otherId)
+        tap == ObjectTakeCopyTap.FirstTap(otherId) &&
+            retargeted.pendingId == otherId && retargeted.armed
+    }
+    check("clearPending clears only the pending mark and the arm stands") {
+        val (pending, _) = ObjectTakeCopyArm.EMPTY.tap(takeObjectId)
+        val cleared = pending.clearPending()
+        cleared.armed && cleared.pendingId == null
+    }
+    check("disarm drops the arm and the pending mark") {
+        val (pending, _) = ObjectTakeCopyArm.EMPTY.tap(takeObjectId)
+        pending.disarm() == ObjectTakeCopyArm.EMPTY
+    }
+    check("the TAKE COPY label gains ? while the arm is pending") {
+        takeCopyLabel(false) == "TAKE COPY" && takeCopyLabel(true) == "TAKE COPY?"
+    }
+    check("inspector layout: the band quarters while BUY, TAKE COPY and PAY all show") {
+        val takeCopy = ObjectInspectPanelLayout.takeCopyButtonQuarter
+        val buy = ObjectInspectPanelLayout.buyButtonQuarter
+        val pay = ObjectInspectPanelLayout.payButtonQuarter
+        val refresh = ObjectInspectPanelLayout.refreshButtonQuarter
+        ObjectInspectPanelLayout.hitAt(
+            takeCopy.x + takeCopy.w / 2, takeCopy.y + takeCopy.h / 2,
+            buyVisible = true, payVisible = true, takeCopyVisible = true,
+        ) == ObjectInspectPanelHit.TakeCopy &&
+            ObjectInspectPanelLayout.hitAt(
+                buy.x + buy.w / 2, buy.y + buy.h / 2,
+                buyVisible = true, payVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(
+                pay.x + pay.w / 2, pay.y + pay.h / 2,
+                buyVisible = true, payVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Pay &&
+            ObjectInspectPanelLayout.hitAt(
+                refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+                buyVisible = true, payVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector layout: TAKE COPY takes the right third while BUY shows with it, and BUY still maps") {
+        val takeCopy = ObjectInspectPanelLayout.payButtonThird
+        val buy = ObjectInspectPanelLayout.buyButtonThird
+        val refresh = ObjectInspectPanelLayout.refreshButtonThird
+        ObjectInspectPanelLayout.hitAt(
+            takeCopy.x + takeCopy.w / 2, takeCopy.y + takeCopy.h / 2,
+            buyVisible = true, takeCopyVisible = true,
+        ) == ObjectInspectPanelHit.TakeCopy &&
+            ObjectInspectPanelLayout.hitAt(
+                buy.x + buy.w / 2, buy.y + buy.h / 2,
+                buyVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(
+                refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+                buyVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector layout: TAKE COPY takes the middle third while PAY shows with it, and PAY still maps") {
+        val takeCopy = ObjectInspectPanelLayout.buyButtonThird
+        val pay = ObjectInspectPanelLayout.payButtonThird
+        val refresh = ObjectInspectPanelLayout.refreshButtonThird
+        ObjectInspectPanelLayout.hitAt(
+            takeCopy.x + takeCopy.w / 2, takeCopy.y + takeCopy.h / 2,
+            payVisible = true, takeCopyVisible = true,
+        ) == ObjectInspectPanelHit.TakeCopy &&
+            ObjectInspectPanelLayout.hitAt(
+                pay.x + pay.w / 2, pay.y + pay.h / 2,
+                payVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Pay &&
+            ObjectInspectPanelLayout.hitAt(
+                refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+                payVisible = true, takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector layout: TAKE COPY takes BUY's half while it shows alone") {
+        val takeCopy = ObjectInspectPanelLayout.buyButton
+        val refresh = ObjectInspectPanelLayout.refreshButtonHalf
+        ObjectInspectPanelLayout.hitAt(
+            takeCopy.x + takeCopy.w / 2, takeCopy.y + takeCopy.h / 2,
+            takeCopyVisible = true,
+        ) == ObjectInspectPanelHit.TakeCopy &&
+            ObjectInspectPanelLayout.hitAt(
+                refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+                takeCopyVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector render: TAKE COPY is teal in its quarter while BUY and PAY show with it") {
+        val takeCopy = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = copyableOthers, takeCopyVisible = true, payVisible = true),
+            1024, 512,
+        )
+        val (cx, cy, cw, ch) = formRectPx(ObjectInspectPanelLayout.takeCopyButtonQuarter, 1024, 512)
+        // (512, 442) is the 24 px gap between the buy quarter
+        // and the take-copy quarter: background while the
+        // band quarters, never teal.
+        formIs(formPx(takeCopy, 1024, cx + 3, cy + 2), 45, 212, 191) &&
+            !formIs(formPx(takeCopy, 1024, 512, 442), 45, 212, 191)
+    }
+    check("inspector render: TAKE COPY is lit while the arm is pending") {
+        val pending = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = copyableOthers.copy(saleType = 0), takeCopyVisible = true, takeCopyPending = true),
+            1024, 512,
+        )
+        val (cx, cy, cw, ch) = formRectPx(ObjectInspectPanelLayout.buyButton, 1024, 512)
+        formIs(formPx(pending, 1024, cx + 3, cy + 2), 94, 234, 212)
+    }
+    check("inspector render: BUY still draws beside TAKE COPY — the same listed copyable object draws both") {
+        val withCopy = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = copyableOthers, takeCopyVisible = true, payVisible = true),
+            1024, 512,
+        )
+        val withoutCopy = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = copyableOthers, payVisible = true),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ObjectInspectPanelLayout.buyButtonQuarter, 1024, 512)
+        val (bx3, by3, bw3, bh3) = formRectPx(ObjectInspectPanelLayout.buyButtonThird, 1024, 512)
+        formIs(formPx(withCopy, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formIs(formPx(withoutCopy, 1024, bx3 + 3, by3 + 2), 45, 212, 191) &&
+            !withCopy.contentEquals(withoutCopy)
+    }
+    check("inspector render: TAKE COPY takes the right third while BUY shows with it") {
+        val takeCopy = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = copyableOthers, takeCopyVisible = true),
+            1024, 512,
+        )
+        val (cx, cy, cw, ch) = formRectPx(ObjectInspectPanelLayout.payButtonThird, 1024, 512)
+        formIs(formPx(takeCopy, 1024, cx + 3, cy + 2), 45, 212, 191)
     }
 
     println()

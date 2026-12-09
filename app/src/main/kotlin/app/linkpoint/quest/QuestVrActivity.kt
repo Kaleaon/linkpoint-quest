@@ -312,6 +312,8 @@ import app.linkpoint.quest.xr.BuyNotice
 import app.linkpoint.quest.xr.ObjectBuyArm
 import app.linkpoint.quest.xr.ObjectBuyTap
 import app.linkpoint.quest.xr.ObjectTakeArm
+import app.linkpoint.quest.xr.ObjectTakeCopyArm
+import app.linkpoint.quest.xr.ObjectTakeCopyTap
 import app.linkpoint.quest.xr.ObjectTakeTap
 import app.linkpoint.quest.xr.PendingBuy
 import app.linkpoint.quest.xr.PendingTake
@@ -321,6 +323,7 @@ import app.linkpoint.quest.xr.buyNoticeLine
 import app.linkpoint.quest.xr.buyRefusal
 import app.linkpoint.quest.xr.buyVisible
 import app.linkpoint.quest.xr.classifyBuyNotice
+import app.linkpoint.quest.xr.takeCopyVisible
 import app.linkpoint.quest.xr.takeNoticeLine
 import app.linkpoint.quest.xr.takeTickOutcome
 import app.linkpoint.quest.xr.takeVisible
@@ -1604,6 +1607,22 @@ class QuestVrActivity : Activity() {
      * was armed on.
      */
     private var takeArm: ObjectTakeArm = ObjectTakeArm.EMPTY
+
+    /**
+     * The take-copy arm on the inspector (M6 take copy,
+     * step 168 — docs/M6-OBJECT-TAKE-COPY.md): whether
+     * TAKE COPY is latched and which object id is waiting
+     * for its confirming second tap. Loop-thread only, like
+     * the take arm: the loop thread writes it (the TAKE
+     * COPY tap that arms or confirms it) and reads it (the
+     * inspector pixels). A fresh login disarms it — a new
+     * account never confirms the old one's copy. Unlike
+     * the take, there is no pending copy to clear with it:
+     * the copy leaves the original standing and the grid
+     * sends no reply, so the shell keeps no in-flight
+     * record.
+     */
+    private var takeCopyArm: ObjectTakeCopyArm = ObjectTakeCopyArm.EMPTY
 
     /**
      * The one take in flight (M6 object take, step 167 —
@@ -5658,6 +5677,18 @@ class QuestVrActivity : Activity() {
                     takeVisible = takeVisible(entry, viewerSession?.agentUuid),
                     takePending = takeArm.pendingId == id,
                     takeInFlight = pendingTake?.objectId == id,
+                    // M6 step 168 — whether the wearer does
+                    // not own this object and its next-owner
+                    // mask grants copy + transfer (the TAKE
+                    // COPY button shows then, in its own
+                    // slot), and whether the take-copy arm
+                    // is pending on it (the TAKE COPY label
+                    // reads "TAKE COPY?" then). There is no
+                    // in-flight copy to dim for: the copy
+                    // leaves the original standing and the
+                    // grid sends no reply.
+                    takeCopyVisible = takeCopyVisible(entry, viewerSession?.agentUuid),
+                    takeCopyPending = takeCopyArm.pendingId == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -8008,7 +8039,7 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid))) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid))) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
                 ObjectInspectPanelHit.Hide -> {
@@ -8045,6 +8076,12 @@ class QuestVrActivity : Activity() {
                         // armed on: the take arm disarms with
                         // the tap.
                         takeArm = takeArm.disarm()
+                        // M6 step 168 — a refresh re-asks the
+                        // properties, so an armed confirm must
+                        // not outlive the mask it was armed on:
+                        // the take-copy arm disarms with the
+                        // tap.
+                        takeCopyArm = takeCopyArm.disarm()
                         refreshObjectInspect()
                     }
                 }
@@ -8057,6 +8094,11 @@ class QuestVrActivity : Activity() {
                     val id = inspectObjectId
                     val entry = id?.let { objectInspect.entryFor(it) }
                     if (id != null && entry != null && takeVisible(entry, viewerSession?.agentUuid)) takeFromInspect(id, entry)
+                }
+                ObjectInspectPanelHit.TakeCopy -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null && takeCopyVisible(entry, viewerSession?.agentUuid)) takeCopyFromInspect(id, entry)
                 }
                 ObjectInspectPanelHit.Pay -> {
                     val id = inspectObjectId
@@ -14836,6 +14878,10 @@ class QuestVrActivity : Activity() {
         // arm never carries a pending confirm into another
         // object's inspector.
         takeArm = takeArm.disarm()
+        // M6 step 168 — a new object is a new arm: the
+        // take-copy arm never carries a pending confirm
+        // into another object's inspector.
+        takeCopyArm = takeCopyArm.disarm()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -15430,6 +15476,8 @@ class QuestVrActivity : Activity() {
         buyArm = buyArm.disarm()
         // M6 step 167 — the take arm goes with the view.
         takeArm = takeArm.disarm()
+        // M6 step 168 — the take-copy arm goes with the view.
+        takeCopyArm = takeCopyArm.disarm()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -15578,6 +15626,59 @@ class QuestVrActivity : Activity() {
                 pendingTake = PendingTake(objectId, entry.name, regionHandle)
                 takeArm = takeArm.disarm()
                 inspectStatus = "TAKING..."
+                inspectStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Takes a copy of the open inspector's object into our
+     * own inventory (M6 take copy, step 168 —
+     * docs/M6-OBJECT-TAKE-COPY.md) — loop thread. The
+     * take's shape, minus its confirmation: the arm's
+     * first tap reads "TAKE COPY — TAP AGAIN", the confirm
+     * resolves the local id fresh from the live snapshot —
+     * "OBJECT GONE" when the snapshot no longer carries
+     * it — sends through `takeCopyObject`, "NOT CONNECTED"
+     * when the send has nowhere to go and the arm staying
+     * armed, then disarms and says "COPY SENT". There is
+     * no pending copy to record and no frame tick to wait
+     * on: the copy leaves the original standing, so the
+     * snapshot-drop confirmation cannot apply, and the grid
+     * sends no reply for a copy — the send is the event,
+     * and the copy appears in inventory, visible on the
+     * next inventory open. The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread may
+     * call it.
+     */
+    private fun takeCopyFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        val (arm, tap) = takeCopyArm.tap(objectId)
+        takeCopyArm = arm
+        when (tap) {
+            ObjectTakeCopyTap.NotArmed -> return
+            is ObjectTakeCopyTap.FirstTap -> {
+                inspectStatus = "TAKE COPY — TAP AGAIN"
+                inspectStatusError = false
+            }
+            is ObjectTakeCopyTap.Confirm -> {
+                val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+                    ?.firstOrNull { it.fullId == objectId }?.localId
+                if (localId == null) {
+                    inspectStatus = "OBJECT GONE"
+                    inspectStatusError = true
+                    return
+                }
+                val sent = regionConnect?.takeCopyObject(
+                    localId,
+                    groupId = activeGroup.activeId ?: UUID(0, 0),
+                ) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                takeCopyArm = takeCopyArm.disarm()
+                inspectStatus = "COPY SENT"
                 inspectStatusError = false
             }
         }
@@ -19963,6 +20064,10 @@ class QuestVrActivity : Activity() {
         // confirmation still lands on the flat status line
         // from the frame tick).
         takeArm = takeArm.disarm()
+        // M6 step 168 — the take-copy arm goes with the
+        // view (a copy already sent has no in-flight record
+        // to keep — the send was the event).
+        takeCopyArm = takeCopyArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // The pay arm goes with the profile (M6 step 49) —
@@ -22766,6 +22871,11 @@ class QuestVrActivity : Activity() {
                         pendingTake = null
                         takeNotice = TakeNotice.None
                         takeArm = takeArm.disarm()
+                        // M6 step 168 — the take-copy arm
+                        // disarms with the inspector: a new
+                        // account never confirms the old
+                        // one's copy.
+                        takeCopyArm = takeCopyArm.disarm()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

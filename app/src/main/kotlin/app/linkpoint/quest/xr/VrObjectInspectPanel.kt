@@ -93,6 +93,23 @@ import kotlin.math.max
  * is in flight. An object owned by someone else never
  * shows TAKE, however its masks read.
  *
+ * Step 168 (docs/M6-OBJECT-TAKE-COPY.md) adds TAKE COPY
+ * for an object the wearer does not own whose next-owner
+ * mask grants copy + transfer: it takes its own slot, and
+ * BUY never hides for it — the band quarters while TAKE
+ * COPY shows with BUY and PAY (the halves of step 95 and
+ * the thirds of step 109, one more step in the same
+ * progression), thirds while it shows with one of them,
+ * halves while it shows alone — because a listed ORIGINAL
+ * and a free copy are different goods, and hiding BUY
+ * would lose the original. The label reads "TAKE COPY"
+ * and gains "?" while the arm is pending. TAKE and TAKE
+ * COPY never show together: ownership decides between
+ * them, so the two take actions never compete for a slot.
+ * There is no in-flight dim for it — the copy leaves the
+ * original standing and the grid sends no reply, so the
+ * shell keeps no pending copy to dim for.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -173,6 +190,16 @@ data class ObjectInspectPanelState(
     /** While a take of this object is in flight (M6 step 167 — TAKE dimmed and inert then). */
     val takeInFlight: Boolean = false,
     /**
+     * While the wearer does not own this object and its
+     * next-owner mask grants copy + transfer (M6 step 168
+     * — the TAKE COPY button shows then, in its own slot;
+     * the activity computes it from the entry's owner id
+     * and next-owner mask against our own id).
+     */
+    val takeCopyVisible: Boolean = false,
+    /** While the take-copy arm is pending on this object (M6 step 168 — the TAKE COPY label reads "TAKE COPY?" then). */
+    val takeCopyPending: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -180,7 +207,7 @@ data class ObjectInspectPanelState(
     val hidden: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), or HIDE (M6 step 150). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), or HIDE (M6 step 150). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -220,6 +247,23 @@ sealed interface ObjectInspectPanelHit {
      * and inert while a take of this object is in flight.
      */
     object Take : ObjectInspectPanelHit
+    /**
+     * TAKE COPY — takes a copy of this object into our own
+     * inventory (M6 step 168): the first tap arms the
+     * two-tap take-copy arm (the label gains "?", the
+     * button lights), the second confirms and sends the
+     * DeRezObject with the acquire destination. Drawn only
+     * while the wearer does not own the object and its
+     * next-owner mask grants copy + transfer
+     * ([takeCopyVisible]) — in its own slot, so BUY never
+     * hides for it: the band quarters while BUY and PAY
+     * show with it, thirds while it shows with one of
+     * them, halves while it shows alone. TAKE and TAKE COPY
+     * never show together — ownership decides between
+     * them — so the two take actions never compete for a
+     * slot.
+     */
+    object TakeCopy : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -347,6 +391,30 @@ object ObjectInspectPanelLayout {
     val payButtonThird = PanelRect(0.6665f, 0.8594f, 0.2864f, 0.0625f)
 
     /**
+     * The band, quartered — the four quarters while BUY,
+     * TAKE COPY and PAY all show (M6 step 168): REFRESH
+     * first, BUY second, TAKE COPY third, PAY fourth — the
+     * same 32 px row as [refreshButton], the same 24 px
+     * gaps shared between the four buttons (0.0234 each),
+     * so none covers anything the view already draws.
+     * "TAKE COPY?" is 10 characters at value type — 180 px
+     * at the panel's scale, inside its 214 px quarter with
+     * room. The halves of step 95 and the thirds of step
+     * 109, one more step in the same progression: the band
+     * quarters only while all three action buttons show,
+     * and no rect moves for it — the quarters are new
+     * rects, the halves and thirds stand exactly as they
+     * were.
+     */
+    val refreshButtonQuarter = PanelRect(0.0469f, 0.8594f, 0.2090f, 0.0625f)
+    /** BUY, quartered — the second quarter while BUY, TAKE COPY and PAY all show (M6 step 168). */
+    val buyButtonQuarter = PanelRect(0.2793f, 0.8594f, 0.2090f, 0.0625f)
+    /** TAKE COPY, quartered — the third quarter while BUY, TAKE COPY and PAY all show (M6 step 168). */
+    val takeCopyButtonQuarter = PanelRect(0.5117f, 0.8594f, 0.2090f, 0.0625f)
+    /** PAY, quartered — the fourth quarter while BUY, TAKE COPY and PAY all show (M6 step 168). */
+    val payButtonQuarter = PanelRect(0.7441f, 0.8594f, 0.2090f, 0.0625f)
+
+    /**
      * HIDE / SHOW — top-right in the title row (M6 step
      * 150): the friends list's SEARCH geometry (M6 step
      * 117: 192×32 px at x 784..976, y 16..48) — the band
@@ -379,16 +447,44 @@ object ObjectInspectPanelLayout {
      * rect in every band layout — the halves and the thirds
      * — and the tap reads Take instead of Buy, so BUY never
      * answers a tap on a button that is not drawn; while it
-     * hides, the band is as before. [hideVisible] is whether
+     * hides, the band is as before. [takeCopyVisible] is the
+     * [takeCopyVisible] rule for the open entry: while TAKE
+     * COPY shows it takes its own slot and BUY never hides
+     * for it — the band quarters while BUY and PAY show
+     * with it (REFRESH / BUY / TAKE COPY / PAY), thirds
+     * while it shows with one of them (REFRESH / BUY /
+     * TAKE COPY, or REFRESH / TAKE COPY / PAY), halves
+     * while it shows alone (REFRESH / TAKE COPY) — and the
+     * tap reads TakeCopy instead of Buy or Pay on a slot
+     * that is not drawn; TAKE and TAKE COPY never show
+     * together, so their slots never collide. [hideVisible] is whether
      * a record stands: while it hides, the title-row button
      * is not drawn and a tap there is no hit. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
         val actionShows = takeVisible || buyVisible
+        if (takeCopyVisible && buyVisible && payVisible) {
+            if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
+            if (takeCopyButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.TakeCopy
+            if (buyButtonQuarter.contains(u, v)) return if (takeVisible) ObjectInspectPanelHit.Take else ObjectInspectPanelHit.Buy
+            if (refreshButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
+        if (takeCopyVisible && (buyVisible || payVisible)) {
+            if (payButtonThird.contains(u, v)) return if (payVisible) ObjectInspectPanelHit.Pay else ObjectInspectPanelHit.TakeCopy
+            if (buyButtonThird.contains(u, v)) return if (payVisible) ObjectInspectPanelHit.TakeCopy else if (takeVisible) ObjectInspectPanelHit.Take else ObjectInspectPanelHit.Buy
+            if (refreshButtonThird.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
+        if (takeCopyVisible) {
+            if (buyButton.contains(u, v)) return ObjectInspectPanelHit.TakeCopy
+            if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
         if (actionShows && payVisible) {
             if (payButtonThird.contains(u, v)) return ObjectInspectPanelHit.Pay
             if (buyButtonThird.contains(u, v)) return if (takeVisible) ObjectInspectPanelHit.Take else ObjectInspectPanelHit.Buy
@@ -572,28 +668,44 @@ fun renderObjectInspectPanelPixels(
     // before. While PAY shows too (M6 step 109) the band
     // thirds — REFRESH left, BUY middle, PAY right — and
     // while PAY shows alone it takes BUY's right half.
+    // While TAKE COPY shows (M6 step 168) it takes its own
+    // slot and BUY never hides for it — the band quarters
+    // while BUY and PAY show with it, thirds while it shows
+    // with one of them, halves while it shows alone — so a
+    // listed ORIGINAL stays buyable beside the free copy.
     // While TAKE shows (M6 step 167) it takes BUY's slot
     // in every band layout, so the band halves and thirds
     // exactly as with BUY — only the label in the slot
     // changes.
     val buyShows = buyVisible(state.entry)
     val takeShows = state.takeVisible
+    val takeCopyShows = state.takeCopyVisible
     val actionShows = takeShows || buyShows
     val payShows = state.payVisible
+    val quarters = takeCopyShows && buyShows && payShows
+    val thirds = !quarters && ((takeCopyShows && (buyShows || payShows)) || (actionShows && payShows))
+    val halves = !quarters && !thirds && (takeCopyShows || actionShows || payShows)
     val refreshRect = when {
-        actionShows && payShows -> ObjectInspectPanelLayout.refreshButtonThird
-        actionShows || payShows -> ObjectInspectPanelLayout.refreshButtonHalf
+        quarters -> ObjectInspectPanelLayout.refreshButtonQuarter
+        thirds -> ObjectInspectPanelLayout.refreshButtonThird
+        halves -> ObjectInspectPanelLayout.refreshButtonHalf
         else -> ObjectInspectPanelLayout.refreshButton
     }
-    val buyRect = if (actionShows && payShows) {
-        ObjectInspectPanelLayout.buyButtonThird
-    } else {
-        ObjectInspectPanelLayout.buyButton
+    val buyRect = when {
+        quarters -> ObjectInspectPanelLayout.buyButtonQuarter
+        thirds && actionShows -> ObjectInspectPanelLayout.buyButtonThird
+        else -> ObjectInspectPanelLayout.buyButton
     }
-    val payRect = if (buyShows && payShows) {
-        ObjectInspectPanelLayout.payButtonThird
-    } else {
-        ObjectInspectPanelLayout.buyButton
+    val takeCopyRect = when {
+        quarters -> ObjectInspectPanelLayout.takeCopyButtonQuarter
+        thirds && buyShows -> ObjectInspectPanelLayout.payButtonThird
+        thirds && payShows -> ObjectInspectPanelLayout.buyButtonThird
+        else -> ObjectInspectPanelLayout.buyButton
+    }
+    val payRect = when {
+        quarters -> ObjectInspectPanelLayout.payButtonQuarter
+        payShows && (buyShows || takeCopyShows) -> ObjectInspectPanelLayout.payButtonThird
+        else -> ObjectInspectPanelLayout.buyButton
     }
     val (rx, ry, rw, rh) = intArrayOf(
         (refreshRect.x * width).toInt(),
@@ -680,6 +792,41 @@ fun renderObjectInspectPanelPixels(
         }
         val takeY = ty2 + (th2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, tx2 + tw2 / 2, takeY, BUTTON_TEXT)
+    }
+
+    // TAKE COPY (M6 step 168): its own slot — the third
+    // quarter while BUY and PAY show too, the right third
+    // while BUY shows with it, the middle third while PAY
+    // shows with it, BUY's right half while it shows alone
+    // — drawn only while the wearer does not own the
+    // object and its next-owner mask grants copy +
+    // transfer. Teal while idle, lit while the arm is
+    // pending (the inventory arms' rule), never dimmed for
+    // an in-flight copy — the copy leaves the original
+    // standing and the grid sends no reply, so the shell
+    // keeps no pending copy to dim for. The label is plain
+    // "TAKE COPY", and "TAKE COPY?" while the arm is
+    // pending, so the confirm's tap is the tap on the
+    // button.
+    if (takeCopyShows) {
+        val label = takeCopyLabel(state.takeCopyPending)
+        val (cx2, cy2, cw2, ch2) = intArrayOf(
+            (takeCopyRect.x * width).toInt(),
+            (takeCopyRect.y * height).toInt(),
+            (takeCopyRect.w * width).toInt(),
+            (takeCopyRect.h * height).toInt(),
+        )
+        val takeCopyHovered = state.hover?.let { takeCopyRect.contains(it.u, it.v) } ?: false
+        val takeCopyFill = when {
+            state.takeCopyPending || takeCopyHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, cx2, cy2, cw2, ch2, takeCopyFill)
+        if (takeCopyHovered) {
+            drawRectOutline(pixels, width, height, cx2, cy2, cw2, ch2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val takeCopyY = cy2 + (ch2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, cx2 + cw2 / 2, takeCopyY, BUTTON_TEXT)
     }
 
     // PAY (M6 step 109): the right third of the band while

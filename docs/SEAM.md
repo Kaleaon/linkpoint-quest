@@ -1090,6 +1090,40 @@ material instances, `WorldMaterials.unsharedFace`, and the
 `SyncedWorldScene` tick + lazy `GpuTextures`. See
 docs/M3-BAKED-TEXTURES.md.
 
+## Notecard parser (M6 step 176 — read a notecard)
+
+The reader vendors the trunk's notecard parser the same
+way — byte-identical, SHA-pinned, re-sync by re-fetch +
+harness check. Trunk head: `fe51689d` (Dec 9, 2026) —
+the trunk MOVED since the `98b61e9e` pin the baked-texture
+sources carry; this one file is pinned at the new head,
+the rest stay where they are (their pins still verify).
+
+- `core/src/main/kotlin/app/linkpoint/core/inventory/NotecardParser.kt`
+  — blob `2964a4a1c98f25dbac530f6e61e622fd39641289`
+  (the Linden text version 2 framing, the `Text length`
+  byte count read past an embedded-items block with
+  nested braces, CRLF line endings, the plain-UTF-8
+  fallback with a BOM stripped, trailing NULs stripped
+  from the body slice; pure Kotlin, self-contained.)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/inventory/`
+(same path as the trunk). The harness asserts the blob SHA.
+
+**Shell-owned, not vendored:** `quest/session/NotecardFetch.kt`
+(the flat viewer's `fetchNotecardText` wire, verified
+against Linkpoint-Android core `ViewerSession.kt:2584` at
+the same head — a GET over the region's `ViewerAsset`
+capability, `?notecard_id=<assetId>`, `Accept:
+application/octet-stream`, 25,000 ms timeout, a non-2xx
+answer throwing `IOException("Could not download
+notecard (HTTP <status>.)")`), the `RegionConnect`
+`viewerAssetCapability` / `fetchNotecardText` pair, and
+the `quest/xr/VrNotecard.kt` model + `VrNotecardPanel.kt`
+renderer. The fetch is NOT in linkpoint-base remote main
+(f251ca87) — it lives in the Android trunk's core module.
+See docs/M6-NOTECARD.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

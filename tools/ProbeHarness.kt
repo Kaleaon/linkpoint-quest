@@ -4,6 +4,7 @@ import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.RegionEnvironment
 import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.image.TextureFetcher
+import app.linkpoint.core.inventory.NotecardParser
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
@@ -118,6 +119,7 @@ import app.linkpoint.quest.session.EnvironmentFetch
 import app.linkpoint.quest.session.FolderContents
 import app.linkpoint.quest.session.GroupMemberData
 import app.linkpoint.quest.session.InventoryFetch
+import app.linkpoint.quest.session.NotecardFetch
 import app.linkpoint.quest.session.PoseAgentUpdate
 import app.linkpoint.quest.session.RegionChange
 import app.linkpoint.quest.session.RegionCircuit
@@ -478,6 +480,21 @@ import app.linkpoint.quest.xr.moveFolderPageCount
 import app.linkpoint.quest.xr.moveFolderPageRows
 import app.linkpoint.quest.xr.moveFolders
 import app.linkpoint.quest.xr.renderMoveFolderPanelPixels
+import app.linkpoint.quest.xr.NOTECARD_ASSET_TYPE
+import app.linkpoint.quest.xr.NOTECARD_PAGE_LINES
+import app.linkpoint.quest.xr.NotecardPanelHit
+import app.linkpoint.quest.xr.NotecardPanelLayout
+import app.linkpoint.quest.xr.NotecardPanelState
+import app.linkpoint.quest.xr.isNotecardItem
+import app.linkpoint.quest.xr.notecardLines
+import app.linkpoint.quest.xr.notecardMaxChars
+import app.linkpoint.quest.xr.notecardPageCount
+import app.linkpoint.quest.xr.notecardPageDown
+import app.linkpoint.quest.xr.notecardPageLabel
+import app.linkpoint.quest.xr.notecardPageRows
+import app.linkpoint.quest.xr.notecardPageUp
+import app.linkpoint.quest.xr.notecardTitle
+import app.linkpoint.quest.xr.renderNotecardPanelPixels
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
@@ -41559,6 +41576,216 @@ fun main(args: Array<String>) {
             emptyCounts.first == 0 && emptyCounts.second > 0
     }
 
+    // --- 230. M6, read a notecard from the inventory view,
+    // step 176 (docs/M6-NOTECARD.md): a tap on a notecard
+    // row opens the card's text on the same quad panel
+    // instead of answering "NOT WEARABLE" — the one
+    // inventory kind the wear branches never claimed. The
+    // text arrives over the region's ViewerAsset capability
+    // (the flat viewer's fetchNotecardText wire, never
+    // re-derived) and pages front-to-back, nine wrapped
+    // lines a page — the list's nine rows — so a long card
+    // reads like a book, not like a log.
+    check("seam NotecardParser blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/inventory/NotecardParser.kt").readBytes()
+        gitBlobSha(bytes) == "2964a4a1c98f25dbac530f6e61e622fd39641289"
+    }
+    check("the parser round-trips multi-byte UTF-8 with braces in the body") {
+        val expected = "Café naïve — 東京タワー — 🚀✨\nSecond line with } braces { inside body!"
+        val encoded = NotecardParser.encodeLindenNotecard(expected)
+        NotecardParser.extractBodyText(encoded) == expected
+    }
+    check("the parser reads the outer Text length past an embedded-items block with nested braces") {
+        val body = "Rules of the region:\n1. Be kind.\n2. Have fun!"
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        val header = """
+            Linden text version 2
+            {
+            LLEmbeddedItems version 1
+            {
+            count 1
+            {
+            ext char index 0
+            inv_item	0
+            	{
+            	item_id	11111111-2222-3333-4444-555555555555
+            	name	Embedded Landmark|
+            	}
+            }
+            }
+            Text length ${bodyBytes.size}
+        """.trimIndent() + "\n"
+        val wire = header.toByteArray(Charsets.UTF_8) + bodyBytes + "\n}\n".toByteArray(Charsets.UTF_8)
+        NotecardParser.extractBodyText(wire) == body
+    }
+    check("the parser handles CRLF line endings and an empty notecard") {
+        val emptyWire = "Linden text version 1\r\n{\r\nText length 0\r\n}\r\n".toByteArray(Charsets.UTF_8)
+        val crlfBody = "Line A\r\nLine B"
+        val crlfBytes = crlfBody.toByteArray(Charsets.UTF_8)
+        val crlfWire = ("Linden text version 2\r\n{\r\nLLEmbeddedItems version 1\r\n{\r\ncount 0\r\n}\r\nText length ${crlfBytes.size}\r\n")
+            .toByteArray(Charsets.US_ASCII) + crlfBytes + "\r\n}\r\n".toByteArray(Charsets.US_ASCII)
+        NotecardParser.extractBodyText(emptyWire) == "" &&
+            NotecardParser.extractBodyText(crlfWire) == "Line A\nLine B"
+    }
+    check("the parser falls back to plain UTF-8 when no Linden header is present, stripping a BOM") {
+        val plain = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            "Plain OpenSim text asset — привет!".toByteArray(Charsets.UTF_8)
+        NotecardParser.extractBodyText(plain) == "Plain OpenSim text asset — привет!"
+    }
+    check("the parser strips trailing NUL bytes from the body slice") {
+        val header = "Linden text version 2\n{\nLLEmbeddedItems version 1\n{\ncount 0\n}\nText length 4\n"
+            .toByteArray(Charsets.US_ASCII)
+        val wire = header + byteArrayOf('H'.code.toByte(), 'i'.code.toByte(), 0, 0) +
+            "\n}\n".toByteArray(Charsets.US_ASCII)
+        NotecardParser.extractBodyText(wire) == "Hi"
+    }
+    check("the fetch URL carries notecard_id, with & when the capability URL already has a query") {
+        val asset = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        NotecardFetch.fetchUrl("https://example.invalid/viewer-asset", asset) ==
+            "https://example.invalid/viewer-asset?notecard_id=11111111-1111-1111-1111-111111111111" &&
+            NotecardFetch.fetchUrl("https://example.invalid/viewer-asset?x=1", asset) ==
+            "https://example.invalid/viewer-asset?x=1&notecard_id=11111111-1111-1111-1111-111111111111"
+    }
+    check("the fetch GETs the ViewerAsset URL with the octet-stream Accept and the 25 s timeout, and parses the body") {
+        val asset = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val http = FakeNotecardHttp(
+            HttpResponse(200, NotecardParser.encodeLindenNotecard("Hello, notecard.")),
+        )
+        val text = runBlocking {
+            NotecardFetch.fetch(http, "https://example.invalid/viewer-asset", asset)
+        }
+        text == "Hello, notecard." && http.calls == 1 &&
+            http.lastUrl == "https://example.invalid/viewer-asset?notecard_id=11111111-1111-1111-1111-111111111111" &&
+            http.lastHeaders?.get("Accept") == "application/octet-stream" &&
+            http.lastTimeoutMs == 25_000
+    }
+    check("the fetch throws the flat viewer's wording with the HTTP status on a non-2xx answer") {
+        val asset = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val http = FakeNotecardHttp(HttpResponse(404, ByteArray(0)))
+        val result = runBlocking {
+            runCatching { NotecardFetch.fetch(http, "https://example.invalid/viewer-asset", asset) }
+        }
+        val e = result.exceptionOrNull()
+        e is java.io.IOException && e.message == "Could not download notecard (HTTP 404)."
+    }
+    check("a notecard row is a notecard and an object row is not") {
+        val card = InventoryItem(
+            UUID.fromString("11111111-1111-1111-1111-111111111111"),
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            "Rules", 7, 0, "", UUID.fromString("22222222-2222-2222-2222-222222222222"),
+        )
+        val prim = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            "Chair", 6, 6, "", null,
+        )
+        NOTECARD_ASSET_TYPE == 7 && isNotecardItem(card) && !isNotecardItem(prim)
+    }
+    check("the wrap width at the default panel size is 77 columns") {
+        notecardMaxChars(1024, 512) == 77
+    }
+    check("notecardLines wraps on the card's own breaks and reads blank as nothing") {
+        val wrapped = notecardLines("First line\nSecond line", 77)
+        val long = notecardLines("word ".repeat(20).trim(), 10)
+        wrapped == listOf("First line", "Second line") &&
+            notecardLines("", 77).isEmpty() &&
+            notecardLines("   \n  ", 77).isEmpty() &&
+            long.size == 10 && long.all { it.length <= 10 }
+    }
+    check("the page count is at least one and nine lines fit on one page") {
+        notecardPageCount(0) == 1 && notecardPageCount(9) == 1 &&
+            notecardPageCount(10) == 2 && notecardPageCount(18) == 2 &&
+            notecardPageCount(19) == 3
+    }
+    check("the pages read front-to-back and a page past either end clamps") {
+        val lines = (1..12).map { "line $it" }
+        notecardPageRows(lines, 0) == (1..9).map { "line $it" } &&
+            notecardPageRows(lines, 1) == listOf("line 10", "line 11", "line 12") &&
+            notecardPageRows(lines, 5) == listOf("line 10", "line 11", "line 12") &&
+            notecardPageRows(lines, -1) == (1..9).map { "line $it" } &&
+            notecardPageRows(emptyList(), 0).isEmpty()
+    }
+    check("page up and down stop at the ends and the label reads 1-based") {
+        notecardPageUp(0) == 0 && notecardPageUp(2) == 1 &&
+            notecardPageDown(0, 12) == 1 && notecardPageDown(1, 12) == 1 &&
+            notecardPageDown(0, 9) == 0 &&
+            notecardPageLabel(0, 2) == "PAGE 1/2" &&
+            notecardPageLabel(1, 2) == "PAGE 2/2" &&
+            notecardPageLabel(5, 2) == "PAGE 2/2"
+    }
+    check("the title carries the page suffix only when the card pages") {
+        notecardTitle("Rules", 0, 1) == "Rules" &&
+            notecardTitle("Rules", 0, 2) == "Rules (1/2)" &&
+            notecardTitle("Rules", 1, 2) == "Rules (2/2)" &&
+            notecardTitle("Rules", 5, 2) == "Rules (2/2)"
+    }
+    check("PREV / BACK / NEXT hit at their centres, the text is never a hit, and a non-finite UV is no hit") {
+        val prev = NotecardPanelLayout.prevButton
+        val back = NotecardPanelLayout.backButton
+        val next = NotecardPanelLayout.nextButton
+        fun centre(r: PanelRect) = r.x + r.w / 2f to r.y + r.h / 2f
+        val (pu, pv) = centre(prev)
+        val (bu, bv) = centre(back)
+        val (nu, nv) = centre(next)
+        NotecardPanelLayout.hitAt(pu, pv) == NotecardPanelHit.Prev &&
+            NotecardPanelLayout.hitAt(bu, bv) == NotecardPanelHit.Back &&
+            NotecardPanelLayout.hitAt(nu, nv) == NotecardPanelHit.Next &&
+            NotecardPanelLayout.hitAt(0.5f, 0.3f) == null &&
+            NotecardPanelLayout.hitAt(Float.NaN, 0.8f) == null &&
+            NotecardPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("the reader draws the first page's lines bright in the text area") {
+        val state = NotecardPanelState(title = "Rules", text = "Hello, notecard.")
+        val pixels = renderNotecardPanelPixels(state, 1024, 512)
+        // First text row: thread area y 48, line pitch 28,
+        // 7*lineScale 14 — the row band is y 55..69.
+        formCount(pixels, 1024, 48, 55, 927, 14, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 55, 927, 14, 203, 213, 225) == 0
+    }
+    check("the reader draws LOADING... dim while the GET is in flight and COULD NOT LOAD dim when it failed") {
+        val loading = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", loading = true), 1024, 512,
+        )
+        val failed = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", failed = true), 1024, 512,
+        )
+        formCount(loading, 1024, 48, 55, 927, 14, 203, 213, 225) > 0 &&
+            formCount(loading, 1024, 48, 55, 927, 14, 235, 240, 245) == 0 &&
+            formCount(failed, 1024, 48, 55, 927, 14, 203, 213, 225) > 0 &&
+            formCount(failed, 1024, 48, 55, 927, 14, 235, 240, 245) == 0
+    }
+    check("the reader draws EMPTY NOTECARD dim for a blank card") {
+        val pixels = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = ""), 1024, 512,
+        )
+        formCount(pixels, 1024, 48, 55, 927, 14, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 48, 55, 927, 14, 235, 240, 245) == 0
+    }
+    check("PREV draws dimmed on the first page and NEXT draws dimmed on the last") {
+        val text = (1..12).joinToString("\n") { "line $it" }
+        fun buttonCounts(pixels: ByteArray, rect: PanelRect): Pair<Int, Int> {
+            val (x, y, w, h) = formRectPx(rect, 1024, 512)
+            // Live = BUTTON_FILL teal (45, 212, 191); dimmed =
+            // BUTTON_FILL_BUSY (24, 90, 84).
+            return formCount(pixels, 1024, x, y, w, h, 45, 212, 191) to
+                formCount(pixels, 1024, x, y, w, h, 24, 90, 84)
+        }
+        val first = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = text, page = 0), 1024, 512,
+        )
+        val last = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = text, page = 1), 1024, 512,
+        )
+        val firstPrev = buttonCounts(first, NotecardPanelLayout.prevButton)
+        val firstNext = buttonCounts(first, NotecardPanelLayout.nextButton)
+        val lastPrev = buttonCounts(last, NotecardPanelLayout.prevButton)
+        val lastNext = buttonCounts(last, NotecardPanelLayout.nextButton)
+        firstPrev.first == 0 && firstPrev.second > 0 &&
+            firstNext.first > 0 && firstNext.second == 0 &&
+            lastPrev.first > 0 && lastPrev.second == 0 &&
+            lastNext.first == 0 && lastNext.second > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")
@@ -41641,6 +41868,37 @@ private class FakeCapsHttp(
         lastSeedBody = body.toString(Charsets.UTF_8)
         return seedResponse
     }
+}
+
+/**
+ * [Http] fake for the notecard-fetch checks (M6 step 176): one
+ * canned response for every GET, recording the last URL +
+ * headers + timeout. POST is never called by the fetch, so it
+ * throws — a POST here would be a test wiring the wrong fake.
+ */
+private class FakeNotecardHttp(
+    var next: HttpResponse,
+) : Http {
+    var calls = 0
+    var lastUrl: String? = null
+    var lastHeaders: Map<String, String>? = null
+    var lastTimeoutMs: Int? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        calls++
+        lastUrl = url
+        lastHeaders = headers
+        lastTimeoutMs = timeoutMs
+        return next
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("FakeNotecardHttp only speaks GET (notecard)")
 }
 
 /**

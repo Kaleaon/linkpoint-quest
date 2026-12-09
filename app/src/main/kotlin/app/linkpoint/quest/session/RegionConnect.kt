@@ -1224,6 +1224,14 @@ class RegionConnect(
     val textureCapability: String? get() = capabilities["GetTexture"]
 
     /**
+     * The notecard capability URL: `ViewerAsset` when the
+     * region offers it, else null (the notecard fetch then
+     * throws, never a pretend body — the flat viewer's
+     * `ViewerSession.fetchNotecardText` rule, M6 step 176).
+     */
+    val viewerAssetCapability: String? get() = capabilities["ViewerAsset"]
+
+    /**
      * The trunk [TextureFetcher] over [textureCapability],
      * created once the caps land (null until then — the
      * baked-texture resolver treats a null fetcher as "no
@@ -1322,6 +1330,24 @@ class RegionConnect(
         val h = http ?: throw IOException("No HTTP client for the inventory fetch")
         val url = inventoryCapability ?: throw IOException("This region does not offer inventory fetching")
         return InventoryFetch.fetch(h, url, folderId, agentId())
+    }
+
+    /**
+     * Fetch one notecard's body text (M6, step 176 —
+     * docs/M6-NOTECARD.md): one GET over the region's
+     * `ViewerAsset` capability, the flat viewer's
+     * `ViewerSession.fetchNotecardText` wire, never
+     * re-derived. Throws [IOException] when not CONNECTED,
+     * with no HTTP client, or when the region does not
+     * offer the capability, and when the service answers
+     * non-2xx (the fetch itself carries that wording).
+     */
+    @Throws(IOException::class)
+    suspend fun fetchNotecardText(assetId: UUID): String {
+        if (state != RegionConnectState.CONNECTED) throw IOException("Not connected to a region")
+        val h = http ?: throw IOException("No HTTP client for the notecard fetch")
+        val url = viewerAssetCapability ?: throw IOException("This region does not offer the ViewerAsset capability")
+        return NotecardFetch.fetch(h, url, assetId)
     }
 
     /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */

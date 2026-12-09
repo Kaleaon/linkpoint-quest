@@ -265,6 +265,17 @@ import app.linkpoint.quest.xr.MuteListPanelState
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
+import app.linkpoint.quest.xr.NotecardPanelHit
+import app.linkpoint.quest.xr.NotecardPanelLayout
+import app.linkpoint.quest.xr.NotecardPanelState
+import app.linkpoint.quest.xr.isNotecardItem
+import app.linkpoint.quest.xr.notecardLines
+import app.linkpoint.quest.xr.notecardMaxChars
+import app.linkpoint.quest.xr.notecardPageCount
+import app.linkpoint.quest.xr.notecardPageDown
+import app.linkpoint.quest.xr.notecardPageRows
+import app.linkpoint.quest.xr.notecardPageUp
+import app.linkpoint.quest.xr.renderNotecardPanelPixels
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendListPanelHit
 import app.linkpoint.quest.xr.FriendListPanelLayout
@@ -3665,6 +3676,73 @@ class QuestVrActivity : Activity() {
      */
     private var lastMuteListPixels: ByteArray? = null
     private var lastMuteListState: MuteListPanelState? = null
+
+    /**
+     * Whether the panel shows the notecard reader instead
+     * of the inventory view (M6 step 176 —
+     * docs/M6-NOTECARD.md) — one card's text, paged. A
+     * sub-view of the inventory view: the inventory stays
+     * open underneath (the pixels provider checks this flag
+     * first, the click dispatch too), and BACK from the
+     * reader returns to it. Volatile: the frame loop thread
+     * reads it (the pixels provider) while the loop thread
+     * writes it (a panel click, the inventory view's row
+     * tap) and the region scope writes the fetch result
+     * (the text, the failure) into it.
+     */
+    @Volatile
+    var notecardOpen: Boolean = false
+        private set
+
+    /**
+     * The notecard the reader shows, or null when it is
+     * closed (M6 step 176) — loop-thread only, like
+     * [notecardOpen]. The fetch rides the item's asset id;
+     * a card whose asset id is null never fetches, it fails
+     * at once with "NO ASSET ID".
+     */
+    @Volatile
+    var notecardItem: InventoryItem? = null
+        private set
+
+    /**
+     * The card's body text once the ViewerAsset GET lands,
+     * or null while it is in flight or failed (M6 step
+     * 176) — written by the region scope, read by the loop
+     * thread (the pixels provider), one volatile swap, like
+     * the region scope's own merges.
+     */
+    @Volatile
+    var notecardText: String? = null
+        private set
+
+    /** Whether the ViewerAsset GET is in flight (M6 step 176) — written by the region scope, read by the loop thread. */
+    @Volatile
+    var notecardLoading: Boolean = false
+        private set
+
+    /** Whether the ViewerAsset GET failed (M6 step 176) — written by the region scope, read by the loop thread. */
+    @Volatile
+    var notecardFailed: Boolean = false
+        private set
+
+    /** The reader's page (M6 step 176) — loop-thread only, like [notecardOpen]; page 0 is the card's first page. */
+    @Volatile
+    var notecardPage: Int = 0
+        private set
+
+    /** The reader view's status line (M6 step 176) — loop-thread only, like the view flags above. */
+    private var notecardStatus: String = ""
+    private var notecardStatusError: Boolean = false
+
+    /**
+     * The last notecard pixels rendered for the panel + the
+     * state they were rendered from (M6 step 176) —
+     * loop-thread only, the notecard half of the
+     * inventory's cache above.
+     */
+    private var lastNotecardPixels: ByteArray? = null
+    private var lastNotecardState: NotecardPanelState? = null
 
     /**
      * Whether the panel shows the inventory view instead of
@@ -7346,6 +7424,35 @@ class QuestVrActivity : Activity() {
             lastMoveFolderState = state
             return pixels
         }
+        if (notecardOpen) {
+            // The notecard reader (M6 step 176): one card's
+            // text, paged front-to-back — the inventory view
+            // stays open underneath; BACK from the reader
+            // returns to it. The text is read live from the
+            // fetch each frame, so the rows fill in the frame
+            // the GET lands, and a fetch failing while the
+            // view is open reads "COULD NOT LOAD" at once.
+            // A blank name reads "NOTECARD", never a blank
+            // title.
+            val state = NotecardPanelState(
+                title = notecardItem?.name?.ifBlank { "Notecard" } ?: "NOTECARD",
+                text = notecardText,
+                page = notecardPage,
+                loading = notecardLoading,
+                failed = notecardFailed,
+                hover = hover,
+                status = notecardStatus,
+                statusError = notecardStatusError,
+            )
+            val cached = lastNotecardPixels
+            if (cached != null && lastNotecardState == state) return cached
+            val pixels = renderNotecardPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastNotecardPixels = pixels
+            lastNotecardState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -8617,6 +8724,44 @@ class QuestVrActivity : Activity() {
         // entries — the click goes to its hits instead, and
         // never to the keyboard (the inventory view has no
         // composer, so no keyboard ever opens from it). A folder
+        if (notecardOpen && keyboardField == null) {
+            // The notecard reader (M6 step 176): PREV / NEXT
+            // walk the card's pages, BACK returns to the
+            // inventory view. The page steps against the
+            // live wrap — the panel's own geometry, the
+            // renderer's [notecardMaxChars] — so the paging
+            // never counts lines the draw wraps differently.
+            // A tap on the text itself is no hit, never a
+            // page turn: the reader's hit test claims only
+            // the footer.
+            when (val hit = NotecardPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                NotecardPanelHit.Prev -> {
+                    notecardPage = notecardPageUp(notecardPage)
+                }
+                NotecardPanelHit.Next -> {
+                    val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                    val total = notecardText?.let {
+                        notecardLines(
+                            it,
+                            notecardMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                        ).size
+                    } ?: 0
+                    notecardPage = notecardPageDown(notecardPage, total)
+                }
+                NotecardPanelHit.Back -> {
+                    notecardOpen = false
+                    notecardItem = null
+                    notecardText = null
+                    notecardLoading = false
+                    notecardFailed = false
+                    notecardPage = 0
+                    notecardStatus = ""
+                    notecardStatusError = false
+                }
+            }
+            return
+        }
         // row opens that folder (fetching its contents when they
         // are not loaded yet); an item row wears it (M6 step 15
         // — an attachable object rezzes at its default point, one
@@ -18657,6 +18802,82 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one notecard in the reader (M6, step 176 —
+     * docs/M6-NOTECARD.md) — loop thread. The view opens
+     * at once (the panel shows "LOADING..." while the
+     * ViewerAsset GET is in flight) and the fetch rides
+     * the region scope, the `openInventoryFolder` shape: a
+     * card with no asset id fails at once with "NO ASSET
+     * ID" and sends nothing; a failed GET names the miss
+     * on the status line ("NOT CONNECTED" / the HTTP
+     * status) and the panel reads "COULD NOT LOAD". The
+     * page resets to the card's first page, so a re-open
+     * never resumes mid-card; a failed fetch retries on
+     * reopen, the profile's retry-on-reopen rule. The
+     * region-scope write is one volatile swap per field,
+     * like the region scope's own merges — the frame loop
+     * reads them the next frame, and a fetch landing after
+     * the view closed (BACK, a fresh login) writes into a
+     * closed view's state, never onto the panel.
+     */
+    private fun openNotecard(item: InventoryItem) {
+        notecardItem = item
+        notecardOpen = true
+        notecardText = null
+        notecardLoading = true
+        notecardFailed = false
+        notecardPage = 0
+        notecardStatus = ""
+        notecardStatusError = false
+        val assetId = item.assetId
+        if (assetId == null) {
+            notecardLoading = false
+            notecardFailed = true
+            notecardStatus = "NO ASSET ID"
+            notecardStatusError = true
+            return
+        }
+        val rc = regionConnect ?: run {
+            notecardLoading = false
+            notecardFailed = true
+            notecardStatus = "NOT CONNECTED"
+            notecardStatusError = true
+            return
+        }
+        regionScope.launch {
+            val text = try {
+                rc.fetchNotecardText(assetId)
+            } catch (e: Exception) {
+                if (notecardItem?.id == item.id) {
+                    notecardLoading = false
+                    notecardFailed = true
+                    // The status line names the miss in the
+                    // view's own words: a fetch with nowhere
+                    // to go reads "NOT CONNECTED", the other
+                    // refusals read as the fetch worded them
+                    // (the missing capability, the HTTP
+                    // status) — the profile view's idiom.
+                    val message = e.message?.takeIf { it.isNotBlank() }
+                    notecardStatus = if (message?.startsWith("Not connected") == true) {
+                        "NOT CONNECTED"
+                    } else {
+                        message ?: "COULD NOT LOAD"
+                    }
+                    notecardStatusError = true
+                }
+                return@launch
+            }
+            if (notecardItem?.id == item.id) {
+                notecardText = text
+                notecardLoading = false
+                notecardFailed = false
+                notecardStatus = ""
+                notecardStatusError = false
+            }
+        }
+    }
+
+    /**
      * Opens one folder in the notice-attachment picker (M6,
      * step 62) — `openInventoryFolder`'s shape for the
      * picker's own folder: the page resets, the picker's
@@ -19487,6 +19708,17 @@ class QuestVrActivity : Activity() {
      * appearance update lands.
      */
     private fun wearItem(item: InventoryItem) {
+        // A notecard item opens the reader instead of
+        // wearing (M6 step 176 — docs/M6-NOTECARD.md):
+        // the tap reads the card through the region
+        // connect, and the row never answers "NOT
+        // WEARABLE" for a card. Without this branch a
+        // notecard would fall through to "NOT WEARABLE",
+        // because no wear kind claims it.
+        if (isNotecardItem(item)) {
+            openNotecard(item)
+            return
+        }
         // An animation item plays or stops instead of
         // wearing (M6 step 33 — docs/M6-ANIMATIONS.md): the
         // tap toggles it through the region connect, and the
@@ -19505,7 +19737,14 @@ class QuestVrActivity : Activity() {
         // login's own record — the grid sends no
         // gesture-active echo. Without this branch a
         // gesture would fall through to "NOT WEARABLE",
-        // because no wear kind claims it.
+        // because no wear kind claims it. A notecard item
+        // (M6 step 176 — docs/M6-NOTECARD.md) never reaches
+        // the wear dispatch at all either: the tap opens the
+        // reader through `openNotecard` instead, and the
+        // card's text arrives over the region's ViewerAsset
+        // capability — without that branch a notecard would
+        // fall through to "NOT WEARABLE" too, because no
+        // wear kind claims it.
         if (gestureEntryOf(item) != null) {
             toggleGesture(item)
             return
@@ -20895,6 +21134,20 @@ class QuestVrActivity : Activity() {
         // statuses' rule.
         muteListOpen = false
         muteListRowId = null
+        // The notecard reader goes with it too (M6, step
+        // 176) — it is a sub-view of the inventory view, so
+        // it closes with the chat panel; the card's text
+        // stands nowhere (it is re-fetched on reopen), and
+        // the page resets, so a reopened card starts on its
+        // first page.
+        notecardOpen = false
+        notecardItem = null
+        notecardText = null
+        notecardLoading = false
+        notecardFailed = false
+        notecardPage = 0
+        notecardStatus = ""
+        notecardStatusError = false
         // The membership list goes with it too (M6, step 55) —
         // it is a sub-view of the group view, so it closes with
         // the chat panel; the membership stands, and the wearer
@@ -23286,6 +23539,20 @@ class QuestVrActivity : Activity() {
                         muteListRowId = null
                         muteListStatus = ""
                         muteListStatusError = false
+                        // The notecard reader goes with it (M6,
+                        // step 176): the card belongs to the old
+                        // login's inventory — a fresh login starts
+                        // with no card open — and the view closes
+                        // with the panel, like the inventory view
+                        // it hangs from.
+                        notecardOpen = false
+                        notecardItem = null
+                        notecardText = null
+                        notecardLoading = false
+                        notecardFailed = false
+                        notecardPage = 0
+                        notecardStatus = ""
+                        notecardStatusError = false
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.

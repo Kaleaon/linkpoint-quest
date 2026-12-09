@@ -378,8 +378,17 @@ import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.chatExportFileName
 import app.linkpoint.quest.xr.chatExportLines
 import app.linkpoint.quest.xr.formatChatLogExport
+import app.linkpoint.quest.xr.formatFriendLogExport
+import app.linkpoint.quest.xr.formatGroupInviteLogExport
 import app.linkpoint.quest.xr.formatGroupLogExport
 import app.linkpoint.quest.xr.formatImLogExport
+import app.linkpoint.quest.xr.formatOfferLogExport
+import app.linkpoint.quest.xr.friendExportFileName
+import app.linkpoint.quest.xr.groupInviteExportFileName
+import app.linkpoint.quest.xr.groupInviteExportGroupText
+import app.linkpoint.quest.xr.imExportFileName
+import app.linkpoint.quest.xr.offerExportFileName
+import app.linkpoint.quest.xr.offerExportItemText
 import app.linkpoint.quest.xr.groupExportFileName
 import app.linkpoint.quest.xr.imExportFileName
 import app.linkpoint.quest.xr.parseChatLines
@@ -39294,14 +39303,14 @@ fun main(args: Array<String>) {
     // not history (the chat rule does not apply here). Teleport lures
     // stay session-only — a lure is a live invitation, not a durable
     // decision — so there is no lure store to check.
-    check("offer log store serializes nine fields and round-trips the bucket and the answer") {
+    check("offer log store serializes ten fields and round-trips the bucket, the answer and the arrival time") {
         val log = VrOfferLog.EMPTY.appendIncoming(
             offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
             chatOwn,
         ).markAnswered(offerSession, false)
         val entry = log.entries.values.single()
         val stored = serializeOfferEntry(entry)
-        stored.count { it == '|' } == 8 &&
+        stored.count { it == '|' } == 9 &&
             parseOfferEntries(stored) == listOf(entry) &&
             restoredOfferLog(parseOfferEntries(serializeOfferLog(log))) == log
     }
@@ -39398,14 +39407,14 @@ fun main(args: Array<String>) {
             parseOfferEntries("   \n  ") == emptyList<InventoryOfferEntry>() &&
             serializeOfferLog(VrOfferLog.EMPTY) == ""
     }
-    check("friend log store serializes five fields and round-trips the answer") {
+    check("friend log store serializes six fields and round-trips the answer and the arrival time") {
         val log = VrFriendLog.EMPTY.appendIncoming(
             friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
             chatOwn,
         ).markAnswered(offerSession, true)
         val entry = log.entries.values.single()
         val stored = serializeFriendEntry(entry)
-        stored.count { it == '|' } == 4 &&
+        stored.count { it == '|' } == 5 &&
             parseFriendEntries(stored) == listOf(entry) &&
             restoredFriendLog(parseFriendEntries(serializeFriendLog(log))) == log
     }
@@ -39468,7 +39477,7 @@ fun main(args: Array<String>) {
             restored.totalUnanswered == 1 &&
             restored.entry(offerSession)?.answer == FriendAnswerState.ACCEPTED
     }
-    check("invite log store serializes nine fields and round-trips fee, role and an offline invitation") {
+    check("invite log store serializes ten fields and round-trips fee, role, an offline invitation and the arrival time") {
         val online = VrGroupInviteLog.EMPTY.appendIncoming(
             inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
             chatOwn,
@@ -39479,8 +39488,8 @@ fun main(args: Array<String>) {
         ).entries.values.single()
         val storedOnline = serializeGroupInviteEntry(online)
         val storedOffline = serializeGroupInviteEntry(offline)
-        storedOnline.count { it == '|' } == 8 &&
-            storedOffline.count { it == '|' } == 8 &&
+        storedOnline.count { it == '|' } == 9 &&
+            storedOffline.count { it == '|' } == 9 &&
             parseGroupInviteEntries(storedOnline) == listOf(online) &&
             parseGroupInviteEntries(storedOffline) == listOf(offline) &&
             offline.sessionId == inviteGroup && offline.transactionId == null &&
@@ -41167,6 +41176,270 @@ fun main(args: Array<String>) {
         val resident = GroupLine("Pyn", "hi", own = false, senderId = chatOther)
         val restored = GroupLine("Pyn", "hi", own = false)
         resident.profileId != null && restored.profileId == null
+    }
+
+    // --- 228. M6, export the offer logs as plain text, step
+    // 174 (docs/M6-OFFER-EXPORT.md): the step-162 doc's named
+    // later chunk — the offer, friendship-offer and
+    // group-invitation logs lived on-device only, with no way
+    // out. Each entry now carries its arrival time, the store
+    // carries it as a last field, and each list exports its
+    // whole log from its SAVE button, on the step-160/161
+    // export model — the shell's own format, there being no
+    // flat-viewer export format for offers to verify against.
+    check("an offer append stamps the pinned arrival time, and a re-offer re-stamps it") {
+        val at = 1796790600000L
+        val offered = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn, nowMs = at,
+        )
+        val reOffered = offered.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a better gift", 6, offerItem, offerSession),
+            chatOwn, nowMs = at + 1000L,
+        )
+        offered.entry(offerSession)?.atEpochMs == at &&
+            reOffered.entry(offerSession)?.atEpochMs == at + 1000L &&
+            reOffered.entry(offerSession)?.text == "a better gift"
+    }
+    check("a friend-request append stamps the pinned arrival time") {
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn, nowMs = 1796790600000L,
+        )
+        log.entry(offerSession)?.atEpochMs == 1796790600000L
+    }
+    check("an invite append stamps the pinned arrival time") {
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn, nowMs = 1796790600000L,
+        )
+        log.entry(inviteSession)?.atEpochMs == 1796790600000L
+    }
+    check("answering an entry keeps its arrival time on all three logs") {
+        val at = 1796790600000L
+        val offer = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn, nowMs = at,
+        ).markAnswered(offerSession, true)
+        val friend = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn, nowMs = at,
+        ).markAnswered(offerSession, false)
+        val invite = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn, nowMs = at,
+        ).markAnswered(inviteSession, true)
+        offer.entry(offerSession)?.atEpochMs == at &&
+            friend.entry(offerSession)?.atEpochMs == at &&
+            invite.entry(inviteSession)?.atEpochMs == at
+    }
+    check("offer store reads a nine-field legacy line with atEpochMs 0") {
+        val parsed = parseOfferEntries("$offerSession|$chatOther|UHlu|YSBnaWZ0|6||false|AA==|PENDING")
+        parsed.size == 1 && parsed[0].atEpochMs == 0L && parsed[0].text == "a gift"
+    }
+    check("friend store reads a five-field legacy line with atEpochMs 0") {
+        val parsed = parseFriendEntries("$offerSession|$chatOther|UHlu|aGVsbG8=|PENDING")
+        parsed.size == 1 && parsed[0].atEpochMs == 0L && parsed[0].text == "hello"
+    }
+    check("invite store reads a nine-field legacy line with atEpochMs 0") {
+        val parsed = parseGroupInviteEntries("$inviteSession|$inviteGroup|UHlu|am9pbiB1cw==|300|$inviteRole|$inviteSession|false|PENDING")
+        parsed.size == 1 && parsed[0].atEpochMs == 0L && parsed[0].fee == 300
+    }
+    check("an arrival-time field that is not a long drops the line, like any malformed field") {
+        val offerBad = parseOfferEntries("$offerSession|$chatOther|UHlu|YSBnaWZ0|6||false|AA==|PENDING|not-a-number")
+        val friendBad = parseFriendEntries("$offerSession|$chatOther|UHlu|aGVsbG8=|PENDING|not-a-number")
+        val inviteBad = parseGroupInviteEntries("$inviteSession|$inviteGroup|UHlu|am9pbiB1cw==|300|$inviteRole|$inviteSession|false|PENDING|not-a-number")
+        offerBad.isEmpty() && friendBad.isEmpty() && inviteBad.isEmpty()
+    }
+    check("offer export prints the header, count and dated line, with the task marker for an object offer") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val at = 1796790600000L
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn, nowMs = at,
+        ).appendIncoming(
+            offerIncoming("Giver Box", chatOther, chatOwn, ImDialog.TASK_INVENTORY_OFFERED, "a prize", 10, offerItem, offerSession2),
+            chatOwn, nowMs = at,
+        )
+        val export = formatOfferLogExport(log, "Pyn Resident", utc)
+        export.lines() == listOf(
+            "# Linkpoint Offer Log — Pyn Resident (Inventory Offers)",
+            "# Entries: 2",
+            "",
+            "[2026-12-09 04:30:00] Pyn: a gift (Object) — PENDING",
+            "[2026-12-09 04:30:00] Giver Box: a prize (Script) — TASK — PENDING",
+            "",
+        )
+    }
+    check("offer export prints a blank item name once, and an undated line as [unknown]") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val named = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn, nowMs = 1796790600000L,
+        )
+        val blank = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "   ", 0, offerItem, offerSession),
+            chatOwn, nowMs = 1796790600000L,
+        )
+        val old = VrOfferLog(
+            entries = mapOf(
+                offerSession to InventoryOfferEntry(
+                    sessionId = offerSession, fromId = chatOther, fromName = "Pyn",
+                    text = "a gift", assetType = 6, objectId = offerItem,
+                    isTaskOffer = false, bucket = ByteArray(0),
+                ),
+            ),
+            latestSessionId = offerSession,
+        )
+        offerExportItemText(blank.entry(offerSession)!!) == "Texture" &&
+            formatOfferLogExport(blank, "Pyn Resident", utc).lines()[3] ==
+            "[2026-12-09 04:30:00] Pyn: Texture — PENDING" &&
+            formatOfferLogExport(old, "Pyn Resident", utc).lines()[3] ==
+            "[unknown] Pyn: a gift (Object) — PENDING" &&
+            formatOfferLogExport(named, "Pyn Resident", utc).lines()[3] ==
+            "[2026-12-09 04:30:00] Pyn: a gift (Object) — PENDING"
+    }
+    check("offer export carries the whole log in arrival order") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val at = 1796790600000L
+        val log = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "one", 6, offerItem, offerSession),
+            chatOwn, nowMs = at,
+        ).appendIncoming(
+            offerIncoming("Sen", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "two", 6, offerItem, offerSession2),
+            chatOwn, nowMs = at + 1000L,
+        )
+        val export = formatOfferLogExport(log, "Pyn Resident", utc)
+        export.lines()[3].contains("Pyn: one") && export.lines()[4].contains("Sen: two")
+    }
+    check("friend export prints the header, count and dated lines, with friendship offer for a blank message") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val at = 1796790600000L
+        val log = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn, nowMs = at,
+        ).appendIncoming(
+            friendIncoming("Sen", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "", offerSession2),
+            chatOwn, nowMs = at,
+        ).markAnswered(offerSession, true)
+        val export = formatFriendLogExport(log, "Pyn Resident", utc)
+        export.lines() == listOf(
+            "# Linkpoint Offer Log — Pyn Resident (Friendship Offers)",
+            "# Entries: 2",
+            "",
+            "[2026-12-09 04:30:00] Pyn: hello — ACCEPTED",
+            "[2026-12-09 04:30:00] Sen: friendship offer — PENDING",
+            "",
+        )
+    }
+    check("invite export prints the header, count and dated lines, with the fee and the message") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val at = 1796790600000L
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn, nowMs = at,
+        ).appendIncoming(
+            inviteIncoming("Sen", inviteGroup2, chatOwn, ImDialog.GROUP_INVITATION, "", inviteSession2, inviteBucket(0)),
+            chatOwn, nowMs = at,
+        )
+        val export = formatGroupInviteLogExport(log, "Pyn Resident", mapOf(inviteGroup to "Furries", inviteGroup2 to "Builders"), utc)
+        export.lines() == listOf(
+            "# Linkpoint Offer Log — Pyn Resident (Group Invitations)",
+            "# Entries: 2",
+            "",
+            "[2026-12-09 04:30:00] Pyn: Furries (\"join us\") — L$ 300 — PENDING",
+            "[2026-12-09 04:30:00] Sen: Builders — FREE — PENDING",
+            "",
+        )
+    }
+    check("invite export names an unnamed group Group <first 8 hex>, never an invented name") {
+        val utc = TimeZone.getTimeZone("UTC")
+        val log = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn, nowMs = 1796790600000L,
+        )
+        val export = formatGroupInviteLogExport(log, "Pyn Resident", emptyMap(), utc)
+        export.lines()[3] == "[2026-12-09 04:30:00] Pyn: Group 66666666 (\"join us\") — L$ 300 — PENDING" &&
+            groupInviteExportGroupText(log.entry(inviteSession)!!, emptyMap()) == "Group 66666666 (\"join us\")"
+    }
+    check("offer, friend and invite exports of empty logs are the header with zero entries") {
+        val utc = TimeZone.getTimeZone("UTC")
+        formatOfferLogExport(VrOfferLog.EMPTY, "Pyn Resident", utc).lines() == listOf(
+            "# Linkpoint Offer Log — Pyn Resident (Inventory Offers)",
+            "# Entries: 0",
+            "",
+            "",
+        ) &&
+            formatFriendLogExport(VrFriendLog.EMPTY, "Pyn Resident", utc).lines() == listOf(
+                "# Linkpoint Offer Log — Pyn Resident (Friendship Offers)",
+                "# Entries: 0",
+                "",
+                "",
+            ) &&
+            formatGroupInviteLogExport(VrGroupInviteLog.EMPTY, "Pyn Resident", emptyMap(), utc).lines() == listOf(
+                "# Linkpoint Offer Log — Pyn Resident (Group Invitations)",
+                "# Entries: 0",
+                "",
+                "",
+            )
+    }
+    check("the three export file names sanitize the account label, a blank label reading linkpoint") {
+        offerExportFileName("Pyn Resident") == "linkpoint_offers_Pyn_Resident.txt" &&
+            friendExportFileName("Pyn Resident") == "linkpoint_friend_offers_Pyn_Resident.txt" &&
+            groupInviteExportFileName("Pyn Resident") == "linkpoint_group_invites_Pyn_Resident.txt" &&
+            offerExportFileName("") == "linkpoint_offers_linkpoint.txt" &&
+            friendExportFileName("a/b") == "linkpoint_friend_offers_a_b.txt" &&
+            groupInviteExportFileName("a b!") == "linkpoint_group_invites_a_b_.txt"
+    }
+    check("SAVE sits bottom-left of BACK, outside the rows and BACK, and the shared hit test does not claim it") {
+        val (sx, sy, sw, sh) = formRectPx(ImPanelLayout.saveButton, 1024, 512)
+        val cu = ImPanelLayout.saveButton.x + ImPanelLayout.saveButton.w / 2
+        val cv = ImPanelLayout.saveButton.y + ImPanelLayout.saveButton.h / 2
+        ImPanelLayout.saveButton.contains(cu, cv) &&
+            !ImPanelLayout.backButton.contains(cu, cv) &&
+            !ImPanelLayout.threadArea.contains(cu, cv) &&
+            OfferPanelLayout.hitAt(cu, cv) == null &&
+            FriendPanelLayout.hitAt(cu, cv) == null &&
+            GroupInvitePanelLayout.hitAt(cu, cv) == null &&
+            !ImPanelLayout.saveButton.contains(Float.NaN, cv) &&
+            // 0.7656 × 512 is 391.99, so the truncated pixel y is
+            // 391, not 392 — the rect is the form's button rect,
+            // and the float product, not the decimal one, rules.
+            sx == 48 && sw == 240 && sy == 391 && sh == 43
+    }
+    check("the three list renders draw SAVE teal with entries and dimmed when empty") {
+        val at = 1796790600000L
+        val offers = VrOfferLog.EMPTY.appendIncoming(
+            offerIncoming("Pyn", chatOther, chatOwn, ImDialog.INVENTORY_OFFERED, "a gift", 6, offerItem, offerSession),
+            chatOwn, nowMs = at,
+        ).listedOffers()
+        val friends = VrFriendLog.EMPTY.appendIncoming(
+            friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "hello", offerSession),
+            chatOwn, nowMs = at,
+        ).listedFriends()
+        val invites = VrGroupInviteLog.EMPTY.appendIncoming(
+            inviteIncoming("Pyn", inviteGroup, chatOwn, ImDialog.GROUP_INVITATION, "join us", inviteSession, inviteBucket(300, inviteRole)),
+            chatOwn, nowMs = at,
+        ).listedInvites()
+        fun saveCounts(pixels: ByteArray): Pair<Int, Int> {
+            val (x, y, w, h) = formRectPx(ImPanelLayout.saveButton, 1024, 512)
+            // Live = BUTTON_FILL teal (45, 212, 191); dimmed =
+            // BUTTON_FILL_BUSY (24, 90, 84).
+            return formCount(pixels, 1024, x, y, w, h, 45, 212, 191) to
+                formCount(pixels, 1024, x, y, w, h, 24, 90, 84)
+        }
+        val offerLive = saveCounts(renderOfferPanelPixels(OfferPanelState(OfferPanelMode.LIST, offers = offers), 1024, 512))
+        val offerEmpty = saveCounts(renderOfferPanelPixels(OfferPanelState(OfferPanelMode.LIST), 1024, 512))
+        val friendLive = saveCounts(renderFriendPanelPixels(FriendPanelState(FriendPanelMode.LIST, friends = friends), 1024, 512))
+        val friendEmpty = saveCounts(renderFriendPanelPixels(FriendPanelState(FriendPanelMode.LIST), 1024, 512))
+        val inviteLive = saveCounts(renderGroupInvitePanelPixels(GroupInvitePanelState(GroupInvitePanelMode.LIST, invites = invites), 1024, 512))
+        val inviteEmpty = saveCounts(renderGroupInvitePanelPixels(GroupInvitePanelState(GroupInvitePanelMode.LIST), 1024, 512))
+        offerLive.first > 0 && offerLive.second == 0 &&
+            offerEmpty.first == 0 && offerEmpty.second > 0 &&
+            friendLive.first > 0 && friendLive.second == 0 &&
+            friendEmpty.first == 0 && friendEmpty.second > 0 &&
+            inviteLive.first > 0 && inviteLive.second == 0 &&
+            inviteEmpty.first == 0 && inviteEmpty.second > 0
     }
 
     println()

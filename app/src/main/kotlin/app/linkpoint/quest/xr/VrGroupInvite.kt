@@ -178,6 +178,16 @@ data class GroupInviteEntry(
     /** True when the invitation arrived offline (no transaction id, the IM's offline flag set). */
     val offline: Boolean,
     val answer: GroupInviteAnswerState = GroupInviteAnswerState.PENDING,
+    /**
+     * When the invitation arrived, epoch millis (M6, step 174
+     * — docs/M6-OFFER-EXPORT.md): stamped by
+     * [VrGroupInviteLog.appendIncoming] at append time, 0 only
+     * for an entry restored from a store written before this
+     * step, so the export can date the line — never a stamped
+     * time it did not observe. A re-offer refreshes it: the
+     * re-offer is a new arrival.
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /**
      * "Pyn" — the inviter, or the invitation's text when the
@@ -237,7 +247,11 @@ data class VrGroupInviteLog(
      * overwrites a real one. The log caps at
      * [GROUP_INVITE_MAX_ENTRIES] entries, oldest dropped.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): VrGroupInviteLog {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrGroupInviteLog {
         if (m.dialog != ImDialog.GROUP_INVITATION) return this
         if (ownAgentId != null && m.fromAgentId == ownAgentId) return this
         if (m.binaryBucket.size < 4) return this
@@ -260,6 +274,7 @@ data class VrGroupInviteLog(
             roleId = parsed.roleId,
             transactionId = transactionId,
             offline = transactionId == null && m.offline != 0,
+            atEpochMs = nowMs,
         )
         val kept = (entries + (key to entry))
             .entries.toList().takeLast(GROUP_INVITE_MAX_ENTRIES).associate { it.key to it.value }

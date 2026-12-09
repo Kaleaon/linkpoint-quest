@@ -118,6 +118,16 @@ data class InventoryOfferEntry(
     /** The offer's binary bucket, exactly as received — echoed back by the answer. */
     val bucket: ByteArray,
     val answer: OfferAnswerState = OfferAnswerState.PENDING,
+    /**
+     * When the offer arrived, epoch millis (M6, step 174 —
+     * docs/M6-OFFER-EXPORT.md): stamped by [VrOfferLog.
+     * appendIncoming] at append time, 0 only for an entry
+     * restored from a store written before this step, so the
+     * export can date the line — never a stamped time it did
+     * not observe. A re-offer refreshes it: the re-offer is a
+     * new arrival.
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /** "Texture", "Object", "Item", ... — the trunk's label for [assetType]. */
     val assetTypeLabel: String get() = PendingOffer.assetTypeLabelFor(assetType)
@@ -138,7 +148,7 @@ data class InventoryOfferEntry(
             fromName == other.fromName && text == other.text &&
             assetType == other.assetType && objectId == other.objectId &&
             isTaskOffer == other.isTaskOffer && bucket.contentEquals(other.bucket) &&
-            answer == other.answer
+            answer == other.answer && atEpochMs == other.atEpochMs
     }
 
     override fun hashCode(): Int {
@@ -151,6 +161,7 @@ data class InventoryOfferEntry(
         result = 31 * result + isTaskOffer.hashCode()
         result = 31 * result + bucket.contentHashCode()
         result = 31 * result + answer.hashCode()
+        result = 31 * result + atEpochMs.hashCode()
         return result
     }
 }
@@ -188,9 +199,17 @@ data class VrOfferLog(
      * [CHAT_FALLBACK_SENDER]; a re-offer carrying a real name
      * upgrades a "Resident" entry, a blank name never
      * overwrites a real one. The log caps at
-     * [OFFER_MAX_ENTRIES] entries, oldest dropped.
+     * [OFFER_MAX_ENTRIES] entries, oldest dropped. The
+     * arrival time rides the entry ([InventoryOfferEntry.
+     * atEpochMs], M6 step 174) — [nowMs] defaults to the
+     * clock and exists so the harness can pin it, the
+     * ChatLine / GroupLine idiom.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): VrOfferLog {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrOfferLog {
         if (m.dialog != ImDialog.INVENTORY_OFFERED && m.dialog != ImDialog.TASK_INVENTORY_OFFERED) return this
         if (ownAgentId != null && m.fromAgentId == ownAgentId) return this
         val existing = entries[m.sessionId]
@@ -210,6 +229,7 @@ data class VrOfferLog(
             objectId = parsed.objectId,
             isTaskOffer = m.dialog == ImDialog.TASK_INVENTORY_OFFERED,
             bucket = m.binaryBucket.copyOf(),
+            atEpochMs = nowMs,
         )
         val kept = (entries + (m.sessionId to entry))
             .entries.toList().takeLast(OFFER_MAX_ENTRIES).associate { it.key to it.value }

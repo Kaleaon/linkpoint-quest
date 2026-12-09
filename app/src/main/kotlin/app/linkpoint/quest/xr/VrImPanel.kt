@@ -191,6 +191,22 @@ object ImPanelLayout {
      * rect first, before [hitAt], on the group list only.
      */
     val invitesButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * SAVE — bottom-left of BACK, the form's button rect
+     * (M6 step 174 — docs/M6-OFFER-EXPORT.md): the offer,
+     * friend-request and group-invite lists each export their
+     * log from here — the list IS the log's view, an entry
+     * having no lines beneath it, so the export rides the
+     * list, not a detail. The hit test does NOT cover it
+     * ([hitAt] is shared by the group, offer, friend,
+     * inventory and mute-list panels, whose `when` would need
+     * a new arm) — the activity checks this rect first,
+     * before [hitAt], on those three lists only. It shares
+     * the friendsButton / invitesButton rect: each view uses
+     * the bottom-left of BACK for its own purpose, and no
+     * view draws two of them.
+     */
+    val saveButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The visible row index at a click's UV, or null when the

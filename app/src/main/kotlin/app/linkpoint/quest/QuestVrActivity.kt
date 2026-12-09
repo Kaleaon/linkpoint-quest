@@ -165,10 +165,16 @@ import app.linkpoint.quest.xr.chatPageDown
 import app.linkpoint.quest.xr.chatPageRows
 import app.linkpoint.quest.xr.chatPageUp
 import app.linkpoint.quest.xr.formatChatLogExport
+import app.linkpoint.quest.xr.formatFriendLogExport
+import app.linkpoint.quest.xr.formatGroupInviteLogExport
 import app.linkpoint.quest.xr.formatGroupLogExport
 import app.linkpoint.quest.xr.formatImLogExport
+import app.linkpoint.quest.xr.formatOfferLogExport
+import app.linkpoint.quest.xr.friendExportFileName
 import app.linkpoint.quest.xr.groupExportFileName
+import app.linkpoint.quest.xr.groupInviteExportFileName
 import app.linkpoint.quest.xr.imExportFileName
+import app.linkpoint.quest.xr.offerExportFileName
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
@@ -8307,6 +8313,17 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
+            // bottom-left of BACK — the activity checks the
+            // rect first, before hitAt, on the list only (the
+            // FRIENDS / INVITES idiom, M6 steps 39 / 51): one
+            // tap exports the whole offer log as a plain-text
+            // file. The detail has no SAVE — the list is the
+            // log's view, an entry having no lines beneath it.
+            if (ImPanelLayout.saveButton.contains(click.u, click.v)) {
+                exportOfferLog()
+                return
+            }
             when (val hit = OfferPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 OfferPanelHit.Back -> {
@@ -8353,6 +8370,17 @@ class QuestVrActivity : Activity() {
                     FriendDetailHit.Accept -> answerFriend(sessionId, true)
                     FriendDetailHit.Decline -> answerFriend(sessionId, false)
                 }
+                return
+            }
+            // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
+            // bottom-left of BACK — the activity checks the
+            // rect first, before hitAt, on the list only (the
+            // FRIENDS / INVITES idiom, M6 steps 39 / 51): one
+            // tap exports the whole friend-request log as a
+            // plain-text file. The detail has no SAVE — the
+            // list is the log's view.
+            if (ImPanelLayout.saveButton.contains(click.u, click.v)) {
+                exportFriendLog()
                 return
             }
             when (val hit = FriendPanelLayout.hitAt(click.u, click.v)) {
@@ -9048,6 +9076,17 @@ class QuestVrActivity : Activity() {
                     GroupInviteDetailHit.Accept -> answerGroupInvite(sessionId, true)
                     GroupInviteDetailHit.Decline -> answerGroupInvite(sessionId, false)
                 }
+                return
+            }
+            // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
+            // bottom-left of BACK — the activity checks the
+            // rect first, before hitAt, on the list only (the
+            // FRIENDS / INVITES idiom, M6 steps 39 / 51): one
+            // tap exports the whole invitation log as a
+            // plain-text file. The detail has no SAVE — the
+            // list is the log's view.
+            if (ImPanelLayout.saveButton.contains(click.u, click.v)) {
+                exportGroupInviteLog()
                 return
             }
             when (val hit = GroupInvitePanelLayout.hitAt(click.u, click.v)) {
@@ -13959,6 +13998,148 @@ class QuestVrActivity : Activity() {
                 } else {
                     groupStatus = "EXPORT FAILED"
                     groupStatusError = true
+                }
+                renderStatus()
+            }
+        }
+    }
+
+    /**
+     * Saves the inventory-offer log as a plain-text file
+     * (M6 step 174 — docs/M6-OFFER-EXPORT.md): the shell's own
+     * `linkpoint_offers_<account>.txt`, the step-160 export's
+     * model for a whole log — the header carrying the
+     * "Inventory Offers" label, one dated line per entry —
+     * written to the app's external files dir and named on the
+     * offer view's status line. The write runs on the region
+     * scope (Dispatchers.IO), and the status lands on the UI
+     * thread afterwards, the balance-refresh reply's idiom. An
+     * empty log writes nothing — the dimmed button's guard —
+     * and an unavailable external dir answers "EXPORT FAILED"
+     * instead of throwing. One-shot, no view state: nothing to
+     * reset on close or a fresh login.
+     */
+    private fun exportOfferLog() {
+        if (offerLog.entries.isEmpty()) {
+            offerStatus = "NOTHING TO SAVE"
+            offerStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatOfferLogExport(offerLog, label)
+        val fileName = offerExportFileName(label)
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            offerStatus = "EXPORT FAILED"
+            offerStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    offerStatus = "SAVED $fileName"
+                    offerStatusError = false
+                } else {
+                    offerStatus = "EXPORT FAILED"
+                    offerStatusError = true
+                }
+                renderStatus()
+            }
+        }
+    }
+
+    /**
+     * Saves the friendship-offer log as a plain-text file
+     * (M6 step 174 — docs/M6-OFFER-EXPORT.md): the shell's own
+     * `linkpoint_friend_offers_<account>.txt`, the step-160
+     * export's model for a whole log — the header carrying the
+     * "Friendship Offers" label, one dated line per entry —
+     * written to the app's external files dir and named on the
+     * friend view's status line. The write runs on the region
+     * scope (Dispatchers.IO), and the status lands on the UI
+     * thread afterwards, the balance-refresh reply's idiom. An
+     * empty log writes nothing — the dimmed button's guard —
+     * and an unavailable external dir answers "EXPORT FAILED"
+     * instead of throwing. One-shot, no view state: nothing to
+     * reset on close or a fresh login.
+     */
+    private fun exportFriendLog() {
+        if (friendLog.entries.isEmpty()) {
+            friendStatus = "NOTHING TO SAVE"
+            friendStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatFriendLogExport(friendLog, label)
+        val fileName = friendExportFileName(label)
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            friendStatus = "EXPORT FAILED"
+            friendStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    friendStatus = "SAVED $fileName"
+                    friendStatusError = false
+                } else {
+                    friendStatus = "EXPORT FAILED"
+                    friendStatusError = true
+                }
+                renderStatus()
+            }
+        }
+    }
+
+    /**
+     * Saves the group-invitation log as a plain-text file
+     * (M6 step 174 — docs/M6-OFFER-EXPORT.md): the shell's own
+     * `linkpoint_group_invites_<account>.txt`, the step-160
+     * export's model for a whole log — the header carrying the
+     * "Group Invitations" label, one dated line per entry, the
+     * group named from the live profile cache where the grid
+     * has given it — written to the app's external files dir
+     * and named on the invite view's status line. The write
+     * runs on the region scope (Dispatchers.IO), and the status
+     * lands on the UI thread afterwards, the balance-refresh
+     * reply's idiom. An empty log writes nothing — the dimmed
+     * button's guard — and an unavailable external dir answers
+     * "EXPORT FAILED" instead of throwing. One-shot, no view
+     * state: nothing to reset on close or a fresh login.
+     */
+    private fun exportGroupInviteLog() {
+        if (groupInviteLog.entries.isEmpty()) {
+            groupInviteStatus = "NOTHING TO SAVE"
+            groupInviteStatusError = false
+            return
+        }
+        val label = chatExportAccountLabel()
+        val text = formatGroupInviteLogExport(groupInviteLog, label, groupProfiles.names)
+        val fileName = groupInviteExportFileName(label)
+        val dir = getExternalFilesDir(null)
+        if (dir == null) {
+            groupInviteStatus = "EXPORT FAILED"
+            groupInviteStatusError = true
+            return
+        }
+        regionScope.launch {
+            val ok = runCatching {
+                File(dir, fileName).writeText(text, Charsets.UTF_8)
+            }.isSuccess
+            runOnUiThread {
+                if (ok) {
+                    groupInviteStatus = "SAVED $fileName"
+                    groupInviteStatusError = false
+                } else {
+                    groupInviteStatus = "EXPORT FAILED"
+                    groupInviteStatusError = true
                 }
                 renderStatus()
             }

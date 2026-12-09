@@ -25,10 +25,12 @@ import java.util.UUID
  * arrival order (oldest first — the order IS the log, so
  * nothing is re-sorted on load):
  *   offer:  sessionId | fromId | fromName (base64) | text (base64) |
- *           assetType | objectId | isTaskOffer | bucket (base64) | answer
- *   friend: sessionId | fromId | fromName (base64) | text (base64) | answer
+ *           assetType | objectId | isTaskOffer | bucket (base64) | answer |
+ *           atEpochMs
+ *   friend: sessionId | fromId | fromName (base64) | text (base64) | answer |
+ *           atEpochMs
  *   invite: sessionId | groupId | fromName (base64) | text (base64) |
- *           fee | roleId | transactionId | offline | answer
+ *           fee | roleId | transactionId | offline | answer | atEpochMs
  * — the ids ride bare (a UUID has no `|` in it), the names
  * and the texts base64'd because either can carry the
  * separator and newlines (a chat text can carry anything;
@@ -36,7 +38,11 @@ import java.util.UUID
  * is raw bytes the answer echoes back verbatim. A null id
  * (the offer's object id, the invite's role id / transaction
  * id) rides as an empty field. The answer rides as its enum
- * name.
+ * name. The arrival time rides last as a bare long (M6, step
+ * 174 — docs/M6-OFFER-EXPORT.md): the export dates each
+ * line from it, and a store written before this step reads
+ * with atEpochMs 0 — the chat store's legacy rule, never a
+ * stamped time the entry did not observe.
  *
  * What the restore keeps, and why it differs from the chat
  * rule: the answer state stands — an answered entry
@@ -82,13 +88,22 @@ import java.util.UUID
 private const val OFFER_LOG_FIELD_SEPARATOR: String = "|"
 
 /** How many fields a stored inventory-offer entry carries. */
-private const val OFFER_ENTRY_FIELD_COUNT: Int = 9
+private const val OFFER_ENTRY_FIELD_COUNT: Int = 10
 
 /** How many fields a stored friendship-offer entry carries. */
-private const val FRIEND_ENTRY_FIELD_COUNT: Int = 5
+private const val FRIEND_ENTRY_FIELD_COUNT: Int = 6
 
 /** How many fields a stored group-invitation entry carries. */
-private const val GROUP_INVITE_ENTRY_FIELD_COUNT: Int = 9
+private const val GROUP_INVITE_ENTRY_FIELD_COUNT: Int = 10
+
+/** How many fields a stored inventory-offer entry carried before step 174 (no arrival time). */
+private const val OFFER_ENTRY_LEGACY_FIELD_COUNT: Int = 9
+
+/** How many fields a stored friendship-offer entry carried before step 174 (no arrival time). */
+private const val FRIEND_ENTRY_LEGACY_FIELD_COUNT: Int = 5
+
+/** How many fields a stored group-invitation entry carried before step 174 (no arrival time). */
+private const val GROUP_INVITE_ENTRY_LEGACY_FIELD_COUNT: Int = 9
 
 private fun base64(bytes: ByteArray): String =
     Base64.getEncoder().encodeToString(bytes)
@@ -109,7 +124,7 @@ private fun nullableId(id: UUID?): String = id?.toString() ?: ""
 private fun parseNullableId(field: String): UUID? =
     if (field.isEmpty()) null else UUID.fromString(field)
 
-/** One inventory-offer entry as one stored line — the nine fields in the file's order. */
+/** One inventory-offer entry as one stored line — the ten fields in the file's order. */
 fun serializeOfferEntry(entry: InventoryOfferEntry): String = listOf(
     entry.sessionId.toString(),
     entry.fromId.toString(),
@@ -120,18 +135,20 @@ fun serializeOfferEntry(entry: InventoryOfferEntry): String = listOf(
     entry.isTaskOffer.toString(),
     base64(entry.bucket),
     entry.answer.name,
+    entry.atEpochMs.toString(),
 ).joinToString(OFFER_LOG_FIELD_SEPARATOR)
 
-/** One friendship-offer entry as one stored line — the five fields in the file's order. */
+/** One friendship-offer entry as one stored line — the six fields in the file's order. */
 fun serializeFriendEntry(entry: FriendshipOfferEntry): String = listOf(
     entry.sessionId.toString(),
     entry.fromId.toString(),
     base64(entry.fromName),
     base64(entry.text),
     entry.answer.name,
+    entry.atEpochMs.toString(),
 ).joinToString(OFFER_LOG_FIELD_SEPARATOR)
 
-/** One group-invitation entry as one stored line — the nine fields in the file's order. */
+/** One group-invitation entry as one stored line — the ten fields in the file's order. */
 fun serializeGroupInviteEntry(entry: GroupInviteEntry): String = listOf(
     entry.sessionId.toString(),
     entry.groupId.toString(),
@@ -142,6 +159,7 @@ fun serializeGroupInviteEntry(entry: GroupInviteEntry): String = listOf(
     nullableId(entry.transactionId),
     entry.offline.toString(),
     entry.answer.name,
+    entry.atEpochMs.toString(),
 ).joinToString(OFFER_LOG_FIELD_SEPARATOR)
 
 /**
@@ -208,7 +226,16 @@ fun parseGroupInviteEntries(text: String): List<GroupInviteEntry> {
 /** One stored offer line back into an [InventoryOfferEntry], or null when the line is malformed. */
 private fun parseOfferEntry(line: String): InventoryOfferEntry? {
     val fields = line.split(OFFER_LOG_FIELD_SEPARATOR)
-    if (fields.size != OFFER_ENTRY_FIELD_COUNT) return null
+    if (fields.size != OFFER_ENTRY_FIELD_COUNT && fields.size != OFFER_ENTRY_LEGACY_FIELD_COUNT) return null
+    // A store written before step 174 carries nine fields and
+    // no arrival time — it reads with atEpochMs 0, the chat
+    // store's legacy rule; a tenth field that is not a long
+    // drops the line, like any malformed field.
+    val atEpochMs = if (fields.size == OFFER_ENTRY_FIELD_COUNT) {
+        fields[9].toLongOrNull() ?: return null
+    } else {
+        0L
+    }
     return try {
         InventoryOfferEntry(
             sessionId = UUID.fromString(fields[0]),
@@ -220,6 +247,7 @@ private fun parseOfferEntry(line: String): InventoryOfferEntry? {
             isTaskOffer = fields[6].toBooleanStrictOrNull() ?: return null,
             bucket = unbase64Bytes(fields[7]),
             answer = OfferAnswerState.valueOf(fields[8]),
+            atEpochMs = atEpochMs,
         )
     } catch (e: IllegalArgumentException) {
         // An id that is not a UUID, base64 that does not
@@ -232,7 +260,15 @@ private fun parseOfferEntry(line: String): InventoryOfferEntry? {
 /** One stored friend line back into a [FriendshipOfferEntry], or null when the line is malformed. */
 private fun parseFriendEntry(line: String): FriendshipOfferEntry? {
     val fields = line.split(OFFER_LOG_FIELD_SEPARATOR)
-    if (fields.size != FRIEND_ENTRY_FIELD_COUNT) return null
+    if (fields.size != FRIEND_ENTRY_FIELD_COUNT && fields.size != FRIEND_ENTRY_LEGACY_FIELD_COUNT) return null
+    // A store written before step 174 carries five fields and
+    // no arrival time — it reads with atEpochMs 0; a sixth
+    // field that is not a long drops the line.
+    val atEpochMs = if (fields.size == FRIEND_ENTRY_FIELD_COUNT) {
+        fields[5].toLongOrNull() ?: return null
+    } else {
+        0L
+    }
     return try {
         FriendshipOfferEntry(
             sessionId = UUID.fromString(fields[0]),
@@ -240,6 +276,7 @@ private fun parseFriendEntry(line: String): FriendshipOfferEntry? {
             fromName = unbase64(fields[2]),
             text = unbase64(fields[3]),
             answer = FriendAnswerState.valueOf(fields[4]),
+            atEpochMs = atEpochMs,
         )
     } catch (e: IllegalArgumentException) {
         // An id that is not a UUID, base64 that does not
@@ -252,7 +289,15 @@ private fun parseFriendEntry(line: String): FriendshipOfferEntry? {
 /** One stored invite line back into a [GroupInviteEntry], or null when the line is malformed. */
 private fun parseGroupInviteEntry(line: String): GroupInviteEntry? {
     val fields = line.split(OFFER_LOG_FIELD_SEPARATOR)
-    if (fields.size != GROUP_INVITE_ENTRY_FIELD_COUNT) return null
+    if (fields.size != GROUP_INVITE_ENTRY_FIELD_COUNT && fields.size != GROUP_INVITE_ENTRY_LEGACY_FIELD_COUNT) return null
+    // A store written before step 174 carries nine fields and
+    // no arrival time — it reads with atEpochMs 0; a tenth
+    // field that is not a long drops the line.
+    val atEpochMs = if (fields.size == GROUP_INVITE_ENTRY_FIELD_COUNT) {
+        fields[9].toLongOrNull() ?: return null
+    } else {
+        0L
+    }
     return try {
         GroupInviteEntry(
             sessionId = UUID.fromString(fields[0]),
@@ -264,6 +309,7 @@ private fun parseGroupInviteEntry(line: String): GroupInviteEntry? {
             transactionId = parseNullableId(fields[6]),
             offline = fields[7].toBooleanStrictOrNull() ?: return null,
             answer = GroupInviteAnswerState.valueOf(fields[8]),
+            atEpochMs = atEpochMs,
         )
     } catch (e: IllegalArgumentException) {
         // An id that is not a UUID, base64 that does not

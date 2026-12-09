@@ -136,6 +136,16 @@ data class FriendshipOfferEntry(
     /** The offer's message text as the grid sent it — blank when the grid sent none. */
     val text: String,
     val answer: FriendAnswerState = FriendAnswerState.PENDING,
+    /**
+     * When the offer arrived, epoch millis (M6, step 174 —
+     * docs/M6-OFFER-EXPORT.md): stamped by [VrFriendLog.
+     * appendIncoming] at append time, 0 only for an entry
+     * restored from a store written before this step, so the
+     * export can date the line — never a stamped time it did
+     * not observe. A re-offer refreshes it: the re-offer is a
+     * new arrival.
+     */
+    val atEpochMs: Long = 0L,
 ) {
     /** "Pyn" — the sender, or the offer's text when the grid sent one, as the status line shows it. */
     fun describe(): String = if (text.isBlank()) fromName else "$fromName: $text"
@@ -180,7 +190,11 @@ data class VrFriendLog(
      * overwrites a real one. The log caps at
      * [FRIEND_MAX_ENTRIES] entries, oldest dropped.
      */
-    fun appendIncoming(m: Incoming.InstantMessage, ownAgentId: UUID?): VrFriendLog {
+    fun appendIncoming(
+        m: Incoming.InstantMessage,
+        ownAgentId: UUID?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): VrFriendLog {
         if (m.dialog != ImDialog.FRIENDSHIP_OFFERED) return this
         if (ownAgentId != null && m.fromAgentId == ownAgentId) return this
         val existing = entries[m.sessionId]
@@ -195,6 +209,7 @@ data class VrFriendLog(
             fromId = m.fromAgentId,
             fromName = fromName,
             text = m.message,
+            atEpochMs = nowMs,
         )
         val kept = (entries + (m.sessionId to entry))
             .entries.toList().takeLast(FRIEND_MAX_ENTRIES).associate { it.key to it.value }

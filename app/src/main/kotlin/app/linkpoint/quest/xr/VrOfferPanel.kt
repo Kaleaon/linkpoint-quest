@@ -74,11 +74,13 @@ data class OfferPanelState(
 
 /**
  * The offers in list order: the offer that arrived last
- * first, then the rest newest-created first. The log holds no
- * per-offer timestamp, so "newest-created" is the map's
- * insertion order reversed — an offer is created by its first
- * arrival, so insertion order is first-arrival order. An empty
- * log lists nothing.
+ * first, then the rest newest-created first. The log carries
+ * the arrival time on each entry ([InventoryOfferEntry.
+ * atEpochMs], M6 step 174), but the list still orders by the
+ * map's insertion order reversed — an offer is created by
+ * its first arrival, so insertion order is first-arrival
+ * order, and a re-offer refreshes the entry in place. An
+ * empty log lists nothing.
  */
 fun VrOfferLog.listedOffers(): List<InventoryOfferEntry> {
     val ordered = entries.values.toList()
@@ -365,6 +367,29 @@ fun renderOfferPanelPixels(
         }
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+        // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
+        // bottom-left of BACK, the chat view's SAVE fill rule —
+        // dimmed (BUTTON_FILL_BUSY) while the log is empty, the
+        // button's own guard, teal while there is a log to save.
+        val (sx, sy, sw, sh) = intArrayOf(
+            (ImPanelLayout.saveButton.x * width).toInt(),
+            (ImPanelLayout.saveButton.y * height).toInt(),
+            (ImPanelLayout.saveButton.w * width).toInt(),
+            (ImPanelLayout.saveButton.h * height).toInt(),
+        )
+        val saveHovered = state.hover?.let { ImPanelLayout.saveButton.contains(it.u, it.v) } ?: false
+        val saveFill = when {
+            state.offers.isEmpty() -> BUTTON_FILL_BUSY
+            saveHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, sx, sy, sw, sh, saveFill)
+        if (saveHovered) {
+            drawRectOutline(pixels, width, height, sx, sy, sw, sh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val saveY = sy + (sh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "SAVE", valueScale, sx + sw / 2, saveY, BUTTON_TEXT)
     }
 
     // The status line, centred at the bottom — red when it is an error.

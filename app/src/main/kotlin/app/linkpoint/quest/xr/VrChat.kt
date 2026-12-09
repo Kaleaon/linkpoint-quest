@@ -116,7 +116,26 @@ data class ChatLine(
      * a local notice, which the appends below never stamp.
      */
     val atEpochMs: Long = 0L,
+    /**
+     * The speaker's agent id (M6 step 172 — the profile tap):
+     * stamped at append for a resident's line, null for a
+     * scripted object's line (its source id is an object,
+     * never a resident), for a simulator system line, for a
+     * local notice, and for a line restored from a store
+     * written before this step. A tap on a line with an id
+     * opens the speaker's profile; a line without one is
+     * read, not pressed.
+     */
+    val senderId: UUID? = null,
 ) {
+    /**
+     * The id a profile tap opens for this line, or null when
+     * the line has no resident to open: no id at all, or the
+     * zero UUID a simulator system line carries — never a
+     * profile request for nobody.
+     */
+    val profileId: UUID?
+        get() = if (senderId != null && senderId != UUID(0, 0)) senderId else null
     /**
      * "Pyn: hello", "Pyn (whisper): hello", "Pyn (shout): hello",
      * "Pyn waves" for an emote, "— Chat cleared" for a system
@@ -166,7 +185,15 @@ data class VrChatLog(
         val sender = m.fromName.ifBlank { CHAT_FALLBACK_SENDER }
         val own = ownAgentId != null && m.sourceId == ownAgentId
         val (kind, text) = parseIncoming(raw, m.chatType)
-        val line = ChatLine(sender, text, kind, own, atEpochMs = nowMs)
+        // The speaker's id rides the line (M6 step 172): a
+        // resident's line only — the wire's sourceType table
+        // is 0 system, 1 agent, 2 object (the base's
+        // ViewerSession.chatMuted reads it the same way, and
+        // its `sourceType == 2` branch names the object kind),
+        // so an object's line and a system line carry no id
+        // and their taps stay read-only.
+        val senderId = if (m.sourceType == 1) m.sourceId else null
+        val line = ChatLine(sender, text, kind, own, atEpochMs = nowMs, senderId = senderId)
         val last = lines.lastOrNull()
         if (own && last != null && last.own && last.sender == sender &&
             last.text == text && last.kind == kind
@@ -190,9 +217,16 @@ data class VrChatLog(
         ownName: String,
         /** When the send went out — the caller stamps it; the default is now. */
         nowMs: Long = System.currentTimeMillis(),
+        /**
+         * Our own agent id (M6 step 172 — the profile tap): an
+         * own line opens our own profile on a tap, like any
+         * resident's line. Null when the caller does not know
+         * it, and the line reads without an id.
+         */
+        ownAgentId: UUID? = null,
     ): VrChatLog {
         val sender = ownName.ifBlank { CHAT_FALLBACK_SENDER }
-        return append(ChatLine(sender, send.text, send.kind, own = true, atEpochMs = nowMs), countUnread = false)
+        return append(ChatLine(sender, send.text, send.kind, own = true, atEpochMs = nowMs, senderId = ownAgentId), countUnread = false)
     }
 
     /** A local notice (never from the grid) — a system line, no unread. */

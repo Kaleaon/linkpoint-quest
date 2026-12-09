@@ -312,6 +312,33 @@ object ChatPanelLayout {
         return null
     }
 
+    /**
+     * The chat line at a click's UV, or null — the row hit
+     * (M6 step 172): a tap on a log line opens the speaker's
+     * profile, the chat view's way of reaching who just
+     * spoke. [lines] is the visible slice the pixels
+     * provider passes (oldest first, at most eight — the
+     * scrollback page), drawn top-aligned in the log area,
+     * one row each; the ninth row never holds a line (the
+     * paging row while the log spans more than one page,
+     * empty space otherwise), so a click there reads null
+     * and the scrollback check — which the activity runs
+     * first — owns it. A click past the slice, outside the
+     * log area, or non-finite reads null, never a crash. The
+     * caller opens the profile only for a line whose
+     * [ChatLine.profileId] stands; a line without one is
+     * read, not pressed.
+     */
+    fun chatLineAt(u: Float, v: Float, lines: List<ChatLine>): ChatLine? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (!logArea.contains(u, v)) return null
+        val rowHeight = logArea.h / CHAT_PANEL_VISIBLE_LINES
+        val row = ((v - logArea.y) / rowHeight).toInt()
+        if (row < 0 || row >= CHAT_PANEL_VISIBLE_LINES - 1) return null
+        if (row >= lines.size) return null
+        return lines[row]
+    }
+
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
         ChatPanelItem.COMPOSER -> composerBox

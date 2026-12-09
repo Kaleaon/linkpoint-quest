@@ -38904,10 +38904,10 @@ fun main(args: Array<String>) {
         )
         after.lines == restored.lines && after.unread == 0
     }
-    check("chat log store serializes five fields and round-trips the arrival time") {
+    check("chat log store serializes six fields and round-trips the arrival time") {
         val line = ChatLine("Pyn", "hello", ChatKind.SAY, own = false, atEpochMs = 1796790600000L)
         val stored = serializeChatLine(line)
-        stored.count { it == '|' } == 4 &&
+        stored.count { it == '|' } == 5 &&
             parseChatLines(stored) == listOf(line)
     }
     check("chat log store reads a legacy four-field line with atEpochMs 0") {
@@ -40946,6 +40946,132 @@ fun main(args: Array<String>) {
             formCount(pixels, 1024, 48, 48, 928, 28, 235, 240, 245) == 0 &&
             formCount(pixels, 1024, 48, 76, 928, 28, 235, 240, 245) > 0 &&
             formCount(pixels, 1024, 48, 76, 928, 28, 203, 213, 225) == 0
+    }
+
+    // --- 226. M6, open a resident's profile from a chat line,
+    // step 172 (docs/M6-CHAT-PROFILE.md): the chat view was the
+    // one place a resident could speak without the wearer
+    // reaching them — the IM thread has PROFILE, the radar row
+    // opens a thread, the members list has PROFILE, but a chat
+    // line was read-only. The line now carries the speaker's
+    // agent id (sourceType 1 only — 0 is system, 2 is object,
+    // the base's ViewerSession.chatMuted table), the store
+    // carries it as a sixth field, and a tap on a line opens
+    // the step-46 profile over the chat view.
+    fun chatIncomingTyped(
+        fromName: String,
+        sourceId: UUID,
+        sourceType: Int,
+        chatType: Int,
+        message: String,
+    ) = Incoming.ChatFromSimulator(
+        fromName, sourceId, sourceId, sourceType, chatType, 0,
+        floatArrayOf(128f, 128f, 30f), message,
+    )
+    check("an agent line stamps the speaker's id, an object line and a system line carry none") {
+        val agent = VrChatLog.EMPTY.appendIncoming(
+            chatIncomingTyped("Pyn", chatOther, 1, 1, "hello"), chatOwn,
+        )
+        val obj = VrChatLog.EMPTY.appendIncoming(
+            chatIncomingTyped("Box", chatOther, 2, 1, "beep"), chatOwn,
+        )
+        val sys = VrChatLog.EMPTY.appendIncoming(
+            chatIncomingTyped("Region", chatOther, 0, 1, "welcome"), chatOwn,
+        )
+        agent.lines[0].senderId == chatOther &&
+            obj.lines[0].senderId == null &&
+            sys.lines[0].senderId == null
+    }
+    check("an own line carries the passed agent id, and none without it") {
+        val send = ChatSend("hello", ChatKind.SAY, 1)
+        val withId = VrChatLog.EMPTY.appendOwn(send, "Me", ownAgentId = chatOwn)
+        val withoutId = VrChatLog.EMPTY.appendOwn(send, "Me")
+        withId.lines[0].senderId == chatOwn &&
+            withoutId.lines[0].senderId == null
+    }
+    check("profileId stands for a resident line and is null for no id and for the zero UUID") {
+        val resident = ChatLine("Pyn", "hi", ChatKind.SAY, own = false, senderId = chatOther)
+        val none = ChatLine("Box", "beep", ChatKind.SAY, own = false)
+        val zero = ChatLine("Region", "hi", ChatKind.SAY, own = false, senderId = UUID(0, 0))
+        resident.profileId == chatOther && none.profileId == null && zero.profileId == null
+    }
+    check("the store round-trips a line's sender id in its sixth field") {
+        val line = ChatLine("Pyn", "hello", ChatKind.SAY, own = false, atEpochMs = 1234L, senderId = chatOther)
+        val parsed = parseChatLines(serializeChatLine(line))
+        parsed.size == 1 && parsed[0].senderId == chatOther &&
+            parsed[0].atEpochMs == 1234L && parsed[0].sender == "Pyn"
+    }
+    check("a five-field legacy store line reads with a null sender id and its arrival time") {
+        // "Pyn" | "hello" base64'd, SAY, not own, atEpochMs 1234 — no sixth field.
+        val parsed = parseChatLines("UHlu|aGVsbG8=|SAY|false|1234")
+        parsed.size == 1 && parsed[0].senderId == null && parsed[0].atEpochMs == 1234L
+    }
+    check("a four-field legacy store line reads with a null sender id and atEpochMs 0") {
+        val parsed = parseChatLines("UHlu|aGVsbG8=|SAY|false")
+        parsed.size == 1 && parsed[0].senderId == null && parsed[0].atEpochMs == 0L
+    }
+    check("an empty sixth field reads as no sender id") {
+        val parsed = parseChatLines("UHlu|aGVsbG8=|SAY|false|1234|")
+        parsed.size == 1 && parsed[0].senderId == null
+    }
+    check("a sixth field that is neither empty nor a UUID drops the line, like any malformed field") {
+        parseChatLines("UHlu|aGVsbG8=|SAY|false|1234|not-a-uuid").isEmpty()
+    }
+    check("chatLineAt returns the line at each row's centre, oldest first") {
+        val a = ChatLine("Pyn", "one", ChatKind.SAY, own = false, senderId = chatOther)
+        val b = ChatLine("Sen", "two", ChatKind.SAY, own = false, senderId = chatOwn)
+        val c = ChatLine("Jorge", "three", ChatKind.SAY, own = false, senderId = chatOther)
+        val lines = listOf(a, b, c, a, b, c, a, b)
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        fun atRow(row: Int) = ChatPanelLayout.chatLineAt(
+            0.5f, ChatPanelLayout.logArea.y + (row + 0.5f) * rowH, lines,
+        )
+        atRow(0) == a && atRow(1) == b && atRow(7) == b
+    }
+    check("chatLineAt reads null on the ninth row, which never holds a line") {
+        val lines = listOf(
+            ChatLine("Pyn", "one", ChatKind.SAY, own = false, senderId = chatOther),
+        )
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        ChatPanelLayout.chatLineAt(0.5f, ChatPanelLayout.logArea.y + 8.5f * rowH, lines) == null
+    }
+    check("chatLineAt reads null past the slice") {
+        val lines = listOf(
+            ChatLine("Pyn", "one", ChatKind.SAY, own = false, senderId = chatOther),
+        )
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        ChatPanelLayout.chatLineAt(0.5f, ChatPanelLayout.logArea.y + 1.5f * rowH, lines) == null
+    }
+    check("chatLineAt reads null outside the log area") {
+        val lines = listOf(
+            ChatLine("Pyn", "one", ChatKind.SAY, own = false, senderId = chatOther),
+        )
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        val v = ChatPanelLayout.logArea.y + 0.5f * rowH
+        ChatPanelLayout.chatLineAt(0.01f, v, lines) == null &&
+            ChatPanelLayout.chatLineAt(0.99f, v, lines) == null &&
+            ChatPanelLayout.chatLineAt(0.5f, 0.02f, lines) == null &&
+            ChatPanelLayout.chatLineAt(0.5f, 0.95f, lines) == null
+    }
+    check("chatLineAt reads null for a non-finite click, never a crash") {
+        val lines = listOf(
+            ChatLine("Pyn", "one", ChatKind.SAY, own = false, senderId = chatOther),
+        )
+        ChatPanelLayout.chatLineAt(Float.NaN, 0.2f, lines) == null &&
+            ChatPanelLayout.chatLineAt(0.5f, Float.NaN, lines) == null &&
+            ChatPanelLayout.chatLineAt(Float.POSITIVE_INFINITY, 0.2f, lines) == null
+    }
+    check("chatLineAt on an empty slice reads null on every row") {
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        ChatPanelLayout.chatLineAt(0.5f, ChatPanelLayout.logArea.y + 0.5f * rowH, emptyList()) == null
+    }
+    check("a tapped line with a resident id is the profile the activity opens, a line without one is read-only") {
+        // The dispatch rule, pinned at the model: only a line
+        // whose profileId stands opens anything; the activity
+        // passes that id straight to openProfile.
+        val resident = ChatLine("Pyn", "hi", ChatKind.SAY, own = false, senderId = chatOther)
+        val objectLine = ChatLine("Box", "beep", ChatKind.SAY, own = false)
+        resident.profileId != null && objectLine.profileId == null
     }
 
     println()

@@ -12042,6 +12042,25 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // The log line tap (M6 step 172) — checked after
+            // the paging row, which owns the ninth row, and
+            // before itemAt, which would read the whole log
+            // area as LOG. A tap on a line with a resident to
+            // open shows their profile, over the chat view
+            // like over the IM thread (BACK returns here); a
+            // line with no id — an object line, a system
+            // line, a local notice, a restored pre-step line
+            // — is read, not pressed, and the tap does
+            // nothing. The slice is the pixels provider's
+            // own, so the tap always lands on the line the
+            // wearer sees.
+            val tappedLine = ChatPanelLayout.chatLineAt(
+                click.u, click.v, chatPageRows(chatLog.lines, chatPage),
+            )
+            if (tappedLine != null) {
+                tappedLine.profileId?.let { openProfile(it) }
+                return
+            }
             val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
             when (item) {
                 ChatPanelItem.LOG -> return // the log is read, not pressed
@@ -13745,7 +13764,7 @@ class QuestVrActivity : Activity() {
             chatStatus = "SENT ON CHANNEL ${send.channel}"
             chatStatusError = false
         } else {
-            chatLog = chatLog.appendOwn(send, viewerSession?.avatarName ?: "")
+            chatLog = chatLog.appendOwn(send, viewerSession?.avatarName ?: "", ownAgentId = viewerSession?.agentUuid)
             // The chat log's per-account store (M6 step 153 —
             // docs/M6-CHAT-LOG-PERSIST.md): write the log through
             // on every append, so the next login re-reads exactly

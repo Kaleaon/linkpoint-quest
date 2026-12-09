@@ -126,7 +126,7 @@ Harness section 214 (12 checks, harness 2904 total): the
 model (the appends stamp the passed arrival time, the
 default stamp is a real time, the echo dedup still holds
 when the restored own line carries a timestamp); the
-store (five fields serialized, the arrival time round-tripped,
+store (six fields serialized since step 172, the arrival time round-tripped,
 a legacy four-field line reading with atEpochMs 0, a
 five-field line with a bad fifth field dropped); the export
 (the flat viewer's header + count + dated line in UTC, own

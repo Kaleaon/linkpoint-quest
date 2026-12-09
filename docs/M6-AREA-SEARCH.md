@@ -111,7 +111,10 @@ sends for a tapped row.
 - No root-only toggle: the roots pass is fixed, Firestorm's
   default — attachments are children, so they never list.
   An attachment is reached by finding its root and opening
-  the inspector, as on the flat screen.
+  the inspector, as on the flat screen. Landed as step 144
+  (docs/M6-AREA-SEARCH-SCOPE.md): the SCOPE button cycles
+  ROOTS → PRIMS → ALL, the base's `rootOnly` /
+  `includeAttachments` flags.
 - No saved searches, no history: the drafts stand while the
   form is open and clear with the panel. A SEARCH tap with
   all three fields blank is the browse, not an error.

@@ -64,6 +64,37 @@ const val AREA_SEARCH_MAX_PROPERTIES_ASK: Int = 762
 const val AREA_SEARCH_STATUS_SEARCHING: String = "SEARCHING..."
 
 /**
+ * Which objects an Area Search may list — the base's
+ * `AreaQuery.rootOnly` / `includeAttachments` flags as one
+ * three-state scope, so the VR form carries one button
+ * instead of two toggles that only make sense together
+ * (attachments are children, so `includeAttachments`
+ * only matters with `rootOnly` false — the base's rule).
+ * ROOTS is Firestorm's "exclude child prims" default, the
+ * step-143 search; PRIMS lists child prims too; ALL adds
+ * the worn attachments.
+ */
+enum class AreaSearchScope {
+    ROOTS,
+    PRIMS,
+    ALL;
+
+    /** The next scope in the cycle — the form's SCOPE button taps through ROOTS → PRIMS → ALL. */
+    fun next(): AreaSearchScope = when (this) {
+        ROOTS -> PRIMS
+        PRIMS -> ALL
+        ALL -> ROOTS
+    }
+
+    /** The button's label for this scope. */
+    fun label(): String = when (this) {
+        ROOTS -> "ROOTS ONLY"
+        PRIMS -> "CHILD PRIMS"
+        ALL -> "ALL OBJECTS"
+    }
+}
+
+/**
  * The three typed filters of an area search — the base's
  * `AreaQuery` name / ownerName / description, without its
  * distance bounds (the wearer reads distance on every row
@@ -72,26 +103,59 @@ const val AREA_SEARCH_STATUS_SEARCHING: String = "SEARCHING..."
  * substring; null (blank after trim) means no filter on
  * that field. Every filter is ANDed, the base's rule — a
  * search with all three blank is a browse of the region's
- * roots, the events / places browse idiom (M6 steps 128 /
- * 129).
+ * objects in scope, the events / places browse idiom (M6
+ * steps 128 / 129). The scope flags are the base's
+ * `rootOnly` / `includeAttachments`, same meanings, same
+ * defaults (step 144 — docs/M6-AREA-SEARCH-SCOPE.md).
  */
 data class AreaSearchQuery(
     val name: String? = null,
     val ownerName: String? = null,
     val description: String? = null,
+    /**
+     * Roots only (parentId == 0). Default true, as
+     * Firestorm's "exclude child prims" default: a search
+     * lists whole objects, and children are reachable
+     * through their root's parentId.
+     */
+    val rootOnly: Boolean = true,
+    /**
+     * Include attachments (objects parented to an avatar).
+     * Only reachable with [rootOnly] false — attachments
+     * are children.
+     */
+    val includeAttachments: Boolean = false,
 ) {
     companion object {
         /** The query the drafts carry — each trimmed, blank reading as no filter on that field. */
-        fun fromDrafts(name: String, ownerName: String, description: String): AreaSearchQuery =
+        fun fromDrafts(
+            name: String, ownerName: String, description: String,
+            scope: AreaSearchScope = AreaSearchScope.ROOTS,
+        ): AreaSearchQuery =
             AreaSearchQuery(
                 name = name.trim().takeIf { it.isNotEmpty() },
                 ownerName = ownerName.trim().takeIf { it.isNotEmpty() },
                 description = description.trim().takeIf { it.isNotEmpty() },
+                rootOnly = scope == AreaSearchScope.ROOTS,
+                includeAttachments = scope == AreaSearchScope.ALL,
             )
     }
 
-    /** True when no filter stands — the search is a browse of the region's roots. */
+    /** True when no filter stands — the search is a browse of the region's objects in scope. */
     val isBrowse: Boolean get() = name == null && ownerName == null && description == null
+
+    /** This query's scope, derived from its two flags — the round-trip of [fromDrafts]'s scope. */
+    val scope: AreaSearchScope get() = when {
+        rootOnly -> AreaSearchScope.ROOTS
+        includeAttachments -> AreaSearchScope.ALL
+        else -> AreaSearchScope.PRIMS
+    }
+
+    /** This query with [scope]'s flags — the form's SCOPE button retargets the standing query. */
+    fun withScope(scope: AreaSearchScope): AreaSearchQuery = copy(
+        rootOnly = scope == AreaSearchScope.ROOTS,
+        includeAttachments = scope == AreaSearchScope.ALL,
+    )
 }
 
 /**
@@ -114,31 +178,55 @@ data class AreaSearchHit(
 )
 
 /**
+ * Whether [obj] is an attachment — parented to an avatar in
+ * the same snapshot — the base's `SceneStore.isAttachment`
+ * rule, read off the list the shell holds instead of the
+ * store: `parentId != 0` and the parent is an avatar here.
+ * An object whose parent never arrived is not an attachment
+ * (the base reads the same unknown parent as not an avatar),
+ * so an orphaned child still lists under PRIMS.
+ */
+fun isAreaSearchAttachment(obj: SimObject, objects: List<SimObject>): Boolean {
+    if (obj.parentId == 0L) return false
+    return objects.any { it.localId == obj.parentId && it.isAvatar }
+}
+
+/**
  * The candidates worth asking properties for — the base's
- * `isAreaCandidate` with the default query: roots only
- * (`parentId == 0`, Firestorm's "exclude child prims"
- * default — a search lists whole objects), avatars excluded
+ * `isAreaCandidate` with [query]'s scope: avatars excluded
  * (the simulator sends no ObjectPropertiesFamily for them,
  * so an avatar hit would carry null properties and only its
- * resolved name), and only objects with a full id (a terse
- * update before its full one has no properties to filter
- * on). Attachments never reach here: they are children of
- * avatars, so the roots-only pass drops them with the other
- * children — the base's separate `includeAttachments` flag
- * only matters with `rootOnly` false, which this search
- * never sets. Nearest first (a null distance sorts last,
- * never first, the objects list's rule; a tie breaks by
- * local id so the order is stable frame to frame), capped
- * at the objects list's 300 — the ask and the search ride
- * this one list, so the two never disagree about who is a
- * candidate (the base's rule for its verb).
+ * resolved name), roots only under ROOTS (`parentId == 0`,
+ * Firestorm's "exclude child prims" default — a search lists
+ * whole objects), child prims under PRIMS, attachments under
+ * ALL (the base's separate `includeAttachments` flag, only
+ * reachable with `rootOnly` false), and only objects with a
+ * full id (a terse update before its full one has no
+ * properties to filter on). Attachments never reach here
+ * under ROOTS or PRIMS: they are children of avatars, so
+ * the roots pass drops them under ROOTS and the attachment
+ * gate drops them under PRIMS. Nearest first (a null
+ * distance sorts last, never first, the objects list's rule;
+ * a tie breaks by local id so the order is stable frame to
+ * frame), capped at the objects list's 300 — the ask and the
+ * search ride this one list, so the two never disagree about
+ * who is a candidate (the base's rule for its verb). The
+ * snapshot already carries world positions (the session
+ * composes a parented object's world transform before
+ * handing it over), so the distances here are true
+ * distances even for children.
  */
-fun areaSearchCandidates(objects: List<SimObject>, selfPosition: FloatArray?): List<SimObject> {
+fun areaSearchCandidates(
+    objects: List<SimObject>,
+    selfPosition: FloatArray?,
+    query: AreaSearchQuery = AreaSearchQuery(),
+): List<SimObject> {
     val self = selfPosition?.takeIf { it.size >= 3 }
     val rows = ArrayList<SimObject>(min(objects.size, OBJECTS_MAX_ROWS))
     for (obj in objects) {
         if (obj.isAvatar) continue
-        if (obj.parentId != 0L) continue
+        if (query.rootOnly && obj.parentId != 0L) continue
+        if (!query.includeAttachments && isAreaSearchAttachment(obj, objects)) continue
         if (obj.fullId == null) continue
         rows += obj
     }
@@ -282,19 +370,32 @@ fun areaSearchStillLoading(askedIds: List<UUID>, inspect: VrObjectInspect): Bool
     askedIds.any { inspect.isLoading(it) }
 
 /**
+ * The scope's word on the header / done lines — empty for
+ * ROOTS, the default, so the step-143 lines stand unchanged;
+ * "PRIMS" / "ALL" while the search lists beyond the roots.
+ */
+fun areaSearchScopeWord(query: AreaSearchQuery): String = when (query.scope) {
+    AreaSearchScope.ROOTS -> ""
+    AreaSearchScope.PRIMS -> "PRIMS"
+    AreaSearchScope.ALL -> "ALL"
+}
+
+/**
  * The results view's header line: the filters that stand,
- * then the count — `NAME "chair" - 12 RESULTS`, or
+ * then the scope word when the search lists beyond the
+ * roots, then the count — `NAME "chair" - 12 RESULTS`, or
  * `BROWSE - 128 RESULTS` when none stands (the objects
  * header's always-plural style). The line is the query the
  * wearer sent, so a results view left open across a region
  * change still names what it searched for.
  */
 fun areaSearchHeaderLine(query: AreaSearchQuery, resultCount: Int): String {
-    val parts = ArrayList<String>(4)
+    val parts = ArrayList<String>(5)
     query.name?.let { parts += "NAME \"$it\"" }
     query.ownerName?.let { parts += "OWNER \"$it\"" }
     query.description?.let { parts += "DESC \"$it\"" }
     if (parts.isEmpty()) parts += "BROWSE"
+    areaSearchScopeWord(query).takeIf { it.isNotEmpty() }?.let { parts += it }
     parts += "$resultCount RESULTS"
     return parts.joinToString(" - ")
 }
@@ -306,13 +407,21 @@ fun areaSearchHeaderLine(query: AreaSearchQuery, resultCount: Int): String {
  * ALL ROOTS` when all three drafts are blank (the
  * events-browse idiom: DONE names the browse before the
  * send). The form's status carries it, so the wearer sees
- * what SEARCH will send before tapping it.
+ * what SEARCH will send before tapping it. A scope beyond
+ * the roots rides as a suffix — `SEARCH NAME "chair" -
+ * PRIMS`, `BROWSE ALL PRIMS`, `BROWSE ALL OBJECTS` — so
+ * the line names the whole search, filters and scope.
  */
-fun areaSearchDoneLine(query: AreaSearchQuery): String = when {
-    query.name != null -> "SEARCH NAME \"${query.name}\""
-    query.ownerName != null -> "SEARCH OWNER \"${query.ownerName}\""
-    query.description != null -> "SEARCH DESC \"${query.description}\""
-    else -> "BROWSE ALL ROOTS"
+fun areaSearchDoneLine(query: AreaSearchQuery): String {
+    val scopeSuffix = areaSearchScopeWord(query).takeIf { it.isNotEmpty() }?.let { " - $it" } ?: ""
+    return when {
+        query.name != null -> "SEARCH NAME \"${query.name}\"$scopeSuffix"
+        query.ownerName != null -> "SEARCH OWNER \"${query.ownerName}\"$scopeSuffix"
+        query.description != null -> "SEARCH DESC \"${query.description}\"$scopeSuffix"
+        query.scope == AreaSearchScope.PRIMS -> "BROWSE ALL PRIMS"
+        query.scope == AreaSearchScope.ALL -> "BROWSE ALL OBJECTS"
+        else -> "BROWSE ALL ROOTS"
+    }
 }
 
 /** How many pages [hits] fill at [OBJECTS_LIST_ROWS] a page — one, never zero. */

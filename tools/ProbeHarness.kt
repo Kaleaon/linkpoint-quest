@@ -754,6 +754,7 @@ import app.linkpoint.quest.xr.AreaSearchPanelHit
 import app.linkpoint.quest.xr.AreaSearchPanelLayout
 import app.linkpoint.quest.xr.AreaSearchQuery
 import app.linkpoint.quest.xr.AreaSearchResultsState
+import app.linkpoint.quest.xr.AreaSearchScope
 import app.linkpoint.quest.xr.areaSearchCandidates
 import app.linkpoint.quest.xr.areaSearchDoneLine
 import app.linkpoint.quest.xr.areaSearchHeaderLine
@@ -764,7 +765,9 @@ import app.linkpoint.quest.xr.areaSearchPageDown
 import app.linkpoint.quest.xr.areaSearchPageRows
 import app.linkpoint.quest.xr.areaSearchPageUp
 import app.linkpoint.quest.xr.areaSearchRowText
+import app.linkpoint.quest.xr.areaSearchScopeWord
 import app.linkpoint.quest.xr.areaSearchStillLoading
+import app.linkpoint.quest.xr.isAreaSearchAttachment
 import app.linkpoint.quest.xr.renderAreaSearchFormPixels
 import app.linkpoint.quest.xr.renderAreaSearchResultsPixels
 import app.linkpoint.quest.xr.validateLandmarkName
@@ -36121,6 +36124,162 @@ fun main(args: Array<String>) {
             formCount(rows, 1024, 48, 340, 928, 44, 203, 213, 225) > 0 &&
             formCount(noHeader, 1024, 48, 340, 928, 44, 203, 213, 225) == 0 &&
             !searching.contentEquals(none)
+    }
+
+    // --- 198. M6, step 144 — the Area Search scope: child
+    // prims + attachments (docs/M6-AREA-SEARCH-SCOPE.md):
+    // the step-143 doc's named later chunk — "No root-only
+    // toggle: the roots pass is fixed, Firestorm's default"
+    // — the base's `AreaQuery.rootOnly` / `includeAttachments`
+    // flags as one three-state scope (ROOTS → PRIMS → ALL)
+    // on the form's SCOPE button. The candidates pass is the
+    // base's `isAreaCandidate` field-for-field (avatars
+    // never, roots only under ROOTS, the attachment gate
+    // under PRIMS / ALL, the parent read off the snapshot
+    // list the base's `SceneStore.isAttachment` way); the
+    // snapshot already carries world positions, so a child's
+    // distance is true even under PRIMS. The header / done
+    // lines name the scope past ROOTS, and the ROOTS lines
+    // stand unchanged.
+    check("area search scope cycles ROOTS → PRIMS → ALL → ROOTS, with its button labels") {
+        AreaSearchScope.ROOTS.next() == AreaSearchScope.PRIMS &&
+            AreaSearchScope.PRIMS.next() == AreaSearchScope.ALL &&
+            AreaSearchScope.ALL.next() == AreaSearchScope.ROOTS &&
+            AreaSearchScope.ROOTS.label() == "ROOTS ONLY" &&
+            AreaSearchScope.PRIMS.label() == "CHILD PRIMS" &&
+            AreaSearchScope.ALL.label() == "ALL OBJECTS"
+    }
+    check("AreaSearchQuery carries the scope in its flags, and the scope round-trips") {
+        val prims = AreaSearchQuery.fromDrafts("", "", "", AreaSearchScope.PRIMS)
+        val all = AreaSearchQuery.fromDrafts("chair", "", "", AreaSearchScope.ALL)
+        val roots = AreaSearchQuery.fromDrafts("", "", "")
+        prims.rootOnly == false && prims.includeAttachments == false &&
+            prims.scope == AreaSearchScope.PRIMS &&
+            all.rootOnly == false && all.includeAttachments == true &&
+            all.scope == AreaSearchScope.ALL && all.name == "chair" &&
+            roots.rootOnly == true && roots.includeAttachments == false &&
+            roots.scope == AreaSearchScope.ROOTS &&
+            AreaSearchQuery().withScope(AreaSearchScope.ALL).scope == AreaSearchScope.ALL &&
+            AreaSearchQuery(rootOnly = false, includeAttachments = true).scope == AreaSearchScope.ALL &&
+            AreaSearchQuery(rootOnly = false).scope == AreaSearchScope.PRIMS
+    }
+    check("areaSearchCandidates under ROOTS keeps roots only, still dropping children and attachments") {
+        val root = areaObj(1, 3f, 4f, 30f)
+        val child = areaObj(2, 0f, 0f, 30f, parentId = 1)
+        val avatar = areaObj(9, 1f, 0f, 30f, pcode = PCode.AVATAR)
+        val attachment = areaObj(10, 1f, 0f, 30f, parentId = 9)
+        val orphan = areaObj(11, 6f, 8f, 30f, parentId = 999)
+        val idLessChild = areaObj(12, 0f, 0f, 30f, parentId = 1, fullId = null)
+        val candidates = areaSearchCandidates(
+            listOf(child, avatar, attachment, orphan, idLessChild, root),
+            objectsSelf, AreaSearchQuery(),
+        )
+        candidates.map { it.localId } == listOf(1L)
+    }
+    check("areaSearchCandidates under PRIMS keeps child prims and drops attachments and avatars") {
+        val root = areaObj(1, 3f, 4f, 30f)
+        val child = areaObj(2, 0f, 0f, 30f, parentId = 1)
+        val avatar = areaObj(9, 1f, 0f, 30f, pcode = PCode.AVATAR)
+        val attachment = areaObj(10, 1f, 0f, 30f, parentId = 9)
+        val orphan = areaObj(11, 6f, 8f, 30f, parentId = 999)
+        val idLessChild = areaObj(12, 0f, 0f, 30f, parentId = 1, fullId = null)
+        val candidates = areaSearchCandidates(
+            listOf(child, avatar, attachment, orphan, idLessChild, root),
+            objectsSelf, AreaSearchQuery(rootOnly = false),
+        )
+        // Nearest first: the child at the self's spot (distance
+        // 0), the root at 5, the orphan at 10 — the attachment
+        // (parented to the avatar) and the avatar never list,
+        // and the id-less child has no properties to filter on.
+        candidates.map { it.localId } == listOf(2L, 1L, 11L)
+    }
+    check("areaSearchCandidates under ALL keeps attachments too, and avatars still never list") {
+        val root = areaObj(1, 3f, 4f, 30f)
+        val child = areaObj(2, 0f, 0f, 30f, parentId = 1)
+        val avatar = areaObj(9, 1f, 0f, 30f, pcode = PCode.AVATAR)
+        val attachment = areaObj(10, 1f, 0f, 30f, parentId = 9)
+        val orphan = areaObj(11, 6f, 8f, 30f, parentId = 999)
+        val idLessChild = areaObj(12, 0f, 0f, 30f, parentId = 1, fullId = null)
+        val candidates = areaSearchCandidates(
+            listOf(child, avatar, attachment, orphan, idLessChild, root),
+            objectsSelf, AreaSearchQuery(rootOnly = false, includeAttachments = true),
+        )
+        // The attachment at distance 1 sits between the child
+        // (0) and the root (5); the avatar itself never lists.
+        candidates.map { it.localId } == listOf(2L, 10L, 1L, 11L)
+    }
+    check("isAreaSearchAttachment reads the parent off the list; an unknown parent is not an attachment") {
+        val root = areaObj(1, 3f, 4f, 30f)
+        val child = areaObj(2, 0f, 0f, 30f, parentId = 1)
+        val avatar = areaObj(9, 1f, 0f, 30f, pcode = PCode.AVATAR)
+        val attachment = areaObj(10, 1f, 0f, 30f, parentId = 9)
+        val orphan = areaObj(11, 6f, 8f, 30f, parentId = 999)
+        val objects = listOf(root, child, avatar, attachment, orphan)
+        isAreaSearchAttachment(attachment, objects) &&
+            !isAreaSearchAttachment(child, objects) &&
+            !isAreaSearchAttachment(orphan, objects) &&
+            !isAreaSearchAttachment(root, objects) &&
+            !isAreaSearchAttachment(avatar, objects)
+    }
+    check("areaSearchHits under PRIMS names a child prim from its properties") {
+        val root = areaObj(1, 3f, 4f, 30f)
+        val child = areaObj(2, 0f, 0f, 30f, parentId = 1)
+        val inspect = areaInspect(
+            areaEntry(areaId(1), "Red Chair"),
+            areaEntry(areaId(2), "Blue Prim"),
+        )
+        val candidates = areaSearchCandidates(
+            listOf(child, root), objectsSelf, AreaSearchQuery(rootOnly = false),
+        )
+        val hits = areaSearchHits(
+            candidates, inspect, objectsSelf, AreaSearchQuery(name = "blue", rootOnly = false),
+        )
+        hits.size == 1 && hits[0].localId == 2L && hits[0].name == "Blue Prim"
+    }
+    check("areaSearchHeaderLine names the scope when the search lists beyond the roots") {
+        areaSearchHeaderLine(AreaSearchQuery(), 128) == "BROWSE - 128 RESULTS" &&
+            areaSearchHeaderLine(AreaSearchQuery(rootOnly = false), 128) == "BROWSE - PRIMS - 128 RESULTS" &&
+            areaSearchHeaderLine(AreaSearchQuery(rootOnly = false, includeAttachments = true), 3) == "BROWSE - ALL - 3 RESULTS" &&
+            areaSearchHeaderLine(AreaSearchQuery(name = "chair", rootOnly = false), 12) == "NAME \"chair\" - PRIMS - 12 RESULTS"
+    }
+    check("areaSearchDoneLine names the scope browse, and the scope suffix on a filtered search") {
+        areaSearchDoneLine(AreaSearchQuery()) == "BROWSE ALL ROOTS" &&
+            areaSearchDoneLine(AreaSearchQuery(rootOnly = false)) == "BROWSE ALL PRIMS" &&
+            areaSearchDoneLine(AreaSearchQuery(rootOnly = false, includeAttachments = true)) == "BROWSE ALL OBJECTS" &&
+            areaSearchDoneLine(AreaSearchQuery(name = "chair", rootOnly = false)) == "SEARCH NAME \"chair\" - PRIMS" &&
+            areaSearchDoneLine(AreaSearchQuery(name = "chair")) == "SEARCH NAME \"chair\""
+    }
+    check("areaSearchScopeWord is empty for ROOTS, PRIMS / ALL otherwise") {
+        areaSearchScopeWord(AreaSearchQuery()) == "" &&
+            areaSearchScopeWord(AreaSearchQuery(rootOnly = false)) == "PRIMS" &&
+            areaSearchScopeWord(AreaSearchQuery(rootOnly = false, includeAttachments = true)) == "ALL"
+    }
+    check("area search form hit test: the SCOPE button, and the gaps around it miss") {
+        val scope = AreaSearchPanelLayout.formHitAt(0.5f, 0.8008f)
+        val above = AreaSearchPanelLayout.formHitAt(0.5f, 0.72f)
+        val below = AreaSearchPanelLayout.formHitAt(0.5f, 0.88f)
+        val search = AreaSearchPanelLayout.formHitAt(0.26f, 0.645f)
+        val back = AreaSearchPanelLayout.formHitAt(0.73f, 0.645f)
+        scope == AreaSearchPanelHit.Scope && above == null && below == null &&
+            search == AreaSearchPanelHit.Search && back == AreaSearchPanelHit.Back
+    }
+    check("area search form render draws the SCOPE button teal, and the three scopes differ") {
+        val roots = renderAreaSearchFormPixels(AreaSearchFormState(), 1024, 512)
+        val prims = renderAreaSearchFormPixels(AreaSearchFormState(scope = AreaSearchScope.PRIMS), 1024, 512)
+        val all = renderAreaSearchFormPixels(AreaSearchFormState(scope = AreaSearchScope.ALL), 1024, 512)
+        // The SCOPE button's band (x 48..976, y 384..436) wears
+        // the teal BUTTON_FILL; the three labels draw differently.
+        formCount(roots, 1024, 48, 384, 928, 52, 45, 212, 191) > 0 &&
+            !roots.contentEquals(prims) && !prims.contentEquals(all) && !roots.contentEquals(all)
+    }
+    check("areaSearchCandidates under PRIMS still caps at 300, nearest first") {
+        val root = areaObj(1, 0f, 0f, 30f)
+        val children = (2..302).map { areaObj(it.toLong(), it.toFloat(), 0f, 30f, parentId = 1) }
+        val candidates = areaSearchCandidates(
+            listOf(root) + children, objectsSelf, AreaSearchQuery(rootOnly = false),
+        )
+        candidates.size == OBJECTS_MAX_ROWS && candidates[0].localId == 1L &&
+            candidates.last().localId == 300L
     }
 
     println()

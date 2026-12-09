@@ -52,6 +52,8 @@ sealed interface AreaSearchPanelHit {
     object DescriptionField : AreaSearchPanelHit
     /** SEARCH — runs the search over the live snapshot + properties store. */
     object Search : AreaSearchPanelHit
+    /** SCOPE — cycles the search's scope: ROOTS → PRIMS → ALL (the base's rootOnly / includeAttachments flags). */
+    object Scope : AreaSearchPanelHit
     /** BACK — from the results back to the form, from the form back to the objects list. */
     object Back : AreaSearchPanelHit
     /** PREV — one page back (a no-op on the first page). */
@@ -65,13 +67,15 @@ sealed interface AreaSearchPanelHit {
 /**
  * The views' layout — the teleport form's field pitch for
  * the form (three full-width boxes, labels above them,
- * SEARCH + BACK halving the action row), the objects
+ * SEARCH + BACK halving the action row, SCOPE full width in
+ * the free band below it), the objects
  * list's footer + header band for the results (the list
  * layout, shared by design, so the two lists can never
  * drift). A field tap never lands on a button: the form's
  * boxes end at y 0.5391, the action row starts at y
- * 0.5938, and the results' rows end where the header band
- * starts.
+ * 0.5938, the SCOPE button sits at y 0.75..0.8516 clear of
+ * both the action row and the status line, and the results'
+ * rows end where the header band starts.
  */
 object AreaSearchPanelLayout {
     /** The NAME box — full width, the teleport region box. */
@@ -84,6 +88,14 @@ object AreaSearchPanelLayout {
     val searchButton = PanelRect(0.0469f, 0.5938f, 0.4375f, 0.1016f)
     /** BACK — the right half of the form's action row. */
     val formBackButton = PanelRect(0.5157f, 0.5938f, 0.4375f, 0.1016f)
+    /**
+     * SCOPE — full width in the free band below the action
+     * row (the step-61 COMPOSE geometry): the action row
+     * ends at y 0.6954 and the status line sits at y 0.935,
+     * so the band between them holds one full-width row
+     * without touching either.
+     */
+    val scopeButton = PanelRect(0.0469f, 0.75f, 0.9062f, 0.1016f)
 
     /** PREV — the objects list's, left of BACK in the footer band. */
     val prevButton = ObjectsPanelLayout.prevButton
@@ -102,6 +114,7 @@ object AreaSearchPanelLayout {
         if (descriptionBox.contains(u, v)) return AreaSearchPanelHit.DescriptionField
         if (searchButton.contains(u, v)) return AreaSearchPanelHit.Search
         if (formBackButton.contains(u, v)) return AreaSearchPanelHit.Back
+        if (scopeButton.contains(u, v)) return AreaSearchPanelHit.Scope
         return null
     }
 
@@ -139,6 +152,8 @@ data class AreaSearchFormState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /** The search's scope — the SCOPE button's state, ROOTS until the wearer taps it. */
+    val scope: AreaSearchScope = AreaSearchScope.ROOTS,
 )
 
 /**
@@ -210,6 +225,11 @@ fun renderAreaSearchFormPixels(
     // button wears the hover fill + outline.
     drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.searchButton, "SEARCH", valueScale, dimmed = false)
     drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.formBackButton, "BACK", valueScale, dimmed = false)
+
+    // The scope row: SCOPE full width below the action row —
+    // one tap cycles ROOTS → PRIMS → ALL, and the label names
+    // the scope the next SEARCH will run.
+    drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.scopeButton, "SCOPE: ${state.scope.label()}", valueScale, dimmed = false)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

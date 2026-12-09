@@ -90,6 +90,7 @@ import app.linkpoint.quest.xr.AreaSearchPanelHit
 import app.linkpoint.quest.xr.AreaSearchPanelLayout
 import app.linkpoint.quest.xr.AreaSearchQuery
 import app.linkpoint.quest.xr.AreaSearchResultsState
+import app.linkpoint.quest.xr.AreaSearchScope
 import app.linkpoint.quest.xr.areaSearchCandidates
 import app.linkpoint.quest.xr.areaSearchDoneLine
 import app.linkpoint.quest.xr.areaSearchHeaderLine
@@ -2331,7 +2332,10 @@ class QuestVrActivity : Activity() {
      * the query, the page, the drafts and the status stand
      * here. [areaSearchAskedIds] is the ids the SEARCH tap
      * asked properties for, so the results view knows when
-     * the search is still in flight.
+     * the search is still in flight. [areaSearchScope] is
+     * the SCOPE button's state (M6 step 144) — it rides the
+     * next SEARCH tap's query, so a scope flipped with
+     * results open takes effect on the next search.
      */
     @Volatile
     var areaSearchOpen: Boolean = false
@@ -2350,6 +2354,13 @@ class QuestVrActivity : Activity() {
 
     /** The query the SEARCH tap sent (M6 step 143) — null while the form is showing. */
     private var areaSearchQuery: AreaSearchQuery? = null
+
+    /**
+     * The search's scope (M6 step 144 — docs/M6-AREA-SEARCH-SCOPE.md): the SCOPE button's state,
+     * ROOTS until the wearer taps it — loop-thread only. It rides the next SEARCH tap's query, so
+     * a scope flipped with results open takes effect on the next search, never mid-results.
+     */
+    private var areaSearchScope: AreaSearchScope = AreaSearchScope.ROOTS
 
     /** The ids the SEARCH tap asked properties for (M6 step 143) — loop-thread only. */
     private var areaSearchAskedIds: List<UUID> = emptyList()
@@ -6647,7 +6658,7 @@ class QuestVrActivity : Activity() {
             val selfPosition = regionConnect?.avatarPosition()
             if (areaSearchResultsOpen) {
                 val query = areaSearchQuery ?: AreaSearchQuery()
-                val candidates = areaSearchCandidates(snapshotObjects, selfPosition)
+                val candidates = areaSearchCandidates(snapshotObjects, selfPosition, query)
                 val hits = areaSearchHits(
                     candidates, objectInspect, selfPosition, query,
                 ) { id -> regionConnect?.displayNames?.names?.get(id) }
@@ -6692,6 +6703,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = areaSearchStatus,
                 statusError = areaSearchStatusError,
+                scope = areaSearchScope,
             )
             val cached = lastAreaSearchPixels
             if (cached != null && lastAreaSearchState == state) return cached
@@ -10383,7 +10395,7 @@ class QuestVrActivity : Activity() {
                 val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
                 val selfPosition = regionConnect?.avatarPosition()
                 val query = areaSearchQuery ?: AreaSearchQuery()
-                val candidates = areaSearchCandidates(snapshotObjects, selfPosition)
+                val candidates = areaSearchCandidates(snapshotObjects, selfPosition, query)
                 val hits = areaSearchHits(
                     candidates, objectInspect, selfPosition, query,
                 ) { id -> regionConnect?.displayNames?.names?.get(id) }
@@ -10433,6 +10445,17 @@ class QuestVrActivity : Activity() {
                     areaSearchStatusError = false
                 }
                 AreaSearchPanelHit.Search -> runAreaSearch()
+                AreaSearchPanelHit.Scope -> {
+                    // The scope button (M6 step 144): one tap
+                    // cycles ROOTS → PRIMS → ALL, and the new
+                    // scope rides the next SEARCH tap's query —
+                    // a scope flipped with results open takes
+                    // effect on the next search, never
+                    // mid-results, so no re-ask rides this tap.
+                    areaSearchScope = areaSearchScope.next()
+                    areaSearchStatus = ""
+                    areaSearchStatusError = false
+                }
                 AreaSearchPanelHit.Back -> clearAreaSearch()
                 else -> return
             }
@@ -10471,6 +10494,7 @@ class QuestVrActivity : Activity() {
                     areaSearchDescriptionDraft = ""
                     areaSearchDescriptionCursor = 0
                     areaSearchQuery = null
+                    areaSearchScope = AreaSearchScope.ROOTS
                     areaSearchAskedIds = emptyList()
                     areaSearchPage = 0
                     areaSearchStatus = ""
@@ -14697,6 +14721,7 @@ class QuestVrActivity : Activity() {
         areaSearchDescriptionDraft = ""
         areaSearchDescriptionCursor = 0
         areaSearchQuery = null
+        areaSearchScope = AreaSearchScope.ROOTS
         areaSearchAskedIds = emptyList()
         areaSearchPage = 0
         areaSearchStatus = ""
@@ -14707,10 +14732,11 @@ class QuestVrActivity : Activity() {
      * Runs the Area Search for the typed filters (M6 step
      * 143 — docs/M6-AREA-SEARCH.md) — loop thread, the
      * form's SEARCH tap. The query is the drafts, trimmed,
-     * blank reading as no filter on that field — a search
-     * with all three blank is a browse of the region's
-     * roots, the events / places browse idiom (M6 steps 128
-     * / 129), never a refusal. Before the results open, the
+     * blank reading as no filter on that field, at the
+     * standing scope (M6 step 144) — a search with all three
+     * blank is a browse of the region's objects in scope,
+     * the events / places browse idiom (M6 steps 128 /
+     * 129), never a refusal. Before the results open, the
      * session asks for the properties the candidates lack
      * (the base's `searchArea` verb, one
      * RequestObjectPropertiesFamily per missing candidate
@@ -14732,9 +14758,10 @@ class QuestVrActivity : Activity() {
     private fun runAreaSearch() {
         val query = AreaSearchQuery.fromDrafts(
             areaSearchNameDraft, areaSearchOwnerDraft, areaSearchDescriptionDraft,
+            areaSearchScope,
         )
         val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
-        val candidates = areaSearchCandidates(snapshotObjects, regionConnect?.avatarPosition())
+        val candidates = areaSearchCandidates(snapshotObjects, regionConnect?.avatarPosition(), query)
         val missing = areaSearchMissingProperties(candidates, objectInspect)
         var sent = 0
         for (id in missing) {

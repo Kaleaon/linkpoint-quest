@@ -183,6 +183,9 @@ import app.linkpoint.quest.xr.nameplateFace
 import app.linkpoint.quest.xr.nameplatePixelSize
 import app.linkpoint.quest.xr.presenceFromSnapshot
 import app.linkpoint.quest.xr.renderNameplatePixels
+import app.linkpoint.quest.xr.ownNameplateLines
+import app.linkpoint.quest.xr.ownPlateFor
+import app.linkpoint.quest.xr.ownPlateGroupLabel
 import app.linkpoint.quest.xr.planCaptureIndicator
 import app.linkpoint.quest.xr.GAZE_MAX_PITCH_RAD
 import app.linkpoint.quest.xr.GAZE_MAX_YAW_RAD
@@ -18481,6 +18484,138 @@ fun main(args: Array<String>) {
             formIs(formPx(first, 1024, 740, 414), 45, 212, 191) &&
             formIs(formPx(last, 1024, 52, 414), 45, 212, 191) &&
             formIs(formPx(last, 1024, 740, 414), 24, 90, 84)
+    }
+
+    // --- 196. M6, step 142 — the wearer's own nameplate
+    // showing the active group (docs/M6-OWN-NAMEPLATE.md):
+    // the step-56 chunk's other half (the flat status line
+    // half landed as step 136) — the plate above the
+    // wearer's own avatar mesh, planned from the driven
+    // pose's anchor, two lines while a tag stands (the name
+    // over the group label: the selected title when the grid
+    // gave one, else the group name) and one line while no
+    // tag stands. A stale tag labels nothing, and the
+    // billboard rule is the residents' — the plate's +Z
+    // faces the head, degenerating to +Z with the head
+    // directly above it.
+    val ownPlateOwnId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    val ownPlateGroupA = UUID.fromString("34343434-3434-3434-3434-343434343434")
+    val ownPlateGroupB = UUID.fromString("56565656-5656-5656-5656-565656565656")
+    val ownPlateRole = UUID.fromString("78787878-7878-7878-7878-787878787878")
+    fun ownPlateMembership() = VrMembership(
+        mapOf(
+            ownPlateGroupA to MembershipEntry(ownPlateGroupA, "Titan Family"),
+            ownPlateGroupB to MembershipEntry(ownPlateGroupB, "Titan Family"),
+        ),
+    )
+    fun ownPlateTitles() = VrGroupTitles(
+        mapOf(
+            ownPlateGroupA to listOf(GroupTitleChoice("Officer", ownPlateRole, true)),
+        ),
+    )
+    check("own plate: no tag labels nothing") {
+        ownPlateGroupLabel(GroupActivate.EMPTY, ownPlateMembership(), ownPlateTitles()) == null
+    }
+    check("own plate: the tag's selected title is the group line") {
+        ownPlateGroupLabel(
+            GroupActivate(ownPlateGroupA), ownPlateMembership(), ownPlateTitles(),
+        ) == "Officer"
+    }
+    check("own plate: a blank selected title falls back to the group name") {
+        val titles = VrGroupTitles(
+            mapOf(
+                ownPlateGroupA to listOf(GroupTitleChoice("", ownPlateRole, true)),
+            ),
+        )
+        ownPlateGroupLabel(
+            GroupActivate(ownPlateGroupA), ownPlateMembership(), titles,
+        ) == "Titan Family"
+    }
+    check("own plate: no titles list yet falls back to the group name") {
+        ownPlateGroupLabel(
+            GroupActivate(ownPlateGroupB), ownPlateMembership(), ownPlateTitles(),
+        ) == "Titan Family"
+    }
+    check("own plate: a stale tag labels nothing, even with a titles list standing") {
+        val membership = VrMembership(
+            mapOf(ownPlateGroupB to MembershipEntry(ownPlateGroupB, "Titan Family")),
+        )
+        ownPlateGroupLabel(
+            GroupActivate(ownPlateGroupA), membership, ownPlateTitles(),
+        ) == null
+    }
+    check("own plate: the label resolves by id, never by name") {
+        // Both groups share the display name; the tag is on
+        // A, the titles list is B's — A's name stands, B's
+        // title never stands in for it.
+        val titles = VrGroupTitles(
+            mapOf(
+                ownPlateGroupB to listOf(GroupTitleChoice("Officer", ownPlateRole, true)),
+            ),
+        )
+        ownPlateGroupLabel(
+            GroupActivate(ownPlateGroupA), ownPlateMembership(), titles,
+        ) == "Titan Family"
+    }
+    check("own plate: an unresolved name reads Resident over the group line") {
+        ownNameplateLines(null, "Officer") == ("Resident" to "Officer") &&
+            ownNameplateLines("", "Officer") == ("Resident" to "Officer")
+    }
+    check("own plate: both lines cap at fifteen characters") {
+        ownNameplateLines("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789ABCDEFGH") ==
+            ("ABCDEFGHIJKLMNO" to "0123456789ABCDE")
+    }
+    check("own plate: no group is one line, a blank group is one line") {
+        ownNameplateLines("Pyn", null) == ("Pyn" to null) &&
+            ownNameplateLines("Pyn", "  ") == ("Pyn" to null)
+    }
+    check("own plate: the plan sits above the anchor at the fixed height") {
+        val anchor = Vec3(10f, 20f, 30f)
+        val head = Vec3(10f, 21.7f, 30f)
+        val plate = ownPlateFor(ownPlateOwnId, anchor, head, "Pyn", "Officer")
+        val (pixelWidth, pixelHeight) = nameplatePixelSize("Pyn", "Officer")
+        plate.agentId == ownPlateOwnId && plate.text == "Pyn" && plate.subText == "Officer" &&
+            plate.center.x == 10f && plate.center.y == 20f + NAMEPLATE_HEIGHT_ABOVE_M &&
+            plate.center.z == 30f && plate.heightM == NAMEPLATE_HEIGHT_M &&
+            kotlin.math.abs(plate.widthM / plate.heightM - pixelWidth.toFloat() / pixelHeight) < 0.001f &&
+            plate.nameResolved &&
+            ownPlateFor(ownPlateOwnId, anchor, head, null, null).nameResolved == false
+    }
+    check("own plate: the head directly above degenerates to facing +Z") {
+        val plate = ownPlateFor(
+            ownPlateOwnId, Vec3(10f, 20f, 30f), Vec3(10f, 21.7f, 30f), "Pyn", null,
+        )
+        // atan2(0, 0) is 0: the yaw is 0, so the rotation is
+        // the identity — never a NaN, never a spin.
+        plate.rotation.x == 0f && plate.rotation.y == 0f &&
+            plate.rotation.z == 0f && plate.rotation.w == 1f
+    }
+    check("own plate: the yaw faces the head off to one side") {
+        val plate = ownPlateFor(
+            ownPlateOwnId, Vec3(10f, 20f, 30f), Vec3(11f, 21.7f, 30f), "Pyn", null,
+        )
+        // atan2(1, 0) is +PI/2: the half-angle rotation is
+        // sin(PI/4) on Y, cos(PI/4) on W.
+        kotlin.math.abs(plate.rotation.y - 0.7071f) < 0.001f &&
+            kotlin.math.abs(plate.rotation.w - 0.7071f) < 0.001f
+    }
+    check("own plate: the two-line raster grows by the gap plus one glyph row") {
+        val (oneW, oneH) = nameplatePixelSize("AB")
+        val (twoW, twoH) = nameplatePixelSize("AB", "CD")
+        val two = renderNameplatePixels("AB", "CD")
+        val one = renderNameplatePixels("AB")
+        // "AB" is 44 px wide at scale 4 (2 chars at 6*4
+        // less one scale of trailing advance), so both
+        // plates are 60 px wide; the two-line plate is
+        // 44 + 4 + 28 = 76 px tall. The second line draws
+        // title-white glyphs in the lower band (y 40..68);
+        // the one-line plate's bottom padding (y 40..44)
+        // holds none.
+        oneW == 60 && oneH == 44 && twoW == 60 && twoH == 76 &&
+            two.pixels.size == 60 * 76 * 4 &&
+            formCount(two.pixels, 60, 0, 40, 60, 28, 235, 240, 245) > 0 &&
+            formCount(one.pixels, 60, 0, 40, 60, 4, 235, 240, 245) == 0 &&
+            nameplatePixelSize("A", "ABCDEFGHIJKLMNO").first == 15 * 24 - 4 + 16
     }
 
     // --- 84. M6 script permission requests, step 30

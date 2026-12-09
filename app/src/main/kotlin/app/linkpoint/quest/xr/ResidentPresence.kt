@@ -97,6 +97,12 @@ data class Nameplate(
     val widthM: Float,
     val heightM: Float,
     val nameResolved: Boolean,
+    /**
+     * The second line (M6 step 142, docs/M6-OWN-NAMEPLATE.md):
+     * the own plate's group label — null on every resident's
+     * plate, which carries one line only.
+     */
+    val subText: String? = null,
 )
 
 /** The presence for one snapshot: everyone in range, nearest first, and their plates. */

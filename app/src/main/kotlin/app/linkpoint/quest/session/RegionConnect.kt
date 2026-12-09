@@ -1668,6 +1668,17 @@ class RegionConnect(
         }
         if (state != RegionConnectState.CONNECTED) return
         capabilities = caps
+        // The wearer's own display name (M6 step 142 —
+        // docs/M6-OWN-NAMEPLATE.md): the own plate reads it
+        // from the same cache the residents' plates read, so
+        // resolve it once per region as soon as the caps
+        // land — a lookup launched at connect would find no
+        // capability URL yet and no-op, and the presence
+        // listener only fires when someone is in range, so an
+        // empty region would never ask for it. The cache
+        // marks the id asked-for, so a later presence-driven
+        // lookup for the same id is a no-op.
+        scope.launch { resolveDisplayNames(setOf(f.agentId)) }
         meshFetcher = MeshFetcher(h, scope, { meshCapability })
         textureFetcher = TextureFetcher(h, scope, { textureCapability })
         // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):

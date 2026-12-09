@@ -19,6 +19,7 @@ import app.linkpoint.quest.xr.CaptureIndicatorPlan
 import app.linkpoint.quest.xr.LocalAvatarPose
 import app.linkpoint.quest.xr.Nameplate
 import app.linkpoint.quest.xr.ObjectHighlightPlan
+import app.linkpoint.quest.xr.ownPlateFor
 import app.linkpoint.quest.xr.PanelLaser
 import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.placeLaserInRegion
@@ -205,6 +206,25 @@ class SyncedWorldScene(
      * next frame picks the names up. This path does no I/O.
      */
     private val namesProvider: (() -> Map<UUID, String>)? = null,
+    /**
+     * The wearer's own display name, resolved or null (M6
+     * step 142, docs/M6-OWN-NAMEPLATE.md): the region
+     * connect's name cache read for our own id — the own
+     * plate reads the name the grid gave us instead of
+     * "Resident" once the lookup answers (the connect
+     * resolves it once per region, when the caps land).
+     * Null plates the wearer unresolved.
+     */
+    private val ownNameProvider: (() -> String?)? = null,
+    /**
+     * The wearer's active-group label for the own plate (M6
+     * step 142): the selected title when the grid gave one,
+     * else the group name, null while no tag stands — the
+     * activity's [ownPlateGroupLabel]. Null draws the name
+     * alone. Read once per frame, so a flipped tag
+     * re-plates the next frame.
+     */
+    private val ownGroupLabelProvider: (() -> String?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -329,13 +349,18 @@ class SyncedWorldScene(
      * One drawn nameplate (M5 social, docs/M5-SOCIAL.md): the
      * entity, its uploaded text texture, and the caller-owned
      * material instance bound to it — all three die together
-     * when the resident leaves or the text resolves.
+     * when the resident leaves or the text resolves. The own
+     * plate (M6 step 142, docs/M6-OWN-NAMEPLATE.md) rides
+     * the same record, keyed by our own agent id, and its
+     * [subText] is the group line — a tag change rebuilds
+     * it the same way a name resolving does.
      */
     private class NameplateDrawn(
         val entity: Int,
         val texture: Texture,
         val material: MaterialInstance,
         var text: String,
+        var subText: String? = null,
     )
 
     /** Nameplates currently drawn, by agent id. */
@@ -344,6 +369,16 @@ class SyncedWorldScene(
     /** The one uploaded nameplate quad every plate shares. */
     private var nameplateFace: GpuFace? = null
 
+    /**
+     * The wearer's own plate, planned this frame from the
+     * driven pose's anchor (M6 step 142): null while no
+     * driven pose stands, so no plate draws before the
+     * first driven frame. Planned in [updateAvatar] and
+     * merged into the plates in [updateNameplates], which
+     * only runs with a snapshot — no region, no own plate.
+     */
+    private var ownPlate: Nameplate? = null
+
     /** The latest presence (the scene computes it from the snapshot each frame). */
     var lastPresence: ResidentPresence = ResidentPresence.EMPTY
         private set
@@ -351,8 +386,12 @@ class SyncedWorldScene(
     /** The (agent, text) set the listener last heard, so motion alone never re-fires it. */
     private var lastPlateSignature: Set<Pair<UUID, String>> = emptySet()
 
-    /** Nameplates currently drawn (0 when nobody is in range). */
+    /** Nameplates currently drawn (0 when nobody is in range — the own plate counts when it draws). */
     val nameplatesDrawn: Int get() = nameplates.size
+
+    /** True while the wearer's own plate is drawn above their avatar mesh. */
+    val ownNameplateDrawn: Boolean
+        get() = ownPlate != null && nameplates.containsKey(ownPlate!!.agentId)
 
     /** Proxy parts currently drawn (0 when no driven pose is up). */
     var avatarParts: Int = 0
@@ -585,16 +624,19 @@ class SyncedWorldScene(
         }
         val hiddenFaces = hiddenBodyFaceIndices(wornMeshState.hiddenClassicSlots) +
             (baked?.hiddenFaceIndices ?: emptySet())
+        // The turned anchor (AvatarTurn's contract): the
+        // mesh's head stays on the tracked head while the
+        // body turns beneath it — the rotation rides the
+        // entity transform, so a turn never rebuilds the
+        // entity. The own plate (M6 step 142) rides this
+        // same anchor, so it sits above the body as drawn.
+        val turnedAnchor = bridged?.let {
+            AvatarTurn.rotateAboutVertical(it.anchorFor(rigHead), rigHead, yawOffset)
+        }
         if (!avatarMeshFailed) {
             val meshOk = runCatching {
                 if (bridged != null) {
-                    // The turned anchor keeps the mesh head on
-                    // the tracked head while the body turns
-                    // beneath it (AvatarTurn's contract); the
-                    // rotation rides the entity transform, so a
-                    // turn never rebuilds the entity.
-                    val anchor = AvatarTurn.rotateAboutVertical(bridged.anchorFor(rigHead), rigHead, yawOffset)
-                    avatarMesh.update(bridged, anchor, hiddenFaces, faceTextures, turn)
+                    avatarMesh.update(bridged, turnedAnchor!!, hiddenFaces, faceTextures, turn)
                 } else avatarMesh.update(null, Vec3.ZERO, hiddenFaces, faceTextures)
             }.isSuccess
             if (!meshOk) {
@@ -602,6 +644,24 @@ class SyncedWorldScene(
                 avatarMesh.destroy()
             }
         }
+        // The wearer's own nameplate (M6 step 142,
+        // docs/M6-OWN-NAMEPLATE.md): planned from the same
+        // turned anchor the body draws from, so the plate
+        // sits above the body as drawn — drawn with the
+        // residents' plates in updateNameplates, which only
+        // runs with a snapshot. No driven pose, no plate;
+        // no session (no own id), no plate. The providers
+        // are read once per frame, so a resolving name or a
+        // flipped tag re-plates the next frame.
+        ownPlate = if (bridged != null && turnedAnchor != null) {
+            val ownId = ownAgentIdProvider?.invoke()
+            if (ownId != null) {
+                ownPlateFor(
+                    ownId, turnedAnchor, rigHead,
+                    ownNameProvider?.invoke(), ownGroupLabelProvider?.invoke(),
+                )
+            } else null
+        } else null
         // The worn-mesh draw (docs/M3-MESH-DRAW.md): the plan
         // from this frame's resolver state, anchored on the
         // bridged pose, with this frame's resolved face
@@ -894,14 +954,17 @@ class SyncedWorldScene(
     }
 
     /**
-     * Draws the residents' nameplates (docs/M5-SOCIAL.md):
+     * Draws the residents' nameplates (docs/M5-SOCIAL.md)
+     * plus the wearer's own plate (M6 step 142,
+     * docs/M6-OWN-NAMEPLATE.md), planned in [updateAvatar]:
      * presence from this frame's snapshot, one textured quad
      * per planned plate. A plate whose text is unchanged only
      * moves (its transform is updated in place); a plate whose
-     * text changed — a name resolving — is rebuilt, texture
-     * and material instance included, so no frame renders a
-     * face bound to a destroyed texture; a resident who left
-     * has their plate destroyed. The listener hears only set
+     * text changed — a name resolving, or the own plate's
+     * group line changing — is rebuilt, texture and material
+     * instance included, so no frame renders a face bound to
+     * a destroyed texture; a resident who left has their
+     * plate destroyed. The listener hears only set
      * changes (join / leave / text resolve), never motion.
      * This path does no I/O; if it throws, the renderer's eye
      * render fails that eye (counted) and the loop continues —
@@ -920,7 +983,16 @@ class SyncedWorldScene(
             lastPlateSignature = signature
             presenceListener?.invoke(presence)
         }
-        val wanted = presence.nameplates.associateBy { it.agentId }
+        // The own plate (M6 step 142) merges into the same
+        // wanted set, keyed by our own id — presence never
+        // carries it (our own avatar is excluded there), so
+        // the keys cannot collide. The signature above stays
+        // the residents' only: the listener reports other
+        // residents, never our own plate.
+        val wanted = HashMap<UUID, Nameplate>().apply {
+            presence.nameplates.forEach { put(it.agentId, it) }
+            ownPlate?.let { put(it.agentId, it) }
+        }
         val it = nameplates.entries.iterator()
         while (it.hasNext()) {
             val e = it.next()
@@ -929,9 +1001,9 @@ class SyncedWorldScene(
                 it.remove()
             }
         }
-        for (plate in presence.nameplates) {
+        for (plate in wanted.values) {
             val existing = nameplates[plate.agentId]
-            if (existing != null && existing.text == plate.text) {
+            if (existing != null && existing.text == plate.text && existing.subText == plate.subText) {
                 tm.setTransform(
                     tm.getInstance(existing.entity),
                     Geometry.transform(
@@ -959,12 +1031,15 @@ class SyncedWorldScene(
      * on the texture's native object, which a rebuilt plate's
      * replacement can recycle). The single-face quad is
      * uploaded once and shared; the entity transform carries
-     * the billboard rotation and the text's aspect.
+     * the billboard rotation and the text's aspect. A
+     * two-line plate (M6 step 142 — the own plate's group
+     * line) rasterizes both lines; its aspect comes from
+     * the same pixel size the plan used.
      */
     private fun buildNameplate(plate: Nameplate): NameplateDrawn {
         if (nameplateFace == null) nameplateFace = Geometry.upload(engine, nameplateFace())
         val face = nameplateFace!!
-        val raster = renderNameplatePixels(plate.text)
+        val raster = renderNameplatePixels(plate.text, plate.subText)
         val texture = Texture.Builder().width(raster.width).height(raster.height).levels(1)
             .sampler(Texture.Sampler.SAMPLER_2D).format(Texture.InternalFormat.RGBA8).build(engine)
         val buf = ByteBuffer.allocateDirect(raster.pixels.size).order(ByteOrder.nativeOrder())
@@ -988,7 +1063,7 @@ class SyncedWorldScene(
                 plate.widthM, plate.heightM, 1f,
             ),
         )
-        return NameplateDrawn(entity, texture, material, plate.text)
+        return NameplateDrawn(entity, texture, material, plate.text, plate.subText)
     }
 
     /** Destroys one plate's entity, texture, and material instance. */

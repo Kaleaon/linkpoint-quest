@@ -69,10 +69,13 @@ import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
+import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TeleportFinishFacts
 import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.TeleportRequestSend
+import app.linkpoint.quest.xr.TeleportRetryRequest
+import app.linkpoint.quest.xr.TeleportRetryState
 import app.linkpoint.quest.xr.noticeSendText
 import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.VrOutfit
@@ -364,6 +367,8 @@ class RegionConnect(
     private val http: Http? = null,
     /** The clock the environment fetch samples the day cycle at (injected for the harness). */
     private val environmentClock: () -> Double = { System.currentTimeMillis() / 1000.0 },
+    /** The clock the teleport retry's stale-failure window reads (epoch milliseconds; injected for the harness). */
+    private val retryClock: () -> Long = { System.currentTimeMillis() },
     /**
      * The latest solved pose, when the frame loop is running
      * (the activity passes `{ frameLoop?.lastSolved }` — null
@@ -1052,6 +1057,20 @@ class RegionConnect(
      */
     private val onTeleportArrived: ((RegionInfo) -> Unit)? = null,
     /**
+     * Called when a failed teleport arrival is retried (M6
+     * teleport, step 149 — docs/M6-TELEPORT-RETRY.md): the
+     * re-enter back to the previous region connected and the
+     * stored request went out again — the retry the base
+     * keeps for OpenSim's stale presence. The listener only
+     * has to report it — the activity rewrites the teleport
+     * view's status ("RETRYING TELEPORT...") and the flat
+     * line. Null means nobody listens: the retry still
+     * re-sends, the status line just keeps naming the
+     * failure. Invoked from the re-enter loop on the connect
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onTeleportRetry: (() -> Unit)? = null,
+    /**
      * Called with each coarse nearby update (M6 radar, step 28
      * — docs/M6-COARSE-NEARBY.md): the decoded `Incoming
      * .CoarseLocations` (CoarseLocationUpdate), as the circuit
@@ -1349,18 +1368,40 @@ class RegionConnect(
     private var queuedReenter: QueuedReenter? = null
 
     /**
+     * The last teleport request sent, with its one retry (M6
+     * teleport, step 149 — docs/M6-TELEPORT-RETRY.md): the
+     * base's `lastTeleportRequest` / `teleportRetriesLeft`.
+     * Written on the send sites (the activity's thread) and
+     * read on the re-enter loop + the circuit's collection
+     * scope, so it is volatile like the other cross-thread
+     * state — one swap carries the request and its retry
+     * together. A same-region landing, a successful arrival
+     * or a disconnect clears it; a new send overwrites it.
+     */
+    @Volatile
+    private var teleportRetry: TeleportRetryState = TeleportRetryState.EMPTY
+
+    /**
      * One queued re-enter: the destination ([facts]), whether it
      * came from a TeleportFinish rather than a CrossedRegion
      * ([teleport] — a teleport arrival reports through
      * [onTeleportArrived] and never counts as a crossing), and
      * the circuit code to enter with ([circuitCode] — the
      * TeleportFinish event's, the base's rule; null for a
-     * crossing, which keeps the current circuit's code).
+     * crossing, which keeps the current circuit's code). A
+     * retry return ([resendTeleport] — M6 step 149,
+     * docs/M6-TELEPORT-RETRY.md) is the re-enter back to the
+     * previous region after a failed teleport arrival: it
+     * reports through [onTeleportRetry] once the stored
+     * request goes out again, never as a crossing or an
+     * arrival — the wearer never left the old region, from
+     * their side.
      */
     private data class QueuedReenter(
         val facts: CrossedRegionFacts,
         val teleport: Boolean,
         val circuitCode: Int?,
+        val resendTeleport: Boolean = false,
     )
     /** The camera position the next connect starts from (a crossing's position, or null for the region default). */
     private var startPosition: FloatArray? = null
@@ -1391,9 +1432,14 @@ class RegionConnect(
      * the region once AgentMovementComplete arrives, or Failed
      * with the trunk's wording when the simulator does not answer
      * in time. A Failed connect leaves no circuit behind — retry
-     * with a fresh call.
+     * with a fresh call. [timeoutMs] is the handshake budget
+     * (the full [handshakeTimeoutMs] by default); a TeleportFinish
+     * re-enter with a retry standing passes the shortened
+     * arrival budget instead (M6 step 149), so a connection
+     * that is not going to work fails fast and the retry asks
+     * again.
      */
-    suspend fun connect(facts: RegionFacts): RegionConnectResult {
+    suspend fun connect(facts: RegionFacts, timeoutMs: Long = handshakeTimeoutMs): RegionConnectResult {
         if (state == RegionConnectState.CONNECTING || state == RegionConnectState.CONNECTED) {
             return RegionConnectResult.Failed("Already connected to a region")
         }
@@ -1432,10 +1478,10 @@ class RegionConnect(
         c.send(Messages.completeAgentMovement(facts.agentId, facts.sessionId, facts.circuitCode))
         sendAgentUpdate()
 
-        val result = withTimeoutOrNull(handshakeTimeoutMs) { done.await() }
+        val result = withTimeoutOrNull(timeoutMs) { done.await() }
         if (result == null) {
             val reason = "The simulator did not complete the handshake in " +
-                "${handshakeTimeoutMs / 1000.0} seconds".replace(".0 ", " ")
+                "${timeoutMs / 1000.0} seconds".replace(".0 ", " ")
             closeCircuit()
             if (state == RegionConnectState.CONNECTING) {
                 state = RegionConnectState.FAILED
@@ -1512,6 +1558,11 @@ class RegionConnect(
         // 31): the next login's first update must not carry a
         // sit the wearer asked for in the old one.
         pendingSitFlags = 0L
+        // A stored teleport request goes with it too (M6 step
+        // 149): a fresh login starts with no retry standing,
+        // so a teleport the wearer asked for in the old login
+        // can never re-send itself into the new one.
+        teleportRetry = TeleportRetryState.EMPTY
         closeCircuit()
         state = RegionConnectState.DISCONNECTED
     }
@@ -1576,20 +1627,37 @@ class RegionConnect(
      * circuit left behind — unlike the trunk, the shell closes
      * the old circuit before the new handshake, so there is no
      * old circuit to fall back to; the activity re-connects by
-     * logging in again. A crossing that arrives on a circuit
-     * already closing is dropped (its collector is gone) — the
-     * trunk drops it the same way when it cancels the old
-     * circuit's jobs.
+     * logging in again — except for a failed TELEPORT arrival
+     * with a retry standing (M6 step 149,
+     * docs/M6-TELEPORT-RETRY.md): the loop then re-enters
+     * the previous region and re-sends the stored request
+     * once, instead of ending the connection. A crossing that
+     * arrives on a circuit already closing is dropped (its
+     * collector is gone) — the trunk drops it the same way
+     * when it cancels the old circuit's jobs.
      */
     private suspend fun reenterLoop() {
         while (true) {
             while (state == RegionConnectState.CONNECTING) delay(50)
-            if (state != RegionConnectState.CONNECTED) return
             val queued = queuedReenter ?: return
+            // A retry return runs from FAILED: the teleport
+            // arrival just failed, so the state is not
+            // CONNECTED — but the return leg is the retry
+            // itself, not a stale crossing, so it proceeds.
+            // Anything else queued while FAILED or
+            // DISCONNECTED stays inert, as before.
+            if (state != RegionConnectState.CONNECTED && !queued.resendTeleport) return
             queuedReenter = null
             val crossing = queued.facts
             val isTeleport = queued.teleport
             lastCrossingError = null
+            // The retry's way back (M6 step 149): the region
+            // + spot the teleport left, captured before the
+            // new handshake overwrites them — a failed
+            // arrival re-enters here first, then asks again.
+            val previousFacts = facts
+            val previousPosition = cameraPosition.copyOf()
+            val previousLookAt = region?.lookAt?.copyOf() ?: floatArrayOf(0f, 1f, 0f)
             session.clearWorld()
             closeCircuit()
             state = RegionConnectState.DISCONNECTED
@@ -1605,7 +1673,18 @@ class RegionConnect(
                 sessionId = sessionId(),
                 agentId = agentId(),
             )
-            when (val result = connect(next)) {
+            // A teleport arrival with a retry standing waits
+            // only the shortened arrival budget (M6 step 149):
+            // with a retry available, do not wait the full
+            // handshake budget on a connection that is not
+            // going to work. A retry return is a plain
+            // re-enter, so it waits the full budget.
+            val arrivalTimeout = if (isTeleport) {
+                teleportRetry.arrivalTimeoutMs(handshakeTimeoutMs)
+            } else {
+                handshakeTimeoutMs
+            }
+            when (val result = connect(next, timeoutMs = arrivalTimeout)) {
                 is RegionConnectResult.Connected -> {
                     // The status line follows the move: a crossing
                     // names the neighbour through onRegionChanged,
@@ -1613,9 +1692,18 @@ class RegionConnect(
                     // (the wearer is in a new region now, and the
                     // flat line + the VR panel both say so — the
                     // activity's listener rewrites them). A
-                    // teleport never counts as a crossing.
+                    // teleport never counts as a crossing. A
+                    // retry return is neither: the wearer is back
+                    // where the teleport left them, so it re-sends
+                    // the stored request and reports through
+                    // onTeleportRetry instead.
                     if (isTeleport) {
+                        teleportRetry = teleportRetry.withCleared()
                         onTeleportArrived?.invoke(result.region)
+                    } else if (queued.resendTeleport) {
+                        if (resendStoredTeleportRequest()) {
+                            onTeleportRetry?.invoke()
+                        }
                     } else {
                         onRegionChanged?.invoke(RegionChange.Crossed(result.region, crossingCount))
                     }
@@ -1623,6 +1711,31 @@ class RegionConnect(
                     // handshake was in flight.
                 }
                 is RegionConnectResult.Failed -> {
+                    // A failed teleport arrival with a retry
+                    // standing asks again (M6 step 149): spend
+                    // the retry, wait a beat for the old sim to
+                    // settle, then re-enter the previous region
+                    // — the re-send rides the return leg's
+                    // connect, above. Anything else fails the
+                    // way it always did.
+                    if (isTeleport && teleportRetry.retryAvailable && previousFacts != null) {
+                        teleportRetry = teleportRetry.withRetried(retryClock())
+                        delay(TELEPORT_RETRY_DELAY_MS)
+                        queuedReenter = QueuedReenter(
+                            CrossedRegionFacts(
+                                previousFacts.simIp,
+                                previousFacts.simPort,
+                                0L,
+                                previousFacts.seedCapability,
+                                previousPosition,
+                                previousLookAt,
+                            ),
+                            teleport = false,
+                            circuitCode = previousFacts.circuitCode,
+                            resendTeleport = true,
+                        )
+                        continue
+                    }
                     val reason = if (isTeleport) {
                         "Teleport arrival failed: ${result.reason}"
                     } else {
@@ -2255,7 +2368,12 @@ class RegionConnect(
                 // (M6 teleport, step 19): the start goes to the
                 // listener (the activity's teleport status); a
                 // missing listener drops it without affecting
-                // the connection.
+                // the connection. A start after a retry (M6 step
+                // 149) also closes the stale-failure window —
+                // the new attempt is underway, so a later
+                // failure is the new attempt's, never the
+                // abandoned one's.
+                teleportRetry = teleportRetry.withRetryStartSeen()
                 onTeleportStart?.invoke(m)
             }
             is Incoming.TeleportProgress -> {
@@ -2269,8 +2387,19 @@ class RegionConnect(
                 // The simulator refused our teleport (M6
                 // teleport, step 19): the reason goes to the
                 // listener; a missing listener drops it without
-                // affecting the connection.
-                onTeleportFailed?.invoke(m)
+                // affecting the connection. A failure inside the
+                // retry's stale window (M6 step 149) is the
+                // abandoned attempt's, not the new one's —
+                // OpenSim reports the old transfer as failed
+                // before it starts the re-requested one — so
+                // it is swallowed here and the window closes,
+                // never reaching the status line as a failure
+                // of the retry.
+                if (teleportRetry.isStaleFailure(retryClock())) {
+                    teleportRetry = teleportRetry.withRetryStartSeen()
+                } else {
+                    onTeleportFailed?.invoke(m)
+                }
             }
             is Incoming.TeleportLocal -> {
                 // The teleport landed inside the current region
@@ -2284,6 +2413,10 @@ class RegionConnect(
                 // followOwnAvatar reads it — so the camera may
                 // sit on the sim's word for a tick, never on a
                 // guess. The landing goes to the listener too.
+                // The request completed (M6 step 149), so its
+                // retry stands no longer — a later TeleportFinish
+                // for the same move cannot re-send it.
+                teleportRetry = teleportRetry.withCleared()
                 cameraPosition = m.position.copyOf()
                 sendAgentUpdate()
                 onTeleportLocal?.invoke(m)
@@ -3195,6 +3328,9 @@ class RegionConnect(
         if (state != RegionConnectState.CONNECTED) return false
         val outgoing = LureSend(lure, accept).toOutgoing(agentId(), sessionId()) ?: return true
         c.send(outgoing)
+        // An accept stands for one retry (M6 step 149); a
+        // decline sends nothing, so nothing stands for one.
+        if (accept) teleportRetry = teleportRetry.withSent(TeleportRetryRequest.Lure(lure.sessionId))
         return true
     }
 
@@ -4808,6 +4944,34 @@ class RegionConnect(
     }
 
     /**
+     * Re-send the stored teleport request on the current circuit
+     * (M6 teleport, step 149 — docs/M6-TELEPORT-RETRY.md): the
+     * retry's second half. The request rebuilds from its stored
+     * parameters through the same trunk builders the send sites
+     * use — the builders are deterministic given the agent +
+     * session ids, so the rebuild is the same bytes the base
+     * re-sends when it keeps the built message. Returns false —
+     * and sends nothing — with no request standing, when not
+     * CONNECTED, or with no circuit: the retry then has
+     * nowhere to go, and the caller reports the failure
+     * instead of claiming a retry went out.
+     */
+    private fun resendStoredTeleportRequest(): Boolean {
+        val request = teleportRetry.lastRequest ?: return false
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val outgoing = when (request) {
+            is TeleportRetryRequest.Location ->
+                Messages.teleportLocationRequest(agentId(), sessionId(), request.regionHandle, request.x, request.y, request.z)
+            is TeleportRetryRequest.Home -> Messages.teleportHome(agentId(), sessionId())
+            is TeleportRetryRequest.Landmark -> Messages.teleportLandmark(agentId(), sessionId(), request.itemId)
+            is TeleportRetryRequest.Lure -> Messages.teleportLureRequest(agentId(), sessionId(), request.lureSessionId)
+        }
+        c.send(outgoing)
+        return true
+    }
+
+    /**
      * Teleport to coordinates in a region (M6 teleport, step
      * 19): a reliable TeleportLocationRequest on the circuit,
      * carrying the region handle ([lookupRegionHandle] resolves
@@ -4826,6 +4990,10 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.teleportLocationRequest(agentId(), sessionId(), regionHandle, x, y, z))
+        // The request stands for one retry (M6 step 149): a
+        // TeleportFinish arrival that cannot be entered asks
+        // for it again instead of asking for a fresh login.
+        teleportRetry = teleportRetry.withSent(TeleportRetryRequest.Location(regionHandle, x, y, z))
         return true
     }
 
@@ -4845,6 +5013,8 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.teleportHome(agentId(), sessionId()))
+        // The request stands for one retry (M6 step 149).
+        teleportRetry = teleportRetry.withSent(TeleportRetryRequest.Home)
         return true
     }
 
@@ -4869,6 +5039,8 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.teleportLandmark(agentId(), sessionId(), landmarkItemId))
+        // The request stands for one retry (M6 step 149).
+        teleportRetry = teleportRetry.withSent(TeleportRetryRequest.Landmark(landmarkItemId))
         return true
     }
 

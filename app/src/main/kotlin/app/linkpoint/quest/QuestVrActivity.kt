@@ -22693,6 +22693,21 @@ class QuestVrActivity : Activity() {
                                         renderStatus()
                                     }
                                 },
+                                // A failed teleport arrival's retry
+                                // (M6 teleport, step 149 —
+                                // docs/M6-TELEPORT-RETRY.md): the
+                                // re-enter back to the previous
+                                // region connected and the stored
+                                // request went out again, so the
+                                // view says RETRYING instead of
+                                // standing on the failure — the
+                                // callback fires from the re-enter
+                                // loop on the region scope, so the
+                                // rewrite posts to the UI thread.
+                                onTeleportRetry = {
+                                    setTeleportStatus("RETRYING TELEPORT...", false)
+                                    runOnUiThread { renderStatus() }
+                                },
                                 // The grid mute list, seeded from the
                                 // simulator (M6 step 36 —
                                 // docs/M6-MUTE-SEED.md): the cached

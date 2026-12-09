@@ -458,6 +458,11 @@ import app.linkpoint.quest.xr.TeleportPanelState
 import app.linkpoint.quest.xr.isCrossRegion
 import app.linkpoint.quest.xr.parseTeleportFinish
 import app.linkpoint.quest.xr.regionHandleFor
+import app.linkpoint.quest.xr.STALE_FAILURE_WINDOW_MS
+import app.linkpoint.quest.xr.TELEPORT_ARRIVAL_TIMEOUT_MS
+import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
+import app.linkpoint.quest.xr.TeleportRetryRequest
+import app.linkpoint.quest.xr.TeleportRetryState
 import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.teleportHistoryPageCount
@@ -3914,13 +3919,17 @@ fun main(args: Array<String>) {
     fun connectFactory(
         created: MutableList<FakeRegionCircuit>,
         mode: FakeRegionCircuit.ReplyMode = FakeRegionCircuit.ReplyMode.NORMAL,
+        // Per-host reply mode (M6 step 149): a retry check wants
+        // the destination silent while the origin answers — a
+        // single mode for all circuits cannot say that.
+        modeFor: ((String, Int) -> FakeRegionCircuit.ReplyMode)? = null,
     ): (CoroutineScope, String, Int) -> RegionCircuit =
         { _, h, p ->
             // One handle per circuit, counting from the first
             // circuit's 987654321 — the existing checks pin that
             // value for the first connect, and a re-enter must
             // land on a different handle to prove it moved.
-            FakeRegionCircuit(mode, h, p, 987654321L + created.size).also { created += it }
+            FakeRegionCircuit(modeFor?.invoke(h, p) ?: mode, h, p, 987654321L + created.size).also { created += it }
         }
 
     check("connect login region facts map to RegionFacts") {
@@ -36941,6 +36950,315 @@ fun main(args: Array<String>) {
         parsed.size == 2 && parsed[0].balanceAfter == null && parsed[1].balanceAfter == 0
     }
 
+    // --- 203. M6, step 149 — the OpenSim stale-presence
+    // teleport retry (docs/M6-TELEPORT-RETRY.md): the base's
+    // one automatic re-send of the teleport request when a
+    // TeleportFinish arrival cannot be entered — the last
+    // request stored on every send, one retry left, the
+    // arrival waiting only the shortened budget while a
+    // retry stands, and a TeleportFailed inside the retry's
+    // window reading as the abandoned attempt's. The shell
+    // re-enters the previous region first (its connect
+    // leaves no circuit behind to re-send on, unlike the
+    // base's restore) and re-sends the stored request there.
+    check("withSent stores the request with one retry left") {
+        val location = TeleportRetryRequest.Location(12345L, 10f, 20f, 30f)
+        val home = TeleportRetryRequest.Home
+        val landmark = TeleportRetryRequest.Landmark(UUID.fromString("44444444-4444-4444-4444-444444444444"))
+        val lure = TeleportRetryRequest.Lure(UUID.fromString("55555555-5555-5555-5555-555555555555"))
+        val empty = TeleportRetryState.EMPTY
+        val sent = empty.withSent(location)
+        empty.lastRequest == null && empty.retriesLeft == 0 && !empty.retryAvailable &&
+            sent.lastRequest == location && sent.retriesLeft == 1 && sent.retryAvailable &&
+            empty.withSent(home).lastRequest == home &&
+            empty.withSent(landmark).lastRequest == landmark &&
+            empty.withSent(lure).lastRequest == lure
+    }
+    check("withRetried spends the retry and opens the stale window") {
+        val sent = TeleportRetryState.EMPTY
+            .withSent(TeleportRetryRequest.Location(12345L, 10f, 20f, 30f))
+        val retried = sent.withRetried(1000L)
+        retried.lastRequest == sent.lastRequest && retried.retriesLeft == 0 &&
+            !retried.retryAvailable && retried.retriedAtMs == 1000L &&
+            retried.awaitingRetryStart &&
+            // A second spend never goes negative, and the
+            // window re-opens at the second spend's clock.
+            retried.withRetried(2000L).retriesLeft == 0 &&
+            retried.withRetried(2000L).retriedAtMs == 2000L
+    }
+    check("withCleared empties the state") {
+        val sent = TeleportRetryState.EMPTY
+            .withSent(TeleportRetryRequest.Home).withRetried(1000L)
+        sent.withCleared() == TeleportRetryState.EMPTY
+    }
+    check("isStaleFailure is true only inside the window while awaiting") {
+        val retried = TeleportRetryState.EMPTY
+            .withSent(TeleportRetryRequest.Home).withRetried(1000L)
+        retried.isStaleFailure(1001L) &&
+            retried.isStaleFailure(1000L + STALE_FAILURE_WINDOW_MS - 1) &&
+            !retried.isStaleFailure(1000L + STALE_FAILURE_WINDOW_MS) &&
+            !retried.isStaleFailure(1000L + STALE_FAILURE_WINDOW_MS + 1) &&
+            !TeleportRetryState.EMPTY.isStaleFailure(1001L) &&
+            !TeleportRetryState.EMPTY.withSent(TeleportRetryRequest.Home).isStaleFailure(1001L)
+    }
+    check("withRetryStartSeen closes the stale window") {
+        val retried = TeleportRetryState.EMPTY
+            .withSent(TeleportRetryRequest.Home).withRetried(1000L)
+        val seen = retried.withRetryStartSeen()
+        !seen.awaitingRetryStart && !seen.isStaleFailure(1001L) &&
+            seen.lastRequest == retried.lastRequest && seen.retriesLeft == 0
+    }
+    check("arrivalTimeoutMs shortens only while a retry stands") {
+        val sent = TeleportRetryState.EMPTY.withSent(TeleportRetryRequest.Home)
+        val spent = sent.withRetried(1000L)
+        TeleportRetryState.EMPTY.arrivalTimeoutMs(30_000L) == 30_000L &&
+            sent.arrivalTimeoutMs(30_000L) == TELEPORT_ARRIVAL_TIMEOUT_MS &&
+            sent.arrivalTimeoutMs(5_000L) == 5_000L &&
+            spent.arrivalTimeoutMs(30_000L) == 30_000L
+    }
+    check("a new send overwrites the stored request and refreshes the retry") {
+        val first = TeleportRetryState.EMPTY
+            .withSent(TeleportRetryRequest.Location(111L, 1f, 2f, 3f)).withRetried(1000L)
+        val second = first.withSent(TeleportRetryRequest.Home)
+        second.lastRequest == TeleportRetryRequest.Home && second.retriesLeft == 1 &&
+            second.retryAvailable && !second.awaitingRetryStart
+    }
+    check("a failed teleport arrival re-sends the stored request once from the previous region") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val retried = java.util.concurrent.CopyOnWriteArrayList<Unit>()
+        val arrived = java.util.concurrent.CopyOnWriteArrayList<RegionInfo>()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        // The destination stays silent while the origin
+        // answers, so the TeleportFinish arrival cannot be
+        // entered; the TeleportFinish itself is enqueued only
+        // after the send, so the queue cannot consume it
+        // before the request stands.
+        val http = queueCapsHttp(ArrayDeque())
+        val rc = RegionConnect(
+            feedSession(), scope,
+            connectFactory(
+                created,
+                modeFor = { h, _ ->
+                    if (h == "10.0.0.2") FakeRegionCircuit.ReplyMode.SILENT
+                    else FakeRegionCircuit.ReplyMode.NORMAL
+                },
+            ),
+            http = http, handshakeTimeoutMs = 400,
+            onTeleportArrived = { arrived += it },
+            onTeleportRetry = { retried += Unit },
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val handle = ((1000L * 256L) shl 32) or (1000L * 256L)
+        val sent = rc.teleportTo(handle, 10f, 20f, 30f)
+        http.eqResponses += eqResponse(
+            teleportFinishEvent(teleportFinishInfo(circuitCode = 54321)),
+        )
+        // The destination connect fails on the shortened
+        // budget, the retry waits a beat, the return leg
+        // re-enters the origin, and the stored request goes
+        // out again on the return circuit.
+        var done = false
+        runBlocking {
+            for (i in 0 until 160) {
+                if (retried.size == 1 && created.size == 3) { done = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val resent = created.getOrNull(2)?.sent?.firstOrNull { it.id == Msg.TeleportLocationRequest }
+        val r = resent?.let { WireReader(it.body) }
+        val destUse = created.getOrNull(1)?.sent?.firstOrNull { it.id == Msg.UseCircuitCode }
+        val du = destUse?.let { WireReader(it.body) }
+        val returnUse = created.getOrNull(2)?.sent?.firstOrNull { it.id == Msg.UseCircuitCode }
+        val ru = returnUse?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent && done &&
+            created.size == 3 && created[0].closed && created[1].closed && !created[2].closed &&
+            created[1].host == "10.0.0.2" && created[1].port == 9001 &&
+            created[2].host == "127.0.0.1" && created[2].port == 9000 &&
+            // The destination entered with the event's circuit
+            // code; the return leg re-entered with the login's.
+            du?.u32() == 54321L && ru?.u32() == 12345L &&
+            // The return is neither a crossing nor an arrival:
+            // the wearer never left the old region, from their
+            // side — so no crossing counted and nothing arrived.
+            rc.crossingCount == 0 && changes.isEmpty() && arrived.isEmpty() &&
+            rc.state == RegionConnectState.CONNECTED &&
+            rc.region?.regionHandle == 987654323L &&
+            // The re-send is the stored request, byte for byte.
+            resent != null && resent.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.u64() == handle &&
+            r?.vec3()?.contentEquals(floatArrayOf(10f, 20f, 30f)) == true &&
+            r?.vec3()?.contentEquals(floatArrayOf(0f, 1f, 0f)) == true
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("a second failed arrival reports instead of retrying again") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val retried = java.util.concurrent.CopyOnWriteArrayList<Unit>()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val http = queueCapsHttp(ArrayDeque())
+        val rc = RegionConnect(
+            feedSession(), scope,
+            connectFactory(
+                created,
+                modeFor = { h, _ ->
+                    if (h == "10.0.0.2") FakeRegionCircuit.ReplyMode.SILENT
+                    else FakeRegionCircuit.ReplyMode.NORMAL
+                },
+            ),
+            http = http, handshakeTimeoutMs = 400,
+            onTeleportRetry = { retried += Unit },
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val handle = ((1000L * 256L) shl 32) or (1000L * 256L)
+        val sent = rc.teleportTo(handle, 10f, 20f, 30f)
+        http.eqResponses += eqResponse(
+            teleportFinishEvent(teleportFinishInfo(circuitCode = 54321)),
+        )
+        // The retry's fresh TeleportFinish is enqueued only
+        // once the re-send is observed — pre-queueing it
+        // would let the origin queue's next poll consume it
+        // before the return leg's queue exists.
+        var resent = false
+        runBlocking {
+            for (i in 0 until 160) {
+                if (retried.size == 1) { resent = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        if (resent) {
+            http.eqResponses += eqResponse(
+                teleportFinishEvent(teleportFinishInfo(circuitCode = 54321)),
+            )
+        }
+        // The retry's arrival fails the same way, with the
+        // retry spent — so the failure reports, and no third
+        // TeleportLocationRequest ever goes out.
+        var done = false
+        runBlocking {
+            for (i in 0 until 200) {
+                val requests = created.sumOf { c ->
+                    c.sent.count { it.id == Msg.TeleportLocationRequest }
+                }
+                if (changes.size == 1 && requests == 2 && created.size == 4) { done = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val requests = created.sumOf { c ->
+            c.sent.count { it.id == Msg.TeleportLocationRequest }
+        }
+        val failed = changes.firstOrNull() as? RegionChange.Failed
+        val ok = result is RegionConnectResult.Connected && sent && resent && done &&
+            created.size == 4 && requests == 2 && retried.size == 1 &&
+            failed != null && failed.reason.startsWith("Teleport arrival failed: ") &&
+            rc.state == RegionConnectState.FAILED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("a TeleportFailed inside the retry window is swallowed; after a TeleportStart it reaches the listener") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val retried = java.util.concurrent.CopyOnWriteArrayList<Unit>()
+        val failedReasons = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val http = queueCapsHttp(ArrayDeque())
+        val rc = RegionConnect(
+            feedSession(), scope,
+            connectFactory(
+                created,
+                modeFor = { h, _ ->
+                    if (h == "10.0.0.2") FakeRegionCircuit.ReplyMode.SILENT
+                    else FakeRegionCircuit.ReplyMode.NORMAL
+                },
+            ),
+            http = http, handshakeTimeoutMs = 400,
+            onTeleportRetry = { retried += Unit },
+            onTeleportFailed = { failedReasons += it.reason },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val handle = ((1000L * 256L) shl 32) or (1000L * 256L)
+        val sent = rc.teleportTo(handle, 10f, 20f, 30f)
+        http.eqResponses += eqResponse(
+            teleportFinishEvent(teleportFinishInfo(circuitCode = 54321)),
+        )
+        var done = false
+        runBlocking {
+            for (i in 0 until 160) {
+                if (retried.size == 1 && created.size == 3) { done = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        // The abandoned attempt's failure, inside the window:
+        // swallowed, and the window closes with it.
+        created[2].emitReceived(Msg.TeleportFailed, teleportFailedBody("the old transfer timed out"))
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val swallowed = failedReasons.isEmpty()
+        // The new attempt started, so a failure now is the
+        // new attempt's: it reaches the listener.
+        created[2].emitReceived(Msg.TeleportStart, teleportStartBody())
+        created[2].emitReceived(Msg.TeleportFailed, teleportFailedBody("the new transfer failed"))
+        runBlocking { kotlinx.coroutines.delay(300) }
+        val ok = result is RegionConnectResult.Connected && sent && done &&
+            swallowed && failedReasons.size == 1 &&
+            failedReasons[0] == "the new transfer failed"
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("a TeleportLocal clears the stored request, so a later failed arrival reports at once") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val retried = java.util.concurrent.CopyOnWriteArrayList<Unit>()
+        val changes = java.util.concurrent.CopyOnWriteArrayList<RegionChange>()
+        val http = queueCapsHttp(ArrayDeque())
+        val rc = RegionConnect(
+            feedSession(), scope,
+            connectFactory(
+                created,
+                modeFor = { h, _ ->
+                    if (h == "10.0.0.2") FakeRegionCircuit.ReplyMode.SILENT
+                    else FakeRegionCircuit.ReplyMode.NORMAL
+                },
+            ),
+            http = http, handshakeTimeoutMs = 400,
+            onTeleportRetry = { retried += Unit },
+            onRegionChanged = { changes += it },
+        )
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val handle = ((1000L * 256L) shl 32) or (1000L * 256L)
+        val sent = rc.teleportTo(handle, 10f, 20f, 30f)
+        // The same-region landing completes the request — its
+        // retry stands no longer.
+        created[0].emitReceived(
+            Msg.TeleportLocal,
+            teleportLocalBody(floatArrayOf(10f, 20f, 30f), floatArrayOf(0f, 1f, 0f)),
+        )
+        runBlocking { kotlinx.coroutines.delay(300) }
+        http.eqResponses += eqResponse(
+            teleportFinishEvent(teleportFinishInfo(circuitCode = 54321)),
+        )
+        var done = false
+        runBlocking {
+            for (i in 0 until 160) {
+                if (changes.size == 1) { done = true; break }
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val requests = created.sumOf { c ->
+            c.sent.count { it.id == Msg.TeleportLocationRequest }
+        }
+        val failed = changes.firstOrNull() as? RegionChange.Failed
+        val ok = result is RegionConnectResult.Connected && sent && done &&
+            created.size == 2 && requests == 1 && retried.isEmpty() &&
+            failed != null && failed.reason.startsWith("Teleport arrival failed: ") &&
+            rc.state == RegionConnectState.FAILED
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")
@@ -37853,19 +38171,13 @@ private fun mapBlockReplyBody(blocks: List<MapBlockInfo>): ByteArray {
 private fun teleportStartBody(): ByteArray =
     WireWriter().u32(0).toByteArray()
 
-/** A minimal TeleportProgress body (agent id, flags, the simulator's status text). */
-private fun teleportProgressBody(message: String): ByteArray =
-    WireWriter()
-        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
-        .u32(0).str1(message).toByteArray()
-
-/** A minimal TeleportFailed body (agent id, the reason). */
+/** A minimal TeleportFailed body (agent id + the simulator's reason). */
 private fun teleportFailedBody(reason: String): ByteArray =
     WireWriter()
         .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
         .str1(reason).toByteArray()
 
-/** A minimal TeleportLocal body (agent id, flags, position, look direction, flags). */
+/** A minimal TeleportLocal body (agent id + flags + the landed spot + look + flags). */
 private fun teleportLocalBody(position: FloatArray, lookAt: FloatArray): ByteArray =
     WireWriter()
         .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
@@ -37873,6 +38185,12 @@ private fun teleportLocalBody(position: FloatArray, lookAt: FloatArray): ByteArr
         .vec3(position[0], position[1], position[2])
         .vec3(lookAt[0], lookAt[1], lookAt[2])
         .u32(0).toByteArray()
+
+/** A minimal TeleportProgress body (agent id, flags, the simulator's status text). */
+private fun teleportProgressBody(message: String): ByteArray =
+    WireWriter()
+        .uuid(UUID.fromString("11111111-1111-1111-1111-111111111111"))
+        .u32(0).str1(message).toByteArray()
 
 /** A minimal ChatFromSimulator body (str1 fromName, source + owner ids, sourceType, chatType, audible, position, str2 message). */
 private fun chatFromSimulatorBody(

@@ -33,8 +33,11 @@ trunk's permission table is corrected by it (see below):
   is a later step, and the doc says so.
 - A grant answers with ScriptAnswerYes carrying the full
   requested permission set — all-or-nothing, the base's rule
-  (acceptOffer sends offer.questions whole). There is no
-  per-permission picker yet.
+  (acceptOffer sends offer.questions whole). A
+  per-permission picker now rides beside it (step 159,
+  docs/M6-SCRIPT-QUESTION-PICK.md): the wearer grants a
+  picked subset, and the grant still answers as one
+  ScriptAnswerYes — only the mask differs.
 - A denial answers with ScriptAnswerYes carrying NO
   permissions (`ScriptPermission.NONE`) — a reply, not
   silence. The script's run_time_permissions event fires with
@@ -157,14 +160,15 @@ nothing is lost — the shell works with the vendored shape.
   the full set, the denial firing it with none, the view
   summoning from a hidden panel, the flat status line naming
   a waiting request).
-- Muted objects' questions are not suppressed yet — the base
-  drops them (and purges queued ones on mute); the Quest
-  shell has no mute store, so a muted object's request still
-  shows. That suppression lands with the mute surface.
+- Muted objects' questions are suppressed (step 35): the
+  `onScriptDialog` / `onScriptQuestion` listeners drop
+  muted arrivals before enqueue. The step-30 doc's
+  still-owed bullet here was stale — the suppression
+  landed with the mute surface, not with a later step.
 - A per-permission picker (grant some bits, deny others) is
-  not built — the grant is all-or-nothing, the base's rule.
-  Whether the wearer ever needs finer control is a later
-  call, not this step's.
+  built (step 159, docs/M6-SCRIPT-QUESTION-PICK.md) — the
+  grant stays all-or-nothing by default, and the picker
+  grants a picked subset through the same ScriptAnswerYes.
 - The queued questions are not persisted across a fresh
   login — by design (a new region is a new conversation), so
   a request that arrived before a teleport's re-enter is gone

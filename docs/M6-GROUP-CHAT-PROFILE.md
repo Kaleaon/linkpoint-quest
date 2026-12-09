@@ -1,6 +1,6 @@
 # M6 step 173 — open a resident's profile from a group-session line
 
-Dec 9, 2026. The group session view was the one place a
+Dec 9, 2026 (remote 94174f9b28470b49e788b4f60d02f61ef67f49d6). The group session view was the one place a
 resident could speak without the wearer reaching them: the
 chat view gained its line tap as step 172, the IM thread view
 has its PROFILE button (step 46), a radar row opens the

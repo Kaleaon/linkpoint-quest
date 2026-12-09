@@ -22055,10 +22055,21 @@ class QuestVrActivity : Activity() {
                                             }
                                             is PayNotice.Received -> {
                                                 paymentNotice = notice
-                                                showPaymentOnProfile(
-                                                    notice, notice.sourceId, false,
-                                                )
-                                                if (notice.isObject) {
+                                                // The grid paying us (M6 step 146 —
+                                                // docs/M6-PAY-GRID.md): no profile view
+                                                // can stand on the zero UUID and no name
+                                                // lookup can ever answer for it, so the
+                                                // grid asks for nothing — the flat line
+                                                // reads "L$ 50 FROM THE GRID" from the
+                                                // notice itself.
+                                                if (!notice.isGrid) {
+                                                    showPaymentOnProfile(
+                                                        notice, notice.sourceId, false,
+                                                    )
+                                                }
+                                                if (notice.isGrid) {
+                                                    // Nothing to resolve — see above.
+                                                } else if (notice.isObject) {
                                                     // An object paying us
                                                     // (M6 step 110 —
                                                     // docs/M6-OBJECT-PAYS-US.md):

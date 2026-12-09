@@ -108,7 +108,7 @@ Android compile.
 - The Transactions ledger (design §14 U-21) — a later
   chunk, named above.
 - The zero-source inbound naming (a stipend's "Resident")
-  — a later chunk, named above.
+  — landed as step 146 (docs/M6-PAY-GRID.md).
 
 ## Next
 

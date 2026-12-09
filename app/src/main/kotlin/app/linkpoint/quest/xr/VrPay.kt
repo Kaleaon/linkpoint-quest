@@ -157,6 +157,26 @@ import java.util.UUID
  * tax), a zero amount, or a failed send stays silent:
  * nothing was paid to anyone the wearer knows.
  *
+ * Step 146 (docs/M6-PAY-GRID.md) names the grid paying
+ * us: a settled MoneyBalanceReply to us from the zero
+ * UUID — a stipend, a Linden grant, a dwell bonus — is
+ * the grid itself paying us (the base's `MoneyTransaction`
+ * rule: a reply whose source and destination are both the
+ * null id is a pure balance update, so a reply to us from
+ * the null id is the grid paying us), and the null id
+ * never resolves through the display-name cache, so until
+ * now it read "L$ 50 FROM Resident". The notice is now
+ * tagged as a grid payment at classification
+ * ([PayNotice.Received.isGrid]) and the flat line reads
+ * "L$ 50 FROM THE GRID" — the grid's own name for it —
+ * without asking any name resolver for it (no
+ * display-name lookup, no object-properties request, no
+ * group-profile request: the zero UUID can never answer
+ * any of them). The type does not decide it — any settled
+ * notice to us from the zero UUID is the grid — and the
+ * flag never stands with the object / dividend flags: a
+ * zero source is neither an object id nor a group id.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -235,6 +255,21 @@ const val TRANSACTION_TYPE_OBJECT_PAYS = 5009
 const val TRANSACTION_TYPE_GROUP_DIVIDEND = 6004
 
 /**
+ * The name a zero-UUID source reads as on the pay line —
+ * the grid itself (M6 step 146 — docs/M6-PAY-GRID.md): a
+ * stipend, a Linden grant, a dwell bonus — the grid pays
+ * us as the null id (the base's `MoneyTransaction` rule:
+ * a reply whose source and destination are both the null
+ * id is a pure balance update; a reply to us from the
+ * null id is the grid paying us), and the null id never
+ * resolves through the display-name cache, so the line
+ * names the grid itself instead of reading "Resident".
+ * There is no fallback chain here — the grid needs no
+ * name resolution, so no resolver is ever asked for it.
+ */
+const val PAY_GRID_SOURCE_NAME = "THE GRID"
+
+/**
  * The name a group-dividend source reads as when no
  * membership entry or group-profile name stands for it
  * — "Group <first 8 hex>", the object fallback's
@@ -275,8 +310,8 @@ sealed interface PayNotice {
     data class Confirmed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
     /** Our pending gift refused (the reply said it failed). */
     data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
-    /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. [isGroupDividend] says the source is a group id (a type-6004 GROUP_DIVIDEND notice, M6 step 111 — docs/M6-GROUP-DIVIDEND.md), not a resident: the line names it from the group's name, never from the display-name cache. The two flags never stand together — one reply carries one type. */
-    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false, val isGroupDividend: Boolean = false) : PayNotice
+    /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. [isGroupDividend] says the source is a group id (a type-6004 GROUP_DIVIDEND notice, M6 step 111 — docs/M6-GROUP-DIVIDEND.md), not a resident: the line names it from the group's name, never from the display-name cache. [isGrid] says the source is the zero UUID — the grid itself paying us (a stipend, a Linden grant, a dwell bonus; M6 step 146 — docs/M6-PAY-GRID.md): the line reads "L$ 50 FROM THE GRID" and no name resolver is ever asked for it, because the zero UUID can never answer one. The three flags never stand together — one reply carries one source. */
+    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false, val isGroupDividend: Boolean = false, val isGrid: Boolean = false) : PayNotice
     /** We paid someone else, and the shell did not send it (M6 step 145 — docs/M6-PAY-SENT.md): the destination and the amount. [isDestGroup] says the destination is a group id (the reply's own IsDestGroup flag, the base's `MoneyTransaction.isDestGroup`) — the line names it from the group's name, never from the display-name cache. A payment the shell sent matches the pending record first and reads Confirmed, never Sent; a payment from another viewer or session, an automatic deduction the grid reports (group dues, a join fee), or any other settled outgoing transfer with a real destination reads Sent. */
     data class Sent(val destId: UUID, val amount: Int, val isDestGroup: Boolean = false) : PayNotice
     /** No payment in this reply — a plain balance answer or someone else's money. */
@@ -377,7 +412,16 @@ fun payApplyLine(amount: Int, displayName: String, memo: String = ""): String =
  * group dividend ([PayNotice.Received.isGroupDividend])
  * — its source is a group id, and the line names it
  * from the group's name, never from the display-name
- * cache (M6 step 111 — docs/M6-GROUP-DIVIDEND.md).
+ * cache (M6 step 111 — docs/M6-GROUP-DIVIDEND.md). A
+ * received payment from the zero UUID is tagged as a grid
+ * payment ([PayNotice.Received.isGrid]) — its source is
+ * the grid itself paying us (a stipend, a Linden grant, a
+ * dwell bonus), and the line reads "L$ 50 FROM THE GRID"
+ * (M6 step 146 — docs/M6-PAY-GRID.md). The type does not
+ * decide the grid tag — any settled notice to us from the
+ * zero UUID is the grid — and a zero source is neither an
+ * object id nor a group id, so the grid tag never stands
+ * with the object / dividend tags.
  * Every other received type keeps the resident rule: a
  * sale TO us (type 5000, the buyer a resident) still
  * reads as a received payment from that resident, and a
@@ -418,8 +462,11 @@ fun classifyPayNotice(
         return PayNotice.Received(
             reply.sourceId,
             reply.amount,
-            reply.transactionType == TRANSACTION_TYPE_OBJECT_PAYS,
-            reply.transactionType == TRANSACTION_TYPE_GROUP_DIVIDEND,
+            reply.transactionType == TRANSACTION_TYPE_OBJECT_PAYS &&
+                reply.sourceId != UUID(0, 0),
+            reply.transactionType == TRANSACTION_TYPE_GROUP_DIVIDEND &&
+                reply.sourceId != UUID(0, 0),
+            reply.sourceId == UUID(0, 0),
         )
     }
     // A settled payment we made that the shell did not send
@@ -471,7 +518,14 @@ fun classifyPayNotice(
  * then the group-profile cache, "Group <first 8 hex>"
  * ([groupDividendSourceName]) when neither names it —
  * so a dividend from the wearer's group never reads as
- * a resident either.
+ * a resident either. A received payment from the grid
+ * ([PayNotice.Received.isGrid]) names it
+ * [PAY_GRID_SOURCE_NAME] — "THE GRID" — and none of the
+ * resolvers is called for it: the zero UUID is not a
+ * resident, not an object, and not a group, so no name
+ * lookup can ever answer for it. The grid is checked
+ * first, so a reply whose type and source disagree still
+ * reads as the grid.
  */
 fun payNoticeLine(
     notice: PayNotice,
@@ -482,7 +536,8 @@ fun payNoticeLine(
     is PayNotice.Confirmed -> "PAID L\$ ${notice.amount} TO ${displayName(notice.destId)}"
     is PayNotice.Failed -> "PAYMENT FAILED"
     is PayNotice.Received -> "L\$ ${notice.amount} FROM " +
-        if (notice.isObject) objectName(notice.sourceId)
+        if (notice.isGrid) PAY_GRID_SOURCE_NAME
+        else if (notice.isObject) objectName(notice.sourceId)
         else if (notice.isGroupDividend) groupName(notice.sourceId)
         else displayName(notice.sourceId)
     // A payment we made elsewhere reads exactly like one

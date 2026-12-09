@@ -36379,6 +36379,77 @@ fun main(args: Array<String>) {
             "PAID L\$ 50 TO Group 14141414"
     }
 
+    // --- 200. M6, step 146 — the grid paying us, named
+    // (docs/M6-PAY-GRID.md): the step-145 doc's named
+    // later chunk — a stipend to us still read through the
+    // Received branch, whose source the grid names as
+    // itself, so it read "L$ 50 FROM Resident": the zero
+    // UUID never resolves through the display-name cache.
+    // A settled notice to us from the zero UUID is now
+    // tagged as a grid payment at classification
+    // ([PayNotice.Received.isGrid]) — the type does not
+    // decide it (a stipend, a Linden grant, a dwell bonus
+    // are all the grid paying us) — and the flat line
+    // reads "L$ 50 FROM THE GRID" without asking any name
+    // resolver for it, because the zero UUID can never
+    // answer one. The grid flag never stands with the
+    // object / dividend flags: a zero source is neither
+    // an object id nor a group id.
+    check("classifyPayNotice tags a stipend from the zero UUID as a grid Received") {
+        classifyPayNotice(
+            payReply(type = 10000, source = UUID(0, 0), dest = paySelfId), paySelfId, null,
+        ) == PayNotice.Received(UUID(0, 0), 50, isGrid = true) &&
+            // The type does not decide it — a Linden grant
+            // (9001, the base's MoneyTransactionType
+            // .LINDEN_GRANT) from the zero UUID is the grid
+            // too, while a resident gift keeps isGrid false.
+            classifyPayNotice(
+                payReply(type = 9001, source = UUID(0, 0), dest = paySelfId), paySelfId, null,
+            ) == PayNotice.Received(UUID(0, 0), 50, isGrid = true) &&
+            classifyPayNotice(
+                payReply(source = paySourceId, dest = paySelfId), paySelfId, null,
+            ) == PayNotice.Received(paySourceId, 50)
+    }
+    check("classifyPayNotice never tags a zero source as an object payment or a dividend") {
+        classifyPayNotice(
+            payReply(type = 5009, source = UUID(0, 0), dest = paySelfId), paySelfId, null,
+        ) == PayNotice.Received(UUID(0, 0), 50, isGrid = true) &&
+            classifyPayNotice(
+                payReply(type = 6004, source = UUID(0, 0), dest = paySelfId), paySelfId, null,
+            ) == PayNotice.Received(UUID(0, 0), 50, isGrid = true)
+    }
+    check("classifyPayNotice stays silent for a failed stipend and never confirms a pending gift with one") {
+        classifyPayNotice(
+            payReply(type = 10000, source = UUID(0, 0), dest = paySelfId, success = false),
+            paySelfId, null,
+        ) == PayNotice.Other &&
+            classifyPayNotice(
+                payReply(type = 10000, source = UUID(0, 0), dest = paySelfId),
+                paySelfId, PendingPayment(payPeerId, 50),
+            ) == PayNotice.Received(UUID(0, 0), 50, isGrid = true)
+    }
+    check("payNoticeLine reads L\$ 50 FROM THE GRID for a grid notice without asking any resolver") {
+        var calls = 0
+        val never: (UUID) -> String = { calls++; "Resident" }
+        payNoticeLine(PayNotice.Received(UUID(0, 0), 50, isGrid = true), never, never, never) ==
+            "L\$ 50 FROM THE GRID" && calls == 0
+    }
+    check("payNoticeLine names the grid first when the flags would disagree") {
+        val nameOf: (UUID) -> String = { id -> if (id == paySourceId) "Sen" else "Resident" }
+        payNoticeLine(
+            PayNotice.Received(UUID(0, 0), 50, isObject = true, isGrid = true), nameOf,
+        ) == "L\$ 50 FROM THE GRID" &&
+            payNoticeLine(
+                PayNotice.Received(UUID(0, 0), 50, isGroupDividend = true, isGrid = true), nameOf,
+            ) == "L\$ 50 FROM THE GRID"
+    }
+    check("payNoticeLine still reads a resident gift from the display name") {
+        payNoticeLine(
+            PayNotice.Received(paySourceId, 50),
+            { id -> if (id == paySourceId) "Sen" else "Resident" },
+        ) == "L\$ 50 FROM Sen"
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

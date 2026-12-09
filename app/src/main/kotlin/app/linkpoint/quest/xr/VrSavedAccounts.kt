@@ -61,9 +61,10 @@ import java.util.Base64
  * parser drops a malformed line (wrong field count, a base64
  * that does not parse, a blank username) and keeps the good
  * ones, an empty or blank store parses to no accounts, and
- * the parse caps at the list's cap. Forgetting one account is
- * a named later chunk — this step fills the form from the
- * list; it does not yet remove from it.
+ * the parse caps at the list's cap. Forgetting one account
+ * is M6 step 166 (docs/M6-SAVED-ACCOUNTS-FORGET.md) —
+ * [savedAccountsWithout] drops it by the list's own
+ * identity rule.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -123,6 +124,24 @@ fun serializeSavedAccount(account: LoginPrefill): String = listOf(
     account.grid,
     base64(account.username),
 ).joinToString(SAVED_ACCOUNT_FIELD_SEPARATOR)
+
+/**
+ * The saved accounts without one pair — the forget (M6
+ * step 166, docs/M6-SAVED-ACCOUNTS-FORGET.md): the pair
+ * whose grid matches exactly and whose name matches
+ * case-insensitively drops, the rest keep their order.
+ * A pair that is not on the list is a no-op, never a
+ * crash. The identity is the step-165 list rule, so a
+ * forget can never take a same-name account on a
+ * different grid with it.
+ */
+fun savedAccountsWithout(
+    accounts: List<LoginPrefill>,
+    grid: String,
+    username: String,
+): List<LoginPrefill> = accounts.filterNot {
+    it.grid == grid && it.username.equals(username, ignoreCase = true)
+}
 
 /**
  * The saved accounts' stored form — one line per account,

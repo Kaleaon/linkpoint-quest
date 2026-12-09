@@ -338,13 +338,17 @@ import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountLabel
 import app.linkpoint.quest.xr.savedAccountsWithLogin
+import app.linkpoint.quest.xr.savedAccountsWithout
 import app.linkpoint.quest.xr.serializeSavedAccount
 import app.linkpoint.quest.xr.serializeSavedAccounts
 import app.linkpoint.quest.xr.parseSavedAccountEntries
 import app.linkpoint.quest.xr.restoredSavedAccounts
+import app.linkpoint.quest.xr.SavedAccountsForget
+import app.linkpoint.quest.xr.SavedAccountsForgetTap
 import app.linkpoint.quest.xr.SavedAccountsPanelLayout
 import app.linkpoint.quest.xr.SavedAccountsPanelState
 import app.linkpoint.quest.xr.SavedAccountsHit
+import app.linkpoint.quest.xr.savedAccountRowLabel
 import app.linkpoint.quest.xr.renderSavedAccountsPanelPixels
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
@@ -39836,6 +39840,157 @@ fun main(args: Array<String>) {
         val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
         val (x, y, _, _) = formRectPx(LoginFormLayout.accountsButton, 1024, 512)
         formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191)
+    }
+
+    // --- 220. M6, forget one saved account from VR, step 166
+    // (docs/M6-SAVED-ACCOUNTS-FORGET.md): the step-165 doc's
+    // named later chunk — a renamed avatar left its old row
+    // lingering until the cap evicted it. FORGET arms the
+    // picker; a row tap marks the account pending, a second
+    // tap on the same account forgets it — the list shrinks,
+    // the store saves at once, the picker stays open. The
+    // confirm is by account identity (grid exact, name
+    // case-insensitive), never by row index; BACK clears a
+    // pending mark first and only closes when nothing is
+    // pending; closing the picker or a fresh login disarms.
+    check("the forget arm starts disarmed and a tap while disarmed is not a forget tap") {
+        val arm = SavedAccountsForget.EMPTY
+        !arm.armed && arm.pending == null &&
+            arm.tap(LoginPrefill("agni", "Pyn Resident")).second ==
+            SavedAccountsForgetTap.NotArmed
+    }
+    check("FORGET latches the arm and a second FORGET drops it with the pending mark") {
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val pending = armed.tap(LoginPrefill("agni", "Pyn Resident")).first
+        val dropped = pending.toggleArmed()
+        armed.armed && armed.pending == null &&
+            pending.pending == LoginPrefill("agni", "Pyn Resident") &&
+            !dropped.armed && dropped.pending == null
+    }
+    check("a first tap on an account marks it pending") {
+        val (arm, tap) = SavedAccountsForget.EMPTY.toggleArmed()
+            .tap(LoginPrefill("agni", "Pyn Resident"))
+        tap == SavedAccountsForgetTap.FirstTap(LoginPrefill("agni", "Pyn Resident")) &&
+            arm.pending == LoginPrefill("agni", "Pyn Resident") && arm.armed
+    }
+    check("a second tap on the same account confirms the forget") {
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val (pending, _) = armed.tap(LoginPrefill("agni", "Pyn Resident"))
+        val (_, tap) = pending.tap(LoginPrefill("agni", "Pyn Resident"))
+        tap == SavedAccountsForgetTap.Confirm(LoginPrefill("agni", "Pyn Resident"))
+    }
+    check("a tap on a different account re-targets the pending mark") {
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val (pending, _) = armed.tap(LoginPrefill("agni", "Pyn Resident"))
+        val (retargeted, tap) = pending.tap(LoginPrefill("osgrid", "Test User"))
+        tap == SavedAccountsForgetTap.FirstTap(LoginPrefill("osgrid", "Test User")) &&
+            retargeted.pending == LoginPrefill("osgrid", "Test User") &&
+            retargeted.armed
+    }
+    check("the forget confirm is by account identity, not by row — a different-case name still confirms") {
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val (pending, _) = armed.tap(LoginPrefill("agni", "Pyn Resident"))
+        val (_, tap) = pending.tap(LoginPrefill("agni", "pyn resident"))
+        tap == SavedAccountsForgetTap.Confirm(LoginPrefill("agni", "pyn resident"))
+    }
+    check("clearPending clears only the pending mark and the arm stands") {
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val (pending, _) = armed.tap(LoginPrefill("agni", "Pyn Resident"))
+        val cleared = pending.clearPending()
+        cleared.armed && cleared.pending == null
+    }
+    check("disarm drops the arm and the pending mark") {
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val (pending, _) = armed.tap(LoginPrefill("agni", "Pyn Resident"))
+        pending.disarm() == SavedAccountsForget.EMPTY
+    }
+    check("savedAccountsWithout drops the matching pair and keeps the order of the rest") {
+        val accounts = listOf(
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("aditi", "Third One"),
+        )
+        savedAccountsWithout(accounts, "agni", "Pyn Resident") == listOf(
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("aditi", "Third One"),
+        )
+    }
+    check("savedAccountsWithout matches the name case-insensitively and the grid exactly") {
+        val accounts = listOf(
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("osgrid", "Pyn Resident"),
+        )
+        savedAccountsWithout(accounts, "agni", "pyn resident") ==
+            listOf(LoginPrefill("osgrid", "Pyn Resident")) &&
+            savedAccountsWithout(accounts, "aditi", "Pyn Resident") == accounts
+    }
+    check("savedAccountsWithout is a no-op for a pair that is not on the list") {
+        val accounts = listOf(LoginPrefill("agni", "Pyn Resident"))
+        savedAccountsWithout(accounts, "osgrid", "Test User") == accounts &&
+            savedAccountsWithout(emptyList(), "agni", "Pyn Resident") == emptyList<LoginPrefill>()
+    }
+    check("forgetting the middle account leaves the list shrunk and in order") {
+        val accounts = listOf(
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("aditi", "Third One"),
+        )
+        val armed = SavedAccountsForget.EMPTY.toggleArmed()
+        val (pending, first) = armed.tap(accounts[1])
+        val (_, confirm) = pending.tap(accounts[1])
+        first is SavedAccountsForgetTap.FirstTap &&
+            confirm is SavedAccountsForgetTap.Confirm &&
+            savedAccountsWithout(accounts, "agni", "Pyn Resident") == listOf(
+                LoginPrefill("osgrid", "Test User"),
+                LoginPrefill("aditi", "Third One"),
+            )
+    }
+    check("the picker hitAt maps FORGET and BACK and rows still map") {
+        val forget = SavedAccountsPanelLayout.hitAt(0.836f, 0.8086f)
+        val back = SavedAccountsPanelLayout.hitAt(0.5f, 0.8086f)
+        val row0 = SavedAccountsPanelLayout.hitAt(0.5f, 0.1211f)
+        forget == SavedAccountsHit.Forget &&
+            back == SavedAccountsHit.Back &&
+            row0 == SavedAccountsHit.AccountRow(0) &&
+            SavedAccountsPanelLayout.forgetButton ==
+            PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    }
+    check("the pending row reads (FORGET?) and the other rows read plain") {
+        val pending = LoginPrefill("agni", "Pyn Resident")
+        val other = LoginPrefill("osgrid", "Test User")
+        val arm = SavedAccountsForget(armed = true, pending = pending)
+        savedAccountRowLabel(pending, arm) == "Pyn Resident @ agni (FORGET?)" &&
+            savedAccountRowLabel(other, arm) == "Test User @ osgrid" &&
+            savedAccountRowLabel(pending, SavedAccountsForget.EMPTY) == "Pyn Resident @ agni" &&
+            savedAccountRowLabel(
+                LoginPrefill("agni", "pyn resident"),
+                SavedAccountsForget(armed = true, pending = pending),
+            ) == "pyn resident @ agni (FORGET?)"
+    }
+    check("the render draws FORGET lit while armed and unlit while disarmed") {
+        val lit = renderSavedAccountsPanelPixels(
+            SavedAccountsPanelState(forget = SavedAccountsForget.EMPTY.toggleArmed()),
+            1024, 512,
+        )
+        val unlit = renderSavedAccountsPanelPixels(
+            SavedAccountsPanelState(),
+            1024, 512,
+        )
+        val (x, y, _, _) = formRectPx(SavedAccountsPanelLayout.forgetButton, 1024, 512)
+        formIs(formPx(lit, 1024, x + 3, y + 2), 94, 234, 212) &&
+            formIs(formPx(unlit, 1024, x + 3, y + 2), 45, 212, 191)
+    }
+    check("the render draws the status line only while a status stands") {
+        val withStatus = renderSavedAccountsPanelPixels(
+            SavedAccountsPanelState(status = "TAP AGAIN TO FORGET PYN RESIDENT"),
+            1024, 512,
+        )
+        val withoutStatus = renderSavedAccountsPanelPixels(
+            SavedAccountsPanelState(),
+            1024, 512,
+        )
+        formCount(withStatus, 1024, 0, 460, 1024, 52, 203, 213, 225) > 0 &&
+            formCount(withoutStatus, 1024, 0, 460, 1024, 52, 203, 213, 225) == 0
     }
 
     println()

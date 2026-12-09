@@ -534,9 +534,12 @@ import app.linkpoint.quest.xr.loginPrefillFor
 import app.linkpoint.quest.xr.loginPrefillToSave
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountsWithLogin
+import app.linkpoint.quest.xr.savedAccountsWithout
 import app.linkpoint.quest.xr.serializeSavedAccounts
 import app.linkpoint.quest.xr.parseSavedAccountEntries
 import app.linkpoint.quest.xr.restoredSavedAccounts
+import app.linkpoint.quest.xr.SavedAccountsForget
+import app.linkpoint.quest.xr.SavedAccountsForgetTap
 import app.linkpoint.quest.xr.SavedAccountsPanelLayout
 import app.linkpoint.quest.xr.SavedAccountsPanelState
 import app.linkpoint.quest.xr.SavedAccountsHit
@@ -1222,6 +1225,24 @@ class QuestVrActivity : Activity() {
     /** The last accounts-picker pixels rendered + the state they were rendered from (M6 step 165). */
     private var lastAccountsPixels: ByteArray? = null
     private var lastAccountsState: SavedAccountsPanelState? = null
+
+    /**
+     * The forget arm for the saved-accounts picker (M6 step
+     * 166 — docs/M6-SAVED-ACCOUNTS-FORGET.md): whether
+     * FORGET is latched and which account waits for its
+     * confirming second tap. Volatile: the loop thread
+     * writes it (a FORGET / row tap) while the pixels
+     * provider reads it on the same thread, and the arm is
+     * an immutable value, so one volatile write swaps the
+     * whole arm — no torn reads. Disarmed on every picker
+     * close and on a fresh login.
+     */
+    @Volatile
+    private var savedAccountsForget: SavedAccountsForget = SavedAccountsForget.EMPTY
+
+    /** The accounts picker's one-line status (M6 step 166): the forget arm's confirmation / refusal. */
+    private var accountsStatus: String = ""
+    private var accountsStatusError: Boolean = false
 
     /**
      * The last presence the world scene reported (M5 social,
@@ -5245,9 +5266,15 @@ class QuestVrActivity : Activity() {
             // each frame, so a login landing while the view
             // is open fills its rows at once. Five accounts
             // fit the nine rows, so there is no page to clamp.
+            // The forget arm (M6 step 166) rides the same
+            // state, so a latched FORGET and its pending row
+            // draw the same frame the tap lands.
             val state = SavedAccountsPanelState(
                 accounts = savedAccounts,
                 hover = hover,
+                forget = savedAccountsForget,
+                status = accountsStatus,
+                statusError = accountsStatusError,
             )
             val cached = lastAccountsPixels
             if (cached != null && lastAccountsState == state) return cached
@@ -11899,26 +11926,70 @@ class QuestVrActivity : Activity() {
         // sends it; the row never logs in by itself. A tap on
         // an empty row (past the last saved account) does
         // nothing — the row index resolves against the list,
-        // never past it. BACK returns to the form view
-        // without filling anything in.
+        // never past it. FORGET (M6 step 166) latches the
+        // forget arm instead: a row tap then marks the
+        // account pending, and a second tap on the same
+        // account forgets it — the picker stays open, the
+        // list shrinks, and the store saves at once. BACK
+        // clears a pending mark first and only closes the
+        // picker when nothing is pending, so leaving never
+        // carries a live confirm into the next open.
         if (accountsOpen && keyboardField == null) {
             val hit = SavedAccountsPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
+                SavedAccountsHit.Forget -> {
+                    savedAccountsForget = savedAccountsForget.toggleArmed()
+                    accountsStatus =
+                        if (savedAccountsForget.armed) "FORGET ARMED — TAP AN ACCOUNT" else ""
+                    accountsStatusError = false
+                }
                 is SavedAccountsHit.AccountRow -> {
                     savedAccounts.getOrNull(hit.index)?.let { account ->
-                        accountsOpen = false
-                        runOnUiThread {
-                            userField.setText(account.username)
-                            userField.setSelection(account.username.length)
-                            gridField.setText(account.grid)
-                            gridField.setSelection(account.grid.length)
-                            loginStatusView.text = "FILLED IN ${account.username.uppercase()}"
-                            formStatusError = false
-                            refreshFormSnapshot()
+                        val (next, tap) = savedAccountsForget.tap(account)
+                        savedAccountsForget = next
+                        when (tap) {
+                            SavedAccountsForgetTap.NotArmed -> {
+                                accountsOpen = false
+                                savedAccountsForget = SavedAccountsForget.EMPTY
+                                accountsStatus = ""
+                                runOnUiThread {
+                                    userField.setText(account.username)
+                                    userField.setSelection(account.username.length)
+                                    gridField.setText(account.grid)
+                                    gridField.setSelection(account.grid.length)
+                                    loginStatusView.text = "FILLED IN ${account.username.uppercase()}"
+                                    formStatusError = false
+                                    refreshFormSnapshot()
+                                }
+                            }
+                            is SavedAccountsForgetTap.FirstTap -> {
+                                accountsStatus = "TAP AGAIN TO FORGET ${account.username}"
+                                accountsStatusError = false
+                            }
+                            is SavedAccountsForgetTap.Confirm -> {
+                                savedAccounts = savedAccountsWithout(
+                                    savedAccounts, account.grid, account.username,
+                                )
+                                saveSavedAccounts(savedAccounts)
+                                savedAccountsForget = SavedAccountsForget.EMPTY
+                                accountsStatus = "FORGOT ${account.username}"
+                                accountsStatusError = false
+                            }
                         }
                     }
                 }
-                SavedAccountsHit.Back -> accountsOpen = false
+                SavedAccountsHit.Back -> {
+                    if (savedAccountsForget.pending != null) {
+                        savedAccountsForget = savedAccountsForget.clearPending()
+                        accountsStatus = ""
+                        accountsStatusError = false
+                    } else {
+                        accountsOpen = false
+                        savedAccountsForget = SavedAccountsForget.EMPTY
+                        accountsStatus = ""
+                        accountsStatusError = false
+                    }
+                }
             }
             return
         }
@@ -13306,9 +13377,14 @@ class QuestVrActivity : Activity() {
         // to the saved logins, and the keyboard closes if it was
         // up. The capture view is never open here (its branch
         // returns first), so the two sub-views never show
-        // together and the picker opens clean.
+        // together and the picker opens clean. The forget arm
+        // (M6 step 166) opens disarmed with a blank status, so
+        // a re-open never carries a stale confirm.
         if (field == LoginFormField.ACCOUNTS) {
             this.accountsOpen = true
+            this.savedAccountsForget = SavedAccountsForget.EMPTY
+            this.accountsStatus = ""
+            this.accountsStatusError = false
             this.keyboardField = null
             keyboard.reset()
         }
@@ -21163,8 +21239,13 @@ class QuestVrActivity : Activity() {
                     // too (M6 step 165) — the list stands (it is
                     // stored, not panel state), the view just
                     // closes, so a later re-enter starts on the
-                    // form.
+                    // form. The forget arm (M6 step 166) goes
+                    // with it — disarmed, status blank — so a
+                    // re-enter never carries a live confirm.
                     accountsOpen = false
+                    savedAccountsForget = SavedAccountsForget.EMPTY
+                    accountsStatus = ""
+                    accountsStatusError = false
                     // The radar's range state goes with it too (M6
                     // step 28) — the coarse feed stands, the range
                     // resets to the nearby view.
@@ -21353,7 +21434,12 @@ class QuestVrActivity : Activity() {
                             // A fresh panel is a fresh accounts
                             // picker too (M6 step 165) — a re-enter
                             // starts on the form, the list stands.
+                            // The forget arm (M6 step 166) goes
+                            // with it — disarmed, status blank.
                             accountsOpen = false
+                            savedAccountsForget = SavedAccountsForget.EMPTY
+                            accountsStatus = ""
+                            accountsStatusError = false
                             if (panel != null && viewerSession == null) {
                                 panel.show()
                             }
@@ -21702,6 +21788,13 @@ class QuestVrActivity : Activity() {
                         )
                         saveSavedAccounts(savedAccounts)
                         accountsOpen = false
+                        // A fresh login is a fresh forget arm too
+                        // (M6 step 166) — the picker closes with
+                        // the form, and a confirm from the old
+                        // login never rides into the new one.
+                        savedAccountsForget = SavedAccountsForget.EMPTY
+                        accountsStatus = ""
+                        accountsStatusError = false
                         // A fresh login is a fresh chat log (M6
                         // chat, step 1 — docs/M6-CHAT.md): a new
                         // region is a new conversation.

@@ -1,6 +1,6 @@
 # M6 step 162 — the offer logs persist per account across logins from VR
 
-Dec 9, 2026 (remote TBD). The step-153/154 shape for the three
+Dec 9, 2026 (remote e822cc26). The step-153/154 shape for the three
 durable decision logs: the step-8 / step-10 / step-51 rule
 cleared the inventory-offer, friendship-offer and
 group-invitation logs on every fresh login, so a returning

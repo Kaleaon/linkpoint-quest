@@ -102,12 +102,9 @@ UNVERIFIED-ON-DEVICE: first run on a Quest.
   decision: saving a password, even encrypted, is Joe's
   call — the flat viewer's own rule is opt-in,
   AES-256-GCM behind the Keystore.
-- Forgetting one saved account (a named later chunk):
-  this step fills the form from the list; it does not
-  yet remove from it. A renamed avatar adds a new row
-  and the old one lingers until the cap evicts it — the
-  FORGET arm is the next run's call if the list grows
-  one.
+- Forgetting one saved account — LANDED as M6 step 166
+  (docs/M6-SAVED-ACCOUNTS-FORGET.md): the FORGET arm on
+  the picker removes one pair with two taps.
 - A per-account picker on the form's open (the form
   still opens on the last pair, step 164's rule — the
   picker is the chooser, the prefill is the opener).

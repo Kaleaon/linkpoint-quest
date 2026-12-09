@@ -1,6 +1,6 @@
 # M6 step 166 — forget one saved account from VR
 
-Dec 9, 2026 (remote —). Step 165 kept five saved pairs and
+Dec 9, 2026 (remote a02f6b9faf39f74ede1c691ff5cd7218f0570208). Step 165 kept five saved pairs and
 filled the form from them, but it did not remove from the
 list: a renamed avatar added a new row and the old one
 lingered until the cap evicted it — five logins on five

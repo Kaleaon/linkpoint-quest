@@ -1,6 +1,6 @@
 # M6 step 154 — the IM threads + group sessions persist per account across logins from VR
 
-Dec 9, 2026. The step-153 shape for the other two
+Dec 9, 2026 (remote 2f862fee). The step-153 shape for the other two
 conversation logs: the step-3 / step-5 rule cleared the IM
 threads and the group sessions on every fresh login, so a
 returning account's IM view and group view started empty —

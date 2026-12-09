@@ -110,6 +110,20 @@ import kotlin.math.max
  * original standing and the grid sends no reply, so the
  * shell keeps no pending copy to dim for.
  *
+ * Step 169 (docs/M6-OBJECT-DELETE.md) adds DELETE for an
+ * object the wearer owns: it takes its own slot beside
+ * TAKE — the band thirds while TAKE and DELETE show
+ * (REFRESH / TAKE / DELETE) and quarters while PAY shows
+ * too (REFRESH / TAKE / DELETE / PAY) — because a take
+ * and a delete are different endings for the same owned
+ * object, and hiding either would lose one. The label
+ * reads "DELETE" and gains "?" while the arm is pending,
+ * dimmed while a delete of this object is in flight.
+ * DELETE rides TAKE's presence: the two share the
+ * ownership rule, so DELETE never shows without TAKE
+ * beside it, and never competes with TAKE COPY, which is
+ * others-only.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -200,6 +214,19 @@ data class ObjectInspectPanelState(
     /** While the take-copy arm is pending on this object (M6 step 168 — the TAKE COPY label reads "TAKE COPY?" then). */
     val takeCopyPending: Boolean = false,
     /**
+     * While the wearer owns this object (M6 step 169 —
+     * the DELETE button shows then, in its own slot beside
+     * TAKE; the activity computes it from the entry's
+     * owner id against our own id — the take's rule,
+     * shared, so DELETE never shows without TAKE beside
+     * it).
+     */
+    val deleteVisible: Boolean = false,
+    /** While the delete arm is pending on this object (M6 step 169 — the DELETE label reads "DELETE?" then). */
+    val deletePending: Boolean = false,
+    /** While a delete of this object is in flight (M6 step 169 — DELETE dimmed then). */
+    val deleteInFlight: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -207,7 +234,7 @@ data class ObjectInspectPanelState(
     val hidden: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), or HIDE (M6 step 150). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), or HIDE (M6 step 150). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -264,6 +291,22 @@ sealed interface ObjectInspectPanelHit {
      * slot.
      */
     object TakeCopy : ObjectInspectPanelHit
+    /**
+     * DELETE — deletes this object into the trash (M6 step
+     * 169): the first tap arms the two-tap delete arm (the
+     * label gains "?", the button lights), the second
+     * confirms and sends the DeRezObject with the trash
+     * destination. Drawn only while the wearer owns the
+     * object ([deleteVisible]) — in its own slot beside
+     * TAKE: the right third while TAKE shows with it, the
+     * third quarter while PAY shows too — dimmed and inert
+     * while a delete of this object is in flight. DELETE
+     * rides TAKE's presence: the two share the ownership
+     * rule, so DELETE never shows without TAKE beside it,
+     * and never competes with TAKE COPY, which is
+     * others-only.
+     */
+    object Delete : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -415,6 +458,34 @@ object ObjectInspectPanelLayout {
     val payButtonQuarter = PanelRect(0.7441f, 0.8594f, 0.2090f, 0.0625f)
 
     /**
+     * DELETE, thirded — the right third of the free band
+     * while TAKE and DELETE show (M6 step 169): the same
+     * 32 px row as [refreshButton], the same 24 px gaps
+     * shared between the three buttons, the same fractions
+     * as [payButtonThird] — the right third is the slot
+     * PAY takes when TAKE shows alone, and DELETE takes
+     * it when TAKE shows with DELETE instead. The label
+     * "DELETE?" is 7 characters at value type — 126 px at
+     * the panel's scale, inside its 293 px third with room.
+     */
+    val deleteButtonThird = PanelRect(0.6665f, 0.8594f, 0.2864f, 0.0625f)
+
+    /**
+     * DELETE, quartered — the third quarter of the free
+     * band while TAKE, DELETE and PAY all show (M6 step
+     * 169): REFRESH first, TAKE second, DELETE third, PAY
+     * fourth — the same 32 px row as [refreshButton], the
+     * same 24 px gaps shared between the four buttons, the
+     * same fractions as [takeCopyButtonQuarter] — the third
+     * quarter is the slot TAKE COPY takes when BUY and PAY
+     * show with it, and DELETE takes it when TAKE and PAY
+     * show with it instead. "DELETE?" is 7 characters at
+     * value type — 126 px at the panel's scale, inside its
+     * 214 px quarter with room.
+     */
+    val deleteButtonQuarter = PanelRect(0.5117f, 0.8594f, 0.2090f, 0.0625f)
+
+    /**
      * HIDE / SHOW — top-right in the title row (M6 step
      * 150): the friends list's SEARCH geometry (M6 step
      * 117: 192×32 px at x 784..976, y 16..48) — the band
@@ -457,12 +528,21 @@ object ObjectInspectPanelLayout {
      * while it shows alone (REFRESH / TAKE COPY) — and the
      * tap reads TakeCopy instead of Buy or Pay on a slot
      * that is not drawn; TAKE and TAKE COPY never show
-     * together, so their slots never collide. [hideVisible] is whether
+     * together, so their slots never collide. [deleteVisible] is the [deleteVisible] rule
+     * for the open entry: while DELETE shows it takes its
+     * own slot beside TAKE — the band quarters while TAKE
+     * and PAY show with it (REFRESH / TAKE / DELETE / PAY),
+     * thirds while TAKE shows with it alone (REFRESH /
+     * TAKE / DELETE) — and the tap reads Delete instead of
+     * Pay on a slot that is not drawn; DELETE rides TAKE's
+     * presence, so it never answers a tap without TAKE
+     * beside it, and never competes with TAKE COPY, which
+     * is others-only. [hideVisible] is whether
      * a record stands: while it hides, the title-row button
      * is not drawn and a tap there is no hit. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
@@ -483,6 +563,19 @@ object ObjectInspectPanelLayout {
         if (takeCopyVisible) {
             if (buyButton.contains(u, v)) return ObjectInspectPanelHit.TakeCopy
             if (refreshButtonHalf.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
+        if (deleteVisible && takeVisible && payVisible) {
+            if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
+            if (deleteButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Delete
+            if (buyButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Take
+            if (refreshButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Refresh
+            return null
+        }
+        if (deleteVisible && takeVisible) {
+            if (deleteButtonThird.contains(u, v)) return ObjectInspectPanelHit.Delete
+            if (buyButtonThird.contains(u, v)) return ObjectInspectPanelHit.Take
+            if (refreshButtonThird.contains(u, v)) return ObjectInspectPanelHit.Refresh
             return null
         }
         if (actionShows && payVisible) {
@@ -676,14 +769,21 @@ fun renderObjectInspectPanelPixels(
     // While TAKE shows (M6 step 167) it takes BUY's slot
     // in every band layout, so the band halves and thirds
     // exactly as with BUY — only the label in the slot
-    // changes.
+    // changes. While DELETE shows (M6 step 169) it takes
+    // its own slot beside TAKE — the band thirds while TAKE
+    // shows with it (REFRESH / TAKE / DELETE) and quarters
+    // while PAY shows too (REFRESH / TAKE / DELETE / PAY):
+    // DELETE rides TAKE's presence, so it draws only while
+    // TAKE shows beside it, and never competes with TAKE
+    // COPY, which is others-only.
     val buyShows = buyVisible(state.entry)
     val takeShows = state.takeVisible
     val takeCopyShows = state.takeCopyVisible
+    val deleteShows = state.deleteVisible && takeShows
     val actionShows = takeShows || buyShows
     val payShows = state.payVisible
-    val quarters = takeCopyShows && buyShows && payShows
-    val thirds = !quarters && ((takeCopyShows && (buyShows || payShows)) || (actionShows && payShows))
+    val quarters = (takeCopyShows && buyShows && payShows) || (deleteShows && payShows)
+    val thirds = !quarters && ((takeCopyShows && (buyShows || payShows)) || (actionShows && payShows) || deleteShows)
     val halves = !quarters && !thirds && (takeCopyShows || actionShows || payShows)
     val refreshRect = when {
         quarters -> ObjectInspectPanelLayout.refreshButtonQuarter
@@ -701,6 +801,10 @@ fun renderObjectInspectPanelPixels(
         thirds && buyShows -> ObjectInspectPanelLayout.payButtonThird
         thirds && payShows -> ObjectInspectPanelLayout.buyButtonThird
         else -> ObjectInspectPanelLayout.buyButton
+    }
+    val deleteRect = when {
+        quarters -> ObjectInspectPanelLayout.deleteButtonQuarter
+        else -> ObjectInspectPanelLayout.deleteButtonThird
     }
     val payRect = when {
         quarters -> ObjectInspectPanelLayout.payButtonQuarter
@@ -827,6 +931,40 @@ fun renderObjectInspectPanelPixels(
         }
         val takeCopyY = cy2 + (ch2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, cx2 + cw2 / 2, takeCopyY, BUTTON_TEXT)
+    }
+
+    // DELETE (M6 step 169): its own slot beside TAKE —
+    // the right third while TAKE shows with it, the third
+    // quarter while PAY shows too — drawn only while the
+    // wearer owns the object and TAKE shows beside it.
+    // Teal while idle, lit while the arm is pending (the
+    // inventory arms' rule), dimmed while a delete of this
+    // object is in flight — the tap is inert then (the
+    // activity's dispatch guards on the same in-flight
+    // flag), so the button never promises a send it will
+    // not make. The label is plain "DELETE", and "DELETE?"
+    // while the arm is pending, so the confirm's tap is
+    // the tap on the button.
+    if (deleteShows) {
+        val label = deleteLabel(state.deletePending)
+        val (dx2, dy2, dw2, dh2) = intArrayOf(
+            (deleteRect.x * width).toInt(),
+            (deleteRect.y * height).toInt(),
+            (deleteRect.w * width).toInt(),
+            (deleteRect.h * height).toInt(),
+        )
+        val deleteHovered = state.hover?.let { deleteRect.contains(it.u, it.v) } ?: false
+        val deleteFill = when {
+            state.deleteInFlight -> BUTTON_FILL_BUSY
+            state.deletePending || deleteHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, dx2, dy2, dw2, dh2, deleteFill)
+        if (deleteHovered && !state.deleteInFlight) {
+            drawRectOutline(pixels, width, height, dx2, dy2, dw2, dh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val deleteY = dy2 + (dh2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, dx2 + dw2 / 2, deleteY, BUTTON_TEXT)
     }
 
     // PAY (M6 step 109): the right third of the band while

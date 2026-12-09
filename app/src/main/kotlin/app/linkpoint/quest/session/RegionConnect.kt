@@ -70,6 +70,7 @@ import app.linkpoint.quest.xr.ScriptQuestionAnswer
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TAKE_COPY_DESTINATION
 import app.linkpoint.quest.xr.TAKE_DESTINATION
+import app.linkpoint.quest.xr.DELETE_DESTINATION
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
@@ -4562,6 +4563,37 @@ class RegionConnect(
             Messages.deRezObject(
                 agentId(), sessionId(), listOf(localId),
                 destination = TAKE_COPY_DESTINATION, groupId = groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Delete an object into the trash (M6 step 169 —
+     * docs/M6-OBJECT-DELETE.md): a reliable DeRezObject
+     * (Low 291) with destination 6 (Trash — Lumiya's
+     * DRD_TRASH, the destination its Delete action sends,
+     * verified against Lumiya's
+     * `ObjectDerezDialog$DerezAction` this step: the
+     * active group id, the zero-UUID destination folder,
+     * a fresh random transaction id, PacketCount 1,
+     * PacketNumber 0, one ObjectData block carrying the
+     * object's LOCAL id). The caller owns the delete state
+     * the take's way (the activity records the pending
+     * delete only after this returns true, so a failed
+     * send never reads as deleted, and resolves the local
+     * id fresh from the live snapshot before calling — a
+     * tap's local id goes stale on a region crossing).
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun deleteObject(localId: Long, groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.deRezObject(
+                agentId(), sessionId(), listOf(localId),
+                destination = DELETE_DESTINATION, groupId = groupId,
             ),
         )
         return true

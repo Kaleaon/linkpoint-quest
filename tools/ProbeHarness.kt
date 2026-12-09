@@ -707,6 +707,16 @@ import app.linkpoint.quest.xr.takeLabel
 import app.linkpoint.quest.xr.takeNoticeLine
 import app.linkpoint.quest.xr.takeTickOutcome
 import app.linkpoint.quest.xr.takeVisible
+import app.linkpoint.quest.xr.DELETE_DESTINATION
+import app.linkpoint.quest.xr.ObjectDeleteArm
+import app.linkpoint.quest.xr.ObjectDeleteTap
+import app.linkpoint.quest.xr.PendingDelete
+import app.linkpoint.quest.xr.DeleteNotice
+import app.linkpoint.quest.xr.DeleteTickOutcome
+import app.linkpoint.quest.xr.deleteLabel
+import app.linkpoint.quest.xr.deleteNoticeLine
+import app.linkpoint.quest.xr.deleteTickOutcome
+import app.linkpoint.quest.xr.deleteVisible
 import app.linkpoint.quest.xr.ObjectPayNotice
 import app.linkpoint.quest.xr.ObjectPayPanelHit
 import app.linkpoint.quest.xr.ObjectPayPanelLayout
@@ -40435,6 +40445,211 @@ fun main(args: Array<String>) {
         )
         val (cx, cy, cw, ch) = formRectPx(ObjectInspectPanelLayout.payButtonThird, 1024, 512)
         formIs(formPx(takeCopy, 1024, cx + 3, cy + 2), 45, 212, 191)
+    }
+
+    // --- 223. M6, delete an object from the inspector,
+    // step 169 (docs/M6-OBJECT-DELETE.md): the inspector
+    // could buy an object and pay one and take the
+    // wearer's own objects and take a copy of another's,
+    // but a worn-out build the wearer owns could only be
+    // taken back into inventory — never thrown away where
+    // it stood. DELETE shows for an object the wearer
+    // owns, takes its own slot beside TAKE (the band
+    // thirds while TAKE shows with it, quarters while PAY
+    // shows too), and sends the grid's DeRezObject with
+    // the trash destination — the third and last of
+    // Lumiya's derez actions; the object's leaving the
+    // world snapshot confirms it, the take's way.
+    check("the delete destination is 6, Lumiya's DRD_TRASH") {
+        DELETE_DESTINATION == 6
+    }
+    check("deRezObject with destination 6 is a reliable Low 291 with Lumiya's field order, 88 body bytes") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.deRezObject(
+            agent, session, listOf(7),
+            destination = DELETE_DESTINATION, groupId = buyGroupId,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.DeRezObject && out.reliable && out.body.size == 88 &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == buyGroupId && r.u8() == DELETE_DESTINATION &&
+            r.uuid() == UUID(0, 0) && r.uuid() != UUID(0, 0) &&
+            r.u8() == 1 && r.u8() == 0 && r.u8() == 1 && r.u32() == 7L &&
+            r.remaining == 0
+    }
+    check("deleteObject sends a reliable DeRezObject with destination 6 and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.deleteObject(7, buyGroupId)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.DeRezObject }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 88 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == buyGroupId && r?.u8() == DELETE_DESTINATION &&
+            r?.uuid() == UUID(0, 0) && r?.uuid() != UUID(0, 0) &&
+            r?.u8() == 1 && r?.u8() == 0 && r?.u8() == 1 &&
+            r?.u32() == 7L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.deleteObject(7, buyGroupId)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("DELETE shows exactly for an object the wearer owns") {
+        deleteVisible(ownListed, takeSelfId) &&
+            deleteVisible(ownListed.copy(saleType = 0), takeSelfId) &&
+            !deleteVisible(othersListed, takeSelfId) &&
+            !deleteVisible(null, takeSelfId) &&
+            !deleteVisible(ownListed, null) &&
+            !deleteVisible(ownListed, takeOtherId)
+    }
+    check("DELETE and TAKE COPY never show together — ownership decides between them") {
+        deleteVisible(ownListed, takeSelfId) && !takeCopyVisible(ownListed, takeSelfId) &&
+            !deleteVisible(copyableOthers, takeSelfId) && takeCopyVisible(copyableOthers, takeSelfId)
+    }
+    check("the delete arm starts disarmed and a tap arms it with the object pending") {
+        val arm = ObjectDeleteArm.EMPTY
+        val (armed, tap) = arm.tap(takeObjectId)
+        !arm.armed && arm.pendingId == null &&
+            tap == ObjectDeleteTap.FirstTap(takeObjectId) &&
+            armed.armed && armed.pendingId == takeObjectId
+    }
+    check("a second tap on the same object confirms the delete") {
+        val (pending, _) = ObjectDeleteArm.EMPTY.tap(takeObjectId)
+        val (_, tap) = pending.tap(takeObjectId)
+        tap == ObjectDeleteTap.Confirm(takeObjectId)
+    }
+    check("a tap on a different object re-targets the pending mark") {
+        val otherId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        val (pending, _) = ObjectDeleteArm.EMPTY.tap(takeObjectId)
+        val (retargeted, tap) = pending.tap(otherId)
+        tap == ObjectDeleteTap.FirstTap(otherId) &&
+            retargeted.pendingId == otherId && retargeted.armed
+    }
+    check("clearPending clears only the pending mark and the arm stands") {
+        val (pending, _) = ObjectDeleteArm.EMPTY.tap(takeObjectId)
+        val cleared = pending.clearPending()
+        cleared.armed && cleared.pendingId == null
+    }
+    check("disarm drops the arm and the pending mark") {
+        val (pending, _) = ObjectDeleteArm.EMPTY.tap(takeObjectId)
+        pending.disarm() == ObjectDeleteArm.EMPTY
+    }
+    check("the DELETE label gains ? while the arm is pending") {
+        deleteLabel(false) == "DELETE" && deleteLabel(true) == "DELETE?"
+    }
+    check("the delete notice names the object, and a blank name reads OBJECT") {
+        deleteNoticeLine(DeleteNotice.Confirmed("Oak Table")) == "DELETED Oak Table" &&
+            deleteNoticeLine(DeleteNotice.Confirmed("")) == "DELETED OBJECT" &&
+            deleteNoticeLine(DeleteNotice.None) == null
+    }
+    check("the tick confirms when the object leaves the snapshot in the same region, still connected") {
+        val pending = PendingDelete(takeObjectId, "Oak Table", 1234L)
+        deleteTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = true) ==
+            DeleteTickOutcome.Confirmed
+    }
+    check("the tick stands while the object still stands in the snapshot") {
+        val pending = PendingDelete(takeObjectId, "Oak Table", 1234L)
+        deleteTickOutcome(pending, snapshotHasObject = true, connected = true, regionMatches = true) ==
+            DeleteTickOutcome.None
+    }
+    check("the tick drops the pending delete on a region change or a dropped connection, never confirming") {
+        val pending = PendingDelete(takeObjectId, "Oak Table", 1234L)
+        deleteTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = false) ==
+            DeleteTickOutcome.Dropped &&
+            deleteTickOutcome(pending, snapshotHasObject = false, connected = false, regionMatches = true) ==
+            DeleteTickOutcome.Dropped &&
+            deleteTickOutcome(pending, snapshotHasObject = false, connected = false, regionMatches = false) ==
+            DeleteTickOutcome.Dropped
+    }
+    check("the tick is a no-op with no delete pending") {
+        deleteTickOutcome(null, snapshotHasObject = false, connected = true, regionMatches = true) ==
+            DeleteTickOutcome.None
+    }
+    check("inspector layout: the band thirds while TAKE and DELETE show, TAKE in the middle") {
+        val delete = ObjectInspectPanelLayout.deleteButtonThird
+        val take = ObjectInspectPanelLayout.buyButtonThird
+        val refresh = ObjectInspectPanelLayout.refreshButtonThird
+        ObjectInspectPanelLayout.hitAt(
+            delete.x + delete.w / 2, delete.y + delete.h / 2,
+            buyVisible = true, takeVisible = true, deleteVisible = true,
+        ) == ObjectInspectPanelHit.Delete &&
+            ObjectInspectPanelLayout.hitAt(
+                take.x + take.w / 2, take.y + take.h / 2,
+                buyVisible = true, takeVisible = true, deleteVisible = true,
+            ) == ObjectInspectPanelHit.Take &&
+            ObjectInspectPanelLayout.hitAt(
+                refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+                buyVisible = true, takeVisible = true, deleteVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector layout: the band quarters while TAKE, DELETE and PAY all show") {
+        val delete = ObjectInspectPanelLayout.deleteButtonQuarter
+        val take = ObjectInspectPanelLayout.buyButtonQuarter
+        val pay = ObjectInspectPanelLayout.payButtonQuarter
+        val refresh = ObjectInspectPanelLayout.refreshButtonQuarter
+        ObjectInspectPanelLayout.hitAt(
+            delete.x + delete.w / 2, delete.y + delete.h / 2,
+            buyVisible = true, payVisible = true, takeVisible = true, deleteVisible = true,
+        ) == ObjectInspectPanelHit.Delete &&
+            ObjectInspectPanelLayout.hitAt(
+                take.x + take.w / 2, take.y + take.h / 2,
+                buyVisible = true, payVisible = true, takeVisible = true, deleteVisible = true,
+            ) == ObjectInspectPanelHit.Take &&
+            ObjectInspectPanelLayout.hitAt(
+                pay.x + pay.w / 2, pay.y + pay.h / 2,
+                buyVisible = true, payVisible = true, takeVisible = true, deleteVisible = true,
+            ) == ObjectInspectPanelHit.Pay &&
+            ObjectInspectPanelLayout.hitAt(
+                refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+                buyVisible = true, payVisible = true, takeVisible = true, deleteVisible = true,
+            ) == ObjectInspectPanelHit.Refresh
+    }
+    check("inspector render: DELETE is teal in its third while TAKE shows beside it") {
+        val deleted = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true, deleteVisible = true),
+            1024, 512,
+        )
+        val (dx, dy, dw, dh) = formRectPx(ObjectInspectPanelLayout.deleteButtonThird, 1024, 512)
+        // (670, 442) is the 24 px gap between the take third
+        // and the delete third: background while the band
+        // thirds, never teal.
+        formIs(formPx(deleted, 1024, dx + 3, dy + 2), 45, 212, 191) &&
+            !formIs(formPx(deleted, 1024, 670, 442), 45, 212, 191)
+    }
+    check("inspector render: DELETE is lit while the arm is pending and dimmed while a delete is in flight") {
+        val pending = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true, deleteVisible = true, deletePending = true),
+            1024, 512,
+        )
+        val inFlight = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true, deleteVisible = true, deleteInFlight = true),
+            1024, 512,
+        )
+        val (dx, dy, dw, dh) = formRectPx(ObjectInspectPanelLayout.deleteButtonThird, 1024, 512)
+        formIs(formPx(pending, 1024, dx + 3, dy + 2), 94, 234, 212) &&
+            formIs(formPx(inFlight, 1024, dx + 3, dy + 2), 24, 90, 84) &&
+            !pending.contentEquals(inFlight)
+    }
+    check("inspector render: TAKE still draws beside DELETE — the same owned object draws both") {
+        val withDelete = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true, deleteVisible = true),
+            1024, 512,
+        )
+        val withoutDelete = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true),
+            1024, 512,
+        )
+        val (bx, by, bw, bh) = formRectPx(ObjectInspectPanelLayout.buyButtonThird, 1024, 512)
+        val (bx2, by2, bw2, bh2) = formRectPx(ObjectInspectPanelLayout.buyButton, 1024, 512)
+        formIs(formPx(withDelete, 1024, bx + 3, by + 2), 45, 212, 191) &&
+            formIs(formPx(withoutDelete, 1024, bx2 + 3, by2 + 2), 45, 212, 191) &&
+            !withDelete.contentEquals(withoutDelete)
     }
 
     println()

@@ -311,18 +311,26 @@ import app.linkpoint.quest.xr.recordStatusAfterLanding
 import app.linkpoint.quest.xr.BuyNotice
 import app.linkpoint.quest.xr.ObjectBuyArm
 import app.linkpoint.quest.xr.ObjectBuyTap
+import app.linkpoint.quest.xr.ObjectDeleteArm
+import app.linkpoint.quest.xr.ObjectDeleteTap
 import app.linkpoint.quest.xr.ObjectTakeArm
 import app.linkpoint.quest.xr.ObjectTakeCopyArm
 import app.linkpoint.quest.xr.ObjectTakeCopyTap
 import app.linkpoint.quest.xr.ObjectTakeTap
 import app.linkpoint.quest.xr.PendingBuy
+import app.linkpoint.quest.xr.PendingDelete
 import app.linkpoint.quest.xr.PendingTake
+import app.linkpoint.quest.xr.DeleteNotice
+import app.linkpoint.quest.xr.DeleteTickOutcome
 import app.linkpoint.quest.xr.TakeNotice
 import app.linkpoint.quest.xr.TakeTickOutcome
 import app.linkpoint.quest.xr.buyNoticeLine
 import app.linkpoint.quest.xr.buyRefusal
 import app.linkpoint.quest.xr.buyVisible
 import app.linkpoint.quest.xr.classifyBuyNotice
+import app.linkpoint.quest.xr.deleteNoticeLine
+import app.linkpoint.quest.xr.deleteTickOutcome
+import app.linkpoint.quest.xr.deleteVisible
 import app.linkpoint.quest.xr.takeCopyVisible
 import app.linkpoint.quest.xr.takeNoticeLine
 import app.linkpoint.quest.xr.takeTickOutcome
@@ -1657,6 +1665,59 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var takeNotice: TakeNotice = TakeNotice.None
+
+    /**
+     * The delete arm on the inspector (M6 object delete,
+     * step 169 — docs/M6-OBJECT-DELETE.md): whether DELETE
+     * is latched and which object id is waiting for its
+     * confirming second tap. Loop-thread only, like the
+     * take arm: the first DELETE tap arms it, the second
+     * confirms and sends. BACK, REFRESH, closing the
+     * inspector, opening another object, or a fresh login
+     * disarm it — a refresh re-asks the properties, so an
+     * armed confirm must not outlive the ownership it was
+     * armed on.
+     */
+    private var deleteArm: ObjectDeleteArm = ObjectDeleteArm.EMPTY
+
+    /**
+     * The one delete in flight (M6 object delete, step 169
+     * — docs/M6-OBJECT-DELETE.md): the object + name +
+     * region handle the frame tick must match before the
+     * wearer is told the delete landed (the object leaving
+     * the live world snapshot, in the region the send went
+     * out in, while still connected). Volatile, like the
+     * pending take: the loop thread writes it (the DELETE
+     * tap that sends, and the frame tick that confirms or
+     * drops it) and the loop thread reads it (the tick,
+     * the inspector pixels), one volatile write swapping
+     * the whole record. A fresh login clears it — a new
+     * account never confirms the old one's delete. A
+     * delete in flight does not block a buy or a gift (and
+     * neither blocks it): the delete confirms on the
+     * snapshot, the others on their replies, so they cannot
+     * confuse each other. A take in flight on the same
+     * object at the same time is the one edge the tick
+     * cannot tell apart — both confirm on the same
+     * snapshot drop, because the grid sends no per-action
+     * reply.
+     */
+    @Volatile
+    private var pendingDelete: PendingDelete? = null
+
+    /**
+     * The last classified delete notice (M6 object delete,
+     * step 169): the confirmation of our own delete — the
+     * flat status line composes its text from this at
+     * render time (the buy notice's discipline). Volatile,
+     * like the pending delete: the loop thread writes it
+     * (the frame tick that confirms the delete) and reads
+     * it (the status line). None (no notice) is the empty
+     * state — the line reads "" and the take line stands
+     * alone. A fresh login clears it.
+     */
+    @Volatile
+    private var deleteNotice: DeleteNotice = DeleteNotice.None
 
     /**
      * The pay arm on the profile view (M6 pay, step 49):
@@ -5689,6 +5750,17 @@ class QuestVrActivity : Activity() {
                     // grid sends no reply.
                     takeCopyVisible = takeCopyVisible(entry, viewerSession?.agentUuid),
                     takeCopyPending = takeCopyArm.pendingId == id,
+                    // M6 step 169 — whether the wearer owns
+                    // this object (the DELETE button shows
+                    // then, in its own slot beside TAKE — the
+                    // take's rule, shared), whether the delete
+                    // arm is pending on it (the DELETE label
+                    // reads "DELETE?" then), and whether a
+                    // delete of it is in flight (DELETE dimmed
+                    // then).
+                    deleteVisible = deleteVisible(entry, viewerSession?.agentUuid),
+                    deletePending = deleteArm.pendingId == id,
+                    deleteInFlight = pendingDelete?.objectId == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -8039,7 +8111,7 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid))) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid))) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
                 ObjectInspectPanelHit.Hide -> {
@@ -8082,6 +8154,12 @@ class QuestVrActivity : Activity() {
                         // the take-copy arm disarms with the
                         // tap.
                         takeCopyArm = takeCopyArm.disarm()
+                        // M6 step 169 — a refresh re-asks the
+                        // properties, so an armed confirm must
+                        // not outlive the ownership it was
+                        // armed on: the delete arm disarms with
+                        // the tap.
+                        deleteArm = deleteArm.disarm()
                         refreshObjectInspect()
                     }
                 }
@@ -8099,6 +8177,11 @@ class QuestVrActivity : Activity() {
                     val id = inspectObjectId
                     val entry = id?.let { objectInspect.entryFor(it) }
                     if (id != null && entry != null && takeCopyVisible(entry, viewerSession?.agentUuid)) takeCopyFromInspect(id, entry)
+                }
+                ObjectInspectPanelHit.Delete -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null && deleteVisible(entry, viewerSession?.agentUuid)) deleteFromInspect(id, entry)
                 }
                 ObjectInspectPanelHit.Pay -> {
                     val id = inspectObjectId
@@ -14882,6 +14965,10 @@ class QuestVrActivity : Activity() {
         // take-copy arm never carries a pending confirm
         // into another object's inspector.
         takeCopyArm = takeCopyArm.disarm()
+        // M6 step 169 — a new object is a new arm: the
+        // delete arm never carries a pending confirm into
+        // another object's inspector.
+        deleteArm = deleteArm.disarm()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -15031,6 +15118,46 @@ class QuestVrActivity : Activity() {
                 takeNotice = TakeNotice.Confirmed(pending.name)
                 runOnUiThread {
                     showTakeOnInspect(takeNotice, pending.objectId)
+                    renderStatus()
+                }
+            }
+        }
+    }
+
+    /**
+     * Confirms or drops a delete in flight (M6 object
+     * delete, step 169 — docs/M6-OBJECT-DELETE.md) —
+     * frame-loop thread, on the frame loop's `onFrameTick`
+     * hook, beside the take tick. The grid sends no reply
+     * for a delete, so the tick watches the live world
+     * snapshot: the sim's derez drops the object id, and
+     * the drop is the confirmation — but only while still
+     * connected in the region the send went out in. A
+     * region change or a dropped connection drops the
+     * pending delete silently instead: the new region's
+     * snapshot never carries the old id, and a stale
+     * snapshot confirms nothing. A confirmed delete writes
+     * its notice (the flat status line reads it at render
+     * time) and, when the inspector is still open on the
+     * object, its status line too — the UI-thread rewrite
+     * is the buy confirmation's idiom.
+     */
+    private fun onDeleteTick() {
+        val pending = pendingDelete ?: return
+        val connected = regionConnect?.state == RegionConnectState.CONNECTED
+        val regionMatches = regionConnect?.region?.regionHandle == pending.regionHandle
+        val snapshotHasObject = viewerSession?.snapshotProvider?.snapshot()?.objects
+            ?.any { it.fullId == pending.objectId } ?: false
+        when (deleteTickOutcome(pending, snapshotHasObject, connected, regionMatches)) {
+            DeleteTickOutcome.None -> return
+            DeleteTickOutcome.Dropped -> {
+                pendingDelete = null
+            }
+            DeleteTickOutcome.Confirmed -> {
+                pendingDelete = null
+                deleteNotice = DeleteNotice.Confirmed(pending.name)
+                runOnUiThread {
+                    showDeleteOnInspect(deleteNotice, pending.objectId)
                     renderStatus()
                 }
             }
@@ -15478,6 +15605,8 @@ class QuestVrActivity : Activity() {
         takeArm = takeArm.disarm()
         // M6 step 168 — the take-copy arm goes with the view.
         takeCopyArm = takeCopyArm.disarm()
+        // M6 step 169 — the delete arm goes with the view.
+        deleteArm = deleteArm.disarm()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -15679,6 +15808,62 @@ class QuestVrActivity : Activity() {
                 }
                 takeCopyArm = takeCopyArm.disarm()
                 inspectStatus = "COPY SENT"
+                inspectStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Deletes the open inspector's object into the trash
+     * (M6 object delete, step 169 —
+     * docs/M6-OBJECT-DELETE.md) — loop thread. The take's
+     * shape: one delete in flight at a time ("DELETE IN
+     * FLIGHT" while one stands), the arm's first tap reads
+     * "DELETE — TAP AGAIN", the confirm resolves the local
+     * id fresh from the live snapshot — "OBJECT GONE" when
+     * the snapshot no longer carries it — sends through
+     * `deleteObject`, "NOT CONNECTED" when the send has
+     * nowhere to go and the arm staying armed, then records
+     * the pending delete, disarms and says "DELETING...".
+     * A send with nowhere to go (not connected) stays
+     * armed too. The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may call it.
+     */
+    private fun deleteFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        if (pendingDelete != null) {
+            inspectStatus = "DELETE IN FLIGHT"
+            inspectStatusError = true
+            return
+        }
+        val (arm, tap) = deleteArm.tap(objectId)
+        deleteArm = arm
+        when (tap) {
+            ObjectDeleteTap.NotArmed -> return
+            is ObjectDeleteTap.FirstTap -> {
+                inspectStatus = "DELETE — TAP AGAIN"
+                inspectStatusError = false
+            }
+            is ObjectDeleteTap.Confirm -> {
+                val regionHandle = regionConnect?.region?.regionHandle
+                val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+                    ?.firstOrNull { it.fullId == objectId }?.localId
+                if (localId == null || regionHandle == null) {
+                    inspectStatus = "OBJECT GONE"
+                    inspectStatusError = true
+                    return
+                }
+                val sent = regionConnect?.deleteObject(
+                    localId,
+                    groupId = activeGroup.activeId ?: UUID(0, 0),
+                ) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                pendingDelete = PendingDelete(objectId, entry.name, regionHandle)
+                deleteArm = deleteArm.disarm()
+                inspectStatus = "DELETING..."
                 inspectStatusError = false
             }
         }
@@ -17741,6 +17926,23 @@ class QuestVrActivity : Activity() {
     private fun showTakeOnInspect(notice: TakeNotice, objectId: UUID) {
         if (!inspectOpen || inspectObjectId != objectId) return
         inspectStatus = takeNoticeLine(notice) ?: ""
+        inspectStatusError = false
+    }
+
+    /**
+     * Writes a classified delete notice onto the object
+     * inspector's status line (M6, step 169) — UI thread
+     * only. Only when the inspector is open on the object
+     * the notice names: a confirmation landing while
+     * another object's inspector is up (or none is) stays
+     * on the flat status line only, never on the wrong
+     * object's view. The name rides the pending delete (the
+     * name as the wearer saw it when they confirmed), so
+     * no lookup is needed.
+     */
+    private fun showDeleteOnInspect(notice: DeleteNotice, objectId: UUID) {
+        if (!inspectOpen || inspectObjectId != objectId) return
+        inspectStatus = deleteNoticeLine(notice) ?: ""
         inspectStatusError = false
     }
 
@@ -20068,6 +20270,11 @@ class QuestVrActivity : Activity() {
         // view (a copy already sent has no in-flight record
         // to keep — the send was the event).
         takeCopyArm = takeCopyArm.disarm()
+        // M6 step 169 — the delete arm goes with the view
+        // (a delete in flight, already sent, is untouched —
+        // its confirmation still lands on the flat status
+        // line from the frame tick).
+        deleteArm = deleteArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // The pay arm goes with the profile (M6 step 49) —
@@ -20713,6 +20920,7 @@ class QuestVrActivity : Activity() {
             payLine() +
             buyLine() +
             takeLine() +
+            deleteLine() +
             objectPayLine() +
             chatLine() +
             imLine() +
@@ -21059,6 +21267,19 @@ class QuestVrActivity : Activity() {
      */
     private fun takeLine(): String {
         val line = takeNoticeLine(takeNotice) ?: return ""
+        return " — $line"
+    }
+
+    /**
+     * " — DELETED Oak Table" after a delete confirms (M6
+     * object delete, step 169 — docs/M6-OBJECT-DELETE.md),
+     * or "" with no delete notice — the buy line's
+     * discipline: the line stands until the next notice or
+     * a fresh login — a delete is account history, not a
+     * momentary event.
+     */
+    private fun deleteLine(): String {
+        val line = deleteNoticeLine(deleteNotice) ?: return ""
         return " — $line"
     }
 
@@ -21951,7 +22172,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -22876,6 +23097,15 @@ class QuestVrActivity : Activity() {
                         // account never confirms the old
                         // one's copy.
                         takeCopyArm = takeCopyArm.disarm()
+                        // A delete in flight and its notice go
+                        // with it too (M6 step 169): a new
+                        // account never confirms the old one's
+                        // delete, and the delete arm disarms
+                        // with the inspector — the inspector
+                        // itself closes with the panel above.
+                        pendingDelete = null
+                        deleteNotice = DeleteNotice.None
+                        deleteArm = deleteArm.disarm()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

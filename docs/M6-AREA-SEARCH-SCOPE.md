@@ -1,6 +1,6 @@
 # M6 step 144 — the Area Search scope: child prims + attachments from VR
 
-Dec 8, 2026 (remote TBD). The named later chunk from
+Dec 8, 2026 (remote 38da7aa945d564568c04c7e632c079bcab9715a3). The named later chunk from
 docs/M6-AREA-SEARCH.md "What is NOT here": "No root-only
 toggle: the roots pass is fixed, Firestorm's default —
 attachments are children, so they never list. An

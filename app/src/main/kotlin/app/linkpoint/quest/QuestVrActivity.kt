@@ -532,6 +532,15 @@ import app.linkpoint.quest.xr.LOGIN_PREFILL_GRID_KEY
 import app.linkpoint.quest.xr.LOGIN_PREFILL_USERNAME_KEY
 import app.linkpoint.quest.xr.loginPrefillFor
 import app.linkpoint.quest.xr.loginPrefillToSave
+import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
+import app.linkpoint.quest.xr.savedAccountsWithLogin
+import app.linkpoint.quest.xr.serializeSavedAccounts
+import app.linkpoint.quest.xr.parseSavedAccountEntries
+import app.linkpoint.quest.xr.restoredSavedAccounts
+import app.linkpoint.quest.xr.SavedAccountsPanelLayout
+import app.linkpoint.quest.xr.SavedAccountsPanelState
+import app.linkpoint.quest.xr.SavedAccountsHit
+import app.linkpoint.quest.xr.renderSavedAccountsPanelPixels
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.CHAT_FALLBACK_SENDER
@@ -1178,6 +1187,41 @@ class QuestVrActivity : Activity() {
     /** The capture view's status line (M5 step 4) — loop-thread only, like the view flag above. */
     private var captureStatus: String = ""
     private var captureStatusError: Boolean = false
+
+    /**
+     * The saved accounts (M6 step 165 —
+     * docs/M6-SAVED-ACCOUNTS.md): the logins this shell has
+     * made, newest first — the first is always the last
+     * login, the same pair the form opens on. Volatile: the
+     * UI thread writes it (a successful login moves its
+     * pair to the front) while the pixels provider reads it
+     * on the loop thread, and the list is an immutable
+     * value, so one volatile write swaps the whole list —
+     * no torn reads. Loaded once in onCreate, never cleared
+     * on a fresh login: the list IS the record across
+     * logins, and a fresh login only adds to it.
+     */
+    @Volatile
+    private var savedAccounts: List<LoginPrefill> = emptyList()
+
+    /**
+     * Whether the panel shows the saved-accounts picker
+     * instead of the form (M6 step 165). Volatile: the frame
+     * loop thread reads it (the pixels provider) while the
+     * UI thread writes it; the loop thread also writes it
+     * (a row tap or BACK) so the next frame's pixels switch
+     * at once. The picker is a sub-view of the login form —
+     * it replaces the form while open, and BACK returns to
+     * it; the pixel cache is loop-thread only, like the
+     * capture view.
+     */
+    @Volatile
+    var accountsOpen: Boolean = false
+        private set
+
+    /** The last accounts-picker pixels rendered + the state they were rendered from (M6 step 165). */
+    private var lastAccountsPixels: ByteArray? = null
+    private var lastAccountsState: SavedAccountsPanelState? = null
 
     /**
      * The last presence the world scene reported (M5 social,
@@ -4790,6 +4834,38 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The saved accounts (M6 step 165 —
+     * docs/M6-SAVED-ACCOUNTS.md): the logins this shell has
+     * made, newest first, so a wearer with more than one
+     * avatar — or one avatar on more than one grid — picks
+     * it from the ACCOUNTS picker instead of retyping it.
+     * One file, one key, the whole list as one serialized
+     * text (see [serializeSavedAccounts]) — the list is
+     * device-wide, not per-account: it IS the accounts. A
+     * missing key, a blank value, or a value that parses
+     * to nothing loads as no accounts.
+     */
+    private fun loadSavedAccounts(): List<LoginPrefill> {
+        val raw = getSharedPreferences(SAVED_ACCOUNTS_PREFS, Context.MODE_PRIVATE)
+            .getString(SAVED_ACCOUNTS_KEY, null) ?: return emptyList()
+        return restoredSavedAccounts(parseSavedAccountEntries(raw))
+    }
+
+    /**
+     * Persist the saved accounts (M6 step 165): the whole
+     * list — this login's pair at the front plus the prior
+     * ones already merged — newest 5, written through on
+     * every successful login, so a crash loses nothing and
+     * the next launch re-reads exactly what this one
+     * recorded. The password is never in this file.
+     */
+    private fun saveSavedAccounts(accounts: List<LoginPrefill>) {
+        getSharedPreferences(SAVED_ACCOUNTS_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(SAVED_ACCOUNTS_KEY, serializeSavedAccounts(accounts))
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4848,6 +4924,9 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the remembered login pair (M6 step 164). */
         private const val LOGIN_PREFS = "linkpoint_quest_login"
+
+        /** SharedPreferences file for the saved accounts (M6 step 165). */
+        private const val SAVED_ACCOUNTS_PREFS = "linkpoint_quest_saved_accounts"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -5028,6 +5107,11 @@ class QuestVrActivity : Activity() {
         userField.setText(loginPrefill.username)
         gridField.setText(loginPrefill.grid)
         refreshFormSnapshot()
+        // The saved accounts (M6 step 165): the logins this
+        // shell has made, newest first — the picker reads
+        // them live each frame, so they load once here and
+        // stand until a successful login adds to them.
+        savedAccounts = loadSavedAccounts()
 
         setContentView(root)
         renderStatus()
@@ -5112,6 +5196,11 @@ class QuestVrActivity : Activity() {
      * 4) it shows the capture settings' pixels instead, with
      * their own cache. The capture view wins over the keyboard:
      * opening it closes the keyboard, and vice versa. While the
+     * saved-accounts picker is up (M6 step 165) it shows the
+     * saved logins' pixels instead, with their own cache — the
+     * same discipline as the capture view: opening it closes
+     * the keyboard, and a row tap fills the form and returns to
+     * it. While the
      * chat view is up (M6 step 2) it shows the chat log + the
      * composer's pixels instead, with their own cache — the
      * keyboard, opened from the composer's box, types the chat
@@ -5148,6 +5237,25 @@ class QuestVrActivity : Activity() {
             )
             lastCapturePixels = pixels
             lastCaptureState = state
+            return pixels
+        }
+        if (accountsOpen) {
+            // The saved-accounts picker (M6 step 165): the
+            // shell's saved logins, newest first, read live
+            // each frame, so a login landing while the view
+            // is open fills its rows at once. Five accounts
+            // fit the nine rows, so there is no page to clamp.
+            val state = SavedAccountsPanelState(
+                accounts = savedAccounts,
+                hover = hover,
+            )
+            val cached = lastAccountsPixels
+            if (cached != null && lastAccountsState == state) return cached
+            val pixels = renderSavedAccountsPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastAccountsPixels = pixels
+            lastAccountsState = state
             return pixels
         }
         val keyboardField = keyboardField
@@ -11784,6 +11892,36 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The saved-accounts picker (M6 step 165): the
+        // shell's saved logins, newest first — a tap on a row
+        // fills the form with that account's grid + avatar
+        // name and returns to the form view, where LOG IN
+        // sends it; the row never logs in by itself. A tap on
+        // an empty row (past the last saved account) does
+        // nothing — the row index resolves against the list,
+        // never past it. BACK returns to the form view
+        // without filling anything in.
+        if (accountsOpen && keyboardField == null) {
+            val hit = SavedAccountsPanelLayout.hitAt(click.u, click.v) ?: return
+            when (hit) {
+                is SavedAccountsHit.AccountRow -> {
+                    savedAccounts.getOrNull(hit.index)?.let { account ->
+                        accountsOpen = false
+                        runOnUiThread {
+                            userField.setText(account.username)
+                            userField.setSelection(account.username.length)
+                            gridField.setText(account.grid)
+                            gridField.setSelection(account.grid.length)
+                            loginStatusView.text = "FILLED IN ${account.username.uppercase()}"
+                            formStatusError = false
+                            refreshFormSnapshot()
+                        }
+                    }
+                }
+                SavedAccountsHit.Back -> accountsOpen = false
+            }
+            return
+        }
         val keyboardField = keyboardField
         if (keyboardField != null) {
             val key = VrKeyboardLayout.keyAt(click.u, click.v, keyboard.symbols) ?: return
@@ -12971,6 +13109,10 @@ class QuestVrActivity : Activity() {
                 // CAPTURE does its work below, on the loop thread
                 // — the view switch shows on the next frame.
                 LoginFormField.CAPTURE -> {}
+                // ACCOUNTS does its work below, on the loop thread
+                // too (M6 step 165) — the picker switch shows on
+                // the next frame.
+                LoginFormField.ACCOUNTS -> {}
                 // CHAT is unreachable here — fieldAt never returns
                 // it (zero rect, not a form hit) — but the enum
                 // exhaustive `when` needs the branch.
@@ -13158,6 +13300,17 @@ class QuestVrActivity : Activity() {
             this.keyboardField = null
             keyboard.reset()
             captureStatus = ""
+        }
+        // ACCOUNTS opens the saved-accounts picker on the next
+        // frame (M6 step 165) — the panel switches from the form
+        // to the saved logins, and the keyboard closes if it was
+        // up. The capture view is never open here (its branch
+        // returns first), so the two sub-views never show
+        // together and the picker opens clean.
+        if (field == LoginFormField.ACCOUNTS) {
+            this.accountsOpen = true
+            this.keyboardField = null
+            keyboard.reset()
         }
     }
 
@@ -21006,6 +21159,12 @@ class QuestVrActivity : Activity() {
                     // 4) — the toggles stand, the view just closes.
                     captureOpen = false
                     captureStatus = ""
+                    // The saved-accounts picker goes with the panel
+                    // too (M6 step 165) — the list stands (it is
+                    // stored, not panel state), the view just
+                    // closes, so a later re-enter starts on the
+                    // form.
+                    accountsOpen = false
                     // The radar's range state goes with it too (M6
                     // step 28) — the coarse feed stands, the range
                     // resets to the nearby view.
@@ -21191,6 +21350,10 @@ class QuestVrActivity : Activity() {
                             // on the form, the toggles stand.
                             captureOpen = false
                             captureStatus = ""
+                            // A fresh panel is a fresh accounts
+                            // picker too (M6 step 165) — a re-enter
+                            // starts on the form, the list stands.
+                            accountsOpen = false
                             if (panel != null && viewerSession == null) {
                                 panel.show()
                             }
@@ -21527,6 +21690,18 @@ class QuestVrActivity : Activity() {
                         // launch opens on this grid + avatar name.
                         // The password is never stored.
                         saveLoginPrefill(request.gridKey, request.username)
+                        // The login joins the saved accounts now
+                        // (M6 step 165 — docs/M6-SAVED-ACCOUNTS.md):
+                        // the pair moves to the front of the
+                        // picker's list, so the next launch offers
+                        // it first — and the picker closes with
+                        // the form, a picker from the old login
+                        // never riding into the new one.
+                        savedAccounts = savedAccountsWithLogin(
+                            savedAccounts, request.gridKey, request.username,
+                        )
+                        saveSavedAccounts(savedAccounts)
+                        accountsOpen = false
                         // A fresh login is a fresh chat log (M6
                         // chat, step 1 — docs/M6-CHAT.md): a new
                         // region is a new conversation.

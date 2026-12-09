@@ -334,6 +334,18 @@ import app.linkpoint.quest.xr.loginPrefillToSave
 import app.linkpoint.quest.xr.prefillGridFor
 import app.linkpoint.quest.xr.prefillUsernameFor
 import app.linkpoint.quest.xr.renderLoginFormPixels
+import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
+import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
+import app.linkpoint.quest.xr.savedAccountLabel
+import app.linkpoint.quest.xr.savedAccountsWithLogin
+import app.linkpoint.quest.xr.serializeSavedAccount
+import app.linkpoint.quest.xr.serializeSavedAccounts
+import app.linkpoint.quest.xr.parseSavedAccountEntries
+import app.linkpoint.quest.xr.restoredSavedAccounts
+import app.linkpoint.quest.xr.SavedAccountsPanelLayout
+import app.linkpoint.quest.xr.SavedAccountsPanelState
+import app.linkpoint.quest.xr.SavedAccountsHit
+import app.linkpoint.quest.xr.renderSavedAccountsPanelPixels
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardKey
@@ -39677,6 +39689,153 @@ fun main(args: Array<String>) {
         val saved = loginPrefillToSave("aditi", "Pyn Resident")
         loginPrefillFor(saved.grid, saved.username) == saved &&
             loginPrefillFor(saved.grid, saved.username) == LoginPrefill("aditi", "Pyn Resident")
+    }
+
+    // --- 219. M6, the saved accounts picker, step 165
+    // (docs/M6-SAVED-ACCOUNTS.md): the logins this shell has
+    // made, newest first — five pairs, most-recent first — so
+    // a wearer with more than one avatar, or one avatar on
+    // more than one grid, picks it from the ACCOUNTS picker
+    // instead of retyping it. A successful login moves its
+    // pair to the front (a re-login moves it to the top
+    // instead of duplicating it); the list persists as one
+    // `|`-separated line per account, arrival order, the
+    // username base64'd; the form still opens on the last
+    // pair, and the password is never stored.
+    check("a first login starts the saved accounts with itself first") {
+        savedAccountsWithLogin(emptyList(), "agni", "Pyn Resident") ==
+            listOf(LoginPrefill("agni", "Pyn Resident"))
+    }
+    check("a second login goes first and the first stays second") {
+        val accounts = savedAccountsWithLogin(
+            savedAccountsWithLogin(emptyList(), "agni", "Pyn Resident"),
+            "osgrid", "Test User",
+        )
+        accounts == listOf(
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("agni", "Pyn Resident"),
+        )
+    }
+    check("a re-login moves its pair to the top instead of duplicating it") {
+        val accounts = savedAccountsWithLogin(
+            savedAccountsWithLogin(
+                savedAccountsWithLogin(emptyList(), "agni", "Pyn Resident"),
+                "osgrid", "Test User",
+            ),
+            "agni", "Pyn Resident",
+        )
+        accounts == listOf(
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("osgrid", "Test User"),
+        )
+    }
+    check("the same name in a different case does not fork the saved list") {
+        val accounts = savedAccountsWithLogin(
+            savedAccountsWithLogin(emptyList(), "agni", "Pyn Resident"),
+            "agni", "pyn resident",
+        )
+        accounts.size == 1 && accounts[0].username == "pyn resident"
+    }
+    check("the same name on a different grid is a different saved account") {
+        val accounts = savedAccountsWithLogin(
+            savedAccountsWithLogin(emptyList(), "agni", "Pyn Resident"),
+            "aditi", "Pyn Resident",
+        )
+        accounts.size == 2 && accounts[0] == LoginPrefill("aditi", "Pyn Resident")
+    }
+    check("the saved accounts cap at five and drop the oldest") {
+        val accounts = listOf(
+            "agni" to "First One", "aditi" to "Second One",
+            "osgrid" to "Third One", "kitely" to "Fourth One",
+            "mock" to "Fifth One", "agni" to "Sixth One",
+        ).fold(emptyList<LoginPrefill>()) { list, (grid, name) ->
+            savedAccountsWithLogin(list, grid, name)
+        }
+        accounts.size == SAVED_ACCOUNTS_CAP && SAVED_ACCOUNTS_CAP == 5 &&
+            accounts[0] == LoginPrefill("agni", "Sixth One") &&
+            accounts.none { it.username == "First One" }
+    }
+    check("a blank username records no saved account") {
+        savedAccountsWithLogin(emptyList(), "agni", "") == emptyList<LoginPrefill>() &&
+            savedAccountsWithLogin(emptyList(), "agni", "   ") == emptyList<LoginPrefill>()
+    }
+    check("a saved login on an unknown grid stores as agni") {
+        savedAccountsWithLogin(emptyList(), "foobar", "Pyn Resident") ==
+            listOf(LoginPrefill("agni", "Pyn Resident"))
+    }
+    check("the saved account row reads name @ grid") {
+        savedAccountLabel(LoginPrefill("agni", "Pyn Resident")) == "Pyn Resident @ agni" &&
+            savedAccountLabel(LoginPrefill("osgrid", "Test User")) == "Test User @ osgrid"
+    }
+    check("the saved accounts store key is accounts") {
+        SAVED_ACCOUNTS_KEY == "accounts"
+    }
+    check("saved accounts serialize and parse back in order, newest first") {
+        val accounts = listOf(
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("agni", "Pyn Resident"),
+        )
+        val stored = serializeSavedAccounts(accounts)
+        restoredSavedAccounts(parseSavedAccountEntries(stored)) == accounts
+    }
+    check("a saved account serializes as grid | base64 name") {
+        serializeSavedAccount(LoginPrefill("agni", "Pyn Resident")) ==
+            "agni|" + java.util.Base64.getEncoder()
+                .encodeToString("Pyn Resident".toByteArray(Charsets.UTF_8))
+    }
+    check("a malformed stored line is dropped and the good accounts stand") {
+        val stored = "agni|" + java.util.Base64.getEncoder()
+            .encodeToString("Pyn Resident".toByteArray(Charsets.UTF_8)) +
+            "\nnot-a-line\nosgrid|!!!not-base64!!!\n" +
+            "kitely|" + java.util.Base64.getEncoder()
+            .encodeToString("".toByteArray(Charsets.UTF_8))
+        parseSavedAccountEntries(stored) == listOf(LoginPrefill("agni", "Pyn Resident"))
+    }
+    check("a blank stored list parses to no accounts, and a long one caps at five") {
+        parseSavedAccountEntries("") == emptyList<LoginPrefill>() &&
+            parseSavedAccountEntries("   ") == emptyList<LoginPrefill>() &&
+            restoredSavedAccounts(
+                (1..7).map { LoginPrefill("agni", "User $it") },
+            ).size == SAVED_ACCOUNTS_CAP
+    }
+    check("the accounts picker hitAt maps rows and BACK, and nothing else") {
+        val row0 = SavedAccountsPanelLayout.hitAt(0.5f, 0.1211f)
+        val back = SavedAccountsPanelLayout.hitAt(0.5f, 0.8086f)
+        row0 == SavedAccountsHit.AccountRow(0) &&
+            back == SavedAccountsHit.Back &&
+            SavedAccountsPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            SavedAccountsPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("the accounts picker render draws rows bright and the empty state dim") {
+        val filled = renderSavedAccountsPanelPixels(
+            SavedAccountsPanelState(
+                accounts = listOf(
+                    LoginPrefill("agni", "Pyn Resident"),
+                    LoginPrefill("osgrid", "Test User"),
+                ),
+            ),
+            1024, 512,
+        )
+        val empty = renderSavedAccountsPanelPixels(
+            SavedAccountsPanelState(),
+            1024, 512,
+        )
+        filled.size == 1024 * 512 * 4 && empty.size == 1024 * 512 * 4 &&
+            formCount(filled, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
+            formCount(empty, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(empty, 1024, 48, 48, 928, 28, 235, 240, 245) == 0
+    }
+    check("the login form gains ACCOUNTS top-left, the CAPTURE button's mirror") {
+        LoginFormField.ACCOUNTS in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.ACCOUNTS) == "ACCOUNTS" &&
+            LoginFormLayout.rect(LoginFormField.ACCOUNTS) ==
+            PanelRect(0.0234f, 0.0234f, 0.1172f, 0.0625f) &&
+            LoginFormLayout.fieldAt(0.0819f, 0.0547f) == LoginFormField.ACCOUNTS
+    }
+    check("the login form render draws the ACCOUNTS button teal") {
+        val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val (x, y, _, _) = formRectPx(LoginFormLayout.accountsButton, 1024, 512)
+        formIs(formPx(pixels, 1024, x + 3, y + 2), 45, 212, 191)
     }
 
     println()

@@ -1,6 +1,6 @@
 # M6 step 171 — mark derendered objects in Area Search results
 
-Dec 9, 2026 (remote —). The step-150 doc's named
+Dec 9, 2026 (remote befe72541e0846bf2b35a1bae9a8ad7a7baabeac). The step-150 doc's named
 non-goal, closed: the objects list marked a hidden row
 " (HIDDEN)" and dimmed it, but a search hit for the
 same object read like any other row — the wearer who

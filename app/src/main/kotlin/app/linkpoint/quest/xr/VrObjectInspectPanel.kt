@@ -60,6 +60,16 @@ import kotlin.math.max
  * tall in a 28 px pitch, so 14 px of air stays between
  * baselines — the re-pitch is a layout decision, not a squeeze.
  *
+ * Step 150 (docs/M6-OBJECT-DERENDER.md) adds HIDE / SHOW in
+ * the title row — the friends list's SEARCH geometry, top
+ * right, because the band below is full (REFRESH / BUY /
+ * PAY) and no existing rect moves for it: a tap hides the
+ * object for the rest of the session (the base's derender,
+ * local only), and the button reads SHOW while it is hidden,
+ * so the inspector is the way to show it again. The button
+ * draws only while a record stands — without one there is
+ * no object to hide.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -128,9 +138,15 @@ data class ObjectInspectPanelState(
     val payVisible: Boolean = false,
     /** While a payment to this object is in flight (M6 step 109 — PAY dimmed then). */
     val payInFlight: Boolean = false,
+    /**
+     * While this session derendered this object (M6 step
+     * 150 — the HIDE button reads SHOW then, so the
+     * inspector is the way to show it again).
+     */
+    val hidden: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), or BUY (M6 step 95). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), or HIDE (M6 step 150). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -160,6 +176,17 @@ sealed interface ObjectInspectPanelHit {
      * dimmed while a payment to this object is in flight.
      */
     object Pay : ObjectInspectPanelHit
+    /**
+     * HIDE / SHOW — hides this object for the rest of the
+     * session, or shows it again (M6 step 150): the
+     * base's derender / underender, local only — no wire
+     * rides the tap, the world sync stops drawing the id
+     * on its next sync. Drawn only while a record stands
+     * ([ObjectInspectPanelState.entry] != null); the label
+     * reads HIDE while the object shows and SHOW while it
+     * is hidden.
+     */
+    object Hide : ObjectInspectPanelHit
 }
 
 /**
@@ -274,6 +301,19 @@ object ObjectInspectPanelLayout {
     val payButtonThird = PanelRect(0.6665f, 0.8594f, 0.2864f, 0.0625f)
 
     /**
+     * HIDE / SHOW — top-right in the title row (M6 step
+     * 150): the friends list's SEARCH geometry (M6 step
+     * 117: 192×32 px at x 784..976, y 16..48) — the band
+     * below is full (REFRESH / BUY / PAY), so the hide
+     * lives where the lists' SEARCH lives, beside the
+     * centred title, never over it (the title, "OBJECT",
+     * ends well left of it). Drawn only while a record
+     * stands; the label reads HIDE while the object
+     * shows and SHOW while it is hidden.
+     */
+    val hideButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
+
+    /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK is checked first — the rects do not overlap, so
@@ -288,11 +328,15 @@ object ObjectInspectPanelLayout {
      * takes the right third, BUY the middle, REFRESH the
      * left; while PAY shows alone, it takes BUY's right
      * half and REFRESH the left; while it hides, the band
-     * is as before. A non-finite UV is no hit, never a crash.
+     * is as before. [hideVisible] is whether a record
+     * stands: while it hides, the title-row button is not
+     * drawn and a tap there is no hit. A non-finite UV is
+     * no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
+        if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
         if (buyVisible && payVisible) {
             if (payButtonThird.contains(u, v)) return ObjectInspectPanelHit.Pay
             if (buyButtonThird.contains(u, v)) return ObjectInspectPanelHit.Buy
@@ -571,6 +615,32 @@ fun renderObjectInspectPanelPixels(
         }
         val payY = py2 + (ph2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "PAY", valueScale, px2 + pw2 / 2, payY, BUTTON_TEXT)
+    }
+
+    // HIDE / SHOW (M6 step 150): top-right in the title
+    // row, the friends list's SEARCH geometry — drawn only
+    // while a record stands. Teal while idle, the hover
+    // fill + outline on hover; the label reads HIDE while
+    // the object shows and SHOW while it is hidden, so the
+    // button always names what the tap will do.
+    if (entry != null) {
+        val (hx2, hy2, hw2, hh2) = intArrayOf(
+            (ObjectInspectPanelLayout.hideButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.hideButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.hideButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.hideButton.h * height).toInt(),
+        )
+        val hideHovered = state.hover?.let { ObjectInspectPanelLayout.hideButton.contains(it.u, it.v) } ?: false
+        val hideFill = if (hideHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, hx2, hy2, hw2, hh2, hideFill)
+        if (hideHovered) {
+            drawRectOutline(pixels, width, height, hx2, hy2, hw2, hh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val hideY = hy2 + (hh2 - 7 * valueScale) / 2
+        drawTextCentred(
+            pixels, width, height, if (state.hidden) "SHOW" else "HIDE",
+            valueScale, hx2 + hw2 / 2, hideY, BUTTON_TEXT,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

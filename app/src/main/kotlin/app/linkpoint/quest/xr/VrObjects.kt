@@ -52,6 +52,15 @@ data class ObjectRow(
     val kind: String,
     val hoverText: String?,
     val distanceM: Float?,
+    /**
+     * True while this session derendered this object (M6
+     * step 150, docs/M6-OBJECT-DERENDER.md): the row reads
+     * "(HIDDEN)" and draws dim, so the wearer sees at a
+     * glance what is hidden — and a tap still opens the
+     * inspector, whose HIDE button reads SHOW then, so
+     * the list is the way back.
+     */
+    val hidden: Boolean = false,
 ) {
     /** Whether the row opens an inspector — a full id the shell actually has. */
     val inspectable: Boolean get() = fullId != null
@@ -116,8 +125,16 @@ fun objectsHeaderLine(counts: ObjectsCounts): String =
  * capped at [OBJECTS_MAX_ROWS], the flat screen's 300.
  * A child prim lists under its own world position (the
  * snapshot already composed it), not its parent's.
+ * [derendered] is this session's hidden full ids (M6 step
+ * 150): a listed row carries `hidden`, so it reads
+ * "(HIDDEN)" — hiding never removes a row from the list,
+ * the list is the way back.
  */
-fun objectRows(objects: List<SimObject>, selfPosition: FloatArray?): List<ObjectRow> {
+fun objectRows(
+    objects: List<SimObject>,
+    selfPosition: FloatArray?,
+    derendered: Set<UUID> = emptySet(),
+): List<ObjectRow> {
     val self = selfPosition?.takeIf { it.size >= 3 }
     val rows = ArrayList<ObjectRow>(min(objects.size, OBJECTS_MAX_ROWS))
     for (obj in objects) {
@@ -136,6 +153,7 @@ fun objectRows(objects: List<SimObject>, selfPosition: FloatArray?): List<Object
             kind = objectKindLabel(obj),
             hoverText = obj.text?.takeIf { it.isNotBlank() },
             distanceM = distance,
+            hidden = obj.fullId != null && obj.fullId in derendered,
         )
     }
     rows.sortWith(
@@ -170,16 +188,18 @@ fun objectsPageDown(page: Int, rowCount: Int): Int =
  * pitch leaves no second line). No hover text reads without
  * the quotes; no distance yet reads without the distance —
  * a missing fact reads as absent, never as a guessed
- * "0 m". The size the flat screen's supporting line also
- * carries is not here: the one-line row has no room for
- * it, and the inspector (the row's tap target) does not
- * show it either — a size line is a later chunk if the
- * wearer asks for it.
+ * "0 m". A hidden row (M6 step 150) reads " (HIDDEN)" at
+ * the end, so the wearer sees at a glance what is hidden.
+ * The size the flat screen's supporting line also carries
+ * is not here: the one-line row has no room for it, and the
+ * inspector (the row's tap target) does not show it either
+ * — a size line is a later chunk if the wearer asks for it.
  */
 fun objectRowText(row: ObjectRow): String {
     val sb = StringBuilder()
     sb.append(row.kind).append(" #").append(row.localId)
     row.hoverText?.let { sb.append(" \"").append(it).append("\"") }
     row.distanceM?.let { sb.append(" - ").append(it.toInt()).append(" m") }
+    if (row.hidden) sb.append(" (HIDDEN)")
     return sb.toString()
 }

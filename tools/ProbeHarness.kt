@@ -463,6 +463,9 @@ import app.linkpoint.quest.xr.TELEPORT_ARRIVAL_TIMEOUT_MS
 import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
 import app.linkpoint.quest.xr.TeleportRetryRequest
 import app.linkpoint.quest.xr.TeleportRetryState
+import app.linkpoint.quest.xr.VrDerender
+import app.linkpoint.quest.xr.derenderStatusLine
+import app.linkpoint.quest.xr.underenderStatusLine
 import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.teleportHistoryPageCount
@@ -37257,6 +37260,202 @@ fun main(args: Array<String>) {
             rc.state == RegionConnectState.FAILED
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 204. M6, step 150 — derender an object from VR
+    // (docs/M6-OBJECT-DERENDER.md): the base's DerenderStore
+    // rule, session-only — a listed full id never reaches the
+    // draw list, the inspector's HIDE button toggles it, the
+    // objects list marks it "(HIDDEN)" and dims it, and a
+    // fresh login starts empty. No wire rides the tap; the
+    // hide lands within one 500 ms sync interval, and a
+    // re-rezzed copy (a new UUID) is not derendered.
+    check("derender adds an id and isDerendered answers it") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val one = VrDerender.EMPTY.derender(id)
+        VrDerender.EMPTY.count == 0 && !VrDerender.EMPTY.isDerendered(id) &&
+            one.count == 1 && one.isDerendered(id) && one.ids == setOf(id) &&
+            // The empty value never mutates under a derender.
+            VrDerender.EMPTY.count == 0
+    }
+    check("derendering twice is idempotent") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val once = VrDerender.EMPTY.derender(id)
+        val twice = once.derender(id)
+        twice == once && twice.count == 1
+    }
+    check("underender removes a derendered id") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val other = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val two = VrDerender.EMPTY.derender(id).derender(other)
+        val one = two.underender(id)
+        one.count == 1 && !one.isDerendered(id) && one.isDerendered(other) &&
+            one.underender(other) == VrDerender.EMPTY
+    }
+    check("underender of an absent id is a no-op") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val absent = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        VrDerender.EMPTY.underender(absent) == VrDerender.EMPTY &&
+            VrDerender.EMPTY.derender(id).underender(absent).isDerendered(id)
+    }
+    check("clear empties the set") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        VrDerender.EMPTY.derender(id).clear() == VrDerender.EMPTY &&
+            VrDerender.EMPTY.clear() == VrDerender.EMPTY
+    }
+    check("snapshot lists the derendered ids") {
+        val first = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val second = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val set = VrDerender.EMPTY.derender(first).derender(second)
+        set.snapshot() == setOf(first, second) && set.snapshot() == set.ids
+    }
+    check("derender and underender status lines name the object, with the blank fallback") {
+        derenderStatusLine("Chair") == "HIDDEN Chair" &&
+            derenderStatusLine("") == "HIDDEN" &&
+            derenderStatusLine("   ") == "HIDDEN" &&
+            underenderStatusLine("Chair") == "SHOWN Chair" &&
+            underenderStatusLine("") == "SHOWN"
+    }
+    check("world sync skips a derendered prim and counts it") {
+        val sync = WorldSync()
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val obj = SimObject(localId = 1, fullId = id, position = Vec3(10f, 20f, 30f))
+        val plan = sync.sync(snap(listOf(obj), 1), head, t0, setOf(id))
+        plan.synced && plan.creates.isEmpty() && plan.destroys.isEmpty() &&
+            plan.stats.derenderedSkipped == 1 && plan.stats.drawn == 0 &&
+            plan.stats.objectsInRegion == 1
+    }
+    check("a drawn prim derendered mid-session is destroyed on the next sync") {
+        val sync = WorldSync()
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val obj = SimObject(localId = 1, fullId = id, position = Vec3(10f, 20f, 30f))
+        val first = sync.sync(snap(listOf(obj), 1), head, t0)
+        val second = sync.sync(snap(listOf(obj), 2), head, t0, setOf(id))
+        first.creates.size == 1 && second.synced && second.creates.isEmpty() &&
+            second.destroys == listOf(1L) && second.stats.derenderedSkipped == 1 &&
+            second.stats.drawn == 0
+    }
+    check("an underendered object draws again on the next sync") {
+        val sync = WorldSync()
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val obj = SimObject(localId = 1, fullId = id, position = Vec3(10f, 20f, 30f))
+        sync.sync(snap(listOf(obj), 1), head, t0)
+        val hidden = sync.sync(snap(listOf(obj), 2), head, t0, setOf(id))
+        val shown = sync.sync(snap(listOf(obj), 3), head, t0)
+        hidden.destroys == listOf(1L) && shown.creates.size == 1 &&
+            shown.destroys.isEmpty() && shown.stats.drawn == 1 &&
+            shown.stats.derenderedSkipped == 0
+    }
+    check("a derendered avatar id is skipped too, after the avatar count") {
+        val sync = WorldSync()
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val av = SimObject(
+            localId = 7, fullId = id, position = Vec3(10f, 20f, 30f),
+            pcode = PCode.AVATAR,
+        )
+        val plan = sync.sync(snap(listOf(av), 1), head, t0, setOf(id))
+        plan.creates.isEmpty() && plan.stats.derenderedSkipped == 1 &&
+            // The count stands even while the draw does not:
+            // the filter is checked after the avatar counting.
+            plan.stats.avatars == 1 && plan.stats.drawn == 0
+    }
+    check("an object with no full id draws normally") {
+        val sync = WorldSync()
+        val obj = primObj(1, 10f, 20f, 30f)
+        val other = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val plan = sync.sync(snap(listOf(obj), 1), head, t0, setOf(other))
+        plan.creates.size == 1 && plan.stats.derenderedSkipped == 0 &&
+            plan.stats.drawn == 1
+    }
+    check("objectRowText appends (HIDDEN) for a hidden row") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        objectRowText(ObjectRow(1, id, "Prim", null, 5f)) == "Prim #1 - 5 m" &&
+            objectRowText(ObjectRow(1, id, "Prim", null, 5f, hidden = true)) ==
+            "Prim #1 - 5 m (HIDDEN)"
+    }
+    check("objectRows marks hidden rows from the derendered set") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val listed = SimObject(localId = 1, fullId = id, position = Vec3(10f, 20f, 30f))
+        val shown = SimObject(localId = 2, position = Vec3(12f, 20f, 30f))
+        val noId = primObj(3, 14f, 20f, 30f)
+        val rows = objectRows(
+            listOf(listed, shown, noId), floatArrayOf(0f, 0f, 30f), setOf(id),
+        )
+        rows.size == 3 && rows[0].localId == 1L && rows[0].hidden &&
+            rows[1].localId == 2L && !rows[1].hidden &&
+            rows[2].localId == 3L && !rows[2].hidden
+    }
+    check("objectRows without a set leaves every row shown") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val obj = SimObject(localId = 1, fullId = id, position = Vec3(10f, 20f, 30f))
+        val rows = objectRows(listOf(obj), floatArrayOf(0f, 0f, 30f))
+        rows.size == 1 && !rows[0].hidden
+    }
+    check("inspector hitAt reads HIDE on the title-row button only while a record stands") {
+        val hide = ObjectInspectPanelLayout.hideButton
+        val back = ImPanelLayout.backButton
+        val refresh = ObjectInspectPanelLayout.refreshButton
+        val buy = ObjectInspectPanelLayout.buyButton
+        val pay = ObjectInspectPanelLayout.payButtonThird
+        fun overlaps(a: PanelRect, b: PanelRect): Boolean =
+            a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+        // Inside the panel, clear of every other hit, and
+        // clear of the centred title.
+        hide.x >= 0f && hide.y >= 0f && hide.x + hide.w <= 1f && hide.y + hide.h <= 1f &&
+            !overlaps(hide, back) && !overlaps(hide, refresh) &&
+            !overlaps(hide, buy) && !overlaps(hide, pay) &&
+            ObjectInspectPanelLayout.hitAt(hide.x + hide.w / 2, hide.y + hide.h / 2, hideVisible = true) ==
+            ObjectInspectPanelHit.Hide &&
+            ObjectInspectPanelLayout.hitAt(hide.x + hide.w / 2, hide.y + hide.h / 2, hideVisible = false) == null &&
+            ObjectInspectPanelLayout.hitAt(hide.x + hide.w / 2, hide.y + hide.h / 2) == null
+    }
+    check("inspector render draws HIDE while shown and SHOW while hidden") {
+        val shown = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = objectInspectEntryOf(familyIncoming())),
+            1024, 512,
+        )
+        val hidden = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = objectInspectEntryOf(familyIncoming()), hidden = true,
+            ),
+            1024, 512,
+        )
+        val (hx, hy, hw, hh) = formRectPx(ObjectInspectPanelLayout.hideButton, 1024, 512)
+        // A pixel inside the button, clear of the centred
+        // label: its top-left corner wears the teal fill in
+        // both states, and the two panels differ only in
+        // the label the button carries.
+        shown.size == 1024 * 512 * 4 && hidden.size == 1024 * 512 * 4 &&
+            formIs(formPx(shown, 1024, hx + 3, hy + 2), 45, 212, 191) &&
+            formIs(formPx(hidden, 1024, hx + 3, hy + 2), 45, 212, 191) &&
+            !shown.contentEquals(hidden)
+    }
+    check("objects render draws a hidden row dim and a shown row bright") {
+        val id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val header = "1 objects - 0 avatars - 0 with particles - 0 meshes - 0 sculpts"
+        val bright = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = listOf(ObjectRow(1, id, "Prim", null, 5f)), header = header,
+            ),
+            1024, 512,
+        )
+        val dim = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = listOf(ObjectRow(1, id, "Prim", null, 5f, hidden = true)),
+                header = header,
+            ),
+            1024, 512,
+        )
+        // The first row's band (x 48..976, y 48..76): the
+        // shown row draws in VALUE_TEXT, the hidden row in
+        // LABEL_TEXT — the same bright/dim rule the no-id
+        // row already rides.
+        bright.size == 1024 * 512 * 4 && dim.size == 1024 * 512 * 4 &&
+            formCount(bright, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
+            formCount(bright, 1024, 48, 48, 928, 28, 203, 213, 225) == 0 &&
+            formCount(dim, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
+            formCount(dim, 1024, 48, 48, 928, 28, 235, 240, 245) == 0 &&
+            !bright.contentEquals(dim)
     }
 
     println()

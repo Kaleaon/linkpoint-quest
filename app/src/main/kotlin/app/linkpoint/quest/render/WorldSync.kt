@@ -11,6 +11,7 @@ import app.linkpoint.core.scene.SculptKind
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.viewer.world.Geometry
+import java.util.UUID
 
 /**
  * The world's light + sky + water state for one sync, from the
@@ -101,6 +102,8 @@ data class WorldStats(
     val attachmentsSkipped: Int = 0,
     /** Objects skipped because they are past the draw distance. */
     val culled: Int = 0,
+    /** Objects skipped because this session derendered them (M6 step 150). */
+    val derenderedSkipped: Int = 0,
 )
 
 /** One object the sync wants built: its faces plus its transform. */
@@ -191,6 +194,13 @@ fun faceAppearance(obj: SimObject, faceIndex: Int): FaceAppearance? =
  *   so they count as pending / skipped, never as drawn — nothing
  *   is faked, and `meshesFailed` stays 0 because no failure
  *   information exists to report.
+ * - derendered objects (M6 step 150, docs/M6-OBJECT-DERENDER.md)
+ *   never reach the draw list: the base's `DerenderStore` rule,
+ *   field for field — a listed full id is skipped and counted
+ *   in `WorldStats.derenderedSkipped`, whatever its kind, and a
+ *   drawn object derendered mid-session is destroyed on the
+ *   next sync because it drops out of `keep` (never at once:
+ *   the hide lands within one sync interval of the tap).
  *
  * What it does NOT mirror (follow-ups, recorded in
  * docs/M2-WORLD-SYNC.md): the avatar body renderer (avatars draw
@@ -216,11 +226,19 @@ class WorldSync {
 
     /**
      * Runs one sync against [snapshot] from [headPosition] (the
-     * LEFT eye position — the camera the trunk culls from). The
-     * caller applies the returned plan; a throttled call returns
+     * LEFT eye position — the camera the trunk culls from).
+     * [derendered] is this session's hidden full ids (M6 step
+     * 150): a listed id never reaches the draw list, and one
+     * drawn already is destroyed on the next sync. The caller
+     * applies the returned plan; a throttled call returns
      * [SyncPlan.synced] false and empty lists.
      */
-    fun sync(snapshot: WorldSnapshot, headPosition: FloatArray, nowNanos: Long): SyncPlan {
+    fun sync(
+        snapshot: WorldSnapshot,
+        headPosition: FloatArray,
+        nowNanos: Long,
+        derendered: Set<UUID> = emptySet(),
+    ): SyncPlan {
         require(headPosition.size == 3) {
             "head position must have 3 components, was ${headPosition.size}"
         }
@@ -256,6 +274,7 @@ class WorldSync {
         var skippedSculpts = 0
         var attachmentsSkipped = 0
         var culled = 0
+        var derenderedSkipped = 0
         var created = 0
         var drawnCount = 0
 
@@ -263,6 +282,17 @@ class WorldSync {
         val candidates = ArrayList<Pair<SimObject, Float>>()
         for (o in snapshot.objects) {
             if (o.isAvatar) avatars++
+            // M6 step 150 — the derender filter, the base's
+            // `DerenderStore` rule: a listed full id never
+            // reaches the draw list, whatever its kind (an
+            // attachment's id counts here, not as an
+            // attachment skip — the id is the rule, and the
+            // draw list is what it gates). An object with no
+            // full id yet can never be listed, so it draws.
+            if (o.fullId != null && o.fullId in derendered) {
+                derenderedSkipped++
+                continue
+            }
             if (o.parentId != 0L) {
                 attachmentsSkipped++
                 continue
@@ -343,6 +373,7 @@ class WorldSync {
             fps = 0,
             attachmentsSkipped = attachmentsSkipped,
             culled = culled,
+            derenderedSkipped = derenderedSkipped,
         )
         return SyncPlan(creates, updates, destroys, lastStats, snapshot.environment, environmentChanged, synced = true)
     }

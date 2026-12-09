@@ -169,11 +169,15 @@ fun renderObjectsPanelPixels(
 
     // The object rows: one row each, bright when the row
     // opens an inspector, dim while its full id has not
-    // arrived yet — the hovered row wears the outline, the
-    // way the radar's rows do. An empty list reads "NO
-    // OBJECTS YET": the snapshot is empty, not the view
-    // broken — a region with nothing rezzed in it is a
-    // real place.
+    // arrived yet — and dim while this session derendered
+    // it (M6 step 150: a hidden row still opens the
+    // inspector, whose HIDE button reads SHOW then, so the
+    // dimming names the state, never a dead row — the
+    // "(HIDDEN)" suffix on the line carries the reason).
+    // The hovered row wears the outline, the way the
+    // radar's rows do. An empty list reads "NO OBJECTS
+    // YET": the snapshot is empty, not the view broken — a
+    // region with nothing rezzed in it is a real place.
     val (lx, ly, lw, _) = intArrayOf(
         (ImPanelLayout.threadArea.x * width).toInt(),
         (ImPanelLayout.threadArea.y * height).toInt(),
@@ -208,7 +212,7 @@ fun renderObjectsPanelPixels(
             }
             drawText(
                 pixels, width, height, objectRowText(row).take(maxChars),
-                lineScale, lx, y, if (row.inspectable) VALUE_TEXT else LABEL_TEXT,
+                lineScale, lx, y, if (row.inspectable && !row.hidden) VALUE_TEXT else LABEL_TEXT,
             )
         }
     }

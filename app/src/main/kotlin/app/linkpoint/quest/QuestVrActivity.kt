@@ -270,6 +270,9 @@ import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
+import app.linkpoint.quest.xr.VrDerender
+import app.linkpoint.quest.xr.derenderStatusLine
+import app.linkpoint.quest.xr.underenderStatusLine
 import app.linkpoint.quest.xr.ObjectPayNotice
 import app.linkpoint.quest.xr.ObjectPayPanelHit
 import app.linkpoint.quest.xr.ObjectPayPanelLayout
@@ -1261,6 +1264,25 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var objectInspect: VrObjectInspect = VrObjectInspect.EMPTY
+
+    /**
+     * This session's derendered object ids (M6 step 150 —
+     * docs/M6-OBJECT-DERENDER.md): the object instances
+     * hidden until relog, mirroring linkpoint-base's
+     * `DerenderStore` — the world scene's filter reads it
+     * once per frame, the inspector's HIDE button toggles
+     * it, the objects list marks it. Volatile, like the
+     * inspect cache: the loop thread reads it (the pixels
+     * providers, the scene's provider) while the loop
+     * thread writes it too (the HIDE dispatch) — and the
+     * record is an immutable value, so one volatile write
+     * swaps the whole set, no torn reads. A fresh login
+     * starts empty; a disconnect clears it with the
+     * session; a region crossing keeps it (the ids are
+     * per-region instances, so they match nothing new).
+     */
+    @Volatile
+    private var derendered: VrDerender = VrDerender.EMPTY
 
     /**
      * The wearer's L$ balance (M6 balance, step 48 —
@@ -4950,6 +4972,10 @@ class QuestVrActivity : Activity() {
                     // (PAY dimmed then).
                     payVisible = payObjectVisible(objectInspect.payPriceFor(id)),
                     payInFlight = pendingObjectPayment?.objectId == id,
+                    // M6 step 150 — whether this session
+                    // derendered this object (the HIDE button
+                    // reads SHOW then).
+                    hidden = derendered.isDerendered(id),
                 )
                 val cached = lastInspectPixels
                 if (cached != null && lastInspectState == state) return cached
@@ -6835,7 +6861,7 @@ class QuestVrActivity : Activity() {
             // and the radar needs a session, so this is the
             // between-regions moment, not a broken view.
             val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
-            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition())
+            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition(), derendered.ids)
             val pageCount = objectsPageCount(allRows.size)
             if (objectsPage >= pageCount) objectsPage = pageCount - 1
             val state = ObjectsPanelState(
@@ -7177,9 +7203,29 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice))) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null)) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
+                ObjectInspectPanelHit.Hide -> {
+                    // M6 step 150 — the derender toggle, local
+                    // only: no wire rides the tap, the world
+                    // sync stops drawing the id on its next
+                    // sync (within 500 ms). A record must stand
+                    // — without one there is no object to hide
+                    // — so the tap is inert while loading.
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null) {
+                        if (derendered.isDerendered(id)) {
+                            derendered = derendered.underender(id)
+                            inspectStatus = underenderStatusLine(entry.name)
+                        } else {
+                            derendered = derendered.derender(id)
+                            inspectStatus = derenderStatusLine(entry.name)
+                        }
+                        inspectStatusError = false
+                    }
+                }
                 ObjectInspectPanelHit.Refresh -> {
                     val id = inspectObjectId
                     if (id != null && !objectInspect.isLoading(id)) {
@@ -10625,7 +10671,7 @@ class QuestVrActivity : Activity() {
         // here to tap.
         if (objectsOpen && keyboardField == null) {
             val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
-            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition())
+            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition(), derendered.ids)
             val pageRows = objectsPageRows(allRows, objectsPage)
             when (val hit = ObjectsPanelLayout.hitAt(click.u, click.v, pageRows.size)) {
                 null -> return
@@ -19818,7 +19864,7 @@ class QuestVrActivity : Activity() {
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -20695,6 +20741,13 @@ class QuestVrActivity : Activity() {
                         objectInspect = VrObjectInspect.EMPTY
                         inspectStatus = ""
                         inspectStatusError = false
+                        // Step 150 — the derender set goes with
+                        // the login too: a fresh session starts
+                        // with nothing derendered (the base's
+                        // rule — the set is this login's), so a
+                        // new account never inherits the old
+                        // one's hidden objects.
+                        derendered = VrDerender.EMPTY
                         // Step 91 — the timeout's clock goes
                         // with the login.
                         inspectRequestedAtMs = 0

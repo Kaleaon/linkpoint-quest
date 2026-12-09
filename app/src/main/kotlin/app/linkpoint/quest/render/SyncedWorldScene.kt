@@ -225,6 +225,16 @@ class SyncedWorldScene(
      * re-plates the next frame.
      */
     private val ownGroupLabelProvider: (() -> String?)? = null,
+    /**
+     * This session's derendered full ids (M6 step 150,
+     * docs/M6-OBJECT-DERENDER.md): the activity's
+     * derender set, read once per frame — the base's
+     * `DerenderStore` rule, so a listed id never reaches
+     * the draw list and one drawn already is destroyed
+     * on the next sync. Null (or an empty set) draws
+     * everything, as before.
+     */
+    private val derenderedProvider: (() -> Set<UUID>)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -427,7 +437,8 @@ class SyncedWorldScene(
         // sync's 500 ms throttle, and a plate follows motion
         // every frame.
         updateNameplates(snapshot, head)
-        val plan = sync.sync(snapshot, head, nowNanos)
+        val derendered = derenderedProvider?.invoke() ?: emptySet()
+        val plan = sync.sync(snapshot, head, nowNanos, derendered)
         stats = plan.stats
         if (!plan.synced) return
         if (plan.environmentChanged && plan.environment != null) {

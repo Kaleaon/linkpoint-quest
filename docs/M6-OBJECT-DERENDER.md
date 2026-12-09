@@ -1,6 +1,6 @@
 # M6 step 150 — derender an object from VR
 
-Dec 8, 2026 (remote TBD — docs follow-up). The base's
+Dec 8, 2026 (remote 2c5447604c). The base's
 derender rule, unbuilt in the Quest shell until now:
 hide one object instance for the rest of the login,
 from its own inspector, and show it again from the

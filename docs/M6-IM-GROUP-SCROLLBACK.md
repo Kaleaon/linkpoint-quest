@@ -1,6 +1,6 @@
 # M6, step 157 — IM thread + group session scrollback from VR (Dec 9, 2026)
 
-Dec 9, 2026. The IM thread view and the group session view
+Dec 9, 2026 (remote 39ac75e1). The IM thread view and the group session view
 showed only the newest nine lines of their fifty-line logs
 (`ImThread.panelLines` / `GroupSession.panelLines`), so a
 busy correspondent's or group's earlier lines were

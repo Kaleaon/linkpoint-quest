@@ -893,6 +893,8 @@ import app.linkpoint.quest.xr.LandmarkPanelState
 import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
+import app.linkpoint.quest.xr.isLandmarkItem
+import app.linkpoint.quest.xr.landmarkEntryOf
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TYPING_RESEND_INTERVAL_MS
 import app.linkpoint.quest.xr.TypingSendAction
@@ -41959,6 +41961,102 @@ fun main(args: Array<String>) {
             firstNext.first > 0 && firstNext.second == 0 &&
             lastPrev.first > 0 && lastPrev.second == 0 &&
             lastNext.first == 0 && lastNext.second > 0
+    }
+
+    // --- 232. M6, teleport to a landmark from the inventory
+    // view, step 178 (docs/M6-LANDMARK-TAP.md): a tap on a
+    // landmark row in any folder teleports to it, like a tap
+    // on the same row in the landmark picker — the one
+    // inventory kind the wear branches never claimed after
+    // the script, which answered "NOT WEARABLE" for a
+    // landmark anywhere but the picker. The request is the
+    // picker's own TeleportLandmarkRequest, carrying the
+    // tapped row's inventory item id (the base's rule), and
+    // the teleport status lands on the inventory view the
+    // wearer is looking at as well as the teleport view's
+    // own status, so the flat line and a later-opened
+    // teleport view carry the same last result.
+    check("a landmark row is a landmark and an object / notecard / script / texture row is not") {
+        val landmark = InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null)
+        val chair = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            lmFolder, "Chair", 6, 6, "", null,
+        )
+        val card = InventoryItem(
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            lmFolder, "Card", 7, 7, "", null,
+        )
+        val script = InventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"),
+            lmFolder, "Greeter", 10, 0, "",
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+        )
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        LANDMARK_ASSET_TYPE == 3 && isLandmarkItem(landmark) &&
+            !isLandmarkItem(chair) && !isLandmarkItem(card) &&
+            !isLandmarkItem(script) && !isLandmarkItem(texture)
+    }
+    check("landmarkEntryOf builds the entry from the tapped row's id and name") {
+        val entry = landmarkEntryOf(InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null))
+        entry?.itemId == lmHome && entry?.name == "Home"
+    }
+    check("landmarkEntryOf carries the item id, never the asset id") {
+        val asset = UUID.fromString("77777777-7777-7777-7777-777777777777")
+        val entry = landmarkEntryOf(InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", asset))
+        entry?.itemId == lmHome && entry?.itemId != asset
+    }
+    check("landmarkEntryOf is null for a non-landmark, so no request goes out for it") {
+        val chair = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            lmFolder, "Chair", 6, 6, "", null,
+        )
+        landmarkEntryOf(chair) == null
+    }
+    check("two landmarks sharing a name keep their ids distinct in their entries") {
+        val first = landmarkEntryOf(InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null))
+        val second = landmarkEntryOf(InventoryItem(lmElse, lmFolder, "Home", 3, 3, "", null))
+        first?.itemId == lmHome && second?.itemId == lmElse &&
+            first?.name == second?.name && first?.itemId != second?.itemId
+    }
+    check("a blank-named landmark's entry reads UNNAMED LANDMARK") {
+        val entry = landmarkEntryOf(InventoryItem(lmHome, lmFolder, "", 3, 3, "", null))
+        entry?.label == "UNNAMED LANDMARK"
+    }
+    check("the picker list and the inventory tap agree on the same row") {
+        val listed = landmarks(lmInventory())
+        val tapped = listed.map { entry ->
+            val item = lmInventory().state.items[lmFolder]?.firstOrNull { it.id == entry.itemId }
+            item?.let { landmarkEntryOf(it) }
+        }
+        listed.size == 2 && tapped == listed
+    }
+    check("a landmark in a folder that is not the Landmarks folder still taps to itself") {
+        val elsewhere = UUID.fromString("88888888-8888-8888-8888-888888888888")
+        val entry = landmarkEntryOf(
+            InventoryItem(lmHome, elsewhere, "Home", 3, 3, "", null),
+        )
+        entry?.itemId == lmHome && entry?.name == "Home"
+    }
+    check("a misfiled non-landmark in the Landmarks folder never taps as a landmark") {
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        !isLandmarkItem(texture) && landmarkEntryOf(texture) == null
+    }
+    check("the entry from a tapped row sends TeleportLandmarkRequest with that row's id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val entry = landmarkEntryOf(InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null))
+        val sent = entry?.let { rc.teleportLandmark(it.itemId) } ?: false
+        val msg = created[0].sent.firstOrNull { it.id == Msg.TeleportLandmarkRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == lmHome
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

@@ -810,6 +810,8 @@ import app.linkpoint.quest.xr.LandmarkPanelState
 import app.linkpoint.quest.xr.landmarkPageCount
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
+import app.linkpoint.quest.xr.isLandmarkItem
+import app.linkpoint.quest.xr.landmarkEntryOf
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
 import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.TeleportField
@@ -4846,6 +4848,25 @@ class QuestVrActivity : Activity() {
         } else if (landmarkOpen) {
             landmarkStatus = status
             landmarkStatusError = error
+        } else if (inventoryOpen) {
+            // M6 step 178 — a teleport sent from the
+            // inventory view (a landmark row tap) writes
+            // its status to the inventory view the wearer
+            // is looking at, so the send, the arrival and
+            // the failure all land on its status line
+            // (the step-21 rule: the teleport listeners
+            // and the sends write to the view that is
+            // open). The teleport view's own status takes
+            // the same write, so the flat line — which
+            // reads teleportStatus, never the inventory
+            // status, because that status is shared by
+            // every inventory action and a wear would read
+            // as a teleport — and a later-opened teleport
+            // view both carry the same last result.
+            inventoryStatus = status
+            inventoryStatusError = error
+            teleportStatus = status
+            teleportStatusError = error
         } else {
             teleportStatus = status
             teleportStatusError = error
@@ -15178,6 +15199,27 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Teleports to a landmark tapped in the inventory view
+     * (M6 step 178 — docs/M6-LANDMARK-TAP.md) — loop thread.
+     * The tap builds the picker's entry from the tapped row
+     * and rides the picker's send, so the status, the
+     * arrival and the fresh-login warning all read the same
+     * way in both places, and the step-139 pending clear
+     * rides too. The entry carries the tapped item's id —
+     * the base's rule — so a landmark in any folder
+     * teleports to itself, never to the first landmark
+     * sharing its name. The null is unreachable from
+     * `wearItem` (the branch already checked
+     * `isLandmarkItem`), but the helper refuses a
+     * non-landmark outright instead of sending a request
+     * for an id that is not a landmark.
+     */
+    private fun teleportToInventoryLandmark(item: InventoryItem) {
+        val entry = landmarkEntryOf(item) ?: return
+        sendTeleportLandmark(entry)
+    }
+
+    /**
      * Sends the IM draft (M6 step 4) — loop thread. The draft
      * parses to a send ([ImSend.parse]); a blank draft sends
      * nothing and says so on the view's status line; a send with
@@ -19959,6 +20001,24 @@ class QuestVrActivity : Activity() {
         // claims it.
         if (isScriptItem(item)) {
             openScript(item)
+            return
+        }
+        // A landmark item teleports instead of wearing
+        // (M6 step 178 — docs/M6-LANDMARK-TAP.md): the tap
+        // sends the same TeleportLandmarkRequest the
+        // landmark picker sends for the same row, and the
+        // row never answers "NOT WEARABLE" for a landmark.
+        // Without this branch a landmark would fall
+        // through to "NOT WEARABLE", because no wear kind
+        // claims it. The branch sits before the wear
+        // dispatch like the notecard's and the script's,
+        // and the arms still win over it — wearItem is
+        // only reached when DELETE, MOVE, COPY, GIVE,
+        // RENAME and NEW FOLDER are all disarmed — so a
+        // tap on a landmark while an arm is latched does
+        // the arm's action and never teleports.
+        if (isLandmarkItem(item)) {
+            teleportToInventoryLandmark(item)
             return
         }
         // An animation item plays or stops instead of

@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.model.InventoryItem
 import java.util.UUID
 
 /**
@@ -90,6 +91,34 @@ fun landmarks(inventory: VrInventory): List<LandmarkEntry> {
         .sortedBy { it.name.lowercase() }
         .map { LandmarkEntry(it.id, it.name) }
 }
+
+/**
+ * M6 parity, step 178 — teleport to a landmark from the
+ * inventory view (docs/M6-LANDMARK-TAP.md): the wearer
+ * browses any folder, not only the Landmarks folder, and a
+ * landmark row there teleports like a picker row does.
+ *
+ * A landmark item is an asset-type-3 item wherever it
+ * sits: the Landmarks folder is where the picker lists
+ * them, but a misfiled landmark — or one in a subfolder
+ * the wearer opened — is still a landmark, and the wire
+ * needs only the item id, never the folder. The folder is
+ * not part of the rule, so the classification keys on the
+ * asset type alone, like the picker's filter does.
+ */
+fun isLandmarkItem(item: InventoryItem): Boolean =
+    item.assetType == LANDMARK_ASSET_TYPE
+
+/**
+ * The landmark entry for one inventory item, or null when
+ * the item is not a landmark. The entry carries the tapped
+ * row's item id — the base's rule (step 21) — never the
+ * asset id, and never the first landmark sharing the name:
+ * two landmarks with the same name keep their ids
+ * distinct, and the tap sends the tapped row's id.
+ */
+fun landmarkEntryOf(item: InventoryItem): LandmarkEntry? =
+    if (isLandmarkItem(item)) LandmarkEntry(item.id, item.name) else null
 
 /** The picker's page count over the entries — 1 page for up to 9 landmarks. */
 fun landmarkPageCount(entries: List<LandmarkEntry>): Int {

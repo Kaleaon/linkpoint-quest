@@ -1,6 +1,6 @@
 # M6 step 164 — the login form remembers the last grid + avatar name from VR
 
-Dec 9, 2026 (remote TBD). Every launch the login form
+Dec 9, 2026 (remote ed51429e). Every launch the login form
 started blank — the grid field hard-set to "agni", the
 avatar-name field empty — so a returning wearer retyped
 their avatar name on the VR keyboard at every login, and a

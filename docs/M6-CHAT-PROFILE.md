@@ -1,6 +1,6 @@
 # M6 step 172 — open a resident's profile from a chat line
 
-Dec 9, 2026. The chat view was the one place a resident could
+Dec 9, 2026 (remote 75f3e021bce36e45cf8c8ab3b20e9224c4db7df0). The chat view was the one place a resident could
 speak without the wearer reaching them: the IM thread view has
 its PROFILE button (step 46), a radar row opens the speaker's
 thread (step 27), a members-list row opens the member's profile

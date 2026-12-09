@@ -1,6 +1,6 @@
 # M6 step 142 — the wearer's own nameplate showing the active group
 
-Dec 8, 2026. The step-56 chunk's other half (the flat status line
+Dec 8, 2026 (remote fd317d6f). The step-56 chunk's other half (the flat status line
 half landed as step 136, docs/M6-ACTIVE-GROUP-STATUS.md): "The
 active group is not shown on the nameplate or the flat status
 line yet: the membership view names it, and the wearer's own

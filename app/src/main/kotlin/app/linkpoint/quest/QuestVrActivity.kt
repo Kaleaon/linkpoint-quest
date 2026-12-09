@@ -81,6 +81,27 @@ import app.linkpoint.quest.xr.objectsPageDown
 import app.linkpoint.quest.xr.objectsPageRows
 import app.linkpoint.quest.xr.objectsPageUp
 import app.linkpoint.quest.xr.renderObjectsPanelPixels
+import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
+import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
+import app.linkpoint.quest.xr.AreaSearchField
+import app.linkpoint.quest.xr.AreaSearchFormState
+import app.linkpoint.quest.xr.AreaSearchPanelHit
+import app.linkpoint.quest.xr.AreaSearchPanelLayout
+import app.linkpoint.quest.xr.AreaSearchQuery
+import app.linkpoint.quest.xr.AreaSearchResultsState
+import app.linkpoint.quest.xr.areaSearchCandidates
+import app.linkpoint.quest.xr.areaSearchDoneLine
+import app.linkpoint.quest.xr.areaSearchHeaderLine
+import app.linkpoint.quest.xr.areaSearchHits
+import app.linkpoint.quest.xr.areaSearchMissingProperties
+import app.linkpoint.quest.xr.areaSearchPageCount
+import app.linkpoint.quest.xr.areaSearchPageDown
+import app.linkpoint.quest.xr.areaSearchPageRows
+import app.linkpoint.quest.xr.areaSearchPageUp
+import app.linkpoint.quest.xr.areaSearchStillLoading
+import app.linkpoint.quest.xr.renderAreaSearchFormPixels
+import app.linkpoint.quest.xr.renderAreaSearchResultsPixels
 import app.linkpoint.quest.xr.renderRadarPanelPixels
 import app.linkpoint.quest.render.ZeroCopySession
 import app.linkpoint.quest.session.AttachmentFaceTextures
@@ -2297,6 +2318,50 @@ class QuestVrActivity : Activity() {
     private var objectsStatusError: Boolean = false
 
     /**
+     * The Area Search form + results (M6 step 143 —
+     * docs/M6-AREA-SEARCH.md): a sub-view of the objects
+     * list, so it opens over the list and closes with it.
+     * Volatile: the frame loop thread reads it (the pixels
+     * provider) while the loop thread writes it (a panel
+     * click); the region scope writes it too (the
+     * object-properties listener, through the inspect
+     * cache — never this state directly). The results
+     * themselves are never stored — they derive live each
+     * frame from the snapshot + the properties store — only
+     * the query, the page, the drafts and the status stand
+     * here. [areaSearchAskedIds] is the ids the SEARCH tap
+     * asked properties for, so the results view knows when
+     * the search is still in flight.
+     */
+    @Volatile
+    var areaSearchOpen: Boolean = false
+        private set
+
+    /** True while the results are showing instead of the form (M6 step 143) — loop-thread only. */
+    private var areaSearchResultsOpen: Boolean = false
+
+    /** The search form's three drafts + carets (M6 step 143) — loop-thread only, like the view flag above. */
+    private var areaSearchNameDraft: String = ""
+    private var areaSearchNameCursor: Int = 0
+    private var areaSearchOwnerDraft: String = ""
+    private var areaSearchOwnerCursor: Int = 0
+    private var areaSearchDescriptionDraft: String = ""
+    private var areaSearchDescriptionCursor: Int = 0
+
+    /** The query the SEARCH tap sent (M6 step 143) — null while the form is showing. */
+    private var areaSearchQuery: AreaSearchQuery? = null
+
+    /** The ids the SEARCH tap asked properties for (M6 step 143) — loop-thread only. */
+    private var areaSearchAskedIds: List<UUID> = emptyList()
+
+    /** The results list's page (M6 step 143) — loop-thread only, like the view flag above. */
+    private var areaSearchPage: Int = 0
+
+    /** The search views' status line (M6 step 143) — loop-thread only, like the view flag above. */
+    private var areaSearchStatus: String = ""
+    private var areaSearchStatusError: Boolean = false
+
+    /**
      * The latest coarse nearby list (M6 step 28 —
      * docs/M6-COARSE-NEARBY.md): the whole region's
      * residents from the simulator's CoarseLocationUpdate,
@@ -2333,6 +2398,19 @@ class QuestVrActivity : Activity() {
      */
     private var lastObjectsPixels: ByteArray? = null
     private var lastObjectsState: ObjectsPanelState? = null
+
+    /**
+     * The last area-search pixels rendered for the panel +
+     * the state they were rendered from (M6 step 143) —
+     * loop-thread only, the search half of the objects
+     * cache above. One cache for both modes: the form state
+     * and the results state are different data classes, so
+     * the cached state is `Any?` and equality still
+     * distinguishes them — a form state never equals a
+     * results state.
+     */
+    private var lastAreaSearchPixels: ByteArray? = null
+    private var lastAreaSearchState: Any? = null
 
     /**
      * Whether the panel shows the IM view instead of the chat
@@ -4513,6 +4591,9 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchDraft
+                    LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
+                    LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
+                    LoginFormField.AREA_SEARCH_DESCRIPTION -> areaSearchDescriptionDraft
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
@@ -4549,6 +4630,9 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchCursor
+                    LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
+                    LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
+                    LoginFormField.AREA_SEARCH_DESCRIPTION -> areaSearchDescriptionCursor
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
@@ -6538,6 +6622,84 @@ class QuestVrActivity : Activity() {
             )
             lastTeleportPixels = pixels
             lastTeleportState = state
+            return pixels
+        }
+        if (areaSearchOpen) {
+            // The Area Search (M6 step 143): the name / owner /
+            // description filters over the live snapshot joined
+            // to the properties store — the results derive fresh
+            // each frame, so a reply landing while the view is
+            // open adds its rows the frame it lands, and the
+            // page clamps here (a page that emptied under the
+            // wearer never reads past the list). The form shows
+            // the three drafts (the keyboard panel replaces
+            // the form while a field is being typed, so the
+            // form carries no focus of its own — the teleport
+            // form's rule);
+            // the results show the hits nearest first with the
+            // query line in the header band. With no snapshot
+            // yet (not connected) the candidates are empty and
+            // the results read "NO OBJECTS FOUND" — the view can
+            // only be open while the radar is, and the radar
+            // needs a session, so this is the between-regions
+            // moment, not a broken view.
+            val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+            val selfPosition = regionConnect?.avatarPosition()
+            if (areaSearchResultsOpen) {
+                val query = areaSearchQuery ?: AreaSearchQuery()
+                val candidates = areaSearchCandidates(snapshotObjects, selfPosition)
+                val hits = areaSearchHits(
+                    candidates, objectInspect, selfPosition, query,
+                ) { id -> regionConnect?.displayNames?.names?.get(id) }
+                val pageCount = areaSearchPageCount(hits)
+                if (areaSearchPage >= pageCount) areaSearchPage = pageCount - 1
+                val state = AreaSearchResultsState(
+                    rows = areaSearchPageRows(hits, areaSearchPage),
+                    page = areaSearchPage,
+                    pageCount = pageCount,
+                    header = areaSearchHeaderLine(query, hits.size),
+                    searching = areaSearchStillLoading(areaSearchAskedIds, objectInspect),
+                    hover = hover,
+                    status = areaSearchStatus,
+                    statusError = areaSearchStatusError,
+                )
+                val cached = lastAreaSearchPixels
+                if (cached != null && lastAreaSearchState == state) return cached
+                val pixels = renderAreaSearchResultsPixels(
+                    state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                )
+                lastAreaSearchPixels = pixels
+                lastAreaSearchState = state
+                return pixels
+            }
+            // No focus of the form's own: the keyboard panel
+            // replaces the form while a field is being typed
+            // (formPixelsForFrame returns the keyboard pixels
+            // whenever keyboardField is set), so by this line
+            // the field is always null and a mapping from it
+            // would be dead code — the compiler said so. The
+            // renderer still draws the outline when focused is
+            // set (harness-covered); the live activity just
+            // never sets it, the teleport form's rule.
+            val state = AreaSearchFormState(
+                name = areaSearchNameDraft,
+                nameCursor = areaSearchNameCursor,
+                owner = areaSearchOwnerDraft,
+                ownerCursor = areaSearchOwnerCursor,
+                description = areaSearchDescriptionDraft,
+                descriptionCursor = areaSearchDescriptionCursor,
+                focused = null,
+                hover = hover,
+                status = areaSearchStatus,
+                statusError = areaSearchStatusError,
+            )
+            val cached = lastAreaSearchPixels
+            if (cached != null && lastAreaSearchState == state) return cached
+            val pixels = renderAreaSearchFormPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastAreaSearchPixels = pixels
+            lastAreaSearchState = state
             return pixels
         }
         if (objectsOpen) {
@@ -10202,6 +10364,80 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The Area Search (M6 step 143) — a sub-view of the
+        // objects list, so this branch runs before the
+        // objects': on the form, a field tap opens the
+        // keyboard on that field (prefilled with the standing
+        // draft), SEARCH runs the search, and BACK closes the
+        // search back to the objects list; on the results, a
+        // row tap opens the inspector for that hit's full id
+        // (every hit carries one, so no result row ever
+        // refuses "NO OBJECT ID"), PREV / NEXT walk the
+        // pages, and BACK returns to the form with the drafts
+        // standing. Only when the keyboard is not up from it
+        // (the keyboard's keys are panel clicks too, and they
+        // belong to the keyboard block below, which types the
+        // draft).
+        if (areaSearchOpen && keyboardField == null) {
+            if (areaSearchResultsOpen) {
+                val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+                val selfPosition = regionConnect?.avatarPosition()
+                val query = areaSearchQuery ?: AreaSearchQuery()
+                val candidates = areaSearchCandidates(snapshotObjects, selfPosition)
+                val hits = areaSearchHits(
+                    candidates, objectInspect, selfPosition, query,
+                ) { id -> regionConnect?.displayNames?.names?.get(id) }
+                val pageRows = areaSearchPageRows(hits, areaSearchPage)
+                when (val hit = AreaSearchPanelLayout.resultsHitAt(click.u, click.v, pageRows.size)) {
+                    null -> return
+                    AreaSearchPanelHit.Back -> {
+                        areaSearchResultsOpen = false
+                        areaSearchPage = 0
+                        areaSearchStatus = ""
+                        areaSearchStatusError = false
+                    }
+                    AreaSearchPanelHit.Prev -> {
+                        areaSearchPage = areaSearchPageUp(areaSearchPage)
+                    }
+                    AreaSearchPanelHit.Next -> {
+                        areaSearchPage = areaSearchPageDown(areaSearchPage, hits.size)
+                    }
+                    is AreaSearchPanelHit.ResultRow -> {
+                        val row = pageRows.getOrNull(hit.index) ?: return
+                        areaSearchStatus = ""
+                        areaSearchStatusError = false
+                        openObjectInspect(row.fullId)
+                    }
+                    else -> return
+                }
+                return
+            }
+            when (val hit = AreaSearchPanelLayout.formHitAt(click.u, click.v)) {
+                null -> return
+                AreaSearchPanelHit.NameField -> {
+                    this.keyboardField = LoginFormField.AREA_SEARCH_NAME
+                    keyboard.reset()
+                    areaSearchStatus = ""
+                    areaSearchStatusError = false
+                }
+                AreaSearchPanelHit.OwnerField -> {
+                    this.keyboardField = LoginFormField.AREA_SEARCH_OWNER
+                    keyboard.reset()
+                    areaSearchStatus = ""
+                    areaSearchStatusError = false
+                }
+                AreaSearchPanelHit.DescriptionField -> {
+                    this.keyboardField = LoginFormField.AREA_SEARCH_DESCRIPTION
+                    keyboard.reset()
+                    areaSearchStatus = ""
+                    areaSearchStatusError = false
+                }
+                AreaSearchPanelHit.Search -> runAreaSearch()
+                AreaSearchPanelHit.Back -> clearAreaSearch()
+                else -> return
+            }
+            return
+        }
         // The objects list (M6 step 141) — a sub-view of the
         // radar view, so this branch runs before the radar's:
         // a row tap opens the inspector for that object (the
@@ -10220,6 +10456,26 @@ class QuestVrActivity : Activity() {
             val pageRows = objectsPageRows(allRows, objectsPage)
             when (val hit = ObjectsPanelLayout.hitAt(click.u, click.v, pageRows.size)) {
                 null -> return
+                ObjectsPanelHit.Search -> {
+                    // The Area Search form (M6 step 143) — a
+                    // sub-view of the objects list: it opens over
+                    // the list with blank drafts, on the form;
+                    // BACK on the form returns here with the
+                    // list intact.
+                    areaSearchOpen = true
+                    areaSearchResultsOpen = false
+                    areaSearchNameDraft = ""
+                    areaSearchNameCursor = 0
+                    areaSearchOwnerDraft = ""
+                    areaSearchOwnerCursor = 0
+                    areaSearchDescriptionDraft = ""
+                    areaSearchDescriptionCursor = 0
+                    areaSearchQuery = null
+                    areaSearchAskedIds = emptyList()
+                    areaSearchPage = 0
+                    areaSearchStatus = ""
+                    areaSearchStatusError = false
+                }
                 ObjectsPanelHit.Back -> {
                     objectsOpen = false
                     objectsPage = 0
@@ -10852,6 +11108,24 @@ class QuestVrActivity : Activity() {
                         }
                         friendListStatusError = !peopleSearchNameValid(peopleSearchDraft)
                     }
+                    if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
+                        keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
+                        keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
+                    ) {
+                        // DONE on an area-search keyboard returns to
+                        // the search form with the draft standing
+                        // (M6 step 143): the status names the search
+                        // the form will send — the first filter that
+                        // stands, or the browse when all three drafts
+                        // are blank — so the wearer sees what SEARCH
+                        // will send before tapping it.
+                        areaSearchStatus = areaSearchDoneLine(
+                            AreaSearchQuery.fromDrafts(
+                                areaSearchNameDraft, areaSearchOwnerDraft, areaSearchDescriptionDraft,
+                            ),
+                        )
+                        areaSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.EVENT_SEARCH_NAME) {
                         // DONE on the event-search-name keyboard returns
                         // to the teleport view with the draft
@@ -11366,6 +11640,49 @@ class QuestVrActivity : Activity() {
                         peopleSearchCursor = result.cursor.coerceAtMost(peopleSearchDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
+                        // The area-search-name draft is the same, on the
+                        // AREA_SEARCH_NAME field (M6 step 143): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the search form, not the list. The
+                        // draft is trimmed to the longest SL object
+                        // name as it is typed, so the name the
+                        // wearer sees is the name the search gets.
+                        val result = applyKeyboardEdit(areaSearchNameDraft, areaSearchNameCursor, edit) ?: return
+                        areaSearchNameDraft = result.text.take(AREA_SEARCH_NAME_MAX_LENGTH)
+                        areaSearchNameCursor = result.cursor.coerceAtMost(areaSearchNameDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.AREA_SEARCH_OWNER) {
+                        // The area-search-owner draft is the same, on the
+                        // AREA_SEARCH_OWNER field (M6 step 143): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the search form, not the list. The
+                        // draft is trimmed to the longest legacy
+                        // full name as it is typed, so the name the
+                        // wearer sees is the name the search gets.
+                        val result = applyKeyboardEdit(areaSearchOwnerDraft, areaSearchOwnerCursor, edit) ?: return
+                        areaSearchOwnerDraft = result.text.take(AREA_SEARCH_OWNER_MAX_LENGTH)
+                        areaSearchOwnerCursor = result.cursor.coerceAtMost(areaSearchOwnerDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION) {
+                        // The area-search-description draft is the same, on the
+                        // AREA_SEARCH_DESCRIPTION field (M6 step 143): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the search form, not the list. The
+                        // draft is trimmed to the longest SL object
+                        // description as it is typed, so the text
+                        // the wearer sees is the text the search
+                        // gets.
+                        val result = applyKeyboardEdit(areaSearchDescriptionDraft, areaSearchDescriptionCursor, edit) ?: return
+                        areaSearchDescriptionDraft = result.text.take(AREA_SEARCH_DESCRIPTION_MAX_LENGTH)
+                        areaSearchDescriptionCursor = result.cursor.coerceAtMost(areaSearchDescriptionDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.EVENT_SEARCH_NAME) {
                         // The event-search-name draft is the same, on the
                         // EVENT_SEARCH_NAME field (M6 step 118): the edit
@@ -11674,6 +11991,21 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the friends
                 // list, never from a form tap.
                 LoginFormField.PEOPLE_SEARCH_NAME -> {}
+                // AREA SEARCH NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 143):
+                // the keyboard opens on it from the area search
+                // form, never from a form tap.
+                LoginFormField.AREA_SEARCH_NAME -> {}
+                // AREA SEARCH OWNER is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 143):
+                // the keyboard opens on it from the area search
+                // form, never from a form tap.
+                LoginFormField.AREA_SEARCH_OWNER -> {}
+                // AREA SEARCH DESCRIPTION is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6 step
+                // 143): the keyboard opens on it from the area
+                // search form, never from a form tap.
+                LoginFormField.AREA_SEARCH_DESCRIPTION -> {}
                 // EVENT SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 118):
                 // the keyboard opens on it from the teleport
@@ -14339,6 +14671,92 @@ class QuestVrActivity : Activity() {
         peopleSearchPage = 0
         peopleSearchStatus = ""
         peopleSearchStatusError = false
+    }
+
+    /**
+     * Closes the Area Search views (M6 step 143 —
+     * docs/M6-AREA-SEARCH.md) — loop thread. Called from
+     * every site that closes the objects list (the search
+     * form's BACK, the chat panel closing, the radar closing,
+     * a fresh login): a standing draft, a standing query, or
+     * open results never survive the view closing. The
+     * properties the search asked for stay cached (the
+     * inspector's cache is the login's), so a reopened
+     * search re-asks only for what never arrived. The
+     * keyboard is the caller's: the form's BACK can only fire
+     * while it is down, and the panel closes clear it
+     * themselves.
+     */
+    private fun clearAreaSearch() {
+        areaSearchOpen = false
+        areaSearchResultsOpen = false
+        areaSearchNameDraft = ""
+        areaSearchNameCursor = 0
+        areaSearchOwnerDraft = ""
+        areaSearchOwnerCursor = 0
+        areaSearchDescriptionDraft = ""
+        areaSearchDescriptionCursor = 0
+        areaSearchQuery = null
+        areaSearchAskedIds = emptyList()
+        areaSearchPage = 0
+        areaSearchStatus = ""
+        areaSearchStatusError = false
+    }
+
+    /**
+     * Runs the Area Search for the typed filters (M6 step
+     * 143 — docs/M6-AREA-SEARCH.md) — loop thread, the
+     * form's SEARCH tap. The query is the drafts, trimmed,
+     * blank reading as no filter on that field — a search
+     * with all three blank is a browse of the region's
+     * roots, the events / places browse idiom (M6 steps 128
+     * / 129), never a refusal. Before the results open, the
+     * session asks for the properties the candidates lack
+     * (the base's `searchArea` verb, one
+     * RequestObjectPropertiesFamily per missing candidate
+     * through the region connect's existing
+     * `requestObjectProperties`, deduped by the inspect
+     * cache's loading set and bounded by the base's 762
+     * in-flight bound) — the results then derive live each
+     * frame from the snapshot + the cache, so a reply
+     * landing while the view is open adds its rows the frame
+     * it lands. The owner names of the candidates that
+     * already answered are warmed through the display-name
+     * cache, so the owner filter resolves (the base's
+     * `resolveNames` warm). A search whose asks all went
+     * nowhere names "NOT CONNECTED" on the results' status
+     * line and still opens — over the cache, over what the
+     * shell already knows — instead of refusing a search
+     * the shell can run.
+     */
+    private fun runAreaSearch() {
+        val query = AreaSearchQuery.fromDrafts(
+            areaSearchNameDraft, areaSearchOwnerDraft, areaSearchDescriptionDraft,
+        )
+        val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+        val candidates = areaSearchCandidates(snapshotObjects, regionConnect?.avatarPosition())
+        val missing = areaSearchMissingProperties(candidates, objectInspect)
+        var sent = 0
+        for (id in missing) {
+            objectInspect = objectInspect.markLoading(id)
+            if (regionConnect?.requestObjectProperties(id) == true) {
+                sent++
+            } else {
+                objectInspect = objectInspect.markFailed(id)
+            }
+        }
+        val owners = candidates.mapNotNull { obj ->
+            obj.fullId?.let { objectInspect.entryFor(it)?.ownerId }
+        }.distinct().filter { it != UUID(0, 0) }
+        if (owners.isNotEmpty()) {
+            regionScope.launch { regionConnect?.resolveDisplayNames(owners.toSet()) }
+        }
+        areaSearchAskedIds = missing
+        areaSearchQuery = query
+        areaSearchPage = 0
+        areaSearchResultsOpen = true
+        areaSearchStatus = if (missing.isNotEmpty() && sent == 0) "NOT CONNECTED" else ""
+        areaSearchStatusError = missing.isNotEmpty() && sent == 0
     }
 
     /**
@@ -17404,6 +17822,12 @@ class QuestVrActivity : Activity() {
         // the teardown (M6 step 115, the send-names rule).
         objectsOpen = false
         objectsPage = 0
+        // The Area Search goes with it too (M6 step 143) —
+        // it is a sub-view of the objects list, so it closes
+        // with the chat panel; the drafts, the query and the
+        // results go with it, so a standing search can never
+        // fire later by surprise.
+        clearAreaSearch()
         // The keyboard goes with the panel — and our typing
         // ends with it (M6 step 78).
         stopTyping()
@@ -17844,6 +18268,12 @@ class QuestVrActivity : Activity() {
         // names a tap that already happened).
         objectsOpen = false
         objectsPage = 0
+        // The Area Search goes with it too (M6 step 143) —
+        // it is a sub-view of the objects list, so it closes
+        // with the radar; the keyboard goes with it when it
+        // was opened from the search form (the keyboard lines
+        // below clear it unconditionally).
+        clearAreaSearch()
         // The lure arm goes with the radar view too (M6
         // step 112) — a standing message can never fire
         // later by surprise — and the keyboard goes with
@@ -19904,6 +20334,12 @@ class QuestVrActivity : Activity() {
                         objectsPage = 0
                         objectsStatus = ""
                         objectsStatusError = false
+                        // The Area Search goes with it too (M6
+                        // step 143) — it is a view of the old
+                        // region's objects, so it closes with the
+                        // radar; the drafts, the query and the
+                        // status clear with it.
+                        clearAreaSearch()
                         lastCoarseNearby = CoarseNearby.EMPTY
                         radarRange = RadarRangeMode.NEARBY
                         chatDraft = ""

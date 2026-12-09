@@ -743,6 +743,30 @@ import app.linkpoint.quest.xr.objectsPageDown
 import app.linkpoint.quest.xr.objectsPageRows
 import app.linkpoint.quest.xr.objectsPageUp
 import app.linkpoint.quest.xr.renderObjectsPanelPixels
+import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
+import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
+import app.linkpoint.quest.xr.AREA_SEARCH_MAX_PROPERTIES_ASK
+import app.linkpoint.quest.xr.AreaSearchField
+import app.linkpoint.quest.xr.AreaSearchFormState
+import app.linkpoint.quest.xr.AreaSearchHit
+import app.linkpoint.quest.xr.AreaSearchPanelHit
+import app.linkpoint.quest.xr.AreaSearchPanelLayout
+import app.linkpoint.quest.xr.AreaSearchQuery
+import app.linkpoint.quest.xr.AreaSearchResultsState
+import app.linkpoint.quest.xr.areaSearchCandidates
+import app.linkpoint.quest.xr.areaSearchDoneLine
+import app.linkpoint.quest.xr.areaSearchHeaderLine
+import app.linkpoint.quest.xr.areaSearchHits
+import app.linkpoint.quest.xr.areaSearchMissingProperties
+import app.linkpoint.quest.xr.areaSearchPageCount
+import app.linkpoint.quest.xr.areaSearchPageDown
+import app.linkpoint.quest.xr.areaSearchPageRows
+import app.linkpoint.quest.xr.areaSearchPageUp
+import app.linkpoint.quest.xr.areaSearchRowText
+import app.linkpoint.quest.xr.areaSearchStillLoading
+import app.linkpoint.quest.xr.renderAreaSearchFormPixels
+import app.linkpoint.quest.xr.renderAreaSearchResultsPixels
 import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.placeCaptureIndicatorPlan
@@ -35832,6 +35856,271 @@ fun main(args: Array<String>) {
     check("activeGroupStatusLine is empty for a tag on an empty membership") {
         val group = UUID.fromString("d1d1d1d1-d1d1-d1d1-d1d1-d1d1d1d1d1d1")
         activeGroupStatusLine(GroupActivate.EMPTY.withActivated(group), VrMembership.EMPTY) == ""
+    }
+
+    // --- 197. M6, step 143 — the name-filtered Area
+    // Search from VR (docs/M6-AREA-SEARCH.md): the named
+    // later chunk the step-141 doc owed — the name / owner /
+    // description filters joined to the properties store,
+    // with the session asking for properties before
+    // searching (the base's `AreaSearch.kt`, design §14
+    // U-51). The search runs locally over the live snapshot
+    // + the inspector's cache — no directory query, no new
+    // wire — and the results derive live each frame, so a
+    // reply landing while the view is open adds its rows the
+    // frame it lands. Candidates are roots only (Firestorm's
+    // "exclude child prims" default), avatars excluded, and
+    // only objects with a full id; the ask is deduped by the
+    // cache's loading set and bounded by the base's 762
+    // in-flight bound.
+    val areaOwnerId = UUID.fromString("c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1")
+    val areaOwner2Id = UUID.fromString("c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2")
+    fun areaId(n: Long) = UUID.fromString("a0a0a0a0-a0a0-a0a0-a0a0-%012d".format(n))
+    fun areaObj(
+        localId: Long, x: Float, y: Float, z: Float,
+        parentId: Long = 0, fullId: UUID? = areaId(localId),
+        text: String? = null, pcode: Int = PCode.PRIM,
+    ) = SimObject(
+        localId = localId, position = Vec3(x, y, z), rotation = Quat.IDENTITY,
+        fullId = fullId, parentId = parentId, text = text, pcode = pcode,
+    )
+    fun areaEntry(
+        id: UUID, name: String, description: String = "",
+        ownerId: UUID = areaOwnerId,
+    ) = ObjectInspectEntry(
+        objectId = id, ownerId = ownerId, groupId = UUID(0, 0),
+        name = name, description = description,
+    )
+    fun areaInspect(vararg entries: ObjectInspectEntry) =
+        entries.fold(VrObjectInspect.EMPTY) { acc, e -> acc.withEntry(e) }
+    val areaNames = mapOf(areaOwnerId to "Pyn Resident", areaOwner2Id to "Sen Resident")
+    check("areaSearchCandidates keeps roots only, drops avatars, children, and id-less objects") {
+        val root = areaObj(1, 3f, 4f, 30f)
+        val child = areaObj(2, 0f, 0f, 30f, parentId = 1)
+        val avatar = areaObj(9, 1f, 0f, 30f, pcode = PCode.AVATAR)
+        val noId = areaObj(4, 0f, 0f, 30f, fullId = null)
+        val candidates = areaSearchCandidates(listOf(child, avatar, noId, root), objectsSelf)
+        candidates.size == 1 && candidates[0].localId == 1L
+    }
+    check("areaSearchCandidates sorts nearest first and caps at the objects list's 300") {
+        val many = (1..301).map { areaObj(it.toLong(), it.toFloat(), 0f, 30f) }
+        val candidates = areaSearchCandidates(many, objectsSelf)
+        candidates.size == OBJECTS_MAX_ROWS && candidates[0].localId == 1L &&
+            candidates.last().localId == 300L
+    }
+    check("areaSearchMissingProperties asks only for the uncached and unasked, and re-asks a failed id") {
+        val candidates = (1..4).map { areaObj(it.toLong(), it.toFloat(), 0f, 30f) }
+        val inspect = areaInspect(areaEntry(areaId(1), "Chair"))
+            .markLoading(areaId(2)).markFailed(areaId(3))
+        areaSearchMissingProperties(candidates, inspect) == listOf(areaId(3), areaId(4))
+    }
+    check("areaSearchHits matches the name case-insensitively, and nothing without properties") {
+        val chair = areaObj(1, 3f, 4f, 30f)
+        val table = areaObj(2, 0f, 0f, 30f)
+        val unknown = areaObj(3, 6f, 8f, 30f)
+        val inspect = areaInspect(
+            areaEntry(areaId(1), "Red Chair"),
+            areaEntry(areaId(2), "Oak Table"),
+        )
+        val named = areaSearchHits(
+            areaSearchCandidates(listOf(chair, table, unknown), objectsSelf),
+            inspect, objectsSelf, AreaSearchQuery(name = "chair"),
+        )
+        val upper = areaSearchHits(
+            areaSearchCandidates(listOf(chair, table, unknown), objectsSelf),
+            inspect, objectsSelf, AreaSearchQuery(name = "CHAIR"),
+        )
+        named.size == 1 && named[0].localId == 1L && upper.size == 1 && upper[0].localId == 1L
+    }
+    check("areaSearchHits matches the owner by resolved name, unresolved matching nothing") {
+        val chair = areaObj(1, 3f, 4f, 30f)
+        val inspect = areaInspect(areaEntry(areaId(1), "Red Chair", ownerId = areaOwnerId))
+        val candidates = areaSearchCandidates(listOf(chair), objectsSelf)
+        val known = areaSearchHits(
+            candidates, inspect, objectsSelf, AreaSearchQuery(ownerName = "pyn"),
+        ) { areaNames[it] }
+        val unknown = areaSearchHits(
+            candidates, inspect, objectsSelf, AreaSearchQuery(ownerName = "pyn"),
+        ) { null }
+        known.size == 1 && known[0].localId == 1L && unknown.isEmpty()
+    }
+    check("areaSearchHits matches the description, and ANDs the filters") {
+        val chair = areaObj(1, 3f, 4f, 30f)
+        val stool = areaObj(2, 0f, 0f, 30f)
+        val inspect = areaInspect(
+            areaEntry(areaId(1), "Red Chair", "velvet seat"),
+            areaEntry(areaId(2), "Red Stool", "leather seat"),
+        )
+        val candidates = areaSearchCandidates(listOf(chair, stool), objectsSelf)
+        val both = areaSearchHits(
+            candidates, inspect, objectsSelf,
+            AreaSearchQuery(name = "red", description = "velvet"),
+        )
+        val neither = areaSearchHits(
+            candidates, inspect, objectsSelf,
+            AreaSearchQuery(name = "chair", description = "leather"),
+        )
+        val descOnly = areaSearchHits(
+            candidates, inspect, objectsSelf, AreaSearchQuery(description = "seat"),
+        )
+        both.size == 1 && both[0].localId == 1L && neither.isEmpty() && descOnly.size == 2
+    }
+    check("areaSearchHits with a blank query browses every candidate, named or not") {
+        val chair = areaObj(1, 3f, 4f, 30f)
+        val unknown = areaObj(2, 0f, 0f, 30f)
+        val inspect = areaInspect(areaEntry(areaId(1), "Red Chair"))
+        val hits = areaSearchHits(
+            areaSearchCandidates(listOf(chair, unknown), objectsSelf),
+            inspect, objectsSelf, AreaSearchQuery(),
+        )
+        // Nearest first, so the unnamed object at the self's
+        // spot (distance 0) lists before the chair (distance
+        // 5) — and both list, named or not.
+        hits.size == 2 && hits[0].localId == 2L && hits[0].name == null &&
+            hits[1].localId == 1L && hits[1].name == "Red Chair"
+    }
+    check("areaSearchHits stays nearest first and capped at 300") {
+        val many = (1..301).map { areaObj(it.toLong(), it.toFloat(), 0f, 30f) }
+        val hits = areaSearchHits(
+            areaSearchCandidates(many, objectsSelf),
+            VrObjectInspect.EMPTY, objectsSelf, AreaSearchQuery(),
+        )
+        hits.size == OBJECTS_MAX_ROWS && hits[0].localId == 1L && hits.last().localId == 300L
+    }
+    check("areaSearchRowText names the hit first, and falls back to the list text without one") {
+        val named = AreaSearchHit(12, areaId(12), "Red Chair", "Prim", "hover", 12.6f)
+        val plain = AreaSearchHit(3, areaId(3), null, "Prim", null, null)
+        areaSearchRowText(named) == "\"Red Chair\" - Prim #12 - 12 m" &&
+            areaSearchRowText(plain) == "Prim #3"
+    }
+    check("areaSearchStillLoading reads the asked ids' loading marks") {
+        val inspect = VrObjectInspect.EMPTY.markLoading(areaId(2))
+        val answered = inspect.withEntry(areaEntry(areaId(2), "Chair"))
+        val failed = VrObjectInspect.EMPTY.markFailed(areaId(2))
+        areaSearchStillLoading(listOf(areaId(1), areaId(2)), inspect) &&
+            !areaSearchStillLoading(listOf(areaId(1), areaId(2)), answered) &&
+            !areaSearchStillLoading(listOf(areaId(2)), failed) &&
+            !areaSearchStillLoading(emptyList(), inspect)
+    }
+    check("areaSearchHeaderLine names the filters and the count, BROWSE when none stands") {
+        areaSearchHeaderLine(AreaSearchQuery(name = "chair"), 12) == "NAME \"chair\" - 12 RESULTS" &&
+            areaSearchHeaderLine(
+                AreaSearchQuery(name = "chair", ownerName = "pyn", description = "red"), 1,
+            ) == "NAME \"chair\" - OWNER \"pyn\" - DESC \"red\" - 1 RESULTS" &&
+            areaSearchHeaderLine(AreaSearchQuery(), 128) == "BROWSE - 128 RESULTS"
+    }
+    check("areaSearchDoneLine names the first filter, or the browse") {
+        areaSearchDoneLine(AreaSearchQuery(name = "chair")) == "SEARCH NAME \"chair\"" &&
+            areaSearchDoneLine(AreaSearchQuery(ownerName = "pyn")) == "SEARCH OWNER \"pyn\"" &&
+            areaSearchDoneLine(AreaSearchQuery(description = "red")) == "SEARCH DESC \"red\"" &&
+            areaSearchDoneLine(AreaSearchQuery()) == "BROWSE ALL ROOTS"
+    }
+    check("area search paging clamps past either end") {
+        val hits = (1..10).map {
+            AreaSearchHit(it.toLong(), areaId(it.toLong()), "Chair $it", "Prim", null, it.toFloat())
+        }
+        areaSearchPageCount(hits) == 2 && areaSearchPageCount(emptyList()) == 1 &&
+            areaSearchPageRows(hits, 0).size == OBJECTS_LIST_ROWS &&
+            areaSearchPageRows(hits, 1).size == 1 &&
+            areaSearchPageRows(hits, 9).size == 1 &&
+            areaSearchPageRows(hits, -1).size == OBJECTS_LIST_ROWS &&
+            areaSearchPageUp(0) == 0 && areaSearchPageUp(1) == 0 &&
+            areaSearchPageDown(0, 10) == 1 && areaSearchPageDown(1, 10) == 1
+    }
+    check("objects SEARCH button hits and the old probes still read") {
+        val search = ObjectsPanelLayout.hitAt(0.86f, 0.06f, 3)
+        val row0 = ObjectsPanelLayout.hitAt(0.5f, 0.12f, 3)
+        val header = ObjectsPanelLayout.hitAt(0.5f, 0.70f, 3)
+        val nan = ObjectsPanelLayout.hitAt(Float.NaN, 0.06f, 3)
+        search == ObjectsPanelHit.Search && row0 == ObjectsPanelHit.ObjectRow(0) &&
+            header == null && nan == null
+    }
+    check("area search form hit test: three fields, SEARCH, BACK, and the gaps miss") {
+        val name = AreaSearchPanelLayout.formHitAt(0.5f, 0.176f)
+        val owner = AreaSearchPanelLayout.formHitAt(0.5f, 0.332f)
+        val desc = AreaSearchPanelLayout.formHitAt(0.5f, 0.488f)
+        val search = AreaSearchPanelLayout.formHitAt(0.26f, 0.645f)
+        val back = AreaSearchPanelLayout.formHitAt(0.73f, 0.645f)
+        val gap = AreaSearchPanelLayout.formHitAt(0.5f, 0.566f)
+        val nan = AreaSearchPanelLayout.formHitAt(Float.NaN, 0.176f)
+        name == AreaSearchPanelHit.NameField && owner == AreaSearchPanelHit.OwnerField &&
+            desc == AreaSearchPanelHit.DescriptionField &&
+            search == AreaSearchPanelHit.Search && back == AreaSearchPanelHit.Back &&
+            gap == null && nan == null
+    }
+    check("area search results hit test: rows, footer, and the header band misses") {
+        val row0 = AreaSearchPanelLayout.resultsHitAt(0.5f, 0.12f, 3)
+        val row2 = AreaSearchPanelLayout.resultsHitAt(0.5f, 0.23f, 3)
+        val pastList = AreaSearchPanelLayout.resultsHitAt(0.5f, 0.23f, 2)
+        val prev = AreaSearchPanelLayout.resultsHitAt(0.16f, 0.81f, 3)
+        val back = AreaSearchPanelLayout.resultsHitAt(0.5f, 0.81f, 3)
+        val next = AreaSearchPanelLayout.resultsHitAt(0.84f, 0.81f, 3)
+        val header = AreaSearchPanelLayout.resultsHitAt(0.5f, 0.70f, 3)
+        val nan = AreaSearchPanelLayout.resultsHitAt(Float.NaN, 0.12f, 3)
+        row0 == AreaSearchPanelHit.ResultRow(0) && row2 == AreaSearchPanelHit.ResultRow(2) &&
+            pastList == null && prev == AreaSearchPanelHit.Prev &&
+            back == AreaSearchPanelHit.Back && next == AreaSearchPanelHit.Next &&
+            header == null && nan == null
+    }
+    check("area search form render returns width*height*4 RGBA bytes at any size") {
+        renderAreaSearchFormPixels(AreaSearchFormState(), 1024, 512).size == 1024 * 512 * 4 &&
+            renderAreaSearchFormPixels(AreaSearchFormState(), 256, 128).size == 256 * 128 * 4
+    }
+    check("area search form render draws the typed value and the SEARCH button") {
+        val empty = renderAreaSearchFormPixels(AreaSearchFormState(), 1024, 512)
+        val typed = renderAreaSearchFormPixels(
+            AreaSearchFormState(name = "CHAIR", nameCursor = 5), 1024, 512,
+        )
+        val focused = renderAreaSearchFormPixels(
+            AreaSearchFormState(focused = AreaSearchField.NAME), 1024, 512,
+        )
+        // The NAME box's band (x 48..976, y 64..116): the empty
+        // form draws the TAP TO TYPE placeholder in LABEL_TEXT;
+        // the typed form draws the value in VALUE_TEXT, more of
+        // it than the empty form's lone caret; the SEARCH
+        // button's band (x 48..472, y 304..356) wears the teal
+        // BUTTON_FILL; and focusing the NAME box draws its
+        // hover outline, so the focused form differs from the
+        // unfocused one.
+        !empty.contentEquals(typed) &&
+            formCount(empty, 1024, 48, 64, 928, 52, 203, 213, 225) > 0 &&
+            formCount(typed, 1024, 48, 64, 928, 52, 235, 240, 245) >
+            formCount(empty, 1024, 48, 64, 928, 52, 235, 240, 245) &&
+            formCount(typed, 1024, 48, 304, 424, 52, 45, 212, 191) > 0 &&
+            !empty.contentEquals(focused)
+    }
+    check("area search results render returns width*height*4 RGBA bytes at any size") {
+        renderAreaSearchResultsPixels(AreaSearchResultsState(), 1024, 512).size == 1024 * 512 * 4 &&
+            renderAreaSearchResultsPixels(AreaSearchResultsState(), 256, 128).size == 256 * 128 * 4
+    }
+    check("area search results render draws named rows bright, and the searching and empty states differ") {
+        val rows = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(
+                rows = listOf(AreaSearchHit(1, areaId(1), "Red Chair", "Prim", null, 5f)),
+                header = "NAME \"chair\" - 1 RESULTS",
+            ),
+            1024, 512,
+        )
+        val searching = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(searching = true, header = "NAME \"chair\" - 0 RESULTS"),
+            1024, 512,
+        )
+        val none = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(header = "NAME \"chair\" - 0 RESULTS"),
+            1024, 512,
+        )
+        val noHeader = renderAreaSearchResultsPixels(AreaSearchResultsState(), 1024, 512)
+        // The first row's band (x 48..976, y 48..76): the named
+        // row draws in VALUE_TEXT. The header band (x 48..976,
+        // y 340..384) draws the query line in LABEL_TEXT when a
+        // header stands, and nothing when it does not. The
+        // searching panel differs from the found-nothing panel:
+        // "SEARCHING..." is not "NO OBJECTS FOUND".
+        rows.size == 1024 * 512 * 4 &&
+            formCount(rows, 1024, 48, 48, 928, 28, 235, 240, 245) > 0 &&
+            formCount(rows, 1024, 48, 340, 928, 44, 203, 213, 225) > 0 &&
+            formCount(noHeader, 1024, 48, 340, 928, 44, 203, 213, 225) == 0 &&
+            !searching.contentEquals(none)
     }
 
     println()

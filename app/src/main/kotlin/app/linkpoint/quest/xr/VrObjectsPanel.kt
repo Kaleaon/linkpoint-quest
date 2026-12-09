@@ -14,7 +14,11 @@ import kotlin.math.max
  * inspector for it through the activity's
  * `openObjectInspect` (the row's full id — the touch
  * path's open, same id). BACK closes it back to the
- * radar view without inspecting anything.
+ * radar view without inspecting anything. SEARCH opens
+ * the Area Search form over the list (M6 step 143,
+ * docs/M6-AREA-SEARCH.md) — the name / owner /
+ * description filters over this same snapshot, joined to
+ * the properties store.
  *
  * The list is the live snapshot, re-read every frame —
  * an object rezzing or leaving moves the rows the frame
@@ -53,10 +57,12 @@ data class ObjectsPanelState(
     val statusError: Boolean = false,
 )
 
-/** One hit of the objects view — an object row (by visible index) or a footer button. */
+/** One hit of the objects view — an object row (by visible index), SEARCH, or a footer button. */
 sealed interface ObjectsPanelHit {
     /** A tap on the [index]-th visible object row — opens that object's inspector. */
     data class ObjectRow(val index: Int) : ObjectsPanelHit
+    /** SEARCH — opens the Area Search form over the list (M6 step 143). */
+    object Search : ObjectsPanelHit
     /** PREV — one page back (a no-op on the first page). */
     object Prev : ObjectsPanelHit
     /** NEXT — one page forward (a no-op on the last page). */
@@ -76,6 +82,17 @@ sealed interface ObjectsPanelHit {
  * never a crash.
  */
 object ObjectsPanelLayout {
+    /**
+     * SEARCH — top-right in the title row, the membership
+     * list's SEARCH geometry (M6 step 117: 192×32 px at x
+     * 784..976, y 16..48): the footer is full (PREV / BACK /
+     * NEXT), so the search lives where the friends list's
+     * SEARCH lives — beside the centred title, never over it
+     * (the title, "OBJECTS", ends well left of it) — and the
+     * hit test checks it before the rows, which start below
+     * the title row.
+     */
+    val searchButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
     /** PREV — left of BACK in the footer band, the form's button rect. */
     val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
     /** BACK — the list layout's own BACK, centred under the rows. */
@@ -88,6 +105,7 @@ object ObjectsPanelLayout {
 
     fun hitAt(u: Float, v: Float, rowCount: Int): ObjectsPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (searchButton.contains(u, v)) return ObjectsPanelHit.Search
         if (backButton.contains(u, v)) return ObjectsPanelHit.Back
         if (prevButton.contains(u, v)) return ObjectsPanelHit.Prev
         if (nextButton.contains(u, v)) return ObjectsPanelHit.Next
@@ -240,6 +258,10 @@ fun renderObjectsPanelPixels(
     drawFooterButton(ObjectsPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(ObjectsPanelLayout.backButton, "BACK", false)
     drawFooterButton(ObjectsPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+    // SEARCH: teal, top-right in the title row — the
+    // friends-list SEARCH geometry (M6 step 143); the footer
+    // helper draws it, the title row only places it.
+    drawFooterButton(ObjectsPanelLayout.searchButton, "SEARCH", false)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

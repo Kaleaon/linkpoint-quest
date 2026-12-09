@@ -18,11 +18,11 @@ import kotlin.math.sqrt
  * distance — a row tap opens the inspector for that object
  * (the touch path's `openObjectInspect`, same full id).
  * The name-filtered Area Search (the base's
- * `AreaSearch.kt`, design §14 U-51) is the named later
- * chunk: this list is the flat screen's unfiltered list,
- * not a search — it lists every non-avatar object the
- * snapshot carries, and the wearer finds one by distance,
- * not by typing its name.
+ * `AreaSearch.kt`, design §14 U-51) landed as step 143
+ * (docs/M6-AREA-SEARCH.md): the filters joined to the
+ * properties store, with the session asking for properties
+ * before searching — the objects view's title row carries
+ * its SEARCH button.
  *
  * Distances are 3D Euclidean (the flat screen's rule —
  * the radar's are horizontal, these are not), from the

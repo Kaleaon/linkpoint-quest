@@ -85,8 +85,10 @@ Y is the chat).
   wearer finds an object by distance, not by typing
   its name. The search — the name / owner / description
   filters joined to the properties store, with the
-  session asking for properties before searching — is
-  the named later chunk.
+  session asking for properties before searching —
+  landed as step 143 (docs/M6-AREA-SEARCH.md); the
+  objects view's title row now carries its SEARCH
+  button.
 - The size on the row: the flat screen's supporting line
   also carries "1.0 × 2.0 × 3.0 m", and the one-line row
   has no room for it — and the inspector (the row's tap

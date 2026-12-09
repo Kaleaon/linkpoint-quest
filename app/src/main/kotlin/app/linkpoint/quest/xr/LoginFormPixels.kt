@@ -328,6 +328,38 @@ enum class LoginFormField {
      */
     PEOPLE_SEARCH_NAME,
     /**
+     * The area-search name draft (M6 step 143) — the VR
+     * keyboard's field when it types the name substring to
+     * search the region's objects for. Same discipline as
+     * PEOPLE_SEARCH_NAME: no form rect, opened from the
+     * area-search form, never from a form tap. A separate
+     * field from PEOPLE_SEARCH_NAME so the two searches'
+     * drafts never share state — an object name typed
+     * after a resident's name starts blank, not prefilled
+     * with it.
+     */
+    AREA_SEARCH_NAME,
+    /**
+     * The area-search owner draft (M6 step 143) — the VR
+     * keyboard's field when it types the owner-name
+     * substring to search the region's objects for. Same
+     * discipline as AREA_SEARCH_NAME: no form rect, opened
+     * from the area-search form, never from a form tap. A
+     * separate field from AREA_SEARCH_NAME so the two
+     * filters' drafts never share state.
+     */
+    AREA_SEARCH_OWNER,
+    /**
+     * The area-search description draft (M6 step 143) — the
+     * VR keyboard's field when it types the description
+     * substring to search the region's objects for. Same
+     * discipline as AREA_SEARCH_NAME: no form rect, opened
+     * from the area-search form, never from a form tap. A
+     * separate field from AREA_SEARCH_NAME so the two
+     * filters' drafts never share state.
+     */
+    AREA_SEARCH_DESCRIPTION,
+    /**
      * The own-about draft (M6 step 86) — the VR
      * keyboard's field when it types our own profile's
      * new about text. Same discipline as CHAT: no form
@@ -469,6 +501,9 @@ object LoginFormLayout {
         LoginFormField.EVENT_SEARCH_NAME -> "NAME"
         LoginFormField.PLACE_SEARCH_NAME -> "NAME"
         LoginFormField.PEOPLE_SEARCH_NAME -> "NAME"
+        LoginFormField.AREA_SEARCH_NAME -> "NAME"
+        LoginFormField.AREA_SEARCH_OWNER -> "OWNER"
+        LoginFormField.AREA_SEARCH_DESCRIPTION -> "DESCRIPTION"
         LoginFormField.PROFILE_ABOUT -> "ABOUT"
         LoginFormField.PROFILE_URL -> "URL"
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
@@ -476,9 +511,9 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, REQUEST_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, EVENT_SEARCH_NAME, PLACE_SEARCH_NAME, PEOPLE_SEARCH_NAME, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, REQUEST_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, EVENT_SEARCH_NAME, PLACE_SEARCH_NAME, PEOPLE_SEARCH_NAME, AREA_SEARCH_NAME, AREA_SEARCH_OWNER, AREA_SEARCH_DESCRIPTION, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
-     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker / friends-list views, never from a
+     * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker / friends-list / area-search-form views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
      * the layout checks only ever test these.
      */
@@ -499,6 +534,9 @@ object LoginFormLayout {
                 it != LoginFormField.EVENT_SEARCH_NAME &&
                 it != LoginFormField.PLACE_SEARCH_NAME &&
                 it != LoginFormField.PEOPLE_SEARCH_NAME &&
+                it != LoginFormField.AREA_SEARCH_NAME &&
+                it != LoginFormField.AREA_SEARCH_OWNER &&
+                it != LoginFormField.AREA_SEARCH_DESCRIPTION &&
                 it != LoginFormField.PROFILE_ABOUT &&
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
@@ -634,6 +672,18 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the friends list, M6 step 135).
         LoginFormField.PEOPLE_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // AREA SEARCH NAME has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the area-search form, M6 step 143).
+        LoginFormField.AREA_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // AREA SEARCH OWNER has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the area-search form, M6 step 143).
+        LoginFormField.AREA_SEARCH_OWNER -> PanelRect(0f, 0f, 0f, 0f)
+        // AREA SEARCH DESCRIPTION has no form rect either —
+        // same discipline as CHAT (the keyboard opens on it
+        // from the area-search form, M6 step 143).
+        LoginFormField.AREA_SEARCH_DESCRIPTION -> PanelRect(0f, 0f, 0f, 0f)
         // PROFILE ABOUT has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the profile view, M6 step 86).

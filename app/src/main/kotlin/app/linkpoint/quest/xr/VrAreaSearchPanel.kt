@@ -1,0 +1,439 @@
+package app.linkpoint.quest.xr
+
+import kotlin.math.max
+
+/**
+ * M6 parity, step 143 — the Area Search views from VR
+ * (docs/M6-AREA-SEARCH.md).
+ *
+ * Pure Kotlin, no Android imports: the search form (three
+ * typed filters — NAME / OWNER / DESCRIPTION — the
+ * teleport form's field shape, one full-width box each with
+ * its label above it) and the results list (the objects
+ * list's layout, nine rows a page, PREV / BACK / NEXT, the
+ * query line in the header band). The form lives over the
+ * objects list — SEARCH opens it from the list's SEARCH
+ * button (top-right in the title row, the friends-list
+ * SEARCH geometry) — and the results live over the form:
+ * BACK from the results returns to the form with the
+ * drafts standing (the landmark picker's BACK idiom), BACK
+ * from the form returns to the objects list.
+ *
+ * The results are the live snapshot joined to the
+ * properties store, re-read every frame — a reply landing
+ * while the view is open adds its rows the frame it lands,
+ * and a page that empties under the wearer clamps (the
+ * activity clamps the page on every render, so a stale page
+ * never reads past the list). A row tap opens the inspector
+ * for that hit's full id (the objects row's tap, same id) —
+ * every hit carries one, so no result row ever refuses "NO
+ * OBJECT ID". The empty states are the search's own:
+ * "SEARCHING..." while the properties the SEARCH tap asked
+ * for are still in flight, "NO OBJECTS FOUND" when the
+ * search ran and nothing matched.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** Which search-form field the VR keyboard is typing. */
+enum class AreaSearchField {
+    NAME,
+    OWNER,
+    DESCRIPTION,
+}
+
+/** One hit of the area-search views — a form field, SEARCH, BACK, a footer button, or a result row. */
+sealed interface AreaSearchPanelHit {
+    /** A tap on the NAME box — opens the keyboard on AREA_SEARCH_NAME. */
+    object NameField : AreaSearchPanelHit
+    /** A tap on the OWNER box — opens the keyboard on AREA_SEARCH_OWNER. */
+    object OwnerField : AreaSearchPanelHit
+    /** A tap on the DESCRIPTION box — opens the keyboard on AREA_SEARCH_DESCRIPTION. */
+    object DescriptionField : AreaSearchPanelHit
+    /** SEARCH — runs the search over the live snapshot + properties store. */
+    object Search : AreaSearchPanelHit
+    /** BACK — from the results back to the form, from the form back to the objects list. */
+    object Back : AreaSearchPanelHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : AreaSearchPanelHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : AreaSearchPanelHit
+    /** A tap on the [index]-th visible result row — opens that hit's inspector. */
+    data class ResultRow(val index: Int) : AreaSearchPanelHit
+}
+
+/**
+ * The views' layout — the teleport form's field pitch for
+ * the form (three full-width boxes, labels above them,
+ * SEARCH + BACK halving the action row), the objects
+ * list's footer + header band for the results (the list
+ * layout, shared by design, so the two lists can never
+ * drift). A field tap never lands on a button: the form's
+ * boxes end at y 0.5391, the action row starts at y
+ * 0.5938, and the results' rows end where the header band
+ * starts.
+ */
+object AreaSearchPanelLayout {
+    /** The NAME box — full width, the teleport region box. */
+    val nameBox = PanelRect(0.0469f, 0.125f, 0.9062f, 0.1016f)
+    /** The OWNER box — full width, the teleport coordinates row's y. */
+    val ownerBox = PanelRect(0.0469f, 0.2812f, 0.9062f, 0.1016f)
+    /** The DESCRIPTION box — full width, one pitch below OWNER. */
+    val descriptionBox = PanelRect(0.0469f, 0.4375f, 0.9062f, 0.1016f)
+    /** SEARCH — the left half of the form's action row. */
+    val searchButton = PanelRect(0.0469f, 0.5938f, 0.4375f, 0.1016f)
+    /** BACK — the right half of the form's action row. */
+    val formBackButton = PanelRect(0.5157f, 0.5938f, 0.4375f, 0.1016f)
+
+    /** PREV — the objects list's, left of BACK in the footer band. */
+    val prevButton = ObjectsPanelLayout.prevButton
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val backButton = ObjectsPanelLayout.backButton
+    /** NEXT — the objects list's, right of BACK in the footer band. */
+    val nextButton = ObjectsPanelLayout.nextButton
+    /** The query line's band — the objects list's header band, between the rows and the footer. */
+    val headerBand = ObjectsPanelLayout.headerBand
+
+    /** The form hit at a click's UV, or null when the click lands on no field or button. */
+    fun formHitAt(u: Float, v: Float): AreaSearchPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (nameBox.contains(u, v)) return AreaSearchPanelHit.NameField
+        if (ownerBox.contains(u, v)) return AreaSearchPanelHit.OwnerField
+        if (descriptionBox.contains(u, v)) return AreaSearchPanelHit.DescriptionField
+        if (searchButton.contains(u, v)) return AreaSearchPanelHit.Search
+        if (formBackButton.contains(u, v)) return AreaSearchPanelHit.Back
+        return null
+    }
+
+    /** The results hit at a click's UV, or null when the click lands on no row or button. */
+    fun resultsHitAt(u: Float, v: Float, rowCount: Int): AreaSearchPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return AreaSearchPanelHit.Back
+        if (prevButton.contains(u, v)) return AreaSearchPanelHit.Prev
+        if (nextButton.contains(u, v)) return AreaSearchPanelHit.Next
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        if (row >= minOf(rowCount, OBJECTS_LIST_ROWS)) return null
+        return AreaSearchPanelHit.ResultRow(row)
+    }
+}
+
+/**
+ * One snapshot of the search form, as the panel draws it.
+ * The three drafts with their carets ride here (the
+ * teleport form's shape); [focused] is the field whose
+ * box wears the hover outline, if any. The live activity
+ * leaves it null — the keyboard panel replaces the form
+ * while a field is being typed, so the form never shows
+ * a focus of its own (the teleport form's rule); the
+ * outline stays as a renderer capability, covered by the
+ * harness.
+ */
+data class AreaSearchFormState(
+    val name: String = "",
+    val nameCursor: Int = 0,
+    val owner: String = "",
+    val ownerCursor: Int = 0,
+    val description: String = "",
+    val descriptionCursor: Int = 0,
+    val focused: AreaSearchField? = null,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/**
+ * One snapshot of the search results, as the panel draws
+ * them. [rows] is the visible page's slice
+ * ([areaSearchPageRows]); [page] / [pageCount] drive the
+ * PREV / NEXT dimming; [header] is the query line
+ * ([areaSearchHeaderLine]); [searching] reads "SEARCHING..."
+ * in the rows area while the properties are still in
+ * flight; [status] is the one-line confirmation / refusal
+ * shown at the bottom.
+ */
+data class AreaSearchResultsState(
+    val rows: List<AreaSearchHit> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val header: String = "",
+    val searching: Boolean = false,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+)
+
+/**
+ * Renders the search form into RGBA8 pixels, top row
+ * first — the same convention as the form, the keyboard
+ * and the chat view, so the upload swizzles R↔B for a BGRA
+ * runtime exactly like the copy does. [width] / [height]
+ * must be positive (a programming error throws); any size
+ * works — the layout is fractional, the font scales with
+ * the height. A value longer than its box windows to the
+ * cursor (the window follows the caret so it stays
+ * visible); a status longer than the panel clips to its
+ * centred prefix. The font has no lowercase, so values
+ * render uppercased — the form still holds the true case,
+ * and the filters match case-insensitively.
+ */
+fun renderAreaSearchFormPixels(
+    state: AreaSearchFormState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred.
+    drawTextCentred(
+        pixels, width, height, "AREA SEARCH", titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The three fields: label above the box, value + caret
+    // inside — the teleport form's field shape, so a wearer
+    // who typed a region name already knows how to type a
+    // search.
+    drawAreaSearchField(pixels, width, height, state, AreaSearchField.NAME, "NAME", state.name, state.nameCursor, valueScale)
+    drawAreaSearchField(pixels, width, height, state, AreaSearchField.OWNER, "OWNER", state.owner, state.ownerCursor, valueScale)
+    drawAreaSearchField(pixels, width, height, state, AreaSearchField.DESCRIPTION, "DESCRIPTION", state.description, state.descriptionCursor, valueScale)
+
+    // The action row: SEARCH left, BACK right — halves, the
+    // teleport lures / requests band's shape. A hovered
+    // button wears the hover fill + outline.
+    drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.searchButton, "SEARCH", valueScale, dimmed = false)
+    drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.formBackButton, "BACK", valueScale, dimmed = false)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}
+
+/**
+ * Renders the search results into RGBA8 pixels, top row
+ * first — the objects list's render, so the two lists can
+ * never drift: the same title-with-page, the same nine
+ * rows at the list pitch, the same header band, the same
+ * footer. One row per hit — the name first (that is what
+ * the wearer searched for), then kind + local id +
+ * distance — bright, every hit carrying a full id. An
+ * empty list reads "SEARCHING..." while the properties are
+ * still in flight and "NO OBJECTS FOUND" once the search
+ * ran and nothing matched (the people search's empty
+ * states, same words, same place).
+ */
+fun renderAreaSearchResultsPixels(
+    state: AreaSearchResultsState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val titleScale = pxScale(4, height)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    // The shared background: gradient + accent border.
+    drawPanelBackground(pixels, width, height)
+
+    // Title, centred — "AREA SEARCH", with the page when there
+    // is more than one, clipped to the panel like the status
+    // line, so a long title never draws off the panel's edge.
+    val title = if (state.pageCount > 1) {
+        "AREA SEARCH (${state.page + 1}/${state.pageCount})"
+    } else {
+        "AREA SEARCH"
+    }
+    val maxTitleChars = max(1, width / (6 * titleScale))
+    drawTextCentred(
+        pixels, width, height, title.take(maxTitleChars), titleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    // The result rows: one row each, bright — every hit
+    // carries a full id, so every row opens an inspector.
+    // The hovered row wears the outline, the way the
+    // objects list's rows do.
+    val (lx, ly, lw, _) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    val maxChars = max(1, lw / (6 * lineScale))
+    if (state.rows.isEmpty()) {
+        drawText(
+            pixels, width, height, if (state.searching) "SEARCHING..." else "NO OBJECTS FOUND", lineScale,
+            lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        state.rows.take(OBJECTS_LIST_ROWS).forEachIndexed { i, hit ->
+            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            val rowRect = PanelRect(
+                ImPanelLayout.threadArea.x,
+                ImPanelLayout.threadArea.y + i * (ImPanelLayout.threadArea.h / OBJECTS_LIST_ROWS),
+                ImPanelLayout.threadArea.w,
+                ImPanelLayout.threadArea.h / OBJECTS_LIST_ROWS,
+            )
+            val hovered = state.hover?.let { rowRect.contains(it.u, it.v) } ?: false
+            if (hovered) {
+                val (rx, ry, rw, rh) = intArrayOf(
+                    (rowRect.x * width).toInt(),
+                    (rowRect.y * height).toInt(),
+                    (rowRect.w * width).toInt(),
+                    (rowRect.h * height).toInt(),
+                )
+                drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            drawText(
+                pixels, width, height, areaSearchRowText(hit).take(maxChars),
+                lineScale, lx, y, VALUE_TEXT,
+            )
+        }
+    }
+
+    // The query line: centred in the free band between the
+    // rows and the footer (the objects list's header band) —
+    // the query the wearer sent, so a results view left open
+    // across a region change still names what it searched for.
+    if (state.header.isNotEmpty()) {
+        val maxHeaderChars = max(1, width / (6 * lineScale))
+        val (hx, hy, hw, hh) = intArrayOf(
+            (AreaSearchPanelLayout.headerBand.x * width).toInt(),
+            (AreaSearchPanelLayout.headerBand.y * height).toInt(),
+            (AreaSearchPanelLayout.headerBand.w * width).toInt(),
+            (AreaSearchPanelLayout.headerBand.h * height).toInt(),
+        )
+        drawTextCentred(
+            pixels, width, height, state.header.uppercase().take(maxHeaderChars), lineScale,
+            hx + hw / 2, hy + (hh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    }
+
+    // The footer: PREV / BACK / NEXT. A button past its end
+    // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
+    // dimmed-button idiom); a hovered live button wears the
+    // hover fill + outline.
+    drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.prevButton, "PREV", valueScale, dimmed = state.page <= 0)
+    drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.backButton, "BACK", valueScale, dimmed = false)
+    drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.nextButton, "NEXT", valueScale, dimmed = state.page >= state.pageCount - 1)
+
+    // The status line, centred at the bottom — red when it is an error.
+    if (state.status.isNotEmpty()) {
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}
+
+/** One field of the search form: its label, its box, its value + caret — the teleport field's shape. */
+private fun drawAreaSearchField(
+    pixels: ByteArray,
+    width: Int,
+    height: Int,
+    state: AreaSearchFormState,
+    field: AreaSearchField,
+    label: String,
+    value: String,
+    cursor: Int,
+    valueScale: Int,
+) {
+    val rect = when (field) {
+        AreaSearchField.NAME -> AreaSearchPanelLayout.nameBox
+        AreaSearchField.OWNER -> AreaSearchPanelLayout.ownerBox
+        AreaSearchField.DESCRIPTION -> AreaSearchPanelLayout.descriptionBox
+    }
+    val (x, y, w, h) = intArrayOf(
+        (rect.x * width).toInt(),
+        (rect.y * height).toInt(),
+        (rect.w * width).toInt(),
+        (rect.h * height).toInt(),
+    )
+    // The label sits just above the box, left-aligned with it.
+    val labelScale = pxScale(2, height)
+    drawText(
+        pixels, width, height, label, labelScale,
+        x, y - 8 * labelScale, LABEL_TEXT,
+    )
+    val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+    val focused = state.focused == field
+    fillRect(pixels, width, height, x, y, w, h, if (hovered) BOX_FILL_HOVER else BOX_FILL)
+    drawRectOutline(pixels, width, height, x, y, w, h, pxScale(1, height), BOX_BORDER)
+    if (hovered || focused) {
+        drawRectOutline(pixels, width, height, x, y, w, h, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val padding = max(2, (8 * width + 512) / 1024)
+    val valueY = y + (h - 7 * valueScale) / 2
+    val maxChars = max(0, (w - 2 * padding) / (6 * valueScale))
+    val clampedCursor = cursor.coerceIn(0, value.length)
+    val windowStart = if (maxChars > 0) max(0, clampedCursor - maxChars + 1) else 0
+    val shown = value.substring(
+        windowStart, minOf(value.length, windowStart + maxChars),
+    )
+    if (shown.isNotEmpty()) {
+        drawText(pixels, width, height, shown.uppercase(), valueScale, x + padding, valueY, VALUE_TEXT)
+    } else {
+        drawText(pixels, width, height, "TAP TO TYPE", valueScale, x + padding, valueY, LABEL_TEXT)
+    }
+    // The caret: a vertical bar at the cursor's slot — after
+    // the (cursor - windowStart)-th shown character, so it sits
+    // between characters (or at the start / end). It draws even
+    // for an empty value, so the wearer always sees where typing
+    // lands.
+    val caretX = x + padding + (clampedCursor - windowStart) * 6 * valueScale
+    fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
+}
+
+/** One teal button of the search views (SEARCH, BACK, PREV, NEXT) — the teleport button's shape. */
+private fun drawAreaSearchButton(
+    pixels: ByteArray,
+    width: Int,
+    height: Int,
+    hover: LoginFormHover?,
+    rect: PanelRect,
+    label: String,
+    valueScale: Int,
+    dimmed: Boolean,
+) {
+    val (bx, by, bw, bh) = intArrayOf(
+        (rect.x * width).toInt(),
+        (rect.y * height).toInt(),
+        (rect.w * width).toInt(),
+        (rect.h * height).toInt(),
+    )
+    val hovered = !dimmed && hover?.let { rect.contains(it.u, it.v) } ?: false
+    val fill = when {
+        dimmed -> BUTTON_FILL_BUSY
+        hovered -> BUTTON_FILL_HOVER
+        else -> BUTTON_FILL
+    }
+    fillRect(pixels, width, height, bx, by, bw, bh, fill)
+    if (hovered) {
+        drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val labelY = by + (bh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+}

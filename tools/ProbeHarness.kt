@@ -507,6 +507,10 @@ import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.teleportHistoryPageCount
 import app.linkpoint.quest.xr.teleportHistoryPageRows
+import app.linkpoint.quest.xr.parseTeleportHistoryEntries
+import app.linkpoint.quest.xr.restoredTeleportHistory
+import app.linkpoint.quest.xr.serializeTeleportHistory
+import app.linkpoint.quest.xr.serializeTeleportHistoryEntry
 import app.linkpoint.quest.xr.LANDMARKS_FOLDER_TYPE
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
 import app.linkpoint.quest.xr.LANDMARK_PICKER_VISIBLE_ROWS
@@ -39494,6 +39498,114 @@ fun main(args: Array<String>) {
         restored == invited2 && restored.latestSessionId == UUID(0, 99L) &&
             restored.totalUnanswered == 1 &&
             restored.entry(inviteSession)?.answer == GroupInviteAnswerState.ACCEPTED
+    }
+
+    // --- 217. M6, the teleport history persists per account across logins, step 163
+    // (docs/M6-TELEPORT-HISTORY-PERSIST.md): the step-153/154/162 shape for the
+    // history — one `|`-separated line per entry, arrival order, capped at the
+    // history's 20. The region rides base64'd (a region name can carry the
+    // separator); the coordinates ride bare as whole metres. The restore folds
+    // withArrival over the arrival-order rows, so a restored history is newest
+    // first, deduped the model's own way, and capped — and a row tap on a
+    // restored entry refills the teleport form with the same destination it
+    // refilled last login. The step-60 rule is gone: the history no longer
+    // clears on a fresh login, it merges back from the per-account store.
+    check("teleport history store serializes four fields and round-trips a region carrying the separator") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern|Bay", floatArrayOf(128f, 128f, 30f))
+        val stored = serializeTeleportHistory(history)
+        stored.count { it == '|' } == 3 &&
+            parseTeleportHistoryEntries(stored) == history.entries &&
+            restoredTeleportHistory(parseTeleportHistoryEntries(stored)) == history
+    }
+    check("teleport history store round-trips the whole history newest first") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
+            .withArrival("Ahern", floatArrayOf(10f, 20f, 30f))
+        val stored = serializeTeleportHistory(history)
+        stored.lines().size == 3 &&
+            restoredTeleportHistory(parseTeleportHistoryEntries(stored)) == history &&
+            restoredTeleportHistory(parseTeleportHistoryEntries(stored)).listedEntries().first().region == "Ahern" &&
+            restoredTeleportHistory(parseTeleportHistoryEntries(stored)).listedEntries().first().x == 10
+    }
+    check("teleport history store drops a line with the wrong field count, a bad coordinate and bad base64, keeping the good line") {
+        val good = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f)).entries.single()
+        val text = listOf(
+            serializeTeleportHistoryEntry(good),
+            "only-two|fields",
+            "QWhlcm4=|not-a-number|128|30",
+            "!!!not-base64!!!|128|128|30",
+            "QWhlcm4=|128|128",
+        ).joinToString("\n")
+        parseTeleportHistoryEntries(text) == listOf(good)
+    }
+    check("teleport history store caps at twenty entries on serialize and on parse") {
+        val history = (1..21).fold(TeleportHistory.EMPTY) { h, i ->
+            h.withArrival("Region$i", floatArrayOf(i.toFloat(), i.toFloat(), 30f))
+        }
+        val stored = serializeTeleportHistory(history)
+        val parsed = parseTeleportHistoryEntries(stored)
+        stored.lines().size == TELEPORT_HISTORY_CAP &&
+            parsed.size == TELEPORT_HISTORY_CAP &&
+            parsed.first().region == "Region2" &&
+            parsed.last().region == "Region21" &&
+            restoredTeleportHistory(parsed).entries.size == TELEPORT_HISTORY_CAP
+    }
+    check("teleport history store reads a blank store as no entries and writes an empty history as an empty string") {
+        parseTeleportHistoryEntries("") == emptyList<TeleportHistoryEntry>() &&
+            parseTeleportHistoryEntries("   \n  ") == emptyList<TeleportHistoryEntry>() &&
+            serializeTeleportHistory(TeleportHistory.EMPTY) == ""
+    }
+    check("a re-arrival on a restored history refreshes it to the top without duplicating") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
+        val restored = restoredTeleportHistory(parseTeleportHistoryEntries(serializeTeleportHistory(history)))
+        val after = restored.withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+        after.entries.size == 2 &&
+            after.entries.first().region == "Ahern" &&
+            after.entries.first().x == 128
+    }
+    check("a restored history entry refills the teleport form with the same destination") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+        val restored = restoredTeleportHistory(parseTeleportHistoryEntries(serializeTeleportHistory(history)))
+        val form = restored.entries.single().form()
+        form.region == "Ahern" && form.x == "128" && form.y == "128" && form.z == "30" &&
+            form.regionCursor == 5
+    }
+    check("restored history dedups a hand-edited duplicate row and drops a blank-region row") {
+        val entry = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f)).entries.single()
+        val text = listOf(
+            serializeTeleportHistoryEntry(entry),
+            serializeTeleportHistoryEntry(entry),
+            // Base64 of the empty region — parses to an entry
+            // with a blank region, which the restore's
+            // withArrival fold drops.
+            "|128|128|30",
+        ).joinToString("\n")
+        val restored = restoredTeleportHistory(parseTeleportHistoryEntries(text))
+        restored.entries == listOf(entry)
+    }
+    check("teleport history store keeps whole-metre coordinates, including zero and the top of the Z range") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(0f, 0f, 4096f))
+        val restored = restoredTeleportHistory(parseTeleportHistoryEntries(serializeTeleportHistory(history)))
+        restored == history &&
+            restored.entries.single().x == 0 &&
+            restored.entries.single().z == 4096
+    }
+    check("a restored history's newest entry is the last arrival, and the picker pages it the same way") {
+        val history = TeleportHistory.EMPTY
+            .withArrival("Ahern", floatArrayOf(128f, 128f, 30f))
+            .withArrival("Babbage", floatArrayOf(64f, 200f, 25f))
+        val restored = restoredTeleportHistory(parseTeleportHistoryEntries(serializeTeleportHistory(history)))
+        restored.listedEntries().first().region == "Babbage" &&
+            teleportHistoryPageCount(restored.listedEntries()) == 1 &&
+            teleportHistoryPageRows(restored.listedEntries(), 0) == restored.listedEntries()
     }
 
     println()

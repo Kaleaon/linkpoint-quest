@@ -739,6 +739,7 @@ import app.linkpoint.quest.xr.validateLandmarkName
 import app.linkpoint.quest.xr.TeleportField
 import app.linkpoint.quest.xr.TeleportForm
 import app.linkpoint.quest.xr.TeleportHistory
+import app.linkpoint.quest.xr.TeleportHistoryEntry
 import app.linkpoint.quest.xr.TeleportHistoryHit
 import app.linkpoint.quest.xr.TeleportHistoryPanelLayout
 import app.linkpoint.quest.xr.TeleportHistoryPanelState
@@ -750,6 +751,9 @@ import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
 import app.linkpoint.quest.xr.teleportHistoryPageCount
 import app.linkpoint.quest.xr.teleportHistoryPageRows
+import app.linkpoint.quest.xr.parseTeleportHistoryEntries
+import app.linkpoint.quest.xr.restoredTeleportHistory
+import app.linkpoint.quest.xr.serializeTeleportHistory
 import app.linkpoint.quest.xr.SitPanelHit
 import app.linkpoint.quest.xr.SitPanelLayout
 import app.linkpoint.quest.xr.SitPanelState
@@ -3702,7 +3706,11 @@ class QuestVrActivity : Activity() {
     /**
      * The teleport history (M6 step 60 —
      * docs/M6-TELEPORT-HISTORY.md): the destinations this
-     * login arrived at, newest first. [teleportHistory] is
+     * login arrived at, newest first — and, since M6 step
+     * 163 (docs/M6-TELEPORT-HISTORY-PERSIST.md), the
+     * destinations this account arrived at in prior logins
+     * too, restored on a fresh login from the per-account
+     * store. [teleportHistory] is
      * volatile because the arrival listeners write it from
      * the region scope while the pixels provider reads it on
      * the loop thread — one volatile swap per arrival, the
@@ -4709,6 +4717,39 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The teleport history's per-account store (M6 step 163 —
+     * docs/M6-TELEPORT-HISTORY-PERSIST.md): the history
+     * persisted per account in SharedPreferences, one line
+     * per entry (see [serializeTeleportHistory]), so a fresh
+     * login for a returning account starts from that
+     * account's prior destinations — never from another
+     * account's record (the key is the agent id, the mute
+     * cache's idiom). A null id, a missing key, a blank
+     * value, or a value that parses to nothing loads as no
+     * entries.
+     */
+    private fun loadTeleportHistoryExternal(agentId: UUID?): List<TeleportHistoryEntry> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(TELEPORT_HISTORY_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseTeleportHistoryEntries(raw)
+    }
+
+    /**
+     * Persist this login's teleport history for [agentId] (M6
+     * step 163): the whole history — this login's arrivals
+     * plus the restored ones already merged — newest 20,
+     * written through on every arrival, so a crash loses
+     * nothing and the next login re-reads exactly what this
+     * one recorded.
+     */
+    private fun saveTeleportHistoryExternal(agentId: UUID) {
+        getSharedPreferences(TELEPORT_HISTORY_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeTeleportHistory(teleportHistory))
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4761,6 +4802,9 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the persisted group-invitation log (M6 step 162). */
         private const val GROUP_INVITE_LOG_PREFS = "linkpoint_quest_group_invite_log"
+
+        /** SharedPreferences file for the persisted teleport history (M6 step 163). */
+        private const val TELEPORT_HISTORY_PREFS = "linkpoint_quest_teleport_history"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -21616,7 +21660,18 @@ class QuestVrActivity : Activity() {
                         // — an arrival from the old region is not
                         // a destination in the new one. The view
                         // closes with it.
-                        teleportHistory = TeleportHistory.EMPTY
+                        // (M6 step 163 — docs/M6-TELEPORT-HISTORY-PERSIST.md):
+                        // a returning account starts from its own
+                        // prior destinations instead of an empty
+                        // history — the persisted rows merge back
+                        // in, keyed by this login's agent id, so
+                        // another account's record can never ride
+                        // along. The view stays closed: the
+                        // history restores, the view does not
+                        // reopen.
+                        teleportHistory = restoredTeleportHistory(
+                            loadTeleportHistoryExternal(viewerSession?.agentUuid),
+                        )
                         historyOpen = false
                         historyPage = 0
                         // The group-invite log goes with it (M6,
@@ -24133,6 +24188,7 @@ class QuestVrActivity : Activity() {
                                         regionConnect?.region?.name ?: "",
                                         it.position,
                                     )
+                                    viewerSession?.agentUuid?.let { saveTeleportHistoryExternal(it) }
                                     setTeleportStatus("ARRIVED", false)
                                     // M6 step 139 — a resident
                                     // teleport's arrival names itself
@@ -24187,6 +24243,7 @@ class QuestVrActivity : Activity() {
                                         region.name,
                                         region.position,
                                     )
+                                    viewerSession?.agentUuid?.let { saveTeleportHistoryExternal(it) }
                                     setTeleportStatus(
                                         "ARRIVED IN " +
                                             region.name.ifBlank { "THE NEXT REGION" }.uppercase(),

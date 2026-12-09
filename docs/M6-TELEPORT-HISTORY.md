@@ -92,9 +92,12 @@ UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 ## What is NOT here
 
-- Persisting the history across logins (it clears on a
-  fresh login, by the logs' rule — a kept destination is
-  a landmark).
+- Persisting the history across logins — LANDED as M6 step
+  163 (docs/M6-TELEPORT-HISTORY-PERSIST.md): the step-60
+  session-only rule is gone; the history now persists per
+  account and merges back on a fresh login, the step-153 /
+  154 / 162 shape. The landmark picker stays the
+  keep-forever route.
 - Recording region crossings or the login region (they
   are not teleports).
 - A "clear history" button (the list is twenty rows at

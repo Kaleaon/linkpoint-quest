@@ -36,6 +36,14 @@ import kotlin.math.roundToInt
  * keep is a landmark, and the landmark picker is the place
  * for those.
  *
+ * CORRECTION (M6 step 163 — docs/M6-TELEPORT-HISTORY-PERSIST.md):
+ * the history persists per account across logins now, the
+ * step-153 / 154 / 162 shape — the fresh-login clear above
+ * is replaced by a restore from the per-account store, so a
+ * returning account's history picker reaches back past this
+ * login. The landmark picker stays the keep-forever route;
+ * the history still caps at 20 and still drops the oldest.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 

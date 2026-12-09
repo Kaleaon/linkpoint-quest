@@ -71,6 +71,7 @@ import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TAKE_COPY_DESTINATION
 import app.linkpoint.quest.xr.TAKE_DESTINATION
 import app.linkpoint.quest.xr.DELETE_DESTINATION
+import app.linkpoint.quest.xr.RETURN_DESTINATION
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
@@ -4594,6 +4595,38 @@ class RegionConnect(
             Messages.deRezObject(
                 agentId(), sessionId(), listOf(localId),
                 destination = DELETE_DESTINATION, groupId = groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Return an object to its owner (M6 step 170 —
+     * docs/M6-OBJECT-RETURN.md): a reliable DeRezObject
+     * (Low 291) with destination 9 (Return to Owner —
+     * Lumiya's DRD_RETURN_TO_OWNER, the destination its
+     * `EDeRezDestination` enum carries — verified against
+     * the enum this step; Lumiya's derez dialog carries
+     * no Return action, so the dialog cannot pin it: the
+     * active group id, the zero-UUID destination folder,
+     * a fresh random transaction id, PacketCount 1,
+     * PacketNumber 0, one ObjectData block carrying the
+     * object's LOCAL id). The caller owns the return state
+     * the take's way (the activity records the pending
+     * return only after this returns true, so a failed
+     * send never reads as returned, and resolves the local
+     * id fresh from the live snapshot before calling — a
+     * tap's local id goes stale on a region crossing).
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun returnObject(localId: Long, groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.deRezObject(
+                agentId(), sessionId(), listOf(localId),
+                destination = RETURN_DESTINATION, groupId = groupId,
             ),
         )
         return true

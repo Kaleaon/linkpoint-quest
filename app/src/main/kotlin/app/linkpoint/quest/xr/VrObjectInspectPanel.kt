@@ -124,6 +124,20 @@ import kotlin.math.max
  * beside it, and never competes with TAKE COPY, which is
  * others-only.
  *
+ * Step 170 (docs/M6-OBJECT-RETURN.md) adds RETURN for an
+ * object the wearer does not own: it lives in the title
+ * row, left of HIDE — the step-150 precedent, because the
+ * band below is full (REFRESH / BUY / TAKE COPY / PAY
+ * quarters while all four show) and a fifth would squeeze
+ * "TAKE COPY?" past its 180 px label width. The label
+ * reads "RETURN" and gains "?" while the arm is pending,
+ * dimmed while a return of this object is in flight.
+ * RETURN never shows with TAKE or DELETE, which are
+ * own-only; it shows beside TAKE COPY whenever the object
+ * is another's — a free copy and a return are different
+ * endings for the same object, and hiding either would
+ * lose one.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -227,6 +241,19 @@ data class ObjectInspectPanelState(
     /** While a delete of this object is in flight (M6 step 169 — DELETE dimmed then). */
     val deleteInFlight: Boolean = false,
     /**
+     * While the wearer does not own this object (M6 step
+     * 170 — the RETURN button shows then, in the title row
+     * left of HIDE; the activity computes it from the
+     * entry's owner id against our own id — the take's
+     * rule, mirrored, so RETURN never shows with TAKE or
+     * DELETE, which are own-only).
+     */
+    val returnVisible: Boolean = false,
+    /** While the return arm is pending on this object (M6 step 170 — the RETURN label reads "RETURN?" then). */
+    val returnPending: Boolean = false,
+    /** While a return of this object is in flight (M6 step 170 — RETURN dimmed then). */
+    val returnInFlight: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -234,7 +261,7 @@ data class ObjectInspectPanelState(
     val hidden: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), or HIDE (M6 step 150). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), or HIDE (M6 step 150). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -307,6 +334,22 @@ sealed interface ObjectInspectPanelHit {
      * others-only.
      */
     object Delete : ObjectInspectPanelHit
+    /**
+     * RETURN — returns this object to its owner (M6 step
+     * 170): the first tap arms the two-tap return arm (the
+     * label gains "?", the button lights), the second
+     * confirms and sends the DeRezObject with the
+     * return-to-owner destination. Drawn only while the
+     * wearer does not own the object ([returnVisible]) —
+     * in the title row, left of HIDE, the step-150
+     * precedent: the band below is full, and a fifth
+     * would squeeze "TAKE COPY?" past its label width —
+     * dimmed and inert while a return of this object is in
+     * flight. RETURN never shows with TAKE or DELETE,
+     * which are own-only; it shows beside TAKE COPY
+     * whenever the object is another's.
+     */
+    object Return : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -499,6 +542,23 @@ object ObjectInspectPanelLayout {
     val hideButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
+     * RETURN — top-right in the title row, left of HIDE
+     * (M6 step 170): the step-150 precedent — the band
+     * below is full (REFRESH / BUY / TAKE COPY / PAY),
+     * so the return lives where the hide lives, beside the
+     * centred title, never over it (the title, "OBJECT",
+     * ends at x 584 px at 1024 wide; this rect starts at
+     * x 608, a 24 px gap, and ends at x 767, a 17 px gap
+     * to HIDE). The fractions are exact dyadic values
+     * (19/32, 5/32, 1/32, 1/16), so the rect chain is
+     * exact. The label "RETURN?" is 7 characters at value
+     * type — 126 px at the panel's scale, inside its 159 px
+     * width with room. Drawn only while
+     * [ObjectInspectPanelState.returnVisible] holds.
+     */
+    val returnButton = PanelRect(0.5938f, 0.0312f, 0.1562f, 0.0625f)
+
+    /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK is checked first — the rects do not overlap, so
@@ -537,15 +597,21 @@ object ObjectInspectPanelLayout {
      * Pay on a slot that is not drawn; DELETE rides TAKE's
      * presence, so it never answers a tap without TAKE
      * beside it, and never competes with TAKE COPY, which
-     * is others-only. [hideVisible] is whether
+     * is others-only. [returnVisible] is the [returnVisible]
+     * rule for the open entry: while RETURN shows it takes
+     * its title-row rect left of HIDE — the band never
+     * moves for it — and the tap reads Return instead of
+     * Hide on a rect that is not drawn; RETURN never shows
+     * with TAKE or DELETE, which are own-only. [hideVisible] is whether
      * a record stands: while it hides, the title-row button
      * is not drawn and a tap there is no hit. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
+        if (returnVisible && returnButton.contains(u, v)) return ObjectInspectPanelHit.Return
         val actionShows = takeVisible || buyVisible
         if (takeCopyVisible && buyVisible && payVisible) {
             if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
@@ -775,7 +841,10 @@ fun renderObjectInspectPanelPixels(
     // while PAY shows too (REFRESH / TAKE / DELETE / PAY):
     // DELETE rides TAKE's presence, so it draws only while
     // TAKE shows beside it, and never competes with TAKE
-    // COPY, which is others-only.
+    // COPY, which is others-only. While RETURN shows (M6
+    // step 170) it takes no band slot at all — it lives in
+    // the title row, left of HIDE, so the band never moves
+    // for it and no quarter becomes a fifth.
     val buyShows = buyVisible(state.entry)
     val takeShows = state.takeVisible
     val takeCopyShows = state.takeCopyVisible
@@ -1021,6 +1090,40 @@ fun renderObjectInspectPanelPixels(
             pixels, width, height, if (state.hidden) "SHOW" else "HIDE",
             valueScale, hx2 + hw2 / 2, hideY, BUTTON_TEXT,
         )
+    }
+
+    // RETURN (M6 step 170): top-right in the title row,
+    // left of HIDE — the step-150 precedent, because the
+    // band below is full and a fifth would squeeze "TAKE
+    // COPY?" past its label width — drawn only while the
+    // wearer does not own the object. Teal while idle, lit
+    // while the arm is pending (the inventory arms' rule),
+    // dimmed while a return of this object is in flight —
+    // the tap is inert then (the activity's dispatch guards
+    // on the same in-flight flag), so the button never
+    // promises a send it will not make. The label is plain
+    // "RETURN", and "RETURN?" while the arm is pending, so
+    // the confirm's tap is the tap on the button.
+    if (state.returnVisible) {
+        val label = returnLabel(state.returnPending)
+        val (rx2, ry2, rw2, rh2) = intArrayOf(
+            (ObjectInspectPanelLayout.returnButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.returnButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.returnButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.returnButton.h * height).toInt(),
+        )
+        val returnHovered = state.hover?.let { ObjectInspectPanelLayout.returnButton.contains(it.u, it.v) } ?: false
+        val returnFill = when {
+            state.returnInFlight -> BUTTON_FILL_BUSY
+            state.returnPending || returnHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx2, ry2, rw2, rh2, returnFill)
+        if (returnHovered && !state.returnInFlight) {
+            drawRectOutline(pixels, width, height, rx2, ry2, rw2, rh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val returnY = ry2 + (rh2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, rx2 + rw2 / 2, returnY, BUTTON_TEXT)
     }
 
     // The status line, centred at the bottom — red when it is an error.

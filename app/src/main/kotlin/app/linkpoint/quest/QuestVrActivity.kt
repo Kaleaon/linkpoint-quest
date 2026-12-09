@@ -313,15 +313,20 @@ import app.linkpoint.quest.xr.ObjectBuyArm
 import app.linkpoint.quest.xr.ObjectBuyTap
 import app.linkpoint.quest.xr.ObjectDeleteArm
 import app.linkpoint.quest.xr.ObjectDeleteTap
+import app.linkpoint.quest.xr.ObjectReturnArm
+import app.linkpoint.quest.xr.ObjectReturnTap
 import app.linkpoint.quest.xr.ObjectTakeArm
 import app.linkpoint.quest.xr.ObjectTakeCopyArm
 import app.linkpoint.quest.xr.ObjectTakeCopyTap
 import app.linkpoint.quest.xr.ObjectTakeTap
 import app.linkpoint.quest.xr.PendingBuy
 import app.linkpoint.quest.xr.PendingDelete
+import app.linkpoint.quest.xr.PendingReturn
 import app.linkpoint.quest.xr.PendingTake
 import app.linkpoint.quest.xr.DeleteNotice
 import app.linkpoint.quest.xr.DeleteTickOutcome
+import app.linkpoint.quest.xr.ReturnNotice
+import app.linkpoint.quest.xr.ReturnTickOutcome
 import app.linkpoint.quest.xr.TakeNotice
 import app.linkpoint.quest.xr.TakeTickOutcome
 import app.linkpoint.quest.xr.buyNoticeLine
@@ -331,6 +336,9 @@ import app.linkpoint.quest.xr.classifyBuyNotice
 import app.linkpoint.quest.xr.deleteNoticeLine
 import app.linkpoint.quest.xr.deleteTickOutcome
 import app.linkpoint.quest.xr.deleteVisible
+import app.linkpoint.quest.xr.returnNoticeLine
+import app.linkpoint.quest.xr.returnTickOutcome
+import app.linkpoint.quest.xr.returnVisible
 import app.linkpoint.quest.xr.takeCopyVisible
 import app.linkpoint.quest.xr.takeNoticeLine
 import app.linkpoint.quest.xr.takeTickOutcome
@@ -1718,6 +1726,60 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var deleteNotice: DeleteNotice = DeleteNotice.None
+
+    /**
+     * The return arm on the inspector (M6 object return,
+     * step 170 — docs/M6-OBJECT-RETURN.md): whether RETURN
+     * is latched and which object id is waiting for its
+     * confirming second tap. Loop-thread only, like the
+     * delete arm: the first RETURN tap arms it, the second
+     * confirms and sends. BACK, REFRESH, closing the
+     * inspector, opening another object, or a fresh login
+     * disarm it — a refresh re-asks the properties, so an
+     * armed confirm must not outlive the ownership it was
+     * armed on.
+     */
+    private var returnArm: ObjectReturnArm = ObjectReturnArm.EMPTY
+
+    /**
+     * The one return in flight (M6 object return, step 170
+     * — docs/M6-OBJECT-RETURN.md): the object + name +
+     * region handle + send time the frame tick must match
+     * before the wearer is told the return landed (the
+     * object leaving the live world snapshot, in the region
+     * the send went out in, while still connected), or age
+     * out past fifteen seconds with the object still
+     * standing. Volatile, like the pending delete: the loop
+     * thread writes it (the RETURN tap that sends, and the
+     * frame tick that confirms, drops or ages it out) and
+     * the loop thread reads it (the tick, the inspector
+     * pixels), one volatile write swapping the whole
+     * record. A fresh login clears it — a new account never
+     * confirms the old one's return. A return in flight
+     * does not block a buy or a gift (and neither blocks
+     * it): the return confirms on the snapshot, the others
+     * on their replies, so they cannot confuse each other.
+     * A take or a delete in flight on the same object at
+     * the same time cannot happen: take and delete are
+     * own-only, return is others-only.
+     */
+    @Volatile
+    private var pendingReturn: PendingReturn? = null
+
+    /**
+     * The last classified return notice (M6 object return,
+     * step 170): the confirmation of our own return, or
+     * the timeout — the flat status line composes its text
+     * from this at render time (the buy notice's
+     * discipline). Volatile, like the pending return: the
+     * loop thread writes it (the frame tick that confirms
+     * the return or ages it out) and reads it (the status
+     * line). None (no notice) is the empty state — the line
+     * reads "" and the delete line stands alone. A fresh
+     * login clears it.
+     */
+    @Volatile
+    private var returnNotice: ReturnNotice = ReturnNotice.None
 
     /**
      * The pay arm on the profile view (M6 pay, step 49):
@@ -5761,6 +5823,17 @@ class QuestVrActivity : Activity() {
                     deleteVisible = deleteVisible(entry, viewerSession?.agentUuid),
                     deletePending = deleteArm.pendingId == id,
                     deleteInFlight = pendingDelete?.objectId == id,
+                    // M6 step 170 — whether the wearer does
+                    // not own this object (the RETURN button
+                    // shows then, in the title row left of
+                    // HIDE — the take's rule, mirrored),
+                    // whether the return arm is pending on it
+                    // (the RETURN label reads "RETURN?" then),
+                    // and whether a return of it is in flight
+                    // (RETURN dimmed then).
+                    returnVisible = returnVisible(entry, viewerSession?.agentUuid),
+                    returnPending = returnArm.pendingId == id,
+                    returnInFlight = pendingReturn?.objectId == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -8160,6 +8233,12 @@ class QuestVrActivity : Activity() {
                         // armed on: the delete arm disarms with
                         // the tap.
                         deleteArm = deleteArm.disarm()
+                        // M6 step 170 — a refresh re-asks the
+                        // properties, so an armed confirm must
+                        // not outlive the ownership it was
+                        // armed on: the return arm disarms with
+                        // the tap.
+                        returnArm = returnArm.disarm()
                         refreshObjectInspect()
                     }
                 }
@@ -8182,6 +8261,11 @@ class QuestVrActivity : Activity() {
                     val id = inspectObjectId
                     val entry = id?.let { objectInspect.entryFor(it) }
                     if (id != null && entry != null && deleteVisible(entry, viewerSession?.agentUuid)) deleteFromInspect(id, entry)
+                }
+                ObjectInspectPanelHit.Return -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null && returnVisible(entry, viewerSession?.agentUuid)) returnFromInspect(id, entry)
                 }
                 ObjectInspectPanelHit.Pay -> {
                     val id = inspectObjectId
@@ -14969,6 +15053,10 @@ class QuestVrActivity : Activity() {
         // delete arm never carries a pending confirm into
         // another object's inspector.
         deleteArm = deleteArm.disarm()
+        // M6 step 170 — a new object is a new arm: the
+        // return arm never carries a pending confirm into
+        // another object's inspector.
+        returnArm = returnArm.disarm()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -15158,6 +15246,59 @@ class QuestVrActivity : Activity() {
                 deleteNotice = DeleteNotice.Confirmed(pending.name)
                 runOnUiThread {
                     showDeleteOnInspect(deleteNotice, pending.objectId)
+                    renderStatus()
+                }
+            }
+        }
+    }
+
+    /**
+     * Confirms, drops or ages out a return in flight (M6
+     * object return, step 170 — docs/M6-OBJECT-RETURN.md)
+     * — frame-loop thread, on the frame loop's `onFrameTick`
+     * hook, beside the delete tick. The grid sends no reply
+     * for a return, so the tick watches the live world
+     * snapshot: the sim's return drops the object id, and
+     * the drop is the confirmation — but only while still
+     * connected in the region the send went out in. A
+     * region change or a dropped connection drops the
+     * pending return silently instead: the new region's
+     * snapshot never carries the old id, and a stale
+     * snapshot confirms nothing. Past fifteen seconds with
+     * the object still standing, the pending return ages
+     * out as unconfirmed: the grid refused it (return
+     * rights are the grid's to enforce), or the sim is
+     * slow — the shell claims nothing either way. A
+     * confirmed or aged-out return writes its notice (the
+     * flat status line reads it at render time) and, when
+     * the inspector is still open on the object, its status
+     * line too — the UI-thread rewrite is the buy
+     * confirmation's idiom.
+     */
+    private fun onReturnTick() {
+        val pending = pendingReturn ?: return
+        val connected = regionConnect?.state == RegionConnectState.CONNECTED
+        val regionMatches = regionConnect?.region?.regionHandle == pending.regionHandle
+        val snapshotHasObject = viewerSession?.snapshotProvider?.snapshot()?.objects
+            ?.any { it.fullId == pending.objectId } ?: false
+        when (returnTickOutcome(pending, snapshotHasObject, connected, regionMatches, System.currentTimeMillis())) {
+            ReturnTickOutcome.None -> return
+            ReturnTickOutcome.Dropped -> {
+                pendingReturn = null
+            }
+            ReturnTickOutcome.Confirmed -> {
+                pendingReturn = null
+                returnNotice = ReturnNotice.Confirmed(pending.name)
+                runOnUiThread {
+                    showReturnOnInspect(returnNotice, pending.objectId)
+                    renderStatus()
+                }
+            }
+            ReturnTickOutcome.TimedOut -> {
+                pendingReturn = null
+                returnNotice = ReturnNotice.TimedOut
+                runOnUiThread {
+                    showReturnOnInspect(returnNotice, pending.objectId)
                     renderStatus()
                 }
             }
@@ -15607,6 +15748,8 @@ class QuestVrActivity : Activity() {
         takeCopyArm = takeCopyArm.disarm()
         // M6 step 169 — the delete arm goes with the view.
         deleteArm = deleteArm.disarm()
+        // M6 step 170 — the return arm goes with the view.
+        returnArm = returnArm.disarm()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -15864,6 +16007,63 @@ class QuestVrActivity : Activity() {
                 pendingDelete = PendingDelete(objectId, entry.name, regionHandle)
                 deleteArm = deleteArm.disarm()
                 inspectStatus = "DELETING..."
+                inspectStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Returns the open inspector's object to its owner (M6
+     * object return, step 170 — docs/M6-OBJECT-RETURN.md)
+     * — loop thread. The delete's shape: one return in
+     * flight at a time ("RETURN IN FLIGHT" while one
+     * stands), the arm's first tap reads "RETURN — TAP
+     * AGAIN", the confirm resolves the local id fresh from
+     * the live snapshot — "OBJECT GONE" when the snapshot
+     * no longer carries it — sends through `returnObject`,
+     * "NOT CONNECTED" when the send has nowhere to go and
+     * the arm staying armed, then records the pending
+     * return with the send time (the timeout's clock),
+     * disarms and says "RETURNING...". A send with nowhere
+     * to go (not connected) stays armed too. The send itself
+     * rides the circuit's thread-safe `send`, so the loop
+     * thread may call it.
+     */
+    private fun returnFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        if (pendingReturn != null) {
+            inspectStatus = "RETURN IN FLIGHT"
+            inspectStatusError = true
+            return
+        }
+        val (arm, tap) = returnArm.tap(objectId)
+        returnArm = arm
+        when (tap) {
+            ObjectReturnTap.NotArmed -> return
+            is ObjectReturnTap.FirstTap -> {
+                inspectStatus = "RETURN — TAP AGAIN"
+                inspectStatusError = false
+            }
+            is ObjectReturnTap.Confirm -> {
+                val regionHandle = regionConnect?.region?.regionHandle
+                val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+                    ?.firstOrNull { it.fullId == objectId }?.localId
+                if (localId == null || regionHandle == null) {
+                    inspectStatus = "OBJECT GONE"
+                    inspectStatusError = true
+                    return
+                }
+                val sent = regionConnect?.returnObject(
+                    localId,
+                    groupId = activeGroup.activeId ?: UUID(0, 0),
+                ) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                pendingReturn = PendingReturn(objectId, entry.name, regionHandle, System.currentTimeMillis())
+                returnArm = returnArm.disarm()
+                inspectStatus = "RETURNING..."
                 inspectStatusError = false
             }
         }
@@ -17944,6 +18144,25 @@ class QuestVrActivity : Activity() {
         if (!inspectOpen || inspectObjectId != objectId) return
         inspectStatus = deleteNoticeLine(notice) ?: ""
         inspectStatusError = false
+    }
+
+    /**
+     * Writes a classified return notice onto the object
+     * inspector's status line (M6, step 170) — UI thread
+     * only. Only when the inspector is open on the object
+     * the notice names: a confirmation landing while
+     * another object's inspector is up (or none is) stays
+     * on the flat status line only, never on the wrong
+     * object's view. The name rides the pending return (the
+     * name as the wearer saw it when they confirmed), so
+     * no lookup is needed. A timeout reads as an error
+     * (red): the return did not land, and the wearer
+     * should know it at a glance.
+     */
+    private fun showReturnOnInspect(notice: ReturnNotice, objectId: UUID) {
+        if (!inspectOpen || inspectObjectId != objectId) return
+        inspectStatus = returnNoticeLine(notice) ?: ""
+        inspectStatusError = notice is ReturnNotice.TimedOut
     }
 
     /**
@@ -20275,6 +20494,11 @@ class QuestVrActivity : Activity() {
         // its confirmation still lands on the flat status
         // line from the frame tick).
         deleteArm = deleteArm.disarm()
+        // M6 step 170 — the return arm goes with the view
+        // (a return in flight, already sent, is untouched —
+        // its confirmation still lands on the flat status
+        // line from the frame tick).
+        returnArm = returnArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // The pay arm goes with the profile (M6 step 49) —
@@ -20921,6 +21145,7 @@ class QuestVrActivity : Activity() {
             buyLine() +
             takeLine() +
             deleteLine() +
+            returnLine() +
             objectPayLine() +
             chatLine() +
             imLine() +
@@ -21280,6 +21505,20 @@ class QuestVrActivity : Activity() {
      */
     private fun deleteLine(): String {
         val line = deleteNoticeLine(deleteNotice) ?: return ""
+        return " — $line"
+    }
+
+    /**
+     * " — RETURNED Oak Table" after a return confirms,
+     * " — RETURN UNCONFIRMED" after one ages out (M6
+     * object return, step 170 — docs/M6-OBJECT-RETURN.md),
+     * or "" with no return notice — the buy line's
+     * discipline: the line stands until the next notice or
+     * a fresh login — a return is account history, not a
+     * momentary event.
+     */
+    private fun returnLine(): String {
+        val line = returnNoticeLine(returnNotice) ?: return ""
         return " — $line"
     }
 
@@ -22172,7 +22411,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -23106,6 +23345,15 @@ class QuestVrActivity : Activity() {
                         pendingDelete = null
                         deleteNotice = DeleteNotice.None
                         deleteArm = deleteArm.disarm()
+                        // A return in flight and its notice go
+                        // with it too (M6 step 170): a new
+                        // account never confirms the old one's
+                        // return, and the return arm disarms
+                        // with the inspector — the inspector
+                        // itself closes with the panel above.
+                        pendingReturn = null
+                        returnNotice = ReturnNotice.None
+                        returnArm = returnArm.disarm()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

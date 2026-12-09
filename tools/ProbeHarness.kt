@@ -717,6 +717,17 @@ import app.linkpoint.quest.xr.deleteLabel
 import app.linkpoint.quest.xr.deleteNoticeLine
 import app.linkpoint.quest.xr.deleteTickOutcome
 import app.linkpoint.quest.xr.deleteVisible
+import app.linkpoint.quest.xr.RETURN_DESTINATION
+import app.linkpoint.quest.xr.RETURN_TIMEOUT_MS
+import app.linkpoint.quest.xr.ObjectReturnArm
+import app.linkpoint.quest.xr.ObjectReturnTap
+import app.linkpoint.quest.xr.PendingReturn
+import app.linkpoint.quest.xr.ReturnNotice
+import app.linkpoint.quest.xr.ReturnTickOutcome
+import app.linkpoint.quest.xr.returnLabel
+import app.linkpoint.quest.xr.returnNoticeLine
+import app.linkpoint.quest.xr.returnTickOutcome
+import app.linkpoint.quest.xr.returnVisible
 import app.linkpoint.quest.xr.ObjectPayNotice
 import app.linkpoint.quest.xr.ObjectPayPanelHit
 import app.linkpoint.quest.xr.ObjectPayPanelLayout
@@ -40650,6 +40661,221 @@ fun main(args: Array<String>) {
         formIs(formPx(withDelete, 1024, bx + 3, by + 2), 45, 212, 191) &&
             formIs(formPx(withoutDelete, 1024, bx2 + 3, by2 + 2), 45, 212, 191) &&
             !withDelete.contentEquals(withoutDelete)
+    }
+
+    // --- 224. M6, return an object to its owner from the
+    // inspector, step 170 (docs/M6-OBJECT-RETURN.md): the
+    // inspector could buy an object and pay one and take
+    // the wearer's own objects and take a copy of another's
+    // and delete the wearer's own, but an object someone
+    // else left on the wearer's land had no action at all.
+    // RETURN shows for an object the wearer does not own,
+    // lives in the title row left of HIDE — the band below
+    // is full, and a fifth would squeeze "TAKE COPY?" past
+    // its label width — and sends the grid's DeRezObject
+    // with the return-to-owner destination; the object's
+    // leaving the world snapshot confirms it, the take's
+    // way, and a return the snapshot never drops ages out
+    // past fifteen seconds as unconfirmed, never as a
+    // failure claim.
+    check("the return destination is 9, Lumiya's DRD_RETURN_TO_OWNER, and the timeout is 15 s") {
+        RETURN_DESTINATION == 9 && RETURN_TIMEOUT_MS == 15_000L
+    }
+    check("deRezObject with destination 9 is a reliable Low 291 with Lumiya's field order, 88 body bytes") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.deRezObject(
+            agent, session, listOf(7),
+            destination = RETURN_DESTINATION, groupId = buyGroupId,
+        )
+        val r = WireReader(out.body)
+        out.id == Msg.DeRezObject && out.reliable && out.body.size == 88 &&
+            r.uuid() == agent && r.uuid() == session &&
+            r.uuid() == buyGroupId && r.u8() == RETURN_DESTINATION &&
+            r.uuid() == UUID(0, 0) && r.uuid() != UUID(0, 0) &&
+            r.u8() == 1 && r.u8() == 0 && r.u8() == 1 && r.u32() == 7L &&
+            r.remaining == 0
+    }
+    check("returnObject sends a reliable DeRezObject with destination 9 and returns true; before connect false") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.returnObject(7, buyGroupId)
+        val msg = created[0].sent.lastOrNull { it.id == Msg.DeRezObject }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 88 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == buyGroupId && r?.u8() == RETURN_DESTINATION &&
+            r?.uuid() == UUID(0, 0) && r?.uuid() != UUID(0, 0) &&
+            r?.u8() == 1 && r?.u8() == 0 && r?.u8() == 1 &&
+            r?.u32() == 7L && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.returnObject(7, buyGroupId)
+        cold.disconnect()
+        ok && coldOk
+    }
+    check("RETURN shows exactly for an object the wearer does not own") {
+        returnVisible(othersListed, takeSelfId) &&
+            returnVisible(copyableOthers, takeSelfId) &&
+            !returnVisible(ownListed, takeSelfId) &&
+            !returnVisible(null, takeSelfId) &&
+            !returnVisible(othersListed, null) &&
+            !returnVisible(othersListed, takeOtherId)
+    }
+    check("RETURN and TAKE / DELETE never show together — ownership decides between them") {
+        returnVisible(othersListed, takeSelfId) && !takeVisible(othersListed, takeSelfId) &&
+            !deleteVisible(othersListed, takeSelfId) &&
+            !returnVisible(ownListed, takeSelfId) && takeVisible(ownListed, takeSelfId) &&
+            deleteVisible(ownListed, takeSelfId)
+    }
+    check("RETURN shows beside TAKE COPY for a copyable object — different endings for the same object") {
+        returnVisible(copyableOthers, takeSelfId) && takeCopyVisible(copyableOthers, takeSelfId)
+    }
+    check("the return arm starts disarmed and a tap arms it with the object pending") {
+        val arm = ObjectReturnArm.EMPTY
+        val (armed, tap) = arm.tap(takeObjectId)
+        !arm.armed && arm.pendingId == null &&
+            tap == ObjectReturnTap.FirstTap(takeObjectId) &&
+            armed.armed && armed.pendingId == takeObjectId
+    }
+    check("a second tap on the same object confirms the return") {
+        val (pending, _) = ObjectReturnArm.EMPTY.tap(takeObjectId)
+        val (_, tap) = pending.tap(takeObjectId)
+        tap == ObjectReturnTap.Confirm(takeObjectId)
+    }
+    check("a tap on a different object re-targets the pending mark") {
+        val otherId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        val (pending, _) = ObjectReturnArm.EMPTY.tap(takeObjectId)
+        val (retargeted, tap) = pending.tap(otherId)
+        tap == ObjectReturnTap.FirstTap(otherId) &&
+            retargeted.pendingId == otherId && retargeted.armed
+    }
+    check("clearPending clears only the pending mark and the arm stands") {
+        val (pending, _) = ObjectReturnArm.EMPTY.tap(takeObjectId)
+        val cleared = pending.clearPending()
+        cleared.armed && cleared.pendingId == null
+    }
+    check("disarm drops the arm and the pending mark") {
+        val (pending, _) = ObjectReturnArm.EMPTY.tap(takeObjectId)
+        pending.disarm() == ObjectReturnArm.EMPTY
+    }
+    check("the RETURN label gains ? while the arm is pending") {
+        returnLabel(false) == "RETURN" && returnLabel(true) == "RETURN?"
+    }
+    check("the return notice names the object, a blank name reads OBJECT, and the timeout reads UNCONFIRMED") {
+        returnNoticeLine(ReturnNotice.Confirmed("Oak Table")) == "RETURNED Oak Table" &&
+            returnNoticeLine(ReturnNotice.Confirmed("")) == "RETURNED OBJECT" &&
+            returnNoticeLine(ReturnNotice.TimedOut) == "RETURN UNCONFIRMED" &&
+            returnNoticeLine(ReturnNotice.None) == null
+    }
+    check("the tick confirms when the object leaves the snapshot in the same region, still connected") {
+        val pending = PendingReturn(takeObjectId, "Oak Table", 1234L, 1000L)
+        returnTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = true, nowMs = 2000L) ==
+            ReturnTickOutcome.Confirmed
+    }
+    check("the tick stands while the object still stands inside its window") {
+        val pending = PendingReturn(takeObjectId, "Oak Table", 1234L, 1000L)
+        returnTickOutcome(pending, snapshotHasObject = true, connected = true, regionMatches = true, nowMs = 1000L + 14_999L) ==
+            ReturnTickOutcome.None
+    }
+    check("the tick drops the pending return on a region change or a dropped connection, never confirming") {
+        val pending = PendingReturn(takeObjectId, "Oak Table", 1234L, 1000L)
+        returnTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = false, nowMs = 2000L) ==
+            ReturnTickOutcome.Dropped &&
+            returnTickOutcome(pending, snapshotHasObject = false, connected = false, regionMatches = true, nowMs = 2000L) ==
+            ReturnTickOutcome.Dropped &&
+            returnTickOutcome(pending, snapshotHasObject = false, connected = false, regionMatches = false, nowMs = 2000L) ==
+            ReturnTickOutcome.Dropped
+    }
+    check("the tick times out past fifteen seconds with the object still standing, and a drop on that frame still confirms") {
+        val pending = PendingReturn(takeObjectId, "Oak Table", 1234L, 1000L)
+        returnTickOutcome(pending, snapshotHasObject = true, connected = true, regionMatches = true, nowMs = 1000L + 15_000L) ==
+            ReturnTickOutcome.TimedOut &&
+            returnTickOutcome(pending, snapshotHasObject = false, connected = true, regionMatches = true, nowMs = 1000L + 16_000L) ==
+            ReturnTickOutcome.Confirmed
+    }
+    check("the tick is a no-op with no return pending") {
+        returnTickOutcome(null, snapshotHasObject = false, connected = true, regionMatches = true, nowMs = 2000L) ==
+            ReturnTickOutcome.None
+    }
+    check("inspector layout: RETURN hits in the title row left of HIDE, and HIDE still hits beside it") {
+        val ret = ObjectInspectPanelLayout.returnButton
+        val hide = ObjectInspectPanelLayout.hideButton
+        ObjectInspectPanelLayout.hitAt(
+            ret.x + ret.w / 2, ret.y + ret.h / 2,
+            hideVisible = true, returnVisible = true,
+        ) == ObjectInspectPanelHit.Return &&
+            ObjectInspectPanelLayout.hitAt(
+                hide.x + hide.w / 2, hide.y + hide.h / 2,
+                hideVisible = true, returnVisible = true,
+            ) == ObjectInspectPanelHit.Hide &&
+            ObjectInspectPanelLayout.hitAt(
+                ret.x + ret.w / 2, ret.y + ret.h / 2,
+                hideVisible = true, returnVisible = false,
+            ) == null
+    }
+    check("inspector layout: the band never moves for RETURN — the quarters still read BUY / TAKE COPY / PAY with it showing") {
+        val refresh = ObjectInspectPanelLayout.refreshButtonQuarter
+        val buy = ObjectInspectPanelLayout.buyButtonQuarter
+        val copy = ObjectInspectPanelLayout.takeCopyButtonQuarter
+        val pay = ObjectInspectPanelLayout.payButtonQuarter
+        ObjectInspectPanelLayout.hitAt(
+            refresh.x + refresh.w / 2, refresh.y + refresh.h / 2,
+            buyVisible = true, payVisible = true, takeCopyVisible = true, returnVisible = true,
+        ) == ObjectInspectPanelHit.Refresh &&
+            ObjectInspectPanelLayout.hitAt(
+                buy.x + buy.w / 2, buy.y + buy.h / 2,
+                buyVisible = true, payVisible = true, takeCopyVisible = true, returnVisible = true,
+            ) == ObjectInspectPanelHit.Buy &&
+            ObjectInspectPanelLayout.hitAt(
+                copy.x + copy.w / 2, copy.y + copy.h / 2,
+                buyVisible = true, payVisible = true, takeCopyVisible = true, returnVisible = true,
+            ) == ObjectInspectPanelHit.TakeCopy &&
+            ObjectInspectPanelLayout.hitAt(
+                pay.x + pay.w / 2, pay.y + pay.h / 2,
+                buyVisible = true, payVisible = true, takeCopyVisible = true, returnVisible = true,
+            ) == ObjectInspectPanelHit.Pay
+    }
+    check("inspector render: RETURN is teal in the title row while an object we do not own is open, HIDE beside it") {
+        val pixels = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = othersListed, returnVisible = true),
+            1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.returnButton, 1024, 512)
+        val (hx, hy, hw, hh) = formRectPx(ObjectInspectPanelLayout.hideButton, 1024, 512)
+        formIs(formPx(pixels, 1024, rx + 3, ry + 2), 45, 212, 191) &&
+            formIs(formPx(pixels, 1024, hx + 3, hy + 2), 45, 212, 191)
+    }
+    check("inspector render: RETURN is lit while the arm is pending and dimmed while a return is in flight") {
+        val pending = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = othersListed, returnVisible = true, returnPending = true),
+            1024, 512,
+        )
+        val inFlight = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = othersListed, returnVisible = true, returnInFlight = true),
+            1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.returnButton, 1024, 512)
+        formIs(formPx(pending, 1024, rx + 3, ry + 2), 94, 234, 212) &&
+            formIs(formPx(inFlight, 1024, rx + 3, ry + 2), 24, 90, 84) &&
+            !pending.contentEquals(inFlight)
+    }
+    check("inspector render: RETURN does not draw for an object we own — the title row keeps HIDE alone") {
+        val owned = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = ownListed, takeVisible = true),
+            1024, 512,
+        )
+        val returned = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = othersListed, returnVisible = true),
+            1024, 512,
+        )
+        val (rx, ry, rw, rh) = formRectPx(ObjectInspectPanelLayout.returnButton, 1024, 512)
+        !formIs(formPx(owned, 1024, rx + 3, ry + 2), 45, 212, 191) &&
+            !owned.contentEquals(returned)
     }
 
     println()

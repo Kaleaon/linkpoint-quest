@@ -1,6 +1,6 @@
 # M6, step 158 — chat on a channel from VR (Dec 9, 2026)
 
-Dec 9, 2026 (remote TBD). The composer could only ever send
+Dec 9, 2026 (remote a7cd0965). The composer could only ever send
 public chat: `ChatSend` already carried a channel and
 `RegionConnect.sendChat` already took one, but the parse
 never produced a non-zero channel, so a scripted object

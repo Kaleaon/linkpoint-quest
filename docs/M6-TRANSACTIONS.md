@@ -1,6 +1,6 @@
 # M6 step 147 — the Transactions ledger from VR
 
-Dec 8, 2026 (remote TBD). The step-145/146 docs' named next
+Dec 8, 2026 (remote 6133fb08e46b11d4b4f964dd70c78f1d9fa2cb06). The step-145/146 docs' named next
 chunk — the flat viewer's Transactions screen (design §14
 U-21) over this login's ledger: every transaction the
 session's MoneyBalanceReply confirmations report,

@@ -352,7 +352,20 @@ import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
+import app.linkpoint.quest.xr.GROUP_LOG_STORE_MAX_SESSIONS
+import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
+import app.linkpoint.quest.xr.StoredGroupLine
+import app.linkpoint.quest.xr.parseGroupLines
+import app.linkpoint.quest.xr.restoredGroupLog
+import app.linkpoint.quest.xr.serializeGroupLine
+import app.linkpoint.quest.xr.serializeGroupLog
+import app.linkpoint.quest.xr.IM_LOG_STORE_MAX_THREADS
 import app.linkpoint.quest.xr.IM_MAX_LINES_PER_THREAD
+import app.linkpoint.quest.xr.StoredImLine
+import app.linkpoint.quest.xr.parseImLines
+import app.linkpoint.quest.xr.restoredImLog
+import app.linkpoint.quest.xr.serializeImLine
+import app.linkpoint.quest.xr.serializeImLog
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
 import app.linkpoint.quest.xr.ImPanelHit
@@ -37811,6 +37824,215 @@ fun main(args: Array<String>) {
         restored.lines.size == CHAT_LOG_STORE_CAP &&
             restored.lines.first().text == "line 6" &&
             restored.lines.last().text == "line 55" && restored.unread == 0
+    }
+
+    // --- 208. M6, step 154 — the IM threads + group sessions
+    // persist per account across logins
+    // (docs/M6-IM-GROUP-LOG-PERSIST.md): the step-153 shape
+    // for the other two conversation logs — one base64'd line
+    // per ImLine / GroupLine, newest-created 20 threads /
+    // sessions, 50 lines each, merged back on a fresh login
+    // as history that starts read. The unread count is never
+    // stored; a thread's name is its last line's peer name,
+    // a session's name its last line's group name.
+    val groupSessionB = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    check("im log store round-trip keeps every field") {
+        val log = VrImLog.EMPTY
+            .appendOwn(chatOther, "Pyn", "hey | you\nnow", "Test Resident")
+            .appendIncoming(
+                imIncoming("Py|n\nX", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "a|b\nc"),
+                chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Sen", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hi"),
+                chatOwn,
+            )
+        val restored = restoredImLog(parseImLines(serializeImLog(log)))
+        restored.threads.size == 2 &&
+            restored.thread(chatOther)?.peerName == "Pyn" &&
+            restored.thread(chatOther)?.lines?.map { it.text } == listOf("hey | you\nnow", "a|b\nc") &&
+            restored.thread(chatOther)?.lines?.map { it.senderName } == listOf("Test Resident", "Py|n\nX") &&
+            restored.thread(chatOther)?.lines?.map { it.own } == listOf(true, false) &&
+            restored.thread(imSen)?.lines?.single()?.text == "hi" &&
+            restored.totalUnread == 0 && restored.latestPeerId == imSen
+    }
+    check("im log store parse drops malformed lines and keeps the good ones") {
+        val good = StoredImLine(chatOther, "Pyn", "Pyn", "hello", own = false)
+        val text = serializeImLine(good) + "\n" +
+            "short|line\n" +
+            "not-a-uuid|AAAA|AAAA|AAAA|false\n" +
+            "$chatOther|AAAA|AAAA|AAAA|maybe\n" +
+            "$chatOther|!!!not-base64!!!|AAAA|AAAA|false"
+        val parsed = parseImLines(text)
+        parsed.size == 1 && parsed.single() == good
+    }
+    check("im log store parse of empty or blank text is empty; serialize of an empty log is empty") {
+        parseImLines("") == emptyList<StoredImLine>() &&
+            parseImLines("  \n ") == emptyList<StoredImLine>() &&
+            serializeImLog(VrImLog.EMPTY) == ""
+    }
+    check("im log store serialize and parse keep only the newest 50 lines per thread") {
+        var log = VrImLog.EMPTY
+        for (i in 1..55) log = log.appendOwn(chatOther, "Pyn", "line $i", "Me")
+        val parsed = parseImLines(serializeImLog(log))
+        parsed.size == IM_MAX_LINES_PER_THREAD &&
+            parsed.first().text == "line 6" && parsed.last().text == "line 55"
+    }
+    check("im log store serialize keeps only the newest-created 20 threads") {
+        var log = VrImLog.EMPTY
+        for (i in 1..25) log = log.appendOwn(UUID(0, i.toLong()), "Peer $i", "hi", "Me")
+        val parsed = parseImLines(serializeImLog(log))
+        parsed.size == IM_LOG_STORE_MAX_THREADS &&
+            parsed.first().peerId == UUID(0, 6) && parsed.last().peerId == UUID(0, 25)
+    }
+    check("im log store parse keeps thread order and arrival order within each thread") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Zed", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "third"),
+                chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Amy", imSen, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "first"),
+                chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Bob", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "second"),
+                chatOwn,
+            )
+        parseImLines(serializeImLog(log)).map { it.text } ==
+            listOf("third", "second", "first")
+    }
+    check("restored im log carries the lines and starts read") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+                chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "again"),
+                chatOwn,
+            )
+        val restored = restoredImLog(parseImLines(serializeImLog(log)))
+        restored.thread(chatOther)?.lines?.map { it.text } == listOf("hello", "again") &&
+            restored.totalUnread == 0 && restored.latestPeerId == chatOther
+    }
+    check("restored im log still drops our own echo") {
+        val sent = VrImLog.EMPTY.appendOwn(chatOther, "Pyn", "hello", "Me")
+        val restored = restoredImLog(parseImLines(serializeImLog(sent)))
+        val after = restored.appendIncoming(
+            imIncoming("Me", chatOwn, chatOther, ImDialog.MESSAGE_FROM_AGENT, "hello"),
+            chatOwn,
+        )
+        after == restored
+    }
+    check("restored im log thread name is the latest line's peer name") {
+        val log = VrImLog.EMPTY
+            .appendIncoming(
+                imIncoming("", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "first"),
+                chatOwn,
+            )
+            .appendIncoming(
+                imIncoming("Pyn", chatOther, chatOwn, ImDialog.MESSAGE_FROM_AGENT, "second"),
+                chatOwn,
+            )
+        val restored = restoredImLog(parseImLines(serializeImLog(log)))
+        restored.thread(chatOther)?.peerName == "Pyn"
+    }
+    check("group log store round-trip keeps every field") {
+        val log = VrGroupLog.EMPTY
+            .appendOwn(groupSessionOther, groupA, "hey | group\nnow", "Test Resident")
+            .appendIncoming(
+                groupIncoming(
+                    "Py|n\nX", chatOther, groupA, groupSessionOther,
+                    ImDialog.SESSION_SEND, "a|b\nc",
+                ),
+                chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming(
+                    "Sen", imSen, groupB, groupSessionB,
+                    ImDialog.SESSION_SEND, "hi",
+                ),
+                chatOwn,
+            )
+        val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(log)))
+        restored.sessions.size == 2 &&
+            restored.session(groupSessionOther)?.groupId == groupA &&
+            restored.session(groupSessionOther)?.groupName == "" &&
+            restored.session(groupSessionOther)?.lines?.map { it.text } == listOf("hey | group\nnow", "a|b\nc") &&
+            restored.session(groupSessionOther)?.lines?.map { it.senderName } == listOf("Test Resident", "Py|n\nX") &&
+            restored.session(groupSessionOther)?.lines?.map { it.own } == listOf(true, false) &&
+            restored.session(groupSessionB)?.lines?.single()?.text == "hi" &&
+            restored.totalUnread == 0 && restored.latestSessionId == groupSessionB
+    }
+    check("group log store parse drops malformed lines and keeps the good ones") {
+        val good = StoredGroupLine(groupSessionOther, groupA, "Titans", "Pyn", "hello", own = false)
+        val text = serializeGroupLine(good) + "\n" +
+            "short|line\n" +
+            "not-a-uuid|$groupA|AAAA|AAAA|AAAA|false\n" +
+            "$groupSessionOther|not-a-uuid|AAAA|AAAA|AAAA|false\n" +
+            "$groupSessionOther|$groupA|AAAA|AAAA|AAAA|maybe\n" +
+            "$groupSessionOther|$groupA|!!!not-base64!!!|AAAA|AAAA|false"
+        val parsed = parseGroupLines(text)
+        parsed.size == 1 && parsed.single() == good
+    }
+    check("group log store parse of empty or blank text is empty; serialize of an empty log is empty") {
+        parseGroupLines("") == emptyList<StoredGroupLine>() &&
+            parseGroupLines("  \n ") == emptyList<StoredGroupLine>() &&
+            serializeGroupLog(VrGroupLog.EMPTY) == ""
+    }
+    check("group log store serialize and parse keep only the newest 50 lines per session") {
+        var log = VrGroupLog.EMPTY
+        for (i in 1..55) log = log.appendOwn(groupSessionOther, groupA, "line $i", "Me")
+        val parsed = parseGroupLines(serializeGroupLog(log))
+        parsed.size == GROUP_MAX_LINES_PER_SESSION &&
+            parsed.first().text == "line 6" && parsed.last().text == "line 55"
+    }
+    check("group log store serialize keeps only the newest-created 20 sessions") {
+        var log = VrGroupLog.EMPTY
+        for (i in 1..25) log = log.appendOwn(UUID(0, i.toLong()), groupA, "hi", "Me")
+        val parsed = parseGroupLines(serializeGroupLog(log))
+        parsed.size == GROUP_LOG_STORE_MAX_SESSIONS &&
+            parsed.first().sessionId == UUID(0, 6) && parsed.last().sessionId == UUID(0, 25)
+    }
+    check("restored group log carries the lines and starts read") {
+        val log = VrGroupLog.EMPTY
+            .appendIncoming(
+                groupIncoming(
+                    "Pyn", chatOther, groupA, groupSessionOther,
+                    ImDialog.SESSION_SEND, "hello",
+                ),
+                chatOwn,
+            )
+            .appendIncoming(
+                groupIncoming(
+                    "Pyn", chatOther, groupA, groupSessionOther,
+                    ImDialog.SESSION_SEND, "again",
+                ),
+                chatOwn,
+            )
+        val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(log)))
+        restored.session(groupSessionOther)?.lines?.map { it.text } == listOf("hello", "again") &&
+            restored.totalUnread == 0 && restored.latestSessionId == groupSessionOther
+    }
+    check("restored group log still drops our own echo") {
+        val sent = VrGroupLog.EMPTY.appendOwn(groupSessionOther, groupA, "hello", "Me")
+        val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(sent)))
+        val after = restored.appendIncoming(
+            groupIncoming(
+                "Me", chatOwn, groupA, groupSessionOther,
+                ImDialog.SESSION_SEND, "hello",
+            ),
+            chatOwn,
+        )
+        after == restored
+    }
+    check("restored group log session name is the latest line's group name") {
+        val log = VrGroupLog.EMPTY
+            .appendOwn(groupSessionOther, groupA, "first", "Me")
+            .applyGroupData(listOf(GroupInfo(groupA, "Titans", true)))
+        val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(log)))
+        restored.session(groupSessionOther)?.groupName == "Titans"
     }
 
     println()

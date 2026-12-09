@@ -157,6 +157,14 @@ import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
+import app.linkpoint.quest.xr.StoredGroupLine
+import app.linkpoint.quest.xr.parseGroupLines
+import app.linkpoint.quest.xr.restoredGroupLog
+import app.linkpoint.quest.xr.serializeGroupLog
+import app.linkpoint.quest.xr.StoredImLine
+import app.linkpoint.quest.xr.parseImLines
+import app.linkpoint.quest.xr.restoredImLog
+import app.linkpoint.quest.xr.serializeImLog
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_SESSIONS
 import app.linkpoint.quest.xr.GroupPanelHit
 import app.linkpoint.quest.xr.GroupPanelLayout
@@ -4469,6 +4477,73 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The IM threads' per-account store (M6 step 154 —
+     * docs/M6-IM-GROUP-LOG-PERSIST.md): the threads
+     * persisted per account in SharedPreferences, one line
+     * per ImLine (see [serializeImLog]), so a fresh login
+     * for a returning account starts from that account's
+     * prior threads — never from another account's
+     * conversation (the key is the agent id, the mute
+     * cache's idiom). A null id, a missing key, a blank
+     * value, or a value that parses to nothing loads as no
+     * lines.
+     */
+    private fun loadImLogExternal(agentId: UUID?): List<StoredImLine> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(IM_LOG_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseImLines(raw)
+    }
+
+    /**
+     * Persist this login's IM threads for [agentId] (M6
+     * step 154): the whole log — this login's lines plus
+     * the restored ones already merged — newest-created 20
+     * threads, 50 lines per thread, written through on
+     * every append and every drop, so a crash loses nothing
+     * and the next login re-reads exactly what this one
+     * recorded.
+     */
+    private fun saveImLogExternal(agentId: UUID) {
+        getSharedPreferences(IM_LOG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeImLog(imLog))
+            .apply()
+    }
+
+    /**
+     * The group sessions' per-account store (M6 step 154):
+     * the sessions persisted per account in
+     * SharedPreferences, one line per GroupLine (see
+     * [serializeGroupLog]), so a fresh login for a
+     * returning account starts from that account's prior
+     * sessions — never from another account's conversation
+     * (the key is the agent id, the mute cache's idiom). A
+     * null id, a missing key, a blank value, or a value
+     * that parses to nothing loads as no lines.
+     */
+    private fun loadGroupLogExternal(agentId: UUID?): List<StoredGroupLine> {
+        if (agentId == null) return emptyList()
+        val raw = getSharedPreferences(GROUP_LOG_PREFS, Context.MODE_PRIVATE)
+            .getString(agentId.toString(), null) ?: return emptyList()
+        return parseGroupLines(raw)
+    }
+
+    /**
+     * Persist this login's group sessions for [agentId] (M6
+     * step 154): the whole log — this login's lines plus
+     * the restored ones already merged — newest-created 20
+     * sessions, 50 lines per session, written through on
+     * every append and every drop, so a crash loses nothing
+     * and the next login re-reads exactly what this one
+     * recorded.
+     */
+    private fun saveGroupLogExternal(agentId: UUID) {
+        getSharedPreferences(GROUP_LOG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(agentId.toString(), serializeGroupLog(groupLog))
+            .apply()
+    }
+
+    /**
      * A [MuteCacheStore] backed by SharedPreferences (M6 step 36 —
      * docs/M6-MUTE-SEED.md): the last downloaded mute list text + its
      * CRC, keyed by agent id, so a cold start asks the simulator
@@ -4506,6 +4581,12 @@ class QuestVrActivity : Activity() {
 
         /** SharedPreferences file for the persisted nearby-chat log (M6 step 153). */
         private const val CHAT_LOG_PREFS = "linkpoint_quest_chat_log"
+
+        /** SharedPreferences file for the persisted IM threads (M6 step 154). */
+        private const val IM_LOG_PREFS = "linkpoint_quest_im_log"
+
+        /** SharedPreferences file for the persisted group sessions (M6 step 154). */
+        private const val GROUP_LOG_PREFS = "linkpoint_quest_group_log"
     }
 
     /** The scope the region connect runs on (IO: sockets + handshake waits). */
@@ -13014,6 +13095,14 @@ class QuestVrActivity : Activity() {
             groupLog = groupLog.withoutGroup(groupId)
             groupNotices = groupNotices.withoutGroup(groupId)
         }
+        // The group sessions' per-account store (M6 step
+        // 154): a seeded mute drops the session, so the
+        // store is written through on the drop too — a
+        // session that left the log must not resurrect on
+        // the next login.
+        if (addedGroups.isNotEmpty()) {
+            viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
+        }
         // A seeded mute landing on the open session closes
         // it (M6 step 63): the session is gone, so the
         // pixels provider would fall back to the list
@@ -13598,6 +13687,12 @@ class QuestVrActivity : Activity() {
             return
         }
         imLog = imLog.appendOwn(send.toId, send.toName, send.text, viewerSession?.avatarName ?: "")
+        // The IM threads' per-account store (M6 step 154 —
+        // docs/M6-IM-GROUP-LOG-PERSIST.md): write the log
+        // through on every append, so the next login
+        // re-reads exactly what this one recorded — a crash
+        // loses nothing.
+        viewerSession?.agentUuid?.let { saveImLogExternal(it) }
         imDraft = ""
         imCursor = 0
         imStatus = ""
@@ -16369,6 +16464,11 @@ class QuestVrActivity : Activity() {
         mutedObjects = mutedObjects.muteGroup(groupId)
         mutedGroupNames = mutedGroupNames + (groupId to name)
         groupLog = groupLog.withoutGroup(groupId)
+        // The group sessions' per-account store (M6 step
+        // 154): a mute drops the session, so the store is
+        // written through on the drop too — a session that
+        // left the log must not resurrect on the next login.
+        viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
         groupNotices = groupNotices.withoutGroup(groupId)
         groupSessionId = null
         groupLeave = groupLeave.clearPending()
@@ -16495,6 +16595,12 @@ class QuestVrActivity : Activity() {
             return
         }
         groupLog = groupLog.appendOwn(send.sessionId, send.groupId, send.text, viewerSession?.avatarName ?: "")
+        // The group sessions' per-account store (M6 step
+        // 154 — docs/M6-IM-GROUP-LOG-PERSIST.md): write the
+        // log through on every append, so the next login
+        // re-reads exactly what this one recorded — a crash
+        // loses nothing.
+        viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
         groupDraft = ""
         groupCursor = 0
         groupStatus = ""
@@ -20708,7 +20814,18 @@ class QuestVrActivity : Activity() {
                         // The IM log goes with it (M6 chat, step
                         // 3): same fresh-conversation rule, one
                         // thread per correspondent.
-                        imLog = VrImLog.EMPTY
+                        // (M6 step 154 —
+                        // docs/M6-IM-GROUP-LOG-PERSIST.md): a
+                        // returning account starts from its own
+                        // prior threads instead of an empty log —
+                        // the persisted rows merge back in, keyed
+                        // by this login's agent id, so another
+                        // account's conversation can never ride
+                        // along. The restored lines start read —
+                        // history, never a badge.
+                        imLog = restoredImLog(
+                            loadImLogExternal(viewerSession?.agentUuid),
+                        )
                         // The typing presence goes with it (M6
                         // chat, step 7): same fresh-conversation
                         // rule — nobody is typing in a conversation
@@ -20725,7 +20842,18 @@ class QuestVrActivity : Activity() {
                         // The group log goes with it (M6 chat,
                         // step 5): same fresh-conversation rule,
                         // one session per group conversation.
-                        groupLog = VrGroupLog.EMPTY
+                        // (M6 step 154 —
+                        // docs/M6-IM-GROUP-LOG-PERSIST.md): a
+                        // returning account starts from its own
+                        // prior sessions instead of an empty log —
+                        // the persisted rows merge back in, keyed
+                        // by this login's agent id, so another
+                        // account's conversation can never ride
+                        // along. The restored lines start read —
+                        // history, never a badge.
+                        groupLog = restoredGroupLog(
+                            loadGroupLogExternal(viewerSession?.agentUuid),
+                        )
                         // The membership list goes with it (M6,
                         // step 55): same fresh-conversation rule
                         // — the new region's group list arrives
@@ -21619,6 +21747,15 @@ class QuestVrActivity : Activity() {
                                         }
                                         imLog = imLog.appendIncoming(im, ownId)
                                             .let { if (imOpen && imPeer == peerId) it.markRead(peerId) else it }
+                                        // The IM threads' per-account
+                                        // store (M6 step 154 —
+                                        // docs/M6-IM-GROUP-LOG-PERSIST.md):
+                                        // write the log through on
+                                        // every append, so the next
+                                        // login re-reads exactly what
+                                        // this one recorded — a crash
+                                        // loses nothing.
+                                        viewerSession?.agentUuid?.let { saveImLogExternal(it) }
                                         // A message from the peer ends
                                         // their typing (M6 step 7): they
                                         // sent the text, so the presence
@@ -21671,6 +21808,16 @@ class QuestVrActivity : Activity() {
                                     ) {
                                         groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
                                             .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
+                                        // The group sessions'
+                                        // per-account store (M6 step
+                                        // 154 —
+                                        // docs/M6-IM-GROUP-LOG-PERSIST.md):
+                                        // write the log through on
+                                        // every append, so the next
+                                        // login re-reads exactly what
+                                        // this one recorded — a crash
+                                        // loses nothing.
+                                        viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
                                         runOnUiThread { renderStatus() }
                                     }
                                 },
@@ -22219,6 +22366,16 @@ class QuestVrActivity : Activity() {
                                         val name = groupLog.sessionForGroup(leftId)?.displayName() ?: "Group chat"
                                         if (reply.success) {
                                             groupLog = groupLog.withoutGroup(leftId)
+                                            // The group sessions'
+                                            // per-account store (M6
+                                            // step 154): a leave drops
+                                            // the session, so the
+                                            // store is written through
+                                            // on the drop too — a
+                                            // session that left the
+                                            // log must not resurrect
+                                            // on the next login.
+                                            viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
                                             // The membership leaves
                                             // the list with the
                                             // session (M6, step 55):

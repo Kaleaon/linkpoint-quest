@@ -378,6 +378,11 @@ sealed class Incoming {
     data class GroupJoined(val groupId: UUID, val success: Boolean) : Incoming()
     /** The dataserver's answer to an ejection (EjectGroupMemberReply, Low 346). */
     data class GroupMemberEjected(val groupId: UUID, val success: Boolean) : Incoming()
+    /** Confirmation that a group invitation was recorded (InviteGroupResponse, Low 350). */
+    data class GroupInviteResponse(
+        val agentId: UUID, val inviteeId: UUID, val groupId: UUID, val roleId: UUID,
+        val membershipFee: Int, val groupLimit: Int,
+    ) : Incoming()
     data class ReplyTaskInventory(val taskId: UUID, val serial: Int, val filename: String) : Incoming()
     data class ScriptRunningReply(val objectId: UUID, val itemId: UUID, val running: Boolean, val mono: Boolean) : Incoming()
     data class AvatarNotesReply(val targetId: UUID, val notes: String) : Incoming()
@@ -2271,6 +2276,26 @@ object Messages {
         true,
     )
 
+    /**
+     * Invite residents into a group, each with a starting
+     * role (InviteGroupRequest, Low 349). Ported
+     * field-for-field from linkpoint-base Dec 8, 2026 (M6
+     * step 151, docs/M6-GROUP-INVITE-SEND.md): the base's
+     * `ViewerSession.inviteToGroup` sends exactly this —
+     * AgentData + GroupData/GroupID + a u8 count + one
+     * InviteeData block (InviteeID + RoleID) per invitee,
+     * reliable, 81 body bytes for a single invite — and the
+     * grid answers InviteGroupResponse (Low 350). The
+     * vendored trunk carried neither the 349 id nor a
+     * builder, docs/SEAM.md.
+     */
+    fun inviteGroupRequest(agentId: UUID, sessionId: UUID, groupId: UUID, invites: List<Pair<UUID, UUID>>): Outgoing {
+        require(invites.size in 1..255) { "1..255 invitees per message" }
+        val w = agentData(agentId, sessionId).uuid(groupId).u8(invites.size)
+        invites.forEach { (invitee, role) -> w.uuid(invitee).uuid(role) }
+        return Outgoing(Msg.InviteGroupRequest, w.toByteArray(), true)
+    }
+
     fun logoutRequest(agentId: UUID, sessionId: UUID) =
         Outgoing(Msg.LogoutRequest, agentData(agentId, sessionId).toByteArray(), true)
 
@@ -2917,6 +2942,21 @@ object Messages {
                 // matches it to the join in flight by group.
                 r.uuid() // AgentID
                 Incoming.GroupJoined(groupId = r.uuid(), success = r.bool())
+            }
+            Msg.InviteGroupResponse -> {
+                // The grid's answer to an invitation
+                // (InviteGroupResponse, Low 350) — ported from
+                // linkpoint-base Dec 8, 2026 (M6 step 151,
+                // docs/M6-GROUP-INVITE-SEND.md); the android
+                // trunk parses no inbound InviteGroupResponse.
+                // AgentID, InviteeID, GroupID, RoleID, the
+                // membership fee the invitee pays on accepting
+                // (s32), the group's member limit (s32) — the
+                // caller matches it to the invite in flight by
+                // group + invitee.
+                val agent = r.uuid(); val invitee = r.uuid(); val group = r.uuid(); val role = r.uuid()
+                val fee = r.s32(); val limit = r.s32()
+                Incoming.GroupInviteResponse(agent, invitee, group, role, fee, limit)
             }
             Msg.ReplyTaskInventory -> Incoming.ReplyTaskInventory(
                 taskId = r.uuid(),

@@ -334,6 +334,17 @@ import app.linkpoint.quest.xr.exactPeopleMatchHasNoId
 import app.linkpoint.quest.xr.friendAddCachedId
 import app.linkpoint.quest.xr.friendAddNameValid
 import app.linkpoint.quest.xr.friendAddTimedOut
+import app.linkpoint.quest.xr.GROUP_INVITE_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_PERSON_ID
+import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_SEARCHING
+import app.linkpoint.quest.xr.GroupInviteReply
+import app.linkpoint.quest.xr.GroupInviteSearch
+import app.linkpoint.quest.xr.GroupInviteSent
+import app.linkpoint.quest.xr.groupInviteInvitingLine
+import app.linkpoint.quest.xr.groupInviteResponseMatches
+import app.linkpoint.quest.xr.groupInviteSentLine
+import app.linkpoint.quest.xr.groupInviteTimedOut
 import app.linkpoint.quest.xr.LureDetailHit
 import app.linkpoint.quest.xr.LureDetailLayout
 import app.linkpoint.quest.xr.LurePanelHit
@@ -2153,6 +2164,45 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupMembers: VrGroupMembers = VrGroupMembers.EMPTY
+
+    /**
+     * The group-invite flow on the members list (M6 step 151
+     * — docs/M6-GROUP-INVITE-SEND.md): whether INVITE is
+     * latched and the name draft the VR keyboard types, plus
+     * the search in flight, the reply it stashed, the invite
+     * in flight, and the grid's response to it. Loop-thread
+     * only, like the friend-add arm — except the search, the
+     * reply, the sent invite and the response, which are
+     * @Volatile: the region scope clears the search when the
+     * reply lands and stashes the resolved reply (and the
+     * response when it lands), while the loop thread writes
+     * the search when it goes out and the sent invite when
+     * the send goes out, and applies the reply and the
+     * response (and ages the search out) on the frame tick,
+     * so one write swaps the whole value — no torn reads.
+     * The first INVITE tap latches the arm and opens the
+     * keyboard on GROUP_INVITE_NAME for the name (the draft
+     * starts blank); DONE returns with the draft standing;
+     * the second INVITE tap resolves the name — from the
+     * display-name cache at once, or over a people-directory
+     * search — and invites with the base's default role
+     * (Everyone). Closing the members list (BACK, or the
+     * chat panel) disarms it and clears the draft, the
+     * search, the reply, the sent invite and the response,
+     * so a standing name can never fire later by surprise; a
+     * fresh login clears it too.
+     */
+    private var groupInviteArmed: Boolean = false
+    private var groupInviteDraft: String = ""
+    private var groupInviteCursor: Int = 0
+    @Volatile
+    private var groupInviteSearch: GroupInviteSearch? = null
+    @Volatile
+    private var groupInviteReply: GroupInviteReply? = null
+    @Volatile
+    private var groupInviteSent: GroupInviteSent? = null
+    @Volatile
+    private var groupInviteResponse: Incoming.GroupInviteResponse? = null
 
     /**
      * The group roles this login (M6, step 70 —
@@ -4732,6 +4782,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchDraft
+                    LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
                     LoginFormField.AREA_SEARCH_DESCRIPTION -> areaSearchDescriptionDraft
@@ -4771,6 +4822,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchCursor
+                    LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
                     LoginFormField.AREA_SEARCH_DESCRIPTION -> areaSearchDescriptionCursor
@@ -5483,6 +5535,10 @@ class QuestVrActivity : Activity() {
                 rolesAssignPage = 0
                 memberEject = MemberEject.EMPTY
                 membersStatus = ""
+                // The invite flow goes with the view (M6 step
+                // 151) — a standing name can never fire later
+                // by surprise.
+                clearGroupInvite()
             } else {
                 val names = regionConnect?.displayNames?.names ?: emptyMap()
                 val listed = groupMembers.listedMembers(groupId, names)
@@ -5559,6 +5615,11 @@ class QuestVrActivity : Activity() {
                         hover = hover,
                         status = membersStatus,
                         statusError = membersStatusError,
+                        // INVITE (M6 step 151) — lit while the
+                        // invite flow is live on this list: the
+                        // name keyboard open, a search in flight,
+                        // or an invite in flight.
+                        inviteLit = groupInviteArmed || groupInviteSearch != null || groupInviteSent != null,
                     )
                 }
                 val cached = lastGroupMembersPixels
@@ -8672,6 +8733,10 @@ class QuestVrActivity : Activity() {
                 rolesAssignPage = 0
                 memberEject = MemberEject.EMPTY
                 membersStatus = ""
+                // The invite flow goes with the view (M6 step
+                // 151) — a standing name can never fire later
+                // by surprise.
+                clearGroupInvite()
             } else if (membersMemberId != null) {
                 if (rolesAssignOpen) {
                     // The role picker (M6, step 72): rows
@@ -8693,6 +8758,13 @@ class QuestVrActivity : Activity() {
                     } else {
                         when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                             null -> return
+                            GroupMembersPanelHit.Invite -> {
+                                // INVITE (M6 step 151): inert here
+                                // — the role picker has no invite;
+                                // the button draws only on the list,
+                                // and a tap on its rect while the
+                                // picker is open opens nothing.
+                            }
                             GroupMembersPanelHit.Back -> {
                                 // BACK to the member detail —
                                 // the page goes with it, so
@@ -8808,6 +8880,30 @@ class QuestVrActivity : Activity() {
             } else {
                 when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                     null -> return
+                    GroupMembersPanelHit.Invite -> {
+                        // INVITE (M6 step 151): the group-invite
+                        // arm — the friend-add arm's shape, on a
+                        // typed name for this group. A search or
+                        // an invite already in flight makes the
+                        // tap inert (the button stays lit while
+                        // either runs); otherwise the first tap
+                        // latches the arm and opens the keyboard
+                        // for the name, and the second tap — the
+                        // draft standing after DONE — resolves it
+                        // and invites.
+                        if (groupInviteSearch != null || groupInviteSent != null) return
+                        if (!groupInviteArmed) {
+                            groupInviteArmed = true
+                            groupInviteDraft = ""
+                            groupInviteCursor = 0
+                            this.keyboardField = LoginFormField.GROUP_INVITE_NAME
+                            keyboard.reset()
+                            membersStatus = "TYPE A NAME"
+                            membersStatusError = false
+                            return
+                        }
+                        searchGroupInviteeByName()
+                    }
                     GroupMembersPanelHit.Back -> {
                         // BACK to the membership detail — the
                         // page goes with it, so reopening starts
@@ -8820,6 +8916,10 @@ class QuestVrActivity : Activity() {
                         memberEject = MemberEject.EMPTY
                         membersPage = 0
                         membersStatus = ""
+                        // The invite flow goes with the view (M6
+                        // step 151) — a standing name can never
+                        // fire later by surprise.
+                        clearGroupInvite()
                     }
                     GroupMembersPanelHit.Prev -> {
                         if (membersPage > 0) membersPage--
@@ -11345,6 +11445,19 @@ class QuestVrActivity : Activity() {
                         }
                         friendListStatusError = !friendAddNameValid(friendAddDraft)
                     }
+                    if (keyboardField == LoginFormField.GROUP_INVITE_NAME) {
+                        // DONE on the group-invite-name keyboard returns
+                        // to the members list with the draft
+                        // standing: the status names the resident to
+                        // invite, so the wearer sees the name
+                        // before tapping INVITE — or the refusal, when
+                        // the draft cannot be searched.
+                        membersStatus = when {
+                            !friendAddNameValid(groupInviteDraft) -> "TYPE A NAME"
+                            else -> "INVITE ${groupInviteDraft.trim()}"
+                        }
+                        membersStatusError = !friendAddNameValid(groupInviteDraft)
+                    }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_NAME) {
                         // DONE on the group-search-name keyboard returns
                         // to the membership list with the draft
@@ -11875,6 +11988,20 @@ class QuestVrActivity : Activity() {
                         friendAddCursor = result.cursor.coerceAtMost(friendAddDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_INVITE_NAME) {
+                        // The group-invite-name draft is the same, on the
+                        // GROUP_INVITE_NAME field (M6 step 151): the edit
+                        // applies here, on the loop thread, and the
+                        // next frame's pixels show it. DONE returns
+                        // to the members list, not the form. The
+                        // draft is trimmed to the longest legacy
+                        // full name as it is typed, so the name the
+                        // wearer sees is the name the grid gets.
+                        val result = applyKeyboardEdit(groupInviteDraft, groupInviteCursor, edit) ?: return
+                        groupInviteDraft = result.text.take(GROUP_INVITE_NAME_MAX_LENGTH)
+                        groupInviteCursor = result.cursor.coerceAtMost(groupInviteDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_NAME) {
                         // The group-search-name draft is the same, on the
                         // GROUP_SEARCH_NAME field (M6 step 117): the edit
@@ -12244,6 +12371,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the friends
                 // list, never from a form tap.
                 LoginFormField.FRIEND_ADD_NAME -> {}
+                // GROUP INVITE NAME is unreachable here too — the same
+                // zero-rect discipline as CHAT (M6 step 151):
+                // the keyboard opens on it from the group
+                // members list, never from a form tap.
+                LoginFormField.GROUP_INVITE_NAME -> {}
                 // GROUP SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 117):
                 // the keyboard opens on it from the membership
@@ -13660,6 +13792,66 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the group-invite reply and the grid's
+     * invitation response, and ages the search out (M6 step
+     * 151 — docs/M6-GROUP-INVITE-SEND.md) — loop thread, on
+     * the frame tick, the same shape as onFriendAddTick: the
+     * region scope stashes the resolved reply when it lands
+     * (and the response when it lands); this tick picks
+     * them up on the next frame and applies them — the reply
+     * invites the exact match at once, and the response
+     * names the confirmation only when it matches the invite
+     * in flight by group + invitee, so a reply for another
+     * group or another invitee is dropped, never named —
+     * then a search that outlives its fifteen seconds ages
+     * out with "NO ANSWER" and the pending search clears,
+     * so the wearer retries. A reply stashed while the
+     * members view was open applies even though the tick
+     * runs a frame later; closing the view clears the stash,
+     * so a late reply for a closed view never invites. The
+     * reply's group is matched to the members view's group
+     * first: a reply for a group the view no longer shows is
+     * dropped, never invited into a group the wearer left.
+     */
+    private fun onGroupInviteTick() {
+        val response = groupInviteResponse
+        if (response != null) {
+            groupInviteResponse = null
+            val sent = groupInviteSent
+            if (groupInviteResponseMatches(response, sent)) {
+                groupInviteSent = null
+                membersStatus = groupInviteSentLine(response.membershipFee)
+                membersStatusError = false
+            }
+        }
+        val reply = groupInviteReply
+        if (reply != null) {
+            groupInviteReply = null
+            val groupId = membersGroupId
+            if (groupId != null && reply.groupId == groupId) {
+                val match = reply.matchId
+                if (match == null) {
+                    membersStatus = if (reply.matchHasNoId) {
+                        GROUP_INVITE_STATUS_NO_PERSON_ID
+                    } else {
+                        "NO MATCH FOR ${reply.name}"
+                    }
+                    membersStatusError = true
+                } else {
+                    inviteToGroupId(groupId, match)
+                }
+            }
+            return
+        }
+        val pending = groupInviteSearch
+        if (pending != null && groupInviteTimedOut(pending, System.currentTimeMillis())) {
+            groupInviteSearch = null
+            membersStatus = GROUP_INVITE_STATUS_NO_ANSWER
+            membersStatusError = true
+        }
+    }
+
+    /**
      * Applies the group-search reply and ages the search
      * out (M6 step 117 — docs/M6-GROUP-SEARCH.md) — loop
      * thread, on the frame tick, the same shape as
@@ -14714,6 +14906,29 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Clears the group-invite flow (M6 step 151 —
+     * docs/M6-GROUP-INVITE-SEND.md) — loop thread. Called
+     * from every site that closes the members list (BACK,
+     * the chat panel closing, a fresh login, the group
+     * leaving the membership, the group left by a reply):
+     * a standing name, a standing search, a stashed reply,
+     * an invite in flight or a stashed response can never
+     * fire later by surprise. An invite already sent is
+     * untouched — its response still lands on the listener,
+     * and the tick drops it for want of a sent invite to
+     * match, so nothing is named for a closed view.
+     */
+    private fun clearGroupInvite() {
+        groupInviteArmed = false
+        groupInviteDraft = ""
+        groupInviteCursor = 0
+        groupInviteSearch = null
+        groupInviteReply = null
+        groupInviteSent = null
+        groupInviteResponse = null
+    }
+
+    /**
      * Offers friendship to one resident by id (M6 step 104
      * — docs/M6-FRIEND-ADD-BY-NAME.md) — loop thread. The
      * profile arm's send, without the profile: a peer
@@ -14803,6 +15018,120 @@ class QuestVrActivity : Activity() {
         friendAddCursor = 0
         friendListStatus = FRIEND_ADD_STATUS_SEARCHING
         friendListStatusError = false
+    }
+
+    /**
+     * Resolves the group-invite draft to an invite (M6 step
+     * 151 — docs/M6-GROUP-INVITE-SEND.md) — loop thread,
+     * the second INVITE tap. A blank draft refuses with
+     * "TYPE A NAME" and stays armed, so the wearer types
+     * the name instead of searching nothing; a search or an
+     * invite already in flight makes the tap inert (the
+     * button stays lit while either runs). A name the shell
+     * already knows — one id in the display-name cache
+     * carrying it — invites at once, no search; otherwise
+     * the people-directory search goes out (a reliable
+     * DirFindQuery, flags PEOPLE = 1) and the reply lands
+     * on the onPeopleSearchResults listener, which stashes
+     * the exact match for the frame tick to invite. A search
+     * that never went out ("NOT CONNECTED") stays armed
+     * with the draft standing, so the wearer retries; a
+     * search that went out disarms and clears the draft —
+     * the name rides in the pending search now, with the
+     * group beside it. No group open invites nobody: the
+     * view fell back, and the tap is the fallback's, never a
+     * send to nowhere.
+     */
+    private fun searchGroupInviteeByName() {
+        val groupId = membersGroupId ?: return
+        val name = groupInviteDraft.trim()
+        if (!friendAddNameValid(name)) {
+            membersStatus = "TYPE A NAME"
+            membersStatusError = true
+            return
+        }
+        if (groupInviteSearch != null || groupInviteSent != null) return
+        val names = regionConnect?.displayNames?.names ?: emptyMap()
+        val cached = friendAddCachedId(name, names)
+        if (cached != null) {
+            inviteToGroupId(groupId, cached)
+            return
+        }
+        val queryId = regionConnect?.searchPeopleByName(name)
+        if (queryId == null) {
+            membersStatus = "NOT CONNECTED"
+            membersStatusError = true
+            return
+        }
+        groupInviteSearch = GroupInviteSearch(queryId, groupId, name, System.currentTimeMillis())
+        groupInviteArmed = false
+        groupInviteDraft = ""
+        groupInviteCursor = 0
+        membersStatus = GROUP_INVITE_STATUS_SEARCHING
+        membersStatusError = false
+    }
+
+    /**
+     * Invites one resident by id to [groupId] (M6 step 151
+     * — docs/M6-GROUP-INVITE-SEND.md) — loop thread. The
+     * friend-add send's shape, on a group: a resident
+     * already on the members list refuses with "ALREADY A
+     * MEMBER" — the listed join; the list can be partial
+     * past 255 members, so an unlisted member's invite
+     * still goes out and the grid's answer is the authority
+     * for them — and the invite goes out with the base's
+     * default role (Everyone) through the region connect's
+     * `inviteToGroup` (a reliable InviteGroupRequest, Low
+     * 349). A send with nowhere to go stays legible —
+     * "CANNOT INVITE YOURSELF" for ourselves, "NOT
+     * CONNECTED" otherwise — and never reads as invited; a
+     * failed send stays armed with the draft standing, so
+     * the wearer taps INVITE again to retry. A sent invite
+     * disarms the flow, clears the draft, records the invite
+     * in flight, and says "INVITING <name>..." — the grid's
+     * InviteGroupResponse answers it, and the frame tick
+     * names the confirmation from there. The send itself
+     * rides the circuit's thread-safe `send`, so the loop
+     * thread may call it.
+     */
+    private fun inviteToGroupId(groupId: UUID, toId: UUID) {
+        if (groupMembers.member(groupId, toId) != null) {
+            membersStatus = "ALREADY A MEMBER"
+            membersStatusError = true
+        } else {
+            val sent = regionConnect?.inviteToGroup(groupId, toId) ?: false
+            if (!sent) {
+                membersStatus = if (toId == viewerSession?.agentUuid) {
+                    "CANNOT INVITE YOURSELF"
+                } else {
+                    "NOT CONNECTED"
+                }
+                membersStatusError = true
+                return
+            }
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val name = names[toId] ?: CHAT_FALLBACK_SENDER
+            groupInviteSent = GroupInviteSent(groupId, toId)
+            membersStatus = groupInviteInvitingLine(name)
+            membersStatusError = false
+        }
+        clearGroupInviteArmed()
+    }
+
+    /**
+     * Disarms the invite flow after an invite attempt that
+     * reached a verdict (M6 step 151) — the draft and the
+     * arm clear, while the invite in flight (and the
+     * response stashed for it) stand: the confirmation
+     * still lands on the frame tick. A failed send keeps
+     * the arm by returning before this call; a refusal
+     * ("ALREADY A MEMBER") clears it, the way the
+     * friend-add clears on "ALREADY FRIENDS".
+     */
+    private fun clearGroupInviteArmed() {
+        groupInviteArmed = false
+        groupInviteDraft = ""
+        groupInviteCursor = 0
     }
 
     /**
@@ -18370,6 +18699,9 @@ class QuestVrActivity : Activity() {
         membersPage = 0
         rolesAssignOpen = false
         rolesAssignPage = 0
+        // The invite flow goes with it too (M6 step 151) — a
+        // standing name can never fire later by surprise.
+        clearGroupInvite()
         // The group-roles view goes with it too (M6, step
         // 70) — it is a sub-view of the membership detail, so
         // it closes with the chat panel; the roles store
@@ -20027,7 +20359,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -20347,6 +20679,13 @@ class QuestVrActivity : Activity() {
                         membersStatus = ""
                         membersStatusError = false
                         membersListsRequested = emptySet()
+                        // The invite flow goes with it (M6 step
+                        // 151): it names a resident for a group
+                        // of the old region, so a fresh login
+                        // disarms it instead of inviting the old
+                        // name — and a search or an invite in
+                        // flight dies with the old region.
+                        clearGroupInvite()
                         // The role assignments go with it (M6,
                         // step 72): the record belongs to the
                         // login, not the region — a new login
@@ -21354,6 +21693,31 @@ class QuestVrActivity : Activity() {
                                                 exactPeopleMatchHasNoId(pending.name, reply.results),
                                             )
                                         }
+                                        // A group-invite search (M6,
+                                        // step 151 — docs/M6-GROUP-
+                                        // INVITE-SEND.md): the same
+                                        // dispatch, by query id — the
+                                        // reply stashes the resolved
+                                        // invite (the group rides with
+                                        // it, so a reply landing after
+                                        // the wearer opened another
+                                        // group's members view can
+                                        // never invite into the wrong
+                                        // group) for the frame tick to
+                                        // invite. The three searches
+                                        // carry distinct random query
+                                        // ids, so one never answers
+                                        // another.
+                                        val invitePending = groupInviteSearch
+                                        if (invitePending != null && reply.queryId == invitePending.queryId) {
+                                            groupInviteSearch = null
+                                            groupInviteReply = GroupInviteReply(
+                                                invitePending.groupId,
+                                                invitePending.name,
+                                                exactPeopleMatch(invitePending.name, reply.results),
+                                                exactPeopleMatchHasNoId(invitePending.name, reply.results),
+                                            )
+                                        }
                                     }
                                 },
                                 // A group-directory reply (M6,
@@ -21737,6 +22101,10 @@ class QuestVrActivity : Activity() {
                                                 memberEject = MemberEject.EMPTY
                                                 ejectingMember = null
                                                 membersStatus = ""
+                                                // The invite flow goes with the view
+                                                // (M6 step 151): it named a resident
+                                                // for the left group.
+                                                clearGroupInvite()
                                             }
                                             // The roles view goes
                                             // with it too (M6 step
@@ -21881,6 +22249,18 @@ class QuestVrActivity : Activity() {
                                         }
                                         runOnUiThread { renderStatus() }
                                     }
+                                },
+                                // The grid's answer to inviting a resident
+                                // (M6 step 151 — docs/M6-GROUP-INVITE-
+                                // SEND.md): the region scope stashes the
+                                // response for the frame tick to apply —
+                                // the status line it writes stays
+                                // loop-thread work. A response for an
+                                // invite that is no longer in flight (or
+                                // never was) is dropped by the tick's
+                                // group + invitee match, never named.
+                                onInviteGroupResponse = { reply ->
+                                    groupInviteResponse = reply
                                 },
                                 // Script dialogs (M6 step 29 —
                                 // docs/M6-SCRIPT-DIALOG.md): an

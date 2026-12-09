@@ -328,6 +328,17 @@ enum class LoginFormField {
      */
     PEOPLE_SEARCH_NAME,
     /**
+     * The group-invite draft (M6 step 151) — the VR
+     * keyboard's field when it types the name to invite to
+     * a group. Same discipline as PEOPLE_SEARCH_NAME: no
+     * form rect, opened from the group members list, never
+     * from a form tap. A separate field from FRIEND_ADD_NAME
+     * so the two resident-name drafts never share state —
+     * a name typed after a friend's name starts blank, not
+     * prefilled with it.
+     */
+    GROUP_INVITE_NAME,
+    /**
      * The area-search name draft (M6 step 143) — the VR
      * keyboard's field when it types the name substring to
      * search the region's objects for. Same discipline as
@@ -501,6 +512,7 @@ object LoginFormLayout {
         LoginFormField.EVENT_SEARCH_NAME -> "NAME"
         LoginFormField.PLACE_SEARCH_NAME -> "NAME"
         LoginFormField.PEOPLE_SEARCH_NAME -> "NAME"
+        LoginFormField.GROUP_INVITE_NAME -> "NAME"
         LoginFormField.AREA_SEARCH_NAME -> "NAME"
         LoginFormField.AREA_SEARCH_OWNER -> "OWNER"
         LoginFormField.AREA_SEARCH_DESCRIPTION -> "DESCRIPTION"
@@ -511,7 +523,7 @@ object LoginFormLayout {
 
     /**
      * The fields drawn on the form — every entry except CHAT,
-     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, REQUEST_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, EVENT_SEARCH_NAME, PLACE_SEARCH_NAME, PEOPLE_SEARCH_NAME, AREA_SEARCH_NAME, AREA_SEARCH_OWNER, AREA_SEARCH_DESCRIPTION, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
+     * IM, GROUP, DIALOG, RENAME, ROLE_NAME, ROLE_CREATE_NAME, ROLE_DESCRIPTION, ROLE_TITLE, NEW_FOLDER, LANDMARK, LURE_MESSAGE, REQUEST_MESSAGE, FRIEND_MESSAGE, FRIEND_ADD_NAME, GROUP_SEARCH_NAME, EVENT_SEARCH_NAME, PLACE_SEARCH_NAME, PEOPLE_SEARCH_NAME, GROUP_INVITE_NAME, AREA_SEARCH_NAME, AREA_SEARCH_OWNER, AREA_SEARCH_DESCRIPTION, PROFILE_ABOUT, PROFILE_URL, FIRST_LIFE_ABOUT, PAY_AMOUNT, PAY_MEMO, GROUP_PAY_AMOUNT, GROUP_PAY_MEMO, PAY_OBJECT_AMOUNT, NOTICE_SUBJECT, NOTICE_BODY, and the four teleport fields, which
      * have no form rect (the keyboard opens on them from the
      * chat / IM / group / dialog / inventory / profile / membership / teleport / notice-composer / role-detail / role-create / landmark-picker / friends-list / area-search-form views, never from a
      * form tap). [fieldAt] only ever returns one of these, and
@@ -534,6 +546,7 @@ object LoginFormLayout {
                 it != LoginFormField.EVENT_SEARCH_NAME &&
                 it != LoginFormField.PLACE_SEARCH_NAME &&
                 it != LoginFormField.PEOPLE_SEARCH_NAME &&
+                it != LoginFormField.GROUP_INVITE_NAME &&
                 it != LoginFormField.AREA_SEARCH_NAME &&
                 it != LoginFormField.AREA_SEARCH_OWNER &&
                 it != LoginFormField.AREA_SEARCH_DESCRIPTION &&
@@ -672,6 +685,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the friends list, M6 step 135).
         LoginFormField.PEOPLE_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP INVITE NAME has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it from
+        // the group members list, M6 step 151).
+        LoginFormField.GROUP_INVITE_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // AREA SEARCH NAME has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the area-search form, M6 step 143).

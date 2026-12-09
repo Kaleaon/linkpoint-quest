@@ -397,6 +397,23 @@ object Msg {
      */
     val LeaveGroupRequest = low(347)
     val LeaveGroupReply = low(348)
+    /**
+     * InviteGroupRequest (Low 349) + InviteGroupResponse (Low
+     * 350): inviting residents into a group — ported from linkpoint-base
+     * Dec 8, 2026 (M6 step 151, docs/M6-GROUP-INVITE-SEND.md);
+     * the android trunk carries neither id, so this file
+     * diverges from the trunk pin by those two lines until
+     * a trunk re-vendor brings them in. The numbers sit in
+     * the template's own group block (340–352, the step-54
+     * LeaveGroup proof: CreateGroupReply 340 …
+     * GroupProfileReply 352), and linkpoint-base ports
+     * them field-for-field (Wire.kt: InviteGroupRequest =
+     * low(349), InviteGroupResponse = low(350)) — calibrated
+     * already by the step-54 Lumiya keys
+     * (InviteGroupRequest -0xfea3 = 349).
+     */
+    val InviteGroupRequest = low(349)
+    val InviteGroupResponse = low(350)
     val RezSingleAttachmentFromInv = low(395)
     val DetachAttachmentIntoInv = low(397)
     val MapNameRequest = low(408)

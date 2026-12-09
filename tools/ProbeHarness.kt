@@ -523,13 +523,23 @@ import app.linkpoint.quest.xr.FRIEND_ADD_SEARCH_TIMEOUT_MS
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.FRIEND_ADD_STATUS_SEARCHING
+import app.linkpoint.quest.xr.GROUP_INVITE_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_PERSON_ID
+import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_SEARCHING
 import app.linkpoint.quest.xr.FriendAddReply
 import app.linkpoint.quest.xr.FriendAddSearch
+import app.linkpoint.quest.xr.GroupInviteSearch
+import app.linkpoint.quest.xr.GroupInviteSent
 import app.linkpoint.quest.xr.exactPeopleMatch
 import app.linkpoint.quest.xr.exactPeopleMatchHasNoId
 import app.linkpoint.quest.xr.friendAddCachedId
 import app.linkpoint.quest.xr.friendAddNameValid
 import app.linkpoint.quest.xr.friendAddTimedOut
+import app.linkpoint.quest.xr.groupInviteInvitingLine
+import app.linkpoint.quest.xr.groupInviteResponseMatches
+import app.linkpoint.quest.xr.groupInviteSentLine
+import app.linkpoint.quest.xr.groupInviteTimedOut
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendRightsDraft
 import app.linkpoint.quest.xr.FriendRightsPanelHit
@@ -3669,7 +3679,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "62c83ff8c9805d40df17459160aa677d38954912"
+        gitBlobSha(bytes) == "c6dfcd31d75c3fadd7905f2b6e984d67f00e6dab"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -3677,7 +3687,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "5422cc66874d736efe2ae28ed48f0514d66a21da"
+        gitBlobSha(bytes) == "1a879cec40a0f482c390113929a2713599d742e5"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -25636,10 +25646,14 @@ fun main(args: Array<String>) {
         )
         // The probe sits left of the centred PROFILE label —
         // the label's own glyphs are BUTTON_TEXT, the fill
-        // around them is the button teal.
+        // around them is the button teal. The list control
+        // probes at y 330, not 346: the INVITE button (M6 step
+        // 151) fills y 340..384 on the list, so the old probe
+        // reads its teal — y 330 is inside the composer band
+        // but above the button, empty on the list.
         formIs(formPx(member, 1024, 100, 346), 45, 212, 191) &&
             !formIs(formPx(noMember, 1024, 100, 346), 45, 212, 191) &&
-            !formIs(formPx(list, 1024, 100, 346), 45, 212, 191) &&
+            !formIs(formPx(list, 1024, 100, 330), 45, 212, 191) &&
             !member.contentEquals(noMember) && !member.contentEquals(list)
     }
     check("member detail render draws PROFILE on hover and BACK below it") {
@@ -26804,11 +26818,14 @@ fun main(args: Array<String>) {
         // the label's own glyphs are BUTTON_TEXT, the fill
         // around them is the button teal — and the gaps
         // either side of the middle third read as no fill.
+        // The list control probes at y 330, not 346: the
+        // INVITE button (M6 step 151) fills y 340..384 on
+        // the list, so the old probe reads its teal.
         formIs(formPx(member, 1024, 400, 346), 45, 212, 191) &&
             !formIs(formPx(member, 1024, 352, 346), 45, 212, 191) &&
             !formIs(formPx(member, 1024, 672, 346), 45, 212, 191) &&
             !formIs(formPx(noMember, 1024, 400, 346), 45, 212, 191) &&
-            !formIs(formPx(list, 1024, 400, 346), 45, 212, 191) &&
+            !formIs(formPx(list, 1024, 400, 330), 45, 212, 191) &&
             !member.contentEquals(noMember) && !member.contentEquals(list)
     }
     check("role picker render pages the footer like the list") {
@@ -37456,6 +37473,158 @@ fun main(args: Array<String>) {
             formCount(dim, 1024, 48, 48, 928, 28, 203, 213, 225) > 0 &&
             formCount(dim, 1024, 48, 48, 928, 28, 235, 240, 245) == 0 &&
             !bright.contentEquals(dim)
+    }
+
+    // --- 205. M6, step 151 — invite a resident to a group from VR
+    // (docs/M6-GROUP-INVITE-SEND.md): the outbound half of group
+    // invitations — the INVITE button in the members list's free
+    // band, the name resolved from the display-name cache or the
+    // people-directory search (the step-104 friend-add shape), and
+    // the invite out as a reliable InviteGroupRequest (Low 349)
+    // with the base's default role (Everyone); the grid answers
+    // with InviteGroupResponse (Low 350), and the frame tick
+    // names the confirmation only when it matches the invite in
+    // flight by group + invitee. The numbers are the true run,
+    // proven in the step doc (base Wire.kt, the SL wiki layout).
+    check("group-invite name cap is the longest legacy full name, 31 + 1 + 31") {
+        GROUP_INVITE_NAME_MAX_LENGTH == 63 &&
+            GROUP_INVITE_NAME_MAX_LENGTH == FRIEND_ADD_NAME_MAX_LENGTH
+    }
+    check("group-invite names ride the friend-add validity rule: blank refused, typed accepted") {
+        !friendAddNameValid("") && !friendAddNameValid("   ") && friendAddNameValid("Pyn Resident")
+    }
+    check("groupInviteTimedOut waits the base's fifteen seconds, and no search never times out") {
+        val search = GroupInviteSearch(UUID.randomUUID(), leaveGroupA, "Pyn Resident", 1_000L)
+        !groupInviteTimedOut(search, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS - 1) &&
+            groupInviteTimedOut(search, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS) &&
+            groupInviteTimedOut(search, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS + 1) &&
+            !groupInviteTimedOut(null, 1_000L + FRIEND_ADD_SEARCH_TIMEOUT_MS + 1)
+    }
+    check("group-invite search status lines are SEARCHING... in flight and NO ANSWER past the timeout") {
+        GROUP_INVITE_STATUS_SEARCHING == "SEARCHING..." && GROUP_INVITE_STATUS_NO_ANSWER == "NO ANSWER" &&
+            GROUP_INVITE_STATUS_NO_PERSON_ID == "NO PERSON ID"
+    }
+    check("groupInviteInvitingLine names the resident while the grid answers") {
+        groupInviteInvitingLine("Pyn Resident") == "INVITING Pyn Resident..."
+    }
+    check("groupInviteSentLine names the confirmation, with the joining fee when the group charges one") {
+        groupInviteSentLine(0) == "INVITE SENT" && groupInviteSentLine(250) == "INVITE SENT - FEE L$ 250"
+    }
+    check("groupInviteResponseMatches pairs a response to the invite in flight, and nothing else") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val group = leaveGroupA
+        val otherGroup = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val otherInvitee = dialogId(5)
+        val response = Incoming.GroupInviteResponse(agent, chatOther, group, UUID(0, 0), 0, 300)
+        val sent = GroupInviteSent(group, chatOther)
+        groupInviteResponseMatches(response, sent) &&
+            !groupInviteResponseMatches(response.copy(groupId = otherGroup), sent) &&
+            !groupInviteResponseMatches(response.copy(inviteeId = otherInvitee), sent) &&
+            !groupInviteResponseMatches(response, null)
+    }
+    check("invite numbers are the true run: InviteGroupRequest 349, InviteGroupResponse 350") {
+        (Msg.InviteGroupRequest and 0xFFFF) == 349 && (Msg.InviteGroupResponse and 0xFFFF) == 350 &&
+            Msg.InviteGroupResponse == Msg.InviteGroupRequest + 1
+    }
+    check("inviteGroupRequest builds a reliable 81-byte InviteGroupRequest with one invite") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val out = Messages.inviteGroupRequest(agent, session, leaveGroupA, listOf(chatOther to UUID(0, 0)))
+        val r = WireReader(out.body)
+        out.id == Msg.InviteGroupRequest && out.reliable && out.body.size == 81 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == leaveGroupA &&
+            r.u8() == 1 && r.uuid() == chatOther && r.uuid() == UUID(0, 0) && r.remaining == 0
+    }
+    check("Messages.parse decodes InviteGroupResponse field-for-field") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val body = WireWriter().uuid(agent).uuid(chatOther).uuid(leaveGroupA).uuid(UUID(0, 0)).s32(250).s32(300)
+            .toByteArray()
+        val parsed = Messages.parse(Msg.InviteGroupResponse, body)
+        parsed is Incoming.GroupInviteResponse && parsed.agentId == agent &&
+            parsed.inviteeId == chatOther && parsed.groupId == leaveGroupA &&
+            parsed.roleId == UUID(0, 0) && parsed.membershipFee == 250 && parsed.groupLimit == 300
+    }
+    check("inviteToGroup sends the reliable InviteGroupRequest with the Everyone role") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.inviteToGroup(leaveGroupA, chatOther)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.InviteGroupRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 81 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 && r?.uuid() == chatOther &&
+            r?.uuid() == UUID(0, 0) && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("inviteToGroup returns false before connect and refuses ourselves") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val selfSent = rc.inviteToGroup(leaveGroupA, chatOwn)
+        val noInvite = created[0].sent.none { it.id == Msg.InviteGroupRequest }
+        rc.disconnect(); scope.cancel()
+        val cold = RegionConnect(feedSession(), connectScope(), connectFactory(mutableListOf()))
+        val coldOk = !cold.inviteToGroup(leaveGroupA, chatOther) &&
+            !cold.inviteToGroup(leaveGroupA, chatOwn)
+        cold.disconnect()
+        result is RegionConnectResult.Connected && !selfSent && noInvite && coldOk
+    }
+    check("GroupMembersPanelLayout hit-tests INVITE in the free band and nothing else") {
+        GroupMembersPanelLayout.inviteButton == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.707f) == GroupMembersPanelHit.Invite &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.12f) == GroupMembersPanelHit.Row(0) &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.63f) == null &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.758f) == null &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.02f) == null
+    }
+    check("members list render draws INVITE teal in the free band, lit while armed") {
+        val plain = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = memberRowsForMembers(),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val lit = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = memberRowsForMembers(),
+                listedCount = 2, totalCount = 300, hasList = true, inviteLit = true,
+            ), 1024, 512,
+        )
+        // The gap column between the member detail's ROLES
+        // and EJECT buttons (x 656..688, y 340..372): the
+        // INVITE button fills it on the list, and nothing
+        // fills it on the detail or the role picker — so the
+        // count pins the button, not the composer row.
+        plain.size == 1024 * 512 * 4 && lit.size == 1024 * 512 * 4 &&
+            formCount(plain, 1024, 656, 340, 32, 32, 45, 212, 191) > 0 &&
+            formCount(plain, 1024, 656, 340, 32, 32, 94, 234, 212) == 0 &&
+            formCount(lit, 1024, 656, 340, 32, 32, 94, 234, 212) > 0 &&
+            formCount(lit, 1024, 656, 340, 32, 32, 45, 212, 191) == 0 &&
+            !plain.contentEquals(lit)
+    }
+    check("member detail and role picker renders carry no INVITE in the free band") {
+        val member = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.MEMBER,
+                member = GroupMemberRow(memberA, "Pyn", true, "Officer", true, 100),
+                listedCount = 2, totalCount = 300, hasList = true,
+            ), 1024, 512,
+        )
+        val roles = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.ROLES, rolesHasList = true),
+            1024, 512,
+        )
+        member.size == 1024 * 512 * 4 && roles.size == 1024 * 512 * 4 &&
+            formCount(member, 1024, 656, 340, 32, 32, 45, 212, 191) == 0 &&
+            formCount(member, 1024, 656, 340, 32, 32, 94, 234, 212) == 0 &&
+            formCount(roles, 1024, 656, 340, 32, 32, 45, 212, 191) == 0 &&
+            formCount(roles, 1024, 656, 340, 32, 32, 94, 234, 212) == 0
     }
 
     println()

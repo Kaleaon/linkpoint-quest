@@ -775,6 +775,23 @@ class RegionConnect(
      */
     private val onGroupMemberEjected: ((Incoming.GroupMemberEjected) -> Unit)? = null,
     /**
+     * Called with the grid's answer to inviting a resident
+     * to a group (M6 step 151 —
+     * docs/M6-GROUP-INVITE-SEND.md): the decoded
+     * `Incoming.GroupInviteResponse` (InviteGroupResponse,
+     * Low 350), as the circuit delivers it. The dataserver
+     * answers every InviteGroupRequest — the invitation
+     * recorded, with the group's membership fee and member
+     * limit beside it — so the listener's model names the
+     * confirmation and a reply for a group with no invite
+     * in flight is ignored there, never invented into an
+     * invite. Null means nobody listens: the reply is
+     * dropped, the connect itself is unaffected. Invoked on
+     * the circuit's collection scope — the activity posts
+     * to the UI thread itself.
+     */
+    private val onInviteGroupResponse: ((Incoming.GroupInviteResponse) -> Unit)? = null,
+    /**
      * Called with the wearer's group list (M6 chat, step 6 —
      * docs/M6-CHAT.md): the decoded `Incoming.AgentGroupData`
      * (AgentGroupDataUpdate), as the circuit delivers it. The
@@ -2122,6 +2139,16 @@ class RegionConnect(
                 // connection.
                 onGroupMemberEjected?.invoke(m)
             }
+            is Incoming.GroupInviteResponse -> {
+                // The grid's answer to inviting a resident (M6
+                // step 151 — docs/M6-GROUP-INVITE-SEND.md):
+                // the reply goes to the listener (the
+                // activity's members view); the connect
+                // itself never answers it, and a missing
+                // listener drops it without affecting the
+                // connection.
+                onInviteGroupResponse?.invoke(m)
+            }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file
                 // (M6 step 36 — docs/M6-MUTE-SEED.md): start
@@ -2955,6 +2982,36 @@ class RegionConnect(
         if (state != RegionConnectState.CONNECTED) return false
         if (memberId == agentId()) return false
         c.send(Messages.ejectGroupMemberRequest(agentId(), sessionId(), groupId, listOf(memberId)))
+        return true
+    }
+
+    /**
+     * Invite [inviteeId] into the group [groupId] (M6 step
+     * 151 — docs/M6-GROUP-INVITE-SEND.md): a reliable
+     * InviteGroupRequest (Low 349 — the vendored trunk
+     * carried neither 349 nor 350; ported this step,
+     * docs/SEAM.md) carrying the group id + the one invitee
+     * with [roleId] as their starting role — the base's
+     * `ViewerSession.inviteToGroup` sends exactly this, and
+     * the grid answers with InviteGroupResponse (Low 350).
+     * The role defaults to the zero UUID (Everyone), the
+     * base's default: the invite carries no role choice this
+     * step. Returns false — and sends nothing — when not
+     * CONNECTED, with no circuit, or when the invitee is
+     * ourselves: inviting ourselves is no invitation (the
+     * step-80 offer's self-refusal, the same shape — the
+     * connect knows its own agent id, so the guard lives
+     * here, not in the caller). The caller owns the invite
+     * state (the activity names the confirmation only when
+     * the reply answers, so a send that never went out never
+     * reads as invited — the base posts its "Group
+     * invitation sent" only on the reply).
+     */
+    fun inviteToGroup(groupId: UUID, inviteeId: UUID, roleId: UUID = UUID(0, 0)): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (inviteeId == agentId()) return false
+        c.send(Messages.inviteGroupRequest(agentId(), sessionId(), groupId, listOf(inviteeId to roleId)))
         return true
     }
 

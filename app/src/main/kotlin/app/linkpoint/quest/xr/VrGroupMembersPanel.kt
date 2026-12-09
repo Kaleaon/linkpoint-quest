@@ -121,6 +121,13 @@ data class GroupMembersPanelState(
     val statusError: Boolean = false,
     val ejectLabel: String = "EJECT",
     val ejectLit: Boolean = false,
+    /**
+     * INVITE (M6, step 151) — lit while the invite flow is
+     * live on the list: the name keyboard open, a search in
+     * flight, or an invite in flight — so the wearer sees
+     * the flow's state without reading the status line.
+     */
+    val inviteLit: Boolean = false,
     val roles: List<GroupRoleRow> = emptyList(),
     val assignedRoleIds: Set<UUID> = emptySet(),
     val rolesForName: String = "",
@@ -129,10 +136,12 @@ data class GroupMembersPanelState(
     val rolesHasList: Boolean = false,
 )
 
-/** One hit of the members list — a member row (by visible index) or a footer button. */
+/** One hit of the members list — a member row (by visible index), INVITE, or a footer button. */
 sealed interface GroupMembersPanelHit {
     /** A tap on the [index]-th visible row — opens that member. */
     data class Row(val index: Int) : GroupMembersPanelHit
+    /** INVITE — invites a resident to this group (M6, step 151). */
+    object Invite : GroupMembersPanelHit
     /** PREV — one page back (a no-op on the first page). */
     object Prev : GroupMembersPanelHit
     /** NEXT — one page forward (a no-op on the last page). */
@@ -147,11 +156,23 @@ sealed interface GroupMembersPanelHit {
  * The panel is 1024×512 by default (VrPanelGeometry.DEFAULT);
  * the fractions are the 1024×512 pixel layout (the rows at y
  * 48..300 — the IM thread list's area, nine rows at 28 px
- * pitch — PREV / BACK / NEXT at y 392..436, the form's
- * button rect, the status line at y 478), so the layout
- * survives any panel size.
+ * pitch — INVITE at y 340..384, full width in the free band
+ * below the rows (M6, step 151) — PREV / BACK / NEXT at y
+ * 392..436, the form's button rect, the status line at y 478),
+ * so the layout survives any panel size.
  */
 object GroupMembersPanelLayout {
+    /**
+     * INVITE — full width in the free band between the rows
+     * and the footer (M6, step 151): the rows end at y 300
+     * and the footer starts at y 392, so the band at y
+     * 340..384 holds the button that invites a resident to
+     * this group — the teleport view's HISTORY shape, teal.
+     * It draws only on the list, never on a member's detail
+     * or the role picker: the invite is about the list's
+     * group, and the detail's composer row is full.
+     */
+    val inviteButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
     /** PREV — left of BACK in the footer band, the form's button rect. */
     val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
     /** BACK — the list layout's own BACK, centred under the rows. */
@@ -170,6 +191,7 @@ object GroupMembersPanelLayout {
         if (backButton.contains(u, v)) return GroupMembersPanelHit.Back
         if (prevButton.contains(u, v)) return GroupMembersPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupMembersPanelHit.Next
+        if (inviteButton.contains(u, v)) return GroupMembersPanelHit.Invite
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupMembersPanelHit.Row(row)
     }
@@ -311,8 +333,10 @@ fun rolesForTitle(memberName: String, listedCount: Int, totalCount: Int?, page: 
  * ([GroupMemberRow.rowLine]) — all bright, because every
  * row opens a detail; or "LOADING..." while the reply is
  * still on its way, "NO MEMBERS YET" when the reply landed
- * empty, so a slow answer never reads as an empty group.
- * MEMBER: the member's details — NAME, TITLE,
+ * empty, so a slow answer never reads as an empty group —
+ * plus the INVITE button (M6, step 151), full width in the
+ * free band between the rows and the footer, lit while the
+ * invite flow is live. MEMBER: the member's details — NAME, TITLE,
  * CONTRIBUTION, OWNER, STATUS — plus the PROFILE, ROLES and
  * EJECT buttons, teal and in thirds in the composer band,
  * when a member stands (never without one — a button for
@@ -575,6 +599,27 @@ fun renderGroupMembersPanelPixels(
             val labelY = by + (bh - 7 * valueScale) / 2
             drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
         }
+        // INVITE (M6, step 151): teal, full width in the free
+        // band between the rows and the footer — the
+        // teleport HISTORY shape. Lit while the invite flow
+        // is live, so the wearer sees it without reading the
+        // status line; a hovered button wears the hover fill
+        // + outline. It draws only on the list: the member
+        // detail and the role picker have no invite.
+        val (ix, iy, iw, ih) = intArrayOf(
+            (GroupMembersPanelLayout.inviteButton.x * width).toInt(),
+            (GroupMembersPanelLayout.inviteButton.y * height).toInt(),
+            (GroupMembersPanelLayout.inviteButton.w * width).toInt(),
+            (GroupMembersPanelLayout.inviteButton.h * height).toInt(),
+        )
+        val inviteHovered = state.hover?.let { GroupMembersPanelLayout.inviteButton.contains(it.u, it.v) } ?: false
+        val inviteFill = if (state.inviteLit || inviteHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, ix, iy, iw, ih, inviteFill)
+        if (inviteHovered) {
+            drawRectOutline(pixels, width, height, ix, iy, iw, ih, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val inviteY = iy + (ih - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "INVITE", valueScale, ix + iw / 2, inviteY, BUTTON_TEXT)
         drawFooterButton(GroupMembersPanelLayout.prevButton, "PREV", state.page <= 0)
         drawFooterButton(GroupMembersPanelLayout.backButton, "BACK", false)
         drawFooterButton(GroupMembersPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)

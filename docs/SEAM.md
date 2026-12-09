@@ -489,7 +489,13 @@ Dec 4, 2026 — the remote main head read this run).
   (Low 376) / `Msg.GroupTitleUpdate` (Low 377), ported from
   linkpoint-base — the android trunk carries none of the three
   ids — same divergence class as the step-16 port. New blob
-  `62c83ff8c9805d40df17459160aa677d38954912`.
+  `62c83ff8c9805d40df17459160aa677d38954912`. The blob moved
+  again Dec 8, 2026 (M6 step 151): the file now also carries
+  `Msg.InviteGroupRequest` (Low 349) /
+  `Msg.InviteGroupResponse` (Low 350), ported from
+  linkpoint-base — the android trunk carries neither id —
+  same divergence class as the step-16 port. New blob
+  `c6dfcd31d75c3fadd7905f2b6e984d67f00e6dab`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Circuit.kt`
   — blob `ea11bc736314ca2d48af995d051414dc0f5b449b`
   (`Received` — the one-line raw-message type the store
@@ -726,7 +732,15 @@ Dec 4, 2026 — the remote main head read this run).
   the read order is the base's `MoneyTransaction` read
   field-for-field — same divergence class as the step-16
   port until a trunk re-vendor brings it in. New blob
-  `5422cc66874d736efe2ae28ed48f0514d66a21da`.
+  `5422cc66874d736efe2ae28ed48f0514d66a21da`. The blob moved
+  again Dec 8, 2026 (M6 step 151): the file now also carries
+  `inviteGroupRequest` (Low 349) +
+  `Incoming.GroupInviteResponse` + its decode arm, ported
+  field-for-field from linkpoint-base — the android trunk
+  carries no builder for it and parses no inbound
+  InviteGroupResponse — same divergence class as the step-16
+  port. New blob
+  `1a879cec40a0f482c390113929a2713599d742e5`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

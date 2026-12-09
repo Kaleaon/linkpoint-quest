@@ -1350,6 +1350,25 @@ class RegionConnect(
         return NotecardFetch.fetch(h, url, assetId)
     }
 
+    /**
+     * Fetch one LSL script's source text (M6, step 177 —
+     * docs/M6-SCRIPT.md): one GET over the region's
+     * `ViewerAsset` capability, the flat viewer's
+     * `ViewerSession.fetchAssetText` wire for `assetType
+     * == 10` (`?lsltext_id=<assetId>`), never re-derived.
+     * Throws [IOException] when not CONNECTED, with no HTTP
+     * client, or when the region does not offer the
+     * capability, and when the service answers non-2xx (the
+     * fetch itself carries that wording).
+     */
+    @Throws(IOException::class)
+    suspend fun fetchScriptText(assetId: UUID): String {
+        if (state != RegionConnectState.CONNECTED) throw IOException("Not connected to a region")
+        val h = http ?: throw IOException("No HTTP client for the script fetch")
+        val url = viewerAssetCapability ?: throw IOException("This region does not offer the ViewerAsset capability")
+        return ScriptFetch.fetch(h, url, assetId)
+    }
+
     /** AgentUpdates sent carrying a fresh solved pose (Layer 1 egress). */
     var agentUpdatesWithPose: Int = 0
         private set

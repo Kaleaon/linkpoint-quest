@@ -130,6 +130,7 @@ import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.RegionInfo
 import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.regionChangeStatusText
+import app.linkpoint.quest.session.ScriptFetch
 import app.linkpoint.quest.session.teleportArrivedStatusText
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.ViewerSessionState
@@ -495,6 +496,21 @@ import app.linkpoint.quest.xr.notecardPageRows
 import app.linkpoint.quest.xr.notecardPageUp
 import app.linkpoint.quest.xr.notecardTitle
 import app.linkpoint.quest.xr.renderNotecardPanelPixels
+import app.linkpoint.quest.xr.SCRIPT_ASSET_TYPE
+import app.linkpoint.quest.xr.SCRIPT_PAGE_LINES
+import app.linkpoint.quest.xr.ScriptPanelHit
+import app.linkpoint.quest.xr.ScriptPanelLayout
+import app.linkpoint.quest.xr.ScriptPanelState
+import app.linkpoint.quest.xr.isScriptItem
+import app.linkpoint.quest.xr.renderScriptPanelPixels
+import app.linkpoint.quest.xr.scriptLines
+import app.linkpoint.quest.xr.scriptMaxChars
+import app.linkpoint.quest.xr.scriptPageCount
+import app.linkpoint.quest.xr.scriptPageDown
+import app.linkpoint.quest.xr.scriptPageLabel
+import app.linkpoint.quest.xr.scriptPageRows
+import app.linkpoint.quest.xr.scriptPageUp
+import app.linkpoint.quest.xr.scriptTitle
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
@@ -41786,6 +41802,165 @@ fun main(args: Array<String>) {
             lastNext.first == 0 && lastNext.second > 0
     }
 
+    // --- 231. M6, read an LSL script from the inventory
+    // view, step 177 (docs/M6-SCRIPT.md): a tap on a
+    // script row opens the script's source on the same quad
+    // panel instead of answering "NOT WEARABLE" — the one
+    // inventory kind the wear branches never claimed after
+    // the notecard. The source arrives over the region's
+    // ViewerAsset capability (the flat viewer's
+    // fetchAssetText wire for assetType 10, never
+    // re-derived) and pages front-to-back, nine wrapped
+    // lines a page — the list's nine rows — so a long
+    // script reads like a book, not like a log.
+    check("the fetch URL carries lsltext_id, with & when the capability URL already has a query") {
+        val asset = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        ScriptFetch.fetchUrl("https://example.invalid/viewer-asset", asset) ==
+            "https://example.invalid/viewer-asset?lsltext_id=11111111-1111-1111-1111-111111111111" &&
+            ScriptFetch.fetchUrl("https://example.invalid/viewer-asset?x=1", asset) ==
+            "https://example.invalid/viewer-asset?x=1&lsltext_id=11111111-1111-1111-1111-111111111111"
+    }
+    check("the fetch GETs the ViewerAsset URL with the octet-stream Accept and the 20 s timeout, and returns the body as UTF-8") {
+        val asset = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val source = "default\n{\n    state_entry()\n    {\n        llSay(0, \"Hello, Avatar!\");\n    }\n}\n"
+        val http = FakeScriptHttp(
+            HttpResponse(200, source.toByteArray(Charsets.UTF_8)),
+        )
+        val text = runBlocking {
+            ScriptFetch.fetch(http, "https://example.invalid/viewer-asset", asset)
+        }
+        text == source && http.calls == 1 &&
+            http.lastUrl == "https://example.invalid/viewer-asset?lsltext_id=11111111-1111-1111-1111-111111111111" &&
+            http.lastHeaders?.get("Accept") == "application/octet-stream" &&
+            http.lastTimeoutMs == 20_000
+    }
+    check("the fetch throws the flat viewer's wording with the HTTP status on a non-2xx answer") {
+        val asset = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val http = FakeScriptHttp(HttpResponse(404, ByteArray(0)))
+        val result = runBlocking {
+            runCatching { ScriptFetch.fetch(http, "https://example.invalid/viewer-asset", asset) }
+        }
+        val e = result.exceptionOrNull()
+        e is java.io.IOException && e.message == "Asset download failed (HTTP 404)"
+    }
+    check("a script row is a script and an object row is not") {
+        val script = InventoryItem(
+            UUID.fromString("11111111-1111-1111-1111-111111111111"),
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            "Greeter", 10, 0, "", UUID.fromString("22222222-2222-2222-2222-222222222222"),
+        )
+        val prim = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            "Chair", 6, 6, "", null,
+        )
+        SCRIPT_ASSET_TYPE == 10 && isScriptItem(script) && !isScriptItem(prim)
+    }
+    check("the wrap width at the default panel size is 77 columns") {
+        scriptMaxChars(1024, 512) == 77
+    }
+    check("scriptLines wraps on the script's own breaks and reads blank as nothing") {
+        val wrapped = scriptLines("default\n{\n    state_entry()", 77)
+        val long = scriptLines("word ".repeat(20).trim(), 10)
+        wrapped == listOf("default", "{", "    state_entry()") &&
+            scriptLines("", 77).isEmpty() &&
+            scriptLines("   \n  ", 77).isEmpty() &&
+            long.size == 10 && long.all { it.length <= 10 }
+    }
+    check("the page count is at least one and nine lines fit on one page") {
+        scriptPageCount(0) == 1 && scriptPageCount(9) == 1 &&
+            scriptPageCount(10) == 2 && scriptPageCount(18) == 2 &&
+            scriptPageCount(19) == 3
+    }
+    check("the pages read front-to-back and a page past either end clamps") {
+        val lines = (1..12).map { "line $it" }
+        scriptPageRows(lines, 0) == (1..9).map { "line $it" } &&
+            scriptPageRows(lines, 1) == listOf("line 10", "line 11", "line 12") &&
+            scriptPageRows(lines, 5) == listOf("line 10", "line 11", "line 12") &&
+            scriptPageRows(lines, -1) == (1..9).map { "line $it" } &&
+            scriptPageRows(emptyList(), 0).isEmpty()
+    }
+    check("page up and down stop at the ends and the label reads 1-based") {
+        scriptPageUp(0) == 0 && scriptPageUp(2) == 1 &&
+            scriptPageDown(0, 12) == 1 && scriptPageDown(1, 12) == 1 &&
+            scriptPageDown(0, 9) == 0 &&
+            scriptPageLabel(0, 2) == "PAGE 1/2" &&
+            scriptPageLabel(1, 2) == "PAGE 2/2" &&
+            scriptPageLabel(5, 2) == "PAGE 2/2"
+    }
+    check("the title carries the page suffix only when the script pages") {
+        scriptTitle("Greeter", 0, 1) == "Greeter" &&
+            scriptTitle("Greeter", 0, 2) == "Greeter (1/2)" &&
+            scriptTitle("Greeter", 1, 2) == "Greeter (2/2)" &&
+            scriptTitle("Greeter", 5, 2) == "Greeter (2/2)"
+    }
+    check("PREV / BACK / NEXT hit at their centres, the text is never a hit, and a non-finite UV is no hit") {
+        val prev = ScriptPanelLayout.prevButton
+        val back = ScriptPanelLayout.backButton
+        val next = ScriptPanelLayout.nextButton
+        fun centre(r: PanelRect) = r.x + r.w / 2f to r.y + r.h / 2f
+        val (pu, pv) = centre(prev)
+        val (bu, bv) = centre(back)
+        val (nu, nv) = centre(next)
+        ScriptPanelLayout.hitAt(pu, pv) == ScriptPanelHit.Prev &&
+            ScriptPanelLayout.hitAt(bu, bv) == ScriptPanelHit.Back &&
+            ScriptPanelLayout.hitAt(nu, nv) == ScriptPanelHit.Next &&
+            ScriptPanelLayout.hitAt(0.5f, 0.3f) == null &&
+            ScriptPanelLayout.hitAt(Float.NaN, 0.8f) == null &&
+            ScriptPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("the reader draws the first page's lines bright in the text area") {
+        val state = ScriptPanelState(title = "Greeter", text = "default\n{\n    state_entry()")
+        val pixels = renderScriptPanelPixels(state, 1024, 512)
+        // First text row: thread area y 48, line pitch 28,
+        // 7*lineScale 14 — the row band is y 55..69.
+        formCount(pixels, 1024, 48, 55, 927, 14, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 55, 927, 14, 203, 213, 225) == 0
+    }
+    check("the reader draws LOADING... dim while the GET is in flight and COULD NOT LOAD dim when it failed") {
+        val loading = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", loading = true), 1024, 512,
+        )
+        val failed = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", failed = true), 1024, 512,
+        )
+        formCount(loading, 1024, 48, 55, 927, 14, 203, 213, 225) > 0 &&
+            formCount(loading, 1024, 48, 55, 927, 14, 235, 240, 245) == 0 &&
+            formCount(failed, 1024, 48, 55, 927, 14, 203, 213, 225) > 0 &&
+            formCount(failed, 1024, 48, 55, 927, 14, 235, 240, 245) == 0
+    }
+    check("the reader draws EMPTY SCRIPT dim for a blank script") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", text = ""), 1024, 512,
+        )
+        formCount(pixels, 1024, 48, 55, 927, 14, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 48, 55, 927, 14, 235, 240, 245) == 0
+    }
+    check("PREV draws dimmed on the first page and NEXT draws dimmed on the last") {
+        val text = (1..12).joinToString("\n") { "line $it" }
+        fun buttonCounts(pixels: ByteArray, rect: PanelRect): Pair<Int, Int> {
+            val (x, y, w, h) = formRectPx(rect, 1024, 512)
+            // Live = BUTTON_FILL teal (45, 212, 191); dimmed =
+            // BUTTON_FILL_BUSY (24, 90, 84).
+            return formCount(pixels, 1024, x, y, w, h, 45, 212, 191) to
+                formCount(pixels, 1024, x, y, w, h, 24, 90, 84)
+        }
+        val first = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", text = text, page = 0), 1024, 512,
+        )
+        val last = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", text = text, page = 1), 1024, 512,
+        )
+        val firstPrev = buttonCounts(first, ScriptPanelLayout.prevButton)
+        val firstNext = buttonCounts(first, ScriptPanelLayout.nextButton)
+        val lastPrev = buttonCounts(last, ScriptPanelLayout.prevButton)
+        val lastNext = buttonCounts(last, ScriptPanelLayout.nextButton)
+        firstPrev.first == 0 && firstPrev.second > 0 &&
+            firstNext.first > 0 && firstNext.second == 0 &&
+            lastPrev.first > 0 && lastPrev.second == 0 &&
+            lastNext.first == 0 && lastNext.second > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")
@@ -41899,6 +42074,37 @@ private class FakeNotecardHttp(
         headers: Map<String, String>,
         timeoutMs: Int,
     ): HttpResponse = throw UnsupportedOperationException("FakeNotecardHttp only speaks GET (notecard)")
+}
+
+/**
+ * [Http] fake for the script-reader checks (M6 step 177): one
+ * canned response for every GET, recording the last URL +
+ * headers + timeout. POST is never called by the fetch, so it
+ * throws — a POST here would be a test wiring the wrong fake.
+ */
+private class FakeScriptHttp(
+    var next: HttpResponse,
+) : Http {
+    var calls = 0
+    var lastUrl: String? = null
+    var lastHeaders: Map<String, String>? = null
+    var lastTimeoutMs: Int? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        calls++
+        lastUrl = url
+        lastHeaders = headers
+        lastTimeoutMs = timeoutMs
+        return next
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("FakeScriptHttp only speaks GET (script)")
 }
 
 /**

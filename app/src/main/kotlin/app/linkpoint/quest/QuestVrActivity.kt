@@ -276,6 +276,17 @@ import app.linkpoint.quest.xr.notecardPageDown
 import app.linkpoint.quest.xr.notecardPageRows
 import app.linkpoint.quest.xr.notecardPageUp
 import app.linkpoint.quest.xr.renderNotecardPanelPixels
+import app.linkpoint.quest.xr.ScriptPanelHit
+import app.linkpoint.quest.xr.ScriptPanelLayout
+import app.linkpoint.quest.xr.ScriptPanelState
+import app.linkpoint.quest.xr.isScriptItem
+import app.linkpoint.quest.xr.renderScriptPanelPixels
+import app.linkpoint.quest.xr.scriptLines
+import app.linkpoint.quest.xr.scriptMaxChars
+import app.linkpoint.quest.xr.scriptPageCount
+import app.linkpoint.quest.xr.scriptPageDown
+import app.linkpoint.quest.xr.scriptPageRows
+import app.linkpoint.quest.xr.scriptPageUp
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendListPanelHit
 import app.linkpoint.quest.xr.FriendListPanelLayout
@@ -3743,6 +3754,76 @@ class QuestVrActivity : Activity() {
      */
     private var lastNotecardPixels: ByteArray? = null
     private var lastNotecardState: NotecardPanelState? = null
+
+    /**
+     * Whether the panel shows the script reader instead of
+     * the inventory view (M6 step 177 —
+     * docs/M6-SCRIPT.md) — one script's source, paged. A
+     * sub-view of the inventory view, the notecard reader's
+     * shape: the inventory stays open underneath (the
+     * pixels provider checks this flag, the click dispatch
+     * too), and BACK from the reader returns to it. The two
+     * readers are mutually exclusive — opening one closes
+     * the other — so the provider never has to choose
+     * between them. Volatile: the frame loop thread reads it
+     * (the pixels provider) while the loop thread writes it
+     * (a panel click, the inventory view's row tap) and the
+     * region scope writes the fetch result (the text, the
+     * failure) into it.
+     */
+    @Volatile
+    var scriptOpen: Boolean = false
+        private set
+
+    /**
+     * The script the reader shows, or null when it is
+     * closed (M6 step 177) — loop-thread only, like
+     * [scriptOpen]. The fetch rides the item's asset id;
+     * a script whose asset id is null never fetches, it
+     * fails at once with "NO ASSET ID".
+     */
+    @Volatile
+    var scriptItem: InventoryItem? = null
+        private set
+
+    /**
+     * The script's source text once the ViewerAsset GET
+     * lands, or null while it is in flight or failed (M6
+     * step 177) — written by the region scope, read by the
+     * loop thread (the pixels provider), one volatile swap,
+     * like the region scope's own merges.
+     */
+    @Volatile
+    var scriptText: String? = null
+        private set
+
+    /** Whether the ViewerAsset GET is in flight (M6 step 177) — written by the region scope, read by the loop thread. */
+    @Volatile
+    var scriptLoading: Boolean = false
+        private set
+
+    /** Whether the ViewerAsset GET failed (M6 step 177) — written by the region scope, read by the loop thread. */
+    @Volatile
+    var scriptFailed: Boolean = false
+        private set
+
+    /** The reader's page (M6 step 177) — loop-thread only, like [scriptOpen]; page 0 is the script's first page. */
+    @Volatile
+    var scriptPage: Int = 0
+        private set
+
+    /** The reader view's status line (M6 step 177) — loop-thread only, like the view flags above. */
+    private var scriptStatus: String = ""
+    private var scriptStatusError: Boolean = false
+
+    /**
+     * The last script pixels rendered for the panel + the
+     * state they were rendered from (M6 step 177) —
+     * loop-thread only, the script half of the
+     * inventory's cache above.
+     */
+    private var lastScriptPixels: ByteArray? = null
+    private var lastScriptState: ScriptPanelState? = null
 
     /**
      * Whether the panel shows the inventory view instead of
@@ -7453,6 +7534,35 @@ class QuestVrActivity : Activity() {
             lastNotecardState = state
             return pixels
         }
+        if (scriptOpen) {
+            // The script reader (M6 step 177): one script's
+            // source, paged front-to-back — the inventory view
+            // stays open underneath; BACK from the reader
+            // returns to it. The text is read live from the
+            // fetch each frame, so the rows fill in the frame
+            // the GET lands, and a fetch failing while the
+            // view is open reads "COULD NOT LOAD" at once.
+            // A blank name reads "SCRIPT", never a blank
+            // title.
+            val state = ScriptPanelState(
+                title = scriptItem?.name?.ifBlank { "Script" } ?: "SCRIPT",
+                text = scriptText,
+                page = scriptPage,
+                loading = scriptLoading,
+                failed = scriptFailed,
+                hover = hover,
+                status = scriptStatus,
+                statusError = scriptStatusError,
+            )
+            val cached = lastScriptPixels
+            if (cached != null && lastScriptState == state) return cached
+            val pixels = renderScriptPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastScriptPixels = pixels
+            lastScriptState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -8758,6 +8868,44 @@ class QuestVrActivity : Activity() {
                     notecardPage = 0
                     notecardStatus = ""
                     notecardStatusError = false
+                }
+            }
+            return
+        }
+        if (scriptOpen && keyboardField == null) {
+            // The script reader (M6 step 177): PREV / NEXT
+            // walk the script's pages, BACK returns to the
+            // inventory view. The page steps against the
+            // live wrap — the panel's own geometry, the
+            // renderer's [scriptMaxChars] — so the paging
+            // never counts lines the draw wraps differently.
+            // A tap on the text itself is no hit, never a
+            // page turn: the reader's hit test claims only
+            // the footer.
+            when (val hit = ScriptPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                ScriptPanelHit.Prev -> {
+                    scriptPage = scriptPageUp(scriptPage)
+                }
+                ScriptPanelHit.Next -> {
+                    val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                    val total = scriptText?.let {
+                        scriptLines(
+                            it,
+                            scriptMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                        ).size
+                    } ?: 0
+                    scriptPage = scriptPageDown(scriptPage, total)
+                }
+                ScriptPanelHit.Back -> {
+                    scriptOpen = false
+                    scriptItem = null
+                    scriptText = null
+                    scriptLoading = false
+                    scriptFailed = false
+                    scriptPage = 0
+                    scriptStatus = ""
+                    scriptStatusError = false
                 }
             }
             return
@@ -18878,6 +19026,89 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one script's source in the reader (M6, step
+     * 177 — docs/M6-SCRIPT.md): the [openNotecard] shape
+     * for scripts — opening at once with LOADING..., a null
+     * asset id failing at once ("NO ASSET ID"), a null
+     * region connect failing at once ("NOT CONNECTED"), the
+     * fetch on `regionScope.launch` with the `scriptItem?.id
+     * == item.id` guard so a late fetch never writes into a
+     * closed view, and a failed fetch retrying on reopen,
+     * the profile idiom — no RETRY button. Opening a script
+     * closes the notecard reader: the two readers are
+     * mutually exclusive, so the provider never has to
+     * choose between them.
+     */
+    private fun openScript(item: InventoryItem) {
+        // The notecard reader closes with it (M6, step
+        // 177): the two readers share the inventory view,
+        // and only one reads at a time — the same fields
+        // the reader's own BACK handler clears.
+        notecardOpen = false
+        notecardItem = null
+        notecardText = null
+        notecardLoading = false
+        notecardFailed = false
+        notecardPage = 0
+        notecardStatus = ""
+        notecardStatusError = false
+        scriptItem = item
+        scriptOpen = true
+        scriptText = null
+        scriptLoading = true
+        scriptFailed = false
+        scriptPage = 0
+        scriptStatus = ""
+        scriptStatusError = false
+        val assetId = item.assetId
+        if (assetId == null) {
+            scriptLoading = false
+            scriptFailed = true
+            scriptStatus = "NO ASSET ID"
+            scriptStatusError = true
+            return
+        }
+        val rc = regionConnect ?: run {
+            scriptLoading = false
+            scriptFailed = true
+            scriptStatus = "NOT CONNECTED"
+            scriptStatusError = true
+            return
+        }
+        regionScope.launch {
+            val text = try {
+                rc.fetchScriptText(assetId)
+            } catch (e: Exception) {
+                if (scriptItem?.id == item.id) {
+                    scriptLoading = false
+                    scriptFailed = true
+                    // The status line names the miss in the
+                    // view's own words: a fetch with nowhere
+                    // to go reads "NOT CONNECTED", the other
+                    // refusals read as the fetch worded them
+                    // (the missing capability, the HTTP
+                    // status) — the profile view's idiom.
+                    val message = e.message?.takeIf { it.isNotBlank() }
+                    scriptStatus = if (message?.startsWith("Not connected") == true) {
+                        "NOT CONNECTED"
+                    } else {
+                        message ?: "COULD NOT LOAD"
+                    }
+                    scriptStatusError = true
+                }
+                return@launch
+            }
+            if (scriptItem?.id == item.id) {
+                scriptText = text
+                scriptLoading = false
+                scriptFailed = false
+                scriptStatus = ""
+                scriptStatusError = false
+            }
+        }
+    }
+
+    /**
      * Opens one folder in the notice-attachment picker (M6,
      * step 62) — `openInventoryFolder`'s shape for the
      * picker's own folder: the page resets, the picker's
@@ -19717,6 +19948,17 @@ class QuestVrActivity : Activity() {
         // because no wear kind claims it.
         if (isNotecardItem(item)) {
             openNotecard(item)
+            return
+        }
+        // A script item opens the reader instead of
+        // wearing (M6 step 177 — docs/M6-SCRIPT.md): the
+        // tap reads the source through the region connect,
+        // and the row never answers "NOT WEARABLE" for a
+        // script. Without this branch a script would fall
+        // through to "NOT WEARABLE", because no wear kind
+        // claims it.
+        if (isScriptItem(item)) {
+            openScript(item)
             return
         }
         // An animation item plays or stops instead of
@@ -21148,6 +21390,19 @@ class QuestVrActivity : Activity() {
         notecardPage = 0
         notecardStatus = ""
         notecardStatusError = false
+        // The script reader goes with it too (M6, step
+        // 177) — the notecard reader's rule, the same
+        // shape: a sub-view of the inventory view, closing
+        // with the chat panel, its text re-fetched on
+        // reopen, its page reset.
+        scriptOpen = false
+        scriptItem = null
+        scriptText = null
+        scriptLoading = false
+        scriptFailed = false
+        scriptPage = 0
+        scriptStatus = ""
+        scriptStatusError = false
         // The membership list goes with it too (M6, step 55) —
         // it is a sub-view of the group view, so it closes with
         // the chat panel; the membership stands, and the wearer
@@ -23553,6 +23808,20 @@ class QuestVrActivity : Activity() {
                         notecardPage = 0
                         notecardStatus = ""
                         notecardStatusError = false
+                        // The script reader goes with it (M6,
+                        // step 177): the script belongs to the old
+                        // login's inventory too — a fresh login
+                        // starts with no script open — and the
+                        // view closes with the panel, like the
+                        // notecard reader it mirrors.
+                        scriptOpen = false
+                        scriptItem = null
+                        scriptText = null
+                        scriptLoading = false
+                        scriptFailed = false
+                        scriptPage = 0
+                        scriptStatus = ""
+                        scriptStatusError = false
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.

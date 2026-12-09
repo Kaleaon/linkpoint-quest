@@ -1,0 +1,121 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.model.InventoryItem
+
+/**
+ * M6 parity, step 177 — read an LSL script from the
+ * inventory view (docs/M6-SCRIPT.md).
+ *
+ * Pure Kotlin, no Android imports: the model behind the
+ * script reader. A tap on a script row in the inventory
+ * view opens the script's source on the same quad panel
+ * instead of answering "NOT WEARABLE" — the one inventory
+ * kind the wear branches never claimed after the notecard
+ * (step 176). The source arrives over the region's
+ * `ViewerAsset` capability ([ScriptFetch]) and pages
+ * front-to-back, nine wrapped lines a page — the list's
+ * nine rows, the same area the inventory list uses — so a
+ * long script reads like a book, not like a log: page 0 is
+ * the script's first lines, and NEXT walks forward
+ * through it. That is the notecard reader's shape exactly
+ * (its own forward paging, not the chat scrollback's
+ * newest-first `chatPageRows`), so this file carries the
+ * same paging in script names rather than sharing the
+ * notecard's — each reader stays self-contained, the
+ * codebase's per-feature idiom.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The script asset type — the trunk's `Models.kt` table (0 texture, 1 sound, 3 landmark, 5 clothing, 6 object, 7 notecard, 10 script, 13 body part, 20 animation, 21 gesture, 49 mesh). */
+const val SCRIPT_ASSET_TYPE: Int = 10
+
+/** Whether [item] is an LSL script — the tap that opens the reader instead of the wear dispatch. */
+fun isScriptItem(item: InventoryItem): Boolean = item.assetType == SCRIPT_ASSET_TYPE
+
+/** How many wrapped lines one script page holds — the list's nine rows. */
+const val SCRIPT_PAGE_LINES: Int = 9
+
+/**
+ * The wrap width for [width]×[height] panel pixels — the
+ * renderer's own math, shared so the paging never wraps at
+ * a different width than the draw: the list area's width
+ * over the line type's six pixels per character.
+ */
+fun scriptMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (ImPanelLayout.threadArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The script's source as wrapped lines at [maxChars]
+ * columns — the script dialog's wrapper
+ * ([wrapDialogMessage]), so a script's own line breaks
+ * stand and a long line hard-splits instead of overflowing
+ * the panel. A blank script wraps to nothing, never to one
+ * empty line: the panel draws its "EMPTY SCRIPT" hint for
+ * it, the inventory's "EMPTY FOLDER" idiom.
+ */
+fun scriptLines(text: String, maxChars: Int): List<String> {
+    if (text.isBlank()) return emptyList()
+    return wrapDialogMessage(text, maxChars)
+}
+
+/**
+ * How many pages [totalLines] wrapped lines hold — at
+ * least one, so an empty script still has its first page,
+ * and nine lines fit on one page (the tenth line is what
+ * opens the second).
+ */
+fun scriptPageCount(totalLines: Int): Int =
+    maxOf(1, (maxOf(0, totalLines) + SCRIPT_PAGE_LINES - 1) / SCRIPT_PAGE_LINES)
+
+/**
+ * The lines on [page] of [lines] — page 0 is the script's
+ * first page, in order, so a twelve-line script reads page
+ * 0 as lines 0..8 and page 1 as lines 9..11. A page past
+ * either end clamps to the nearest real page, never reads
+ * past the list, and an empty script reads empty on every
+ * page.
+ */
+fun scriptPageRows(lines: List<String>, page: Int): List<String> {
+    val count = scriptPageCount(lines.size)
+    val clamped = page.coerceIn(0, count - 1)
+    return lines.drop(clamped * SCRIPT_PAGE_LINES).take(SCRIPT_PAGE_LINES)
+}
+
+/** One page back — toward page 0, a no-op on the first page (the ledger's pageUp idiom). */
+fun scriptPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/**
+ * One page forward — toward the last page, a no-op on
+ * the last page (the ledger's pageDown idiom).
+ */
+fun scriptPageDown(page: Int, totalLines: Int): Int =
+    (page + 1).coerceAtMost(scriptPageCount(totalLines) - 1)
+
+/**
+ * "PAGE 2/6" — 1-based for the wearer, page 0 being the
+ * first. A page past either end reads as the nearest real
+ * page, and a page count below one reads as one.
+ */
+fun scriptPageLabel(page: Int, pageCount: Int): String {
+    val count = maxOf(1, pageCount)
+    val clamped = page.coerceIn(0, count - 1)
+    return "PAGE ${clamped + 1}/$count"
+}
+
+/**
+ * The reader's title for [name] on [page] of [pageCount]
+ * pages — the name alone on a one-page script, with the
+ * "(n/m)" suffix when the script pages, the history
+ * picker's idiom. A page past either end reads as the
+ * nearest real page, and a page count below one reads as
+ * one.
+ */
+fun scriptTitle(name: String, page: Int, pageCount: Int): String {
+    val count = maxOf(1, pageCount)
+    val clamped = page.coerceIn(0, count - 1)
+    return if (count > 1) "$name (${clamped + 1}/$count)" else name
+}

@@ -1,6 +1,6 @@
 # M6 step 161 — IM / group log export as plain text from VR
 
-Dec 9, 2026 (remote —). The step-160 doc's named later
+Dec 9, 2026 (remote 27d3a129). The step-160 doc's named later
 chunk — "No IM / group log export: the threads and the
 sessions are separate stores with their own line shapes,
 and the flat viewer's sheet exports them beside chat with

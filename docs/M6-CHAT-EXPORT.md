@@ -143,7 +143,6 @@ usual. First run on a Quest is still owed.
 ## Still owed
 
 - First run on a Quest.
-- The IM / group log export, on this step's model.
 - The Asset Blacklist, per-account and persisted, only if Joe
   wants it (step-150 doc).
 

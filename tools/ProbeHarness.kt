@@ -620,6 +620,7 @@ import app.linkpoint.quest.xr.ObjectInspectPanelLayout
 import app.linkpoint.quest.xr.ObjectInspectPanelState
 import app.linkpoint.quest.xr.ObjectPermBits
 import app.linkpoint.quest.xr.VrObjectInspect
+import app.linkpoint.quest.xr.inspectBaseLine
 import app.linkpoint.quest.xr.inspectEveryoneLine
 import app.linkpoint.quest.xr.inspectGroupLine
 import app.linkpoint.quest.xr.inspectNextOwnerLine
@@ -38033,6 +38034,57 @@ fun main(args: Array<String>) {
             .applyGroupData(listOf(GroupInfo(groupA, "Titans", true)))
         val restored = restoredGroupLog(parseGroupLines(serializeGroupLog(log)))
         restored.session(groupSessionOther)?.groupName == "Titans"
+    }
+
+    // --- 209. M6, step 155 — the base permission line on the
+    // object inspector (docs/M6-OBJECT-INSPECT-BASE-PERMS.md):
+    // the last mask the step-81 record carried that the panel
+    // did not render — what the object itself may do, the
+    // ceiling the owner / group / everyone / next-owner masks
+    // sit under. The row takes the one free pitch the step-116
+    // re-pitch left after GROUP PERMS (y 360, 4 px clear of
+    // BACK at 392), so no row moves and no hit changes — the
+    // inspector has no row hits. On most objects the base mask
+    // is everything-granted, so the line earns its row exactly
+    // when it does not.
+    check("inspectBaseLine reads the base mask and NONE when it grants nothing") {
+        val entry = objectInspectEntryOf(familyIncoming())
+        inspectBaseLine(entry) == "BASE PERMS: MOVE MODIFY COPY TRANSFER" &&
+            inspectBaseLine(entry.copy(baseMask = ObjectPermBits.COPY)) == "BASE PERMS: COPY" &&
+            inspectBaseLine(entry.copy(baseMask = 0L)) == "BASE PERMS: NONE"
+    }
+    check("inspector base-perms row sits one pitch below GROUP PERMS, clear of BACK") {
+        val groupPerms = ObjectInspectPanelLayout.groupPermsRow
+        val basePerms = ObjectInspectPanelLayout.basePermsRow
+        val back = ImPanelLayout.backButton
+        val pitch = 0.0546875f
+        kotlin.math.abs((basePerms.y - groupPerms.y) - pitch) < 1e-4f &&
+            basePerms.x == groupPerms.x && basePerms.w == groupPerms.w &&
+            basePerms.h == groupPerms.h &&
+            basePerms.y + basePerms.h <= back.y
+    }
+    check("inspector render draws the base-perms line from the base mask alone") {
+        val fixture = objectInspectEntryOf(familyIncoming())
+            .copy(baseMask = ObjectPermBits.COPY, groupMask = ObjectPermBits.COPY)
+        val full = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture, ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val baseOff = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture.copy(baseMask = 0L), ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val everyoneOff = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture.copy(everyoneMask = 0L), ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        val groupOff = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = fixture.copy(groupMask = 0L), ownerName = "Pyn", groupName = "Builders"),
+            1024, 512,
+        )
+        !full.contentEquals(baseOff) && !full.contentEquals(everyoneOff) &&
+            !full.contentEquals(groupOff) && !baseOff.contentEquals(everyoneOff) &&
+            !baseOff.contentEquals(groupOff) && !everyoneOff.contentEquals(groupOff)
     }
 
     println()

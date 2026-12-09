@@ -41,6 +41,11 @@ import java.util.UUID
  * docs/M6-OBJECT-INSPECT-PERMS.md): a wearer who wants to
  * know what *they* can do with an object they do not own
  * reads the owner mask here and the everyone mask there.
+ * The group mask rides its own line too (M6 step 116,
+ * docs/M6-OBJECT-INSPECT-GROUP-PERMS.md), and the base mask
+ * rides its own line as well (M6 step 155,
+ * docs/M6-OBJECT-INSPECT-BASE-PERMS.md) — the five masks
+ * the step-81 record carried are all rendered now.
  *
  * The SALE line reads the price and the sale type — the
  * type word (original / copy / contents) verified three ways
@@ -205,9 +210,10 @@ fun inspectNextOwnerLine(entry: ObjectInspectEntry): String {
  * "GROUP PERMS: NONE" when it grants nothing (M6 step 116,
  * docs/M6-OBJECT-INSPECT-GROUP-PERMS.md). The group mask is what
  * the object's group may do with it — the line the flat viewer's
- * properties floater shows beside the owner mask, and the last
- * mask the step-81 record carried that the inspector did not
- * render. The label reads GROUP PERMS, not GROUP: the GROUP row
+ * properties floater shows beside the owner mask, and one of the
+ * two masks the step-81 record carried that the inspector did not
+ * render (the base mask is the other, rendered by M6 step 155).
+ * The label reads GROUP PERMS, not GROUP: the GROUP row
  * already names the group, and this row names what the group may
  * do — the same distinction the PERMS row (the owner mask) keeps
  * from the OWNER row (the owner's name).
@@ -215,6 +221,25 @@ fun inspectNextOwnerLine(entry: ObjectInspectEntry): String {
 fun inspectGroupLine(entry: ObjectInspectEntry): String {
     val words = permWords(entry.groupMask)
     return if (words.isEmpty()) "GROUP PERMS: NONE" else "GROUP PERMS: ${words.joinToString(" ")}"
+}
+
+/**
+ * The BASE PERMS line for [entry] — the base mask's words, or
+ * "BASE PERMS: NONE" when it grants nothing (M6 step 155,
+ * docs/M6-OBJECT-INSPECT-BASE-PERMS.md). The base mask is what
+ * the object itself may do — the ceiling the owner / group /
+ * everyone / next-owner masks sit under, not a permission any
+ * one party holds: a base without COPY explains why no mask
+ * below it can grant COPY. On most objects the base mask is
+ * everything-granted, so the line reads the full four words
+ * and earns its row exactly when it does not. The label reads
+ * BASE PERMS, not BASE: the row names what the base may do,
+ * the same distinction the PERMS row (the owner mask) keeps
+ * from the OWNER row (the owner's name).
+ */
+fun inspectBaseLine(entry: ObjectInspectEntry): String {
+    val words = permWords(entry.baseMask)
+    return if (words.isEmpty()) "BASE PERMS: NONE" else "BASE PERMS: ${words.joinToString(" ")}"
 }
 
 /**

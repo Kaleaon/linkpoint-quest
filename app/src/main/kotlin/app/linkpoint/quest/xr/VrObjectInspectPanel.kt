@@ -50,15 +50,27 @@ import kotlin.math.max
  * full width, exactly as before.
  *
  * Step 116 (docs/M6-OBJECT-INSPECT-GROUP-PERMS.md) renders
- * the GROUP PERMS row — the group mask's words, the last mask
- * the step-81 record carried that the inspector did not render
- * — and re-pitches the field rows from the log's 32 px pitch
+ * the GROUP PERMS row — the group mask's words, one of the two
+ * masks the step-81 record carried that the inspector did not
+ * render (the base mask is the other, rendered by step 155) —
+ * and re-pitches the field rows from the log's 32 px pitch
  * to the renderer's 28 px line pitch to make room for it:
  * every field row moves, BACK / REFRESH / BUY / PAY / the
  * status line stand exactly where they were, and no hit
  * changes (the inspector has no row hits). The text is 14 px
  * tall in a 28 px pitch, so 14 px of air stays between
  * baselines — the re-pitch is a layout decision, not a squeeze.
+ *
+ * Step 155 (docs/M6-OBJECT-INSPECT-BASE-PERMS.md) renders
+ * the BASE PERMS row — the base mask's words, the last mask
+ * the step-81 record carried that the inspector did not
+ * render — in the one row the re-pitch left free after GROUP
+ * PERMS (y 360, 4 px clear of BACK at 392): no row moves,
+ * BACK / REFRESH / BUY / PAY / the status line stand exactly
+ * where they were, and no hit changes. The base mask is the
+ * ceiling the other masks sit under, not a permission any
+ * one party holds — the line reads the full four words on
+ * most objects and earns its row exactly when it does not.
  *
  * Step 150 (docs/M6-OBJECT-DERENDER.md) adds HIDE / SHOW in
  * the title row — the friends list's SEARCH geometry, top
@@ -85,7 +97,7 @@ import kotlin.math.max
  *
  * The view: NAME / DESCRIPTION (wrapped, up to two lines) /
  * OWNER / GROUP / PERMS / SALE / EVERYONE / NEXT OWNER / GROUP
- * PERMS — one line each in the log's area, the offer detail's shape
+ * PERMS / BASE PERMS — one line each in the log's area, the offer detail's shape
  * (docs/M6-CHAT.md, step 9), so the detail views can never
  * drift — plus BACK on the form's button rect and REFRESH in
  * the free band below it (M6 step 89), so the wearer re-asks
@@ -194,16 +206,16 @@ sealed interface ObjectInspectPanelHit {
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (title at y 20, the
- * fields at y 52..360 — NAME 52, DESCRIPTION label 80, the
+ * fields at y 52..388 — NAME 52, DESCRIPTION label 80, the
  * wrapped DESCRIPTION lines 108..164, OWNER 164, GROUP 192,
  * PERMS 220, SALE 248, EVERYONE 276, NEXT OWNER 304, GROUP
- * PERMS 332 — BACK at y 392..436, the form's button rect,
+ * PERMS 332, BASE PERMS 360 — BACK at y 392..436, the form's button rect,
  * REFRESH at y 440..472 in the free band between BACK and the
  * status line (M6 step 89), the status line at y 478), so the
  * layout survives any panel size. The rows sit in the log's
  * area, at the renderer's 28 px line pitch since step 116 (the
- * log's 32 px pitch gave way on this one view so the tenth
- * field row fits — the text is 14 px tall, so 14 px of air
+ * log's 32 px pitch gave way on this one view so the mask rows
+ * fit — the text is 14 px tall, so 14 px of air
  * stays between baselines), so the inspector reads as a detail
  * view, not a new shape.
  */
@@ -228,6 +240,8 @@ object ObjectInspectPanelLayout {
     val nextOwnerRow = PanelRect(0.0469f, 0.59375f, 0.9062f, 0.0547f)
     /** GROUP PERMS — the group mask's words, or "NONE" when it grants nothing (M6 step 116). */
     val groupPermsRow = PanelRect(0.0469f, 0.6484375f, 0.9062f, 0.0547f)
+    /** BASE PERMS — the base mask's words, or "NONE" when it grants nothing (M6 step 155). */
+    val basePermsRow = PanelRect(0.0469f, 0.703125f, 0.9062f, 0.0547f)
     /**
      * REFRESH — the manual refresh (M6 step 89): full width
      * in the free band between BACK and the status line, the
@@ -371,7 +385,7 @@ object ObjectInspectPanelLayout {
  * "COULD NOT LOAD", so an empty inspector never reads as a
  * broken panel. A loaded entry draws NAME / DESCRIPTION /
  * OWNER / GROUP / PERMS / SALE / EVERYONE / NEXT OWNER / GROUP
- * PERMS — one line each, a field longer than the rows' area clipping to
+ * PERMS / BASE PERMS — one line each, a field longer than the rows' area clipping to
  * its prefix, the DESCRIPTION wrapped to two lines with "..."
  * on the cut. A status longer than the panel clips to its
  * centred prefix. A cached entry wins over loading and
@@ -421,7 +435,7 @@ fun renderObjectInspectPanelPixels(
         entry != null -> {
             val maxChars = max(1, lw / (6 * lineScale))
             // NAME / OWNER / GROUP / PERMS / SALE / EVERYONE /
-            // NEXT OWNER / GROUP PERMS — one line each, in the
+            // NEXT OWNER / GROUP PERMS / BASE PERMS — one line each, in the
             // layout's rows. A blank name reads "-";
             // the owner reads "Resident" while unresolved (the
             // state carries the resolved name, never a UUID);
@@ -440,6 +454,7 @@ fun renderObjectInspectPanelPixels(
                 ObjectInspectPanelLayout.everyoneRow to inspectEveryoneLine(entry),
                 ObjectInspectPanelLayout.nextOwnerRow to inspectNextOwnerLine(entry),
                 ObjectInspectPanelLayout.groupPermsRow to inspectGroupLine(entry),
+                ObjectInspectPanelLayout.basePermsRow to inspectBaseLine(entry),
             )
             fieldLines.forEach { (row, line) ->
                 val y = (row.y * height).toInt() +

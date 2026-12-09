@@ -30,7 +30,10 @@ UNVERIFIED-ON-DEVICE: first run on a Quest.
   format — the chat store's `|`-separated shape, one line
   per entry, arrival order (oldest first — the order IS the
   log, so nothing is re-sorted on load):
-  `region (base64) | x | y | z` — four fields. The region
+  `region (base64) | x | y | z` — four fields, five since
+  M6 step 175 (docs/M6-TELEPORT-HISTORY-EXPORT.md), which
+  adds the arrival time as the last field; a four-field
+  line still reads, with no time. The region
   rides base64'd because a region name can carry the
   separator (and a newline, which a stored line must never
   contain); the coordinates ride bare as whole metres, the
@@ -85,7 +88,8 @@ UNVERIFIED-ON-DEVICE: first run on a Quest.
 ## Verification
 
 ProbeHarness section 217 (10 checks, harness 2951
-total): the store serializing four fields and
+total — the store check now serializes five fields,
+M6 step 175): the store serializing five fields and
 round-tripping a region carrying the separator; the whole
 history round-tripping newest first; a malformed line
 dropped (wrong field count, a bad coordinate, bad base64)

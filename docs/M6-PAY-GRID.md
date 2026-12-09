@@ -1,6 +1,6 @@
 # M6 step 146 — the grid paying us, named from VR
 
-Dec 8, 2026 (remote TBD). The step-145 doc's named later
+Dec 8, 2026 (remote 5664abf9d5ab6b213c8501186473989a7e14b667). The step-145 doc's named later
 chunk — the zero-source inbound naming: a stipend to us
 still read through the Received branch, whose source the
 grid names as itself, so it read "L$ 50 FROM Resident".

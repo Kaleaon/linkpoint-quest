@@ -1160,14 +1160,30 @@ import app.linkpoint.quest.xr.SCRIPT_DIALOG_MAX_QUEUED
 import app.linkpoint.quest.xr.SCRIPT_DIALOG_TEXT_MESSAGE_LINES
 import app.linkpoint.quest.xr.SCRIPT_QUESTION_MAX_QUEUED
 import app.linkpoint.quest.xr.SCRIPT_QUESTION_PERMISSION_LINES
+import app.linkpoint.quest.xr.SCRIPT_QUESTION_PICK_VISIBLE_ROWS
 import app.linkpoint.quest.xr.ScriptDialogPanelHit
 import app.linkpoint.quest.xr.ScriptDialogPanelLayout
 import app.linkpoint.quest.xr.ScriptDialogPanelState
+import app.linkpoint.quest.xr.ScriptPermissionPickLine
 import app.linkpoint.quest.xr.ScriptQuestionPanelHit
 import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
+import app.linkpoint.quest.xr.ScriptQuestionPanelMode
 import app.linkpoint.quest.xr.ScriptQuestionPanelState
+import app.linkpoint.quest.xr.ScriptQuestionPickHit
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
+import app.linkpoint.quest.xr.permissionPickLines
+import app.linkpoint.quest.xr.pickApplyLit
+import app.linkpoint.quest.xr.pickApplyRefusal
+import app.linkpoint.quest.xr.pickToggle
+import app.linkpoint.quest.xr.pickedGrantStatusLine
+import app.linkpoint.quest.xr.pickedPermissionCount
+import app.linkpoint.quest.xr.questionPickPageCount
+import app.linkpoint.quest.xr.questionPickPageRows
+import app.linkpoint.quest.xr.questionPickTitle
+import app.linkpoint.quest.xr.requestedPermissionCount
+import app.linkpoint.quest.xr.unknownPermissionBits
+import app.linkpoint.quest.xr.unknownPermissionBitsLabel
 import app.linkpoint.quest.xr.dialogMessagePageCount
 import app.linkpoint.quest.xr.dialogMessagePageDown
 import app.linkpoint.quest.xr.dialogMessagePageLines
@@ -38587,6 +38603,183 @@ fun main(args: Array<String>) {
         out.id == Msg.ChatFromViewer && out.reliable &&
             r?.uuid() == chatOwn && r?.uuid() == session &&
             r?.str2() == "hello" && r?.u8() == 1 && r?.s32() == 5
+    }
+
+    // --- 213. M6 per-permission picker, step 159
+    // (docs/M6-SCRIPT-QUESTION-PICK.md): GRANT stays
+    // all-or-nothing, the base's rule, but the wearer can
+    // pick the bits to grant and withhold the rest. The
+    // draft seeds from the request's full set, toggles only
+    // named requested bits, and rides the same
+    // ScriptAnswerYes wire — a picked grant is a subset
+    // grant, never a different message. An unnamed bit rides
+    // the draft untouched and reads as one dim line.
+    check("question pick lines list the requested bits in bit order, picked from the draft") {
+        val entry = questionEntry(0x0406)
+        val all = permissionPickLines(entry, 0x0406)
+        val one = permissionPickLines(entry, 0x0002)
+        all.size == 3 &&
+            all[0] == ScriptPermissionPickLine.Permission(0x0002, "Debit L$", true) &&
+            all[1] == ScriptPermissionPickLine.Permission(0x0004, "Take Controls", true) &&
+            all[2] == ScriptPermissionPickLine.Permission(0x0400, "Track Camera", true) &&
+            one[0] == ScriptPermissionPickLine.Permission(0x0002, "Debit L$", true) &&
+            one[1] == ScriptPermissionPickLine.Permission(0x0004, "Take Controls", false) &&
+            one[2] == ScriptPermissionPickLine.Permission(0x0400, "Track Camera", false)
+    }
+    check("question pick toggle flips only a requested bit") {
+        pickToggle(0x0406, 0x0002, 0x0406) == 0x0404 &&
+            pickToggle(0x0404, 0x0002, 0x0406) == 0x0406 &&
+            pickToggle(0x0406, 0x0010, 0x0406) == 0x0406 &&
+            pickToggle(0x0406, 0x0002, 0x0002) == 0x0404
+    }
+    check("question pick unknown bits ride the draft and read as one line") {
+        val entry = questionEntry(0x200002)
+        val lines = permissionPickLines(entry, 0x200002)
+        val unticked = permissionPickLines(entry, 0x200000)
+        unknownPermissionBits(0x200002) == listOf(21) &&
+            unknownPermissionBits(0x0406).isEmpty() &&
+            lines.size == 2 &&
+            lines[0] == ScriptPermissionPickLine.Permission(0x0002, "Debit L$", true) &&
+            lines[1] == ScriptPermissionPickLine.Unknown(listOf(21)) &&
+            unticked[0] == ScriptPermissionPickLine.Permission(0x0002, "Debit L$", false) &&
+            unticked[1] == ScriptPermissionPickLine.Unknown(listOf(21)) &&
+            unknownPermissionBitsLabel(listOf(21)) == "UNKNOWN PERMISSIONS: BIT 21" &&
+            unknownPermissionBitsLabel(listOf(0, 13, 14, 15)) == "UNKNOWN PERMISSIONS: BITS 0, 13-15"
+    }
+    check("question pick refusal names the two ends and lit follows it") {
+        pickApplyRefusal(0, 0x0406) == "NOTHING PICKED — USE DENY" &&
+            pickApplyRefusal(0x0406, 0x0406) == "NOTHING WITHHELD — USE GRANT" &&
+            pickApplyRefusal(0x0002, 0x0406) == null &&
+            !pickApplyLit(0, 0x0406) &&
+            !pickApplyLit(0x0406, 0x0406) &&
+            pickApplyLit(0x0002, 0x0406)
+    }
+    check("question pick counts and title name the subset") {
+        pickedPermissionCount(0x0402, 0x0406) == 2 &&
+            requestedPermissionCount(0x0406) == 3 &&
+            questionPickTitle(2, 3, 0, 1) == "PICK PERMISSIONS (2 OF 3)" &&
+            questionPickTitle(2, 3, 1, 2) == "PICK PERMISSIONS (2 OF 3) (2/2)" &&
+            pickedGrantStatusLine(2, 3) == "GRANTED 2 OF 3"
+    }
+    check("question pick paging keeps seven rows a page and clamps") {
+        val entry = questionEntry(0x1FFFF)
+        val lines = permissionPickLines(entry, 0x1FFFF)
+        // Fifteen named bits plus bits 0 and 13, unnamed, on
+        // one line: sixteen lines, three pages of 7 / 7 / 2.
+        lines.size == 16 &&
+            questionPickPageCount(lines) == 3 &&
+            questionPickPageRows(lines, 0).size == SCRIPT_QUESTION_PICK_VISIBLE_ROWS &&
+            questionPickPageRows(lines, 2).size == 2 &&
+            questionPickPageRows(lines, 99) == questionPickPageRows(lines, 2) &&
+            questionPickPageRows(lines, -1) == questionPickPageRows(lines, 0) &&
+            questionPickPageCount(emptyList()) == 1 &&
+            permissionPickLines(questionEntry(0), 0).isEmpty()
+    }
+    check("question pickFor carries the picked mask") {
+        val queue = VrScriptQuestions.EMPTY.add(questionIncoming(1, 0x0406), 1)
+        val entry = queue.current!!
+        val picked = queue.pickFor(entry, 0x0002)
+        picked.taskId == questionId(1) && picked.questions == 0x0002 &&
+            picked.itemId == entry.itemId
+    }
+    check("question pick wire builds a reliable ScriptAnswerYes on the picked mask") {
+        val agent = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val session = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val out = Messages.scriptAnswerYes(
+            agent, session, questionId(1),
+            UUID.fromString("77777777-7777-7777-7777-777777777777"), 0x0002,
+        )
+        val r = out.let { WireReader(it.body) }
+        out.id == Msg.ScriptAnswerYes && out.reliable &&
+            r?.uuid() == agent && r?.uuid() == session &&
+            r?.uuid() == questionId(1) &&
+            r?.uuid() == UUID.fromString("77777777-7777-7777-7777-777777777777") &&
+            r?.s32() == 0x0002
+    }
+    check("question layout: PICK hits in the free band, GRANT and DENY still hit") {
+        val entry = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0004), 1).current!!
+        ScriptQuestionPanelLayout.hitAt(0.5f, 0.8086f, entry) == ScriptQuestionPanelHit.Pick &&
+            ScriptQuestionPanelLayout.hitAt(0.2f, 0.675f, entry) == ScriptQuestionPanelHit.Grant &&
+            ScriptQuestionPanelLayout.hitAt(0.8f, 0.675f, entry) == ScriptQuestionPanelHit.Deny &&
+            ScriptQuestionPanelLayout.hitAt(0.5f, 0.675f, entry) == null &&
+            ScriptQuestionPanelLayout.hitAt(0.5f, 0.6f, entry) == null &&
+            ScriptQuestionPanelLayout.hitAt(Float.NaN, 0.8086f, entry) == null
+    }
+    check("question pick layout: rows, APPLY and the footer hit") {
+        ScriptQuestionPanelLayout.pickHitAt(0.5f, 0.2304f) == ScriptQuestionPickHit.Row(0) &&
+            ScriptQuestionPanelLayout.pickHitAt(0.5f, 0.5586f) == ScriptQuestionPickHit.Row(6) &&
+            ScriptQuestionPanelLayout.pickHitAt(0.5f, 0.7070f) == ScriptQuestionPickHit.Apply &&
+            ScriptQuestionPanelLayout.pickHitAt(0.5f, 0.8086f) == ScriptQuestionPickHit.Back &&
+            ScriptQuestionPanelLayout.pickHitAt(0.1641f, 0.8086f) == ScriptQuestionPickHit.Prev &&
+            ScriptQuestionPanelLayout.pickHitAt(0.8359f, 0.8086f) == ScriptQuestionPickHit.Next &&
+            ScriptQuestionPanelLayout.pickHitAt(0.5f, 0.6f) == null &&
+            ScriptQuestionPanelLayout.pickHitAt(Float.NaN, 0.7070f) == null
+    }
+    check("question render draws PICK PERMISSIONS teal in the free band") {
+        val entry = VrScriptQuestions.EMPTY
+            .add(questionIncoming(1, 0x0406), 1).current!!
+        val pixels = renderScriptQuestionPanelPixels(ScriptQuestionPanelState(entry = entry), 1024, 512)
+        pixels.size == 1024 * 512 * 4 &&
+            formIs(formPx(pixels, 1024, 512, 414), 45, 212, 191)
+    }
+    check("question pick render draws a picked row bright and an unpicked row dim") {
+        val entry = questionEntry(0x0006)
+        val lines = questionPickPageRows(permissionPickLines(entry, 0x0002), 0)
+        val pixels = renderScriptQuestionPanelPixels(
+            ScriptQuestionPanelState(
+                entry = entry, mode = ScriptQuestionPanelMode.PICK,
+                pickLines = lines, pickLineCount = 2,
+                pickPage = 0, pickPageCount = 1,
+                pickApplyLit = true, pickedCount = 1, requestedCount = 2,
+            ),
+            1024, 512,
+        )
+        pixels.size == 1024 * 512 * 4 &&
+            formCount(pixels, 1024, 48, 104, 928, 28, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 104, 928, 28, 203, 213, 225) == 0 &&
+            formCount(pixels, 1024, 48, 132, 928, 28, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 48, 132, 928, 28, 235, 240, 245) == 0
+    }
+    check("question pick render dims APPLY while the draft is whole and lights it on a subset") {
+        val entry = questionEntry(0x0006)
+        val whole = renderScriptQuestionPanelPixels(
+            ScriptQuestionPanelState(
+                entry = entry, mode = ScriptQuestionPanelMode.PICK,
+                pickLines = questionPickPageRows(permissionPickLines(entry, 0x0006), 0),
+                pickLineCount = 2, pickPage = 0, pickPageCount = 1,
+                pickApplyLit = false, pickedCount = 2, requestedCount = 2,
+            ),
+            1024, 512,
+        )
+        val subset = renderScriptQuestionPanelPixels(
+            ScriptQuestionPanelState(
+                entry = entry, mode = ScriptQuestionPanelMode.PICK,
+                pickLines = questionPickPageRows(permissionPickLines(entry, 0x0002), 0),
+                pickLineCount = 2, pickPage = 0, pickPageCount = 1,
+                pickApplyLit = true, pickedCount = 1, requestedCount = 2,
+            ),
+            1024, 512,
+        )
+        whole.size == 1024 * 512 * 4 && subset.size == 1024 * 512 * 4 &&
+            // Probed at the button's left edge, clear of the
+            // centred APPLY label: the fill, not the glyphs.
+            formIs(formPx(whole, 1024, 60, 362), 24, 90, 84) &&
+            formIs(formPx(subset, 1024, 60, 362), 45, 212, 191)
+    }
+    check("question pick render shows NO PERMISSIONS REQUESTED for a zero request") {
+        val entry = questionEntry(0)
+        val pixels = renderScriptQuestionPanelPixels(
+            ScriptQuestionPanelState(
+                entry = entry, mode = ScriptQuestionPanelMode.PICK,
+                pickLines = emptyList(), pickLineCount = 0,
+                pickPage = 0, pickPageCount = 1,
+                pickApplyLit = false, pickedCount = 0, requestedCount = 0,
+            ),
+            1024, 512,
+        )
+        pixels.size == 1024 * 512 * 4 &&
+            formCount(pixels, 1024, 48, 104, 928, 28, 203, 213, 225) > 0
     }
 
     println()

@@ -207,7 +207,19 @@ import app.linkpoint.quest.xr.ScriptDialogPanelState
 import app.linkpoint.quest.xr.ScriptQuestionEntry
 import app.linkpoint.quest.xr.ScriptQuestionPanelHit
 import app.linkpoint.quest.xr.ScriptQuestionPanelLayout
+import app.linkpoint.quest.xr.ScriptQuestionPanelMode
 import app.linkpoint.quest.xr.ScriptQuestionPanelState
+import app.linkpoint.quest.xr.ScriptQuestionPickHit
+import app.linkpoint.quest.xr.ScriptPermissionPickLine
+import app.linkpoint.quest.xr.permissionPickLines
+import app.linkpoint.quest.xr.pickApplyLit
+import app.linkpoint.quest.xr.pickApplyRefusal
+import app.linkpoint.quest.xr.pickToggle
+import app.linkpoint.quest.xr.pickedGrantStatusLine
+import app.linkpoint.quest.xr.pickedPermissionCount
+import app.linkpoint.quest.xr.questionPickPageCount
+import app.linkpoint.quest.xr.questionPickPageRows
+import app.linkpoint.quest.xr.requestedPermissionCount
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
 import app.linkpoint.quest.xr.MuteListSeed
@@ -3219,6 +3231,21 @@ class QuestVrActivity : Activity() {
     private var questionStatusError: Boolean = false
 
     /**
+     * The per-permission picker's state (M6 step 159 —
+     * docs/M6-SCRIPT-QUESTION-PICK.md): whether the picker
+     * is open over the question view, its page, the picked
+     * mask (the draft — seeded from the current request's
+     * full set), and the entry seq the draft belongs to, so
+     * a new current request re-seeds the draft instead of
+     * picking for the wrong request. Loop-thread only, like
+     * the view flag above.
+     */
+    private var questionPickOpen: Boolean = false
+    private var questionPickPage: Int = 0
+    private var questionPickMask: Int = 0
+    private var questionPickSeq: Long = -1
+
+    /**
      * The last question pixels rendered for the panel + the
      * state they were rendered from (M6 step 30) —
      * loop-thread only, the question half of the chat's
@@ -5078,11 +5105,41 @@ class QuestVrActivity : Activity() {
             if (entry == null) {
                 questionOpen = false
             } else {
+                // The picker's draft belongs to one request
+                // (M6 step 159): a new current request — the
+                // old one answered, muted, or dropped — re-seeds
+                // the draft from its full set and returns to
+                // the first page, so a pick never rides to the
+                // wrong object.
+                if (questionPickOpen && questionPickSeq != entry.seq) {
+                    questionPickMask = entry.questions
+                    questionPickPage = 0
+                    questionPickSeq = entry.seq
+                }
+                val pickLines = if (questionPickOpen) {
+                    permissionPickLines(entry, questionPickMask)
+                } else {
+                    emptyList()
+                }
+                val pickPageCount = questionPickPageCount(pickLines)
+                questionPickPage = questionPickPage.coerceIn(0, pickPageCount - 1)
                 val state = ScriptQuestionPanelState(
                     entry = entry,
                     hover = hover,
                     status = questionStatus,
                     statusError = questionStatusError,
+                    mode = if (questionPickOpen) ScriptQuestionPanelMode.PICK else ScriptQuestionPanelMode.ASK,
+                    pickLines = if (questionPickOpen) {
+                        questionPickPageRows(pickLines, questionPickPage)
+                    } else {
+                        emptyList()
+                    },
+                    pickLineCount = pickLines.size,
+                    pickPage = questionPickPage,
+                    pickPageCount = pickPageCount,
+                    pickApplyLit = pickApplyLit(questionPickMask, entry.questions),
+                    pickedCount = pickedPermissionCount(questionPickMask, entry.questions),
+                    requestedCount = requestedPermissionCount(entry.questions),
                 )
                 val cached = lastQuestionPixels
                 if (cached != null && lastQuestionState == state) return cached
@@ -7421,24 +7478,59 @@ class QuestVrActivity : Activity() {
         // current request — GRANT answers it with the full
         // requested permission set, DENY answers it with none
         // (a reply, not silence — the script hears the
-        // refusal), and MUTE (M6 step 35) denies it first and
-        // then mutes the object. The question is a layer over the other
+        // refusal), PICK opens the per-permission picker (M6
+        // step 159) so the wearer grants a picked subset, and
+        // MUTE (M6 step 35) denies it first and then mutes
+        // the object. The question is a layer over the other
         // views, so its branch runs after the dialog's: while
         // a dialog is up, no click reaches the question
         // underneath it. An answer tap sends the answer and
         // removes the request from the queue only after the
         // send succeeds, so a failed send never reads as
-        // answered.
+        // answered. While the picker is open its own hits
+        // take the panel: a row tap toggles that permission
+        // in the draft, PREV / NEXT page, BACK returns to the
+        // request view with the draft standing, APPLY sends
+        // the picked subset.
         if (questionOpen && keyboardField == null) {
             val entry = scriptQuestions.current
             if (entry == null) {
                 questionOpen = false
                 questionOpenedPanel = false
+            } else if (questionPickOpen) {
+                when (val hit = ScriptQuestionPanelLayout.pickHitAt(click.u, click.v)) {
+                    null -> return
+                    ScriptQuestionPickHit.Prev -> questionPickPage = (questionPickPage - 1).coerceAtLeast(0)
+                    ScriptQuestionPickHit.Next -> {
+                        val count = questionPickPageCount(permissionPickLines(entry, questionPickMask))
+                        questionPickPage = (questionPickPage + 1).coerceAtMost(count - 1)
+                    }
+                    ScriptQuestionPickHit.Back -> questionPickOpen = false
+                    ScriptQuestionPickHit.Apply -> answerQuestionPicked(entry, questionPickMask)
+                    is ScriptQuestionPickHit.Row -> {
+                        val lines = questionPickPageRows(
+                            permissionPickLines(entry, questionPickMask), questionPickPage,
+                        )
+                        val line = lines.getOrNull(hit.index)
+                        // Only a named permission toggles — an
+                        // unknown-bits line is a read, never a
+                        // pick, so a tap on it changes nothing.
+                        if (line is ScriptPermissionPickLine.Permission) {
+                            questionPickMask = pickToggle(questionPickMask, line.bit, entry.questions)
+                        }
+                    }
+                }
             } else {
                 when (val hit = ScriptQuestionPanelLayout.hitAt(click.u, click.v, entry)) {
                     null -> return
                     ScriptQuestionPanelHit.Grant -> answerQuestion(entry, grant = true)
                     ScriptQuestionPanelHit.Deny -> answerQuestion(entry, grant = false)
+                    ScriptQuestionPanelHit.Pick -> {
+                        questionPickMask = entry.questions
+                        questionPickPage = 0
+                        questionPickSeq = entry.seq
+                        questionPickOpen = true
+                    }
                     ScriptQuestionPanelHit.Mute -> muteQuestion(entry)
                 }
             }
@@ -13071,6 +13163,46 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Answers a script permission request with a picked
+     * subset (M6 step 159 — loop thread): the picker's draft
+     * rides the region connect's `answerScriptQuestion` as a
+     * reliable ScriptAnswerYes carrying the picked mask —
+     * the same wire GRANT rides, only the mask differs. A
+     * refused draft (nothing picked, nothing withheld)
+     * answers with its refusal on the status line and sends
+     * nothing; a failed send leaves the draft standing. The
+     * request leaves the queue only after the send succeeds,
+     * so a failed send never reads as answered. Answering
+     * the last queued request closes the view (and hides the
+     * panel again when the question opened it itself);
+     * otherwise the next queued request shows, re-seeding
+     * the picker.
+     */
+    private fun answerQuestionPicked(entry: ScriptQuestionEntry, picked: Int) {
+        val refusal = pickApplyRefusal(picked, entry.questions)
+        if (refusal != null) {
+            questionStatus = refusal
+            questionStatusError = true
+            return
+        }
+        val answer = scriptQuestions.pickFor(entry, picked)
+        val sent = regionConnect?.answerScriptQuestion(answer) ?: false
+        if (!sent) {
+            questionStatus = "NOT CONNECTED"
+            questionStatusError = true
+            return
+        }
+        scriptQuestions = scriptQuestions.dismiss(entry)
+        questionStatus = pickedGrantStatusLine(
+            pickedPermissionCount(picked, entry.questions),
+            requestedPermissionCount(entry.questions),
+        )
+        questionStatusError = false
+        questionPickOpen = false
+        closeQuestionViewIfEmpty()
+    }
+
+    /**
      * Mutes a script permission request's object (M6 step
      * 35 — loop thread): the request is denied FIRST
      * (ScriptAnswerYes carrying no permissions — the
@@ -13273,6 +13405,9 @@ class QuestVrActivity : Activity() {
     private fun closeQuestionViewIfEmpty() {
         if (scriptQuestions.current != null) return
         questionOpen = false
+        // The picker goes with the view (M6 step 159): its
+        // draft belongs to a request, and no request waits.
+        questionPickOpen = false
         if (questionOpenedPanel) {
             questionOpenedPanel = false
             panelController?.hide()
@@ -18999,6 +19134,7 @@ class QuestVrActivity : Activity() {
         dialogOpenedPanel = false
         questionOpen = false
         questionOpenedPanel = false
+        questionPickOpen = false
         inventoryOpen = false
         teleportOpen = false
         // The event-search view goes with it too (M6, step
@@ -21287,6 +21423,7 @@ class QuestVrActivity : Activity() {
                         scriptQuestions = VrScriptQuestions.EMPTY
                         questionOpen = false
                         questionOpenedPanel = false
+                        questionPickOpen = false
                         questionStatus = ""
                         // The mute set goes with it (M6 step 35):
                         // the record belongs to the login — what

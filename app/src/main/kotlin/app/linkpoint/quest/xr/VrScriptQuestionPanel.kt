@@ -40,7 +40,13 @@ import kotlin.math.max
  * permission before the buttons, and nothing about the
  * request is hidden behind a tap. Debit L$ is money, and
  * its label says so in the list; the wearer grants it with
- * eyes open or not at all.
+ * eyes open or not at all. Step 159
+ * (docs/M6-SCRIPT-QUESTION-PICK.md) adds the PICK mode:
+ * the same view, the requested bits as toggle rows, so a
+ * grant can carry a picked subset while GRANT keeps its
+ * all-or-nothing meaning — the picker never hides a bit
+ * GRANT would have given, and an unnamed bit rides the
+ * draft untouched.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -83,26 +89,62 @@ fun questionPermissionWrapped(entry: ScriptQuestionEntry, width: Int, height: In
 }
 
 /**
+ * Which script-permission view the panel shows — the
+ * request (ASK) or the per-permission picker (PICK, M6
+ * step 159).
+ */
+enum class ScriptQuestionPanelMode {
+    ASK,
+    PICK,
+}
+
+/**
  * One snapshot of the script permission view, as the panel
  * draws it. [entry] is the queued request the panel shows
  * (the queue's current, or null when the queue cleared
  * under it — the activity falls back, never a dead view).
  * [hover] is the loop thread's live hover. [status] is the
  * one-line confirmation / refusal shown at the bottom.
+ * [mode] picks the view: ASK draws the request with GRANT
+ * / DENY (+ PICK); PICK draws [pickLines] (the visible
+ * slice of the request's pick lines, paged at
+ * [SCRIPT_QUESTION_PICK_VISIBLE_ROWS]) with APPLY in the
+ * free band and PREV / BACK / NEXT in the footer.
+ * [pickLineCount] is the full line count and [pickPage] /
+ * [pickPageCount] drive the PREV / NEXT dimming.
+ * [pickApplyLit] lights APPLY exactly while a picked
+ * subset stands. [pickedCount] / [requestedCount] are the
+ * title's counts.
  */
 data class ScriptQuestionPanelState(
     val entry: ScriptQuestionEntry? = null,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val mode: ScriptQuestionPanelMode = ScriptQuestionPanelMode.ASK,
+    val pickLines: List<ScriptPermissionPickLine> = emptyList(),
+    val pickLineCount: Int = 0,
+    val pickPage: Int = 0,
+    val pickPageCount: Int = 1,
+    val pickApplyLit: Boolean = false,
+    val pickedCount: Int = 0,
+    val requestedCount: Int = 0,
 )
 
-/** One hit of the script permission view — GRANT, DENY, or MUTE. */
+/** One hit of the script permission view — GRANT, DENY, PICK, or MUTE. */
 sealed interface ScriptQuestionPanelHit {
     /** GRANT — answers the request with the full requested permission set. */
     object Grant : ScriptQuestionPanelHit
     /** DENY — answers the request with no permissions (a reply, not silence). */
     object Deny : ScriptQuestionPanelHit
+    /**
+     * PICK — opens the per-permission picker (M6 step 159,
+     * docs/M6-SCRIPT-QUESTION-PICK.md): the requested bits
+     * as toggle rows, seeded from the full requested set,
+     * so the wearer grants a picked subset instead of the
+     * whole set. Sends nothing by itself.
+     */
+    object Pick : ScriptQuestionPanelHit
     /**
      * MUTE — denies the request first (a reply, not
      * silence — the step-30 rule) and then mutes the
@@ -111,6 +153,20 @@ sealed interface ScriptQuestionPanelHit {
      * drop, and the grid records the mute.
      */
     object Mute : ScriptQuestionPanelHit
+}
+
+/** One hit of the per-permission picker — a pick row, a footer button, or APPLY. */
+sealed interface ScriptQuestionPickHit {
+    /** A tap on the [index]-th visible pick row — toggles that permission (a header/unknown tap is not a hit). */
+    data class Row(val index: Int) : ScriptQuestionPickHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : ScriptQuestionPickHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : ScriptQuestionPickHit
+    /** BACK — returns to the request view, the draft standing. */
+    object Back : ScriptQuestionPickHit
+    /** APPLY — sends the picked subset (a refused draft answers with its refusal). */
+    object Apply : ScriptQuestionPickHit
 }
 
 /**
@@ -144,6 +200,30 @@ object ScriptQuestionPanelLayout {
      * hand finds the mute in the same place on both views.
      */
     val muteButton = ScriptDialogPanelLayout.muteButton
+    /**
+     * PICK — full width in the free band between the answer
+     * row and the status line (M6, step 159), the list
+     * layout's BACK row at y 392..436: the answer row ends
+     * at y 372 px and the status line sits at y 478 px, so
+     * the button sits in the gap with room either side. It
+     * opens the per-permission picker, never sends.
+     */
+    val pickButton = PanelRect(0.0469f, 0.7656f, 0.9062f, 0.0859f)
+    /**
+     * APPLY — full width in the free band between the pick
+     * rows and the footer (M6, step 159), the roles list's
+     * create rect at y 340..384 px: the pick rows end at y
+     * 300 px and the footer sits at y 392 px, so the button
+     * sits in the gap with room either side. Lit exactly
+     * while a picked subset stands.
+     */
+    val applyButton = GroupRolesPanelLayout.createButton
+    /** PREV — left of BACK in the footer band, the roles list's footer shape. */
+    val pickPrevButton = GroupRolesPanelLayout.prevButton
+    /** BACK — the list layout's own BACK, centred under the rows. */
+    val pickBackButton = GroupRolesPanelLayout.backButton
+    /** NEXT — right of BACK in the footer band, the roles list's footer shape. */
+    val pickNextButton = GroupRolesPanelLayout.nextButton
 
     /**
      * The question hit at a click's UV, or null when the
@@ -157,7 +237,42 @@ object ScriptQuestionPanelLayout {
         if (muteButton.contains(u, v)) return ScriptQuestionPanelHit.Mute
         if (grantButton.contains(u, v)) return ScriptQuestionPanelHit.Grant
         if (denyButton.contains(u, v)) return ScriptQuestionPanelHit.Deny
+        if (pickButton.contains(u, v)) return ScriptQuestionPanelHit.Pick
         return null
+    }
+
+    /**
+     * The visible pick row index at a click's UV, or null
+     * when the click lands outside the pick rows' area
+     * (the permission paragraph's area, y 104..300 — seven
+     * rows at 28 px pitch). The caller resolves the index
+     * against the visible lines — a row past the last line
+     * is an empty row, never a permission. A non-finite UV
+     * is no row, never a crash.
+     */
+    fun pickRowAt(u: Float, v: Float): Int? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (!permissionsArea.contains(u, v)) return null
+        val row = ((v - permissionsArea.y) / (permissionsArea.h / SCRIPT_QUESTION_PICK_VISIBLE_ROWS)).toInt()
+        return row.coerceIn(0, SCRIPT_QUESTION_PICK_VISIBLE_ROWS - 1)
+    }
+
+    /**
+     * The picker hit at a click's UV, or null when the
+     * click lands on no hit (title, FROM, the PICK label,
+     * gaps, status line). The footer buttons win over a
+     * row, APPLY wins over the footer — the rects do not
+     * overlap, so the order is only a guard. A non-finite
+     * UV is no hit, never a crash.
+     */
+    fun pickHitAt(u: Float, v: Float): ScriptQuestionPickHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (pickBackButton.contains(u, v)) return ScriptQuestionPickHit.Back
+        if (pickPrevButton.contains(u, v)) return ScriptQuestionPickHit.Prev
+        if (pickNextButton.contains(u, v)) return ScriptQuestionPickHit.Next
+        if (applyButton.contains(u, v)) return ScriptQuestionPickHit.Apply
+        val row = pickRowAt(u, v) ?: return null
+        return ScriptQuestionPickHit.Row(row)
     }
 }
 
@@ -178,8 +293,14 @@ object ScriptQuestionPanelLayout {
  * width — seven lines at most, and fifteen labels fit in
  * four — so a grant is never a blind tap. GRANT and DENY
  * sit side by side on the answer row, teal with a hover
- * outline, like the offer view's ACCEPT / DECLINE. A
- * status longer than the panel clips to its centred prefix.
+ * outline, like the offer view's ACCEPT / DECLINE, and
+ * PICK PERMISSIONS sits full width below them, opening the
+ * picker (M6 step 159): the requested bits as toggle rows
+ * in the paragraph's area — a picked permission bright
+ * with "[X] ", an unpicked one dim with "[ ] ", the
+ * unknown-bits line dim — with APPLY, lit exactly while a
+ * picked subset stands, and PREV / BACK / NEXT in the
+ * footer. A status longer than the panel clips to its centred prefix.
  * With no request queued the view draws its empty hint, so
  * an empty queue reads as empty, never as a broken panel.
  */
@@ -199,9 +320,17 @@ fun renderScriptQuestionPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred.
+    // Title, centred — "SCRIPT PERMISSION" on the request,
+    // the picker's title (with the picked count and the
+    // page) while picking.
+    val title = if (state.mode == ScriptQuestionPanelMode.PICK) {
+        questionPickTitle(state.pickedCount, state.requestedCount, state.pickPage, state.pickPageCount)
+    } else {
+        "SCRIPT PERMISSION"
+    }
+    val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
-        pixels, width, height, "SCRIPT PERMISSION", titleScale,
+        pixels, width, height, title.take(maxTitleChars), titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -233,64 +362,186 @@ fun renderScriptQuestionPanelPixels(
     } else {
         // FROM: the object, plus its owner when the grid sent
         // one — the grid's own words, never an invented name.
-        val (fx, fy, fw) = intArrayOf(
-            (ScriptQuestionPanelLayout.fromArea.x * width).toInt(),
-            (ScriptQuestionPanelLayout.fromArea.y * height).toInt(),
-            (ScriptQuestionPanelLayout.fromArea.w * width).toInt(),
-        )
-        val fromMaxChars = max(1, fw / (6 * lineScale))
-        val from = buildString {
-            append("FROM: ${entry.objectName.ifBlank { "Object" }}")
-            if (entry.objectOwner.isNotBlank()) append(" — ${entry.objectOwner}")
-        }
-        drawText(
-            pixels, width, height, from.take(fromMaxChars),
-            lineScale, fx, fy, VALUE_TEXT,
-        )
-
-        // REQUESTS: the label, then the requested permissions
-        // as one wrapped paragraph — every permission the
-        // grant would give, before the buttons, so a grant is
-        // never a blind tap.
-        val (rx, ry) = intArrayOf(
-            (ScriptQuestionPanelLayout.requestsLabelArea.x * width).toInt(),
-            (ScriptQuestionPanelLayout.requestsLabelArea.y * height).toInt(),
-        )
-        drawText(pixels, width, height, "REQUESTS:", lineScale, rx, ry, LABEL_TEXT)
-        val (px, py) = intArrayOf(
-            (ScriptQuestionPanelLayout.permissionsArea.x * width).toInt(),
-            (ScriptQuestionPanelLayout.permissionsArea.y * height).toInt(),
-        )
-        val wrapped = questionPermissionWrapped(entry, width, height)
-            .take(SCRIPT_QUESTION_PERMISSION_LINES)
-        val linePitch = pxScale(14, height) * 2
-        wrapped.forEachIndexed { i, line ->
-            val y = py + i * linePitch + (linePitch - 7 * lineScale) / 2
-            drawText(pixels, width, height, line, lineScale, px, y, VALUE_TEXT)
-        }
-
-        // GRANT / DENY: teal with a hover outline, on the
-        // offer detail's answer row — the same two-answer
-        // shape as ACCEPT / DECLINE.
-        for ((rect, label) in listOf(
-            ScriptQuestionPanelLayout.grantButton to "GRANT",
-            ScriptQuestionPanelLayout.denyButton to "DENY",
-        )) {
-            val (bx, by, bw, bh) = intArrayOf(
-                (rect.x * width).toInt(),
-                (rect.y * height).toInt(),
-                (rect.w * width).toInt(),
-                (rect.h * height).toInt(),
+        // Both modes show it, so the wearer picking always
+        // knows whose request the bits belong to.
+        fun drawFrom() {
+            val (fx, fy, fw) = intArrayOf(
+                (ScriptQuestionPanelLayout.fromArea.x * width).toInt(),
+                (ScriptQuestionPanelLayout.fromArea.y * height).toInt(),
+                (ScriptQuestionPanelLayout.fromArea.w * width).toInt(),
             )
-            val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
-            fillRect(pixels, width, height, bx, by, bw, bh, if (hovered) BUTTON_FILL_HOVER else BUTTON_FILL)
-            if (hovered) {
-                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            val fromMaxChars = max(1, fw / (6 * lineScale))
+            val from = buildString {
+                append("FROM: ${entry.objectName.ifBlank { "Object" }}")
+                if (entry.objectOwner.isNotBlank()) append(" — ${entry.objectOwner}")
             }
-            val labelY = by + (bh - 7 * valueScale) / 2
-            drawTextCentred(
-                pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT,
+            drawText(
+                pixels, width, height, from.take(fromMaxChars),
+                lineScale, fx, fy, VALUE_TEXT,
             )
+        }
+        if (state.mode == ScriptQuestionPanelMode.PICK) {
+            drawFrom()
+            // PICK: the label, then the requested bits as
+            // toggle rows in the paragraph's area — seven
+            // rows at 28 px pitch. A picked permission draws
+            // bright with "[X] ", an unpicked one dim with
+            // "[ ] ", the unknown-bits line dim — the roles
+            // picker's shape, so a picked subset reads before
+            // it is sent. No lines at all (questions 0) reads
+            // "NO PERMISSIONS REQUESTED", never a dead picker.
+            val (rx, ry) = intArrayOf(
+                (ScriptQuestionPanelLayout.requestsLabelArea.x * width).toInt(),
+                (ScriptQuestionPanelLayout.requestsLabelArea.y * height).toInt(),
+            )
+            drawText(pixels, width, height, "PICK:", lineScale, rx, ry, LABEL_TEXT)
+            val (px, py, pw) = intArrayOf(
+                (ScriptQuestionPanelLayout.permissionsArea.x * width).toInt(),
+                (ScriptQuestionPanelLayout.permissionsArea.y * height).toInt(),
+                (ScriptQuestionPanelLayout.permissionsArea.w * width).toInt(),
+            )
+            val linePitch = pxScale(14, height) * 2
+            val maxChars = max(1, pw / (6 * lineScale))
+            if (state.pickLines.isEmpty()) {
+                drawTextCentred(
+                    pixels, width, height, "NO PERMISSIONS REQUESTED", lineScale,
+                    px + pw / 2, py + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
+                )
+            } else {
+                val shown = state.pickLines.take(SCRIPT_QUESTION_PICK_VISIBLE_ROWS)
+                shown.forEachIndexed { i, line ->
+                    val y = py + i * linePitch + (linePitch - 7 * lineScale) / 2
+                    when (line) {
+                        is ScriptPermissionPickLine.Permission -> {
+                            val mark = if (line.picked) "[X] " else "[ ] "
+                            drawText(
+                                pixels, width, height, (mark + line.label).take(maxChars),
+                                lineScale, px, y, if (line.picked) VALUE_TEXT else LABEL_TEXT,
+                            )
+                        }
+                        is ScriptPermissionPickLine.Unknown -> drawText(
+                            pixels, width, height,
+                            unknownPermissionBitsLabel(line.bits).take(maxChars),
+                            lineScale, px, y, LABEL_TEXT,
+                        )
+                    }
+                }
+            }
+            // APPLY: teal, full width in the free band between
+            // the rows and the footer — the roles list's
+            // create rect — lit exactly while a picked subset
+            // stands, dimmed otherwise, so a tap on an unlit
+            // APPLY can only say why, never send a no-op.
+            val (ax, ay, aw, ah) = intArrayOf(
+                (ScriptQuestionPanelLayout.applyButton.x * width).toInt(),
+                (ScriptQuestionPanelLayout.applyButton.y * height).toInt(),
+                (ScriptQuestionPanelLayout.applyButton.w * width).toInt(),
+                (ScriptQuestionPanelLayout.applyButton.h * height).toInt(),
+            )
+            val applyHovered = state.pickApplyLit && state.hover?.let {
+                ScriptQuestionPanelLayout.applyButton.contains(it.u, it.v)
+            } ?: false
+            val applyFill = when {
+                !state.pickApplyLit -> BUTTON_FILL_BUSY
+                applyHovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, ax, ay, aw, ah, applyFill)
+            if (applyHovered) {
+                drawRectOutline(pixels, width, height, ax, ay, aw, ah, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val applyY = ay + (ah - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, "APPLY", valueScale, ax + aw / 2, applyY, BUTTON_TEXT)
+            // The footer: PREV / BACK / NEXT. A button past
+            // its end draws dimmed ([BUTTON_FILL_BUSY], the
+            // offer view's dimmed-button idiom); a hovered
+            // live button wears the hover fill + outline.
+            fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+                val (bx, by, bw, bh) = intArrayOf(
+                    (rect.x * width).toInt(),
+                    (rect.y * height).toInt(),
+                    (rect.w * width).toInt(),
+                    (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, bx, by, bw, bh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = by + (bh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+            }
+            drawFooterButton(ScriptQuestionPanelLayout.pickPrevButton, "PREV", state.pickPage <= 0)
+            drawFooterButton(ScriptQuestionPanelLayout.pickBackButton, "BACK", false)
+            drawFooterButton(ScriptQuestionPanelLayout.pickNextButton, "NEXT", state.pickPage >= state.pickPageCount - 1)
+        } else {
+            drawFrom()
+            // REQUESTS: the label, then the requested permissions
+            // as one wrapped paragraph — every permission the
+            // grant would give, before the buttons, so a grant is
+            // never a blind tap.
+            val (rx, ry) = intArrayOf(
+                (ScriptQuestionPanelLayout.requestsLabelArea.x * width).toInt(),
+                (ScriptQuestionPanelLayout.requestsLabelArea.y * height).toInt(),
+            )
+            drawText(pixels, width, height, "REQUESTS:", lineScale, rx, ry, LABEL_TEXT)
+            val (px, py) = intArrayOf(
+                (ScriptQuestionPanelLayout.permissionsArea.x * width).toInt(),
+                (ScriptQuestionPanelLayout.permissionsArea.y * height).toInt(),
+            )
+            val wrapped = questionPermissionWrapped(entry, width, height)
+                .take(SCRIPT_QUESTION_PERMISSION_LINES)
+            val linePitch = pxScale(14, height) * 2
+            wrapped.forEachIndexed { i, line ->
+                val y = py + i * linePitch + (linePitch - 7 * lineScale) / 2
+                drawText(pixels, width, height, line, lineScale, px, y, VALUE_TEXT)
+            }
+
+            // GRANT / DENY: teal with a hover outline, on the
+            // offer detail's answer row — the same two-answer
+            // shape as ACCEPT / DECLINE.
+            for ((rect, label) in listOf(
+                ScriptQuestionPanelLayout.grantButton to "GRANT",
+                ScriptQuestionPanelLayout.denyButton to "DENY",
+            )) {
+                val (bx, by, bw, bh) = intArrayOf(
+                    (rect.x * width).toInt(),
+                    (rect.y * height).toInt(),
+                    (rect.w * width).toInt(),
+                    (rect.h * height).toInt(),
+                )
+                val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+                fillRect(pixels, width, height, bx, by, bw, bh, if (hovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = by + (bh - 7 * valueScale) / 2
+                drawTextCentred(
+                    pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT,
+                )
+            }
+
+            // PICK: teal with a hover outline, full width in
+            // the free band between the answer row and the
+            // status line — it opens the picker, never sends.
+            val (kx, ky, kw, kh) = intArrayOf(
+                (ScriptQuestionPanelLayout.pickButton.x * width).toInt(),
+                (ScriptQuestionPanelLayout.pickButton.y * height).toInt(),
+                (ScriptQuestionPanelLayout.pickButton.w * width).toInt(),
+                (ScriptQuestionPanelLayout.pickButton.h * height).toInt(),
+            )
+            val pickHovered = state.hover?.let { ScriptQuestionPanelLayout.pickButton.contains(it.u, it.v) } ?: false
+            fillRect(pixels, width, height, kx, ky, kw, kh, if (pickHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+            if (pickHovered) {
+                drawRectOutline(pixels, width, height, kx, ky, kw, kh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val pickY = ky + (kh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, "PICK PERMISSIONS", valueScale, kx + kw / 2, pickY, BUTTON_TEXT)
         }
     }
 

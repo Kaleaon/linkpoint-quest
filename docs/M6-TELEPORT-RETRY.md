@@ -1,6 +1,6 @@
 # M6 step 149 — the stale-presence teleport retry
 
-Dec 8, 2026. The step-20 doc's named next teleport
+Dec 8, 2026 (remote 5ade27ff63). The step-20 doc's named next teleport
 follow-up — "the next teleport follow-up if Joe wants
 the retry" — and the answer is yes in the only form
 that needs no decision from him: one automatic

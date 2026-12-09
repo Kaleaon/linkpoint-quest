@@ -114,12 +114,6 @@ fresh login. The cross-region gap step 19 named is closed.
 
 ## Still owed
 
-- The OpenSim stale-presence retry the base keeps (one automatic
-  re-send of the teleport request when a TeleportFinish arrival
-  cannot be entered — `lastTeleportRequest` / `teleportRetriesLeft`
-  in the base): this shell reports the failure and asks for a
-  fresh login instead. That is the next teleport follow-up if Joe
-  wants the retry.
 - A `<vector3>` element anywhere in an event-queue poll body
   would make the vendored trunk LLSD parser throw (it knows
   binary / map / array, not vector3) — the queue would count
@@ -127,9 +121,11 @@ fresh login. The cross-region gap step 19 named is closed.
   arrays of reals, and the base carries the same parser, so this
   is a known risk, not a seen failure; teaching the vendored
   parser `<vector3>` is a follow-up if a grid ever sends one.
-- Landmark teleport (`teleportLandmark` — the trunk builder exists,
-  the view has no landmark picker yet).
 - First run on a Quest.
+
+(Landed since this list was written: the stale-presence
+teleport retry — step 149, docs/M6-TELEPORT-RETRY.md —
+and landmark teleport, step 21.)
 
 ## Verify
 

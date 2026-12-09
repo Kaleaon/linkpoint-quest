@@ -134,6 +134,22 @@ enum class ChatPanelItem {
 }
 
 /**
+ * One hit of the chat view's scrollback paging row (M6
+ * step 156 — docs/M6-CHAT-SCROLLBACK.md): the row sits in
+ * the log area's ninth row, which the page's eight lines
+ * leave free, so it is hit-tested before the log, never
+ * through it. The IM thread view and the group session
+ * view share this panel's renderer but leave the row
+ * undrawn, so the row is a chat-view hit only.
+ */
+enum class ChatScrollbackItem {
+    /** One page newer — a no-op on the newest page. */
+    PREV,
+    /** One page older — a no-op on the oldest page. */
+    NEXT,
+}
+
+/**
  * The chat view's layout in panel fractions — the one definition
  * the rasterizer draws and [itemAt] hit-tests. The panel is
  * 1024×512 by default (VrPanelGeometry.DEFAULT); the fractions
@@ -221,6 +237,40 @@ object ChatPanelLayout {
      */
     val ledgerButton = PanelRect(0.2813f, 0.7656f, 0.1015f, 0.0859f)
 
+    /**
+     * PREV — the scrollback row's left button (M6 step
+     * 156): one page newer. It sits in the log area's
+     * ninth row (y 272..300 at 512 tall — the log's 28 px
+     * pitch, eight lines from y 48) at the INVENTORY
+     * button's width, so the row reads as the list
+     * footers do. The row draws only while the log spans
+     * more than one page.
+     */
+    val scrollPrevButton = PanelRect(0.0469f, 0.5313f, 0.2344f, 0.0547f)
+    /**
+     * NEXT — the scrollback row's right button (M6 step
+     * 156): one page older. The same row and size as
+     * PREV, right-aligned with the TELEPORT button.
+     */
+    val scrollNextButton = PanelRect(0.7188f, 0.5313f, 0.2344f, 0.0547f)
+
+    /**
+     * The scrollback paging hit at a click's UV, or null —
+     * the row draws only while the log spans more than one
+     * page ([pageCount] > 1), so a one-page log reads the
+     * band as the log (read, not pressed). A non-finite UV
+     * is no hit, never a crash. Checked before [itemAt]:
+     * the band sits inside the log area, which [itemAt]
+     * would otherwise read as LOG.
+     */
+    fun scrollbackItemAt(u: Float, v: Float, pageCount: Int): ChatScrollbackItem? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (pageCount <= 1) return null
+        if (scrollPrevButton.contains(u, v)) return ChatScrollbackItem.PREV
+        if (scrollNextButton.contains(u, v)) return ChatScrollbackItem.NEXT
+        return null
+    }
+
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
         ChatPanelItem.COMPOSER -> composerBox
@@ -276,6 +326,18 @@ data class ChatPanelState(
     val typingLine: String = "",
     /** A manual balance refresh is out (M6 step 106) — the BALANCE button draws dimmed while it is. */
     val balanceRefreshing: Boolean = false,
+    /**
+     * The scrollback page the log shows (M6 step 156) —
+     * page 0 is the newest page, and [pageCount] is how
+     * many pages the log holds. [showScrollback] says the
+     * paging row draws: the chat view only — the IM thread
+     * view and the group session view leave it false and
+     * keep their nine lines, so a caller that never passes
+     * these three fields renders exactly as before.
+     */
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val showScrollback: Boolean = false,
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -753,6 +815,63 @@ fun renderChatPanelPixels(
                 lineScale, lx, y, VALUE_TEXT,
             )
         }
+    }
+
+    // The scrollback paging row (M6 step 156) — the ninth
+    // row, which the page's eight lines leave free. It draws
+    // only while the log spans more than one page: a
+    // one-page log reads the row as log space. PREV goes one
+    // page newer and draws dimmed on the newest page; NEXT
+    // goes one page older and draws dimmed on the oldest;
+    // the centred label names the page, 1-based, so the
+    // wearer always knows where in the log they are. The
+    // row is drawn, never hit-tested, here — the layout's
+    // scrollbackItemAt owns the hits.
+    if (state.showScrollback && state.pageCount > 1) {
+        val page = state.page.coerceIn(0, state.pageCount - 1)
+        val (pvx, pvy, pvw, pvh) = intArrayOf(
+            (ChatPanelLayout.scrollPrevButton.x * width).toInt(),
+            (ChatPanelLayout.scrollPrevButton.y * height).toInt(),
+            (ChatPanelLayout.scrollPrevButton.w * width).toInt(),
+            (ChatPanelLayout.scrollPrevButton.h * height).toInt(),
+        )
+        val prevHovered = state.hover?.let { ChatPanelLayout.scrollPrevButton.contains(it.u, it.v) } ?: false
+        val prevFill = when {
+            page == 0 -> BUTTON_FILL_BUSY
+            prevHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, pvx, pvy, pvw, pvh, prevFill)
+        if (prevHovered) {
+            drawRectOutline(pixels, width, height, pvx, pvy, pvw, pvh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val prevY = pvy + (pvh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "PREV", lineScale, pvx + pvw / 2, prevY, BUTTON_TEXT)
+
+        val (nvx, nvy, nvw, nvh) = intArrayOf(
+            (ChatPanelLayout.scrollNextButton.x * width).toInt(),
+            (ChatPanelLayout.scrollNextButton.y * height).toInt(),
+            (ChatPanelLayout.scrollNextButton.w * width).toInt(),
+            (ChatPanelLayout.scrollNextButton.h * height).toInt(),
+        )
+        val nextHovered = state.hover?.let { ChatPanelLayout.scrollNextButton.contains(it.u, it.v) } ?: false
+        val nextFill = when {
+            page == state.pageCount - 1 -> BUTTON_FILL_BUSY
+            nextHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, nvx, nvy, nvw, nvh, nextFill)
+        if (nextHovered) {
+            drawRectOutline(pixels, width, height, nvx, nvy, nvw, nvh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val nextY = nvy + (nvh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "NEXT", lineScale, nvx + nvw / 2, nextY, BUTTON_TEXT)
+
+        val labelY = pvy + (pvh - 7 * lineScale) / 2
+        drawTextCentred(
+            pixels, width, height, chatPageLabel(page, state.pageCount),
+            lineScale, width / 2, labelY, LABEL_TEXT,
+        )
     }
 
     // The composer box: the draft, windowed to the cursor, with

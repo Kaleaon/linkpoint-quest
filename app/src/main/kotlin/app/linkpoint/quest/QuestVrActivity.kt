@@ -153,7 +153,12 @@ import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
+import app.linkpoint.quest.xr.ChatScrollbackItem
 import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.chatPageCount
+import app.linkpoint.quest.xr.chatPageDown
+import app.linkpoint.quest.xr.chatPageRows
+import app.linkpoint.quest.xr.chatPageUp
 import app.linkpoint.quest.xr.parseChatLines
 import app.linkpoint.quest.xr.restoredChatLog
 import app.linkpoint.quest.xr.serializeChatLines
@@ -2398,6 +2403,15 @@ class QuestVrActivity : Activity() {
     @Volatile
     var chatOpen: Boolean = false
         private set
+
+    /**
+     * The chat view's scrollback page (M6 step 156) — page 0
+     * is the newest page, and the pixels provider clamps it
+     * against the live log before slicing, so a page that
+     * outlived its lines can never read past the log.
+     * Loop-thread only, like the view flag above.
+     */
+    private var chatPage: Int = 0
 
     /** The chat composer's unsent draft (M6 step 2) — loop-thread only, like the view flag above. */
     private var chatDraft: String = ""
@@ -7211,8 +7225,14 @@ class QuestVrActivity : Activity() {
             return pixels
         }
         if (chatOpen) {
+            // The scrollback page rides the live log (M6 step
+            // 156): a page that outlived its lines clamps to
+            // the oldest page before the slice, the same guard
+            // the ledger's provider carries.
+            val pageCount = chatPageCount(chatLog.lines.size)
+            if (chatPage >= pageCount) chatPage = pageCount - 1
             val state = ChatPanelState(
-                lines = chatLog.panelLines(),
+                lines = chatPageRows(chatLog.lines, chatPage),
                 draft = chatDraft,
                 cursor = chatCursor,
                 hover = hover,
@@ -7223,6 +7243,9 @@ class QuestVrActivity : Activity() {
                 offerUnanswered = offerLog.totalUnanswered,
                 friendUnanswered = friendLog.totalUnanswered,
                 balanceRefreshing = balanceRequestedAtMs != 0L,
+                page = chatPage,
+                pageCount = pageCount,
+                showScrollback = true,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -11166,6 +11189,19 @@ class QuestVrActivity : Activity() {
         // keyboard's keys are panel clicks too, and they belong to
         // the keyboard block below, which types the draft).
         if (chatOpen && keyboardField == null) {
+            // The scrollback paging row (M6 step 156) —
+            // checked before itemAt, which would read the
+            // row's band as the log (the band sits inside
+            // the log area, and the log is read, not
+            // pressed). PREV goes one page newer, NEXT one
+            // page older; either is a no-op past its end.
+            ChatPanelLayout.scrollbackItemAt(click.u, click.v, chatPageCount(chatLog.lines.size))?.let { scroll ->
+                when (scroll) {
+                    ChatScrollbackItem.PREV -> chatPage = chatPageUp(chatPage)
+                    ChatScrollbackItem.NEXT -> chatPage = chatPageDown(chatPage, chatLog.lines.size)
+                }
+                return
+            }
             val item = ChatPanelLayout.itemAt(click.u, click.v) ?: return
             when (item) {
                 ChatPanelItem.LOG -> return // the log is read, not pressed
@@ -18708,6 +18744,11 @@ class QuestVrActivity : Activity() {
         // the teardown (M6 step 115, the send-names rule).
         objectsOpen = false
         objectsPage = 0
+        // The chat view's scrollback page goes with it (M6
+        // step 156): the page is a view's position in this
+        // login's log, not the log, so it resets with the
+        // view — the next open starts on the newest page.
+        chatPage = 0
         // The Transactions ledger goes with it too (M6, step
         // 147) — it is a sub-view of the chat view, so it closes
         // with the chat panel; the ledger itself stands (the
@@ -19123,6 +19164,11 @@ class QuestVrActivity : Activity() {
             keyboardField = null
             keyboard.reset()
             chatLog = chatLog.markRead()
+            // The scrollback page resets with the read mark
+            // (M6 step 156): opening the view shows the
+            // newest page, never the page the wearer left
+            // behind on the last open.
+            chatPage = 0
             panelController?.show()
             runOnUiThread { renderStatus() }
         }
@@ -20811,6 +20857,11 @@ class QuestVrActivity : Activity() {
                         chatLog = restoredChatLog(
                             loadChatLogExternal(viewerSession?.agentUuid),
                         )
+                        // The scrollback page goes with the log
+                        // (M6 step 156): a restored log is a new
+                        // conversation's history, and the view
+                        // opens on its newest page.
+                        chatPage = 0
                         // The IM log goes with it (M6 chat, step
                         // 3): same fresh-conversation rule, one
                         // thread per correspondent.
@@ -21341,6 +21392,11 @@ class QuestVrActivity : Activity() {
                         chatOpen = false
                         radarOpen = false
                         radarStatus = ""
+                        // The scrollback page goes with the chat
+                        // view (M6 step 156) — the draft clears
+                        // with the log, and the page clears with
+                        // the view.
+                        chatPage = 0
                         // The objects list goes with it too (M6
                         // step 141) — it is a view of the old
                         // region's objects, so it closes with the

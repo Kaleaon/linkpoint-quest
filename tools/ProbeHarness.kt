@@ -1141,8 +1141,15 @@ import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatPanelToggle
+import app.linkpoint.quest.xr.ChatScrollbackItem
 import app.linkpoint.quest.xr.ChatSend
+import app.linkpoint.quest.xr.CHAT_SCROLLBACK_PAGE_LINES
 import app.linkpoint.quest.xr.VrChatLog
+import app.linkpoint.quest.xr.chatPageCount
+import app.linkpoint.quest.xr.chatPageDown
+import app.linkpoint.quest.xr.chatPageLabel
+import app.linkpoint.quest.xr.chatPageRows
+import app.linkpoint.quest.xr.chatPageUp
 import app.linkpoint.quest.xr.panelLines
 import app.linkpoint.quest.xr.renderChatPanelPixels
 import app.linkpoint.quest.xr.SCRIPT_DIALOG_BUTTON_MESSAGE_LINES
@@ -38085,6 +38092,185 @@ fun main(args: Array<String>) {
         !full.contentEquals(baseOff) && !full.contentEquals(everyoneOff) &&
             !full.contentEquals(groupOff) && !baseOff.contentEquals(everyoneOff) &&
             !baseOff.contentEquals(groupOff) && !everyoneOff.contentEquals(groupOff)
+    }
+
+    // --- 210. M6, step 156 — chat log scrollback from VR
+    // (docs/M6-CHAT-SCROLLBACK.md): the chat view showed
+    // only the newest nine lines of a fifty-line log, so a
+    // busy region's earlier lines were unreachable. The log
+    // pages in eights now, page 0 the newest, and the ninth
+    // row carries the paging row — PREV / NEXT + the PAGE
+    // n/m label — instead of a ninth line. The IM thread
+    // view and the group session view share the renderer
+    // but keep their nine lines and no paging row until
+    // their own steps adopt it.
+    fun twelveLineLog(): VrChatLog {
+        var log = VrChatLog.EMPTY
+        repeat(12) { i ->
+            log = log.appendIncoming(chatIncoming("Pyn", chatOther, 1, "line $i"), chatOwn)
+        }
+        return log
+    }
+    check("chatPageCount counts eight lines a page, at least one") {
+        chatPageCount(0) == 1 && chatPageCount(1) == 1 && chatPageCount(8) == 1 &&
+            chatPageCount(9) == 2 && chatPageCount(16) == 2 && chatPageCount(17) == 3 &&
+            chatPageCount(50) == 7 && chatPageCount(-5) == 1 &&
+            CHAT_SCROLLBACK_PAGE_LINES == 8
+    }
+    check("chatPageRows slices from the newest, eight a page") {
+        val log = twelveLineLog()
+        val newest = chatPageRows(log.lines, 0)
+        val older = chatPageRows(log.lines, 1)
+        newest.size == 8 && newest.first().text == "line 4" && newest.last().text == "line 11" &&
+            older.size == 4 && older.first().text == "line 0" && older.last().text == "line 3" &&
+            chatPageRows(emptyList(), 0).isEmpty() &&
+            chatPageRows(log.lines, 0).none { it.text == "line 0" }
+    }
+    check("chatPageRows clamps a page past either end") {
+        val log = twelveLineLog()
+        val pastEnd = chatPageRows(log.lines, 99)
+        val beforeStart = chatPageRows(log.lines, -1)
+        pastEnd.size == 4 && pastEnd.first().text == "line 0" &&
+            beforeStart.size == 8 && beforeStart.first().text == "line 4"
+    }
+    check("chatPageUp and chatPageDown clamp at the ends") {
+        chatPageUp(0) == 0 && chatPageUp(1) == 0 && chatPageUp(5) == 4 &&
+            chatPageDown(0, 12) == 1 && chatPageDown(1, 12) == 1 &&
+            chatPageDown(0, 3) == 0 && chatPageDown(5, 50) == 6
+    }
+    check("chatPageLabel reads 1-based with the newest first") {
+        chatPageLabel(0, 6) == "PAGE 1/6" && chatPageLabel(5, 6) == "PAGE 6/6" &&
+            chatPageLabel(99, 2) == "PAGE 2/2" && chatPageLabel(-1, 2) == "PAGE 1/2" &&
+            chatPageLabel(0, 0) == "PAGE 1/1"
+    }
+    check("scrollback rects sit in the log area's ninth row, clear of the composer") {
+        val prev = ChatPanelLayout.scrollPrevButton
+        val next = ChatPanelLayout.scrollNextButton
+        val logArea = ChatPanelLayout.logArea
+        val composer = ChatPanelLayout.composerBox
+        val pitch = 0.0546875f
+        kotlin.math.abs((prev.y - logArea.y) - 8 * pitch) < 1e-4f &&
+            kotlin.math.abs(prev.h - pitch) < 1e-4f &&
+            prev.x == logArea.x && prev.w == ChatPanelLayout.inventoryButton.w &&
+            next.y == prev.y && next.h == prev.h && next.w == prev.w &&
+            kotlin.math.abs((next.x + next.w) - (logArea.x + logArea.w)) < 1e-3f &&
+            prev.x + prev.w < next.x &&
+            prev.y + prev.h <= composer.y
+    }
+    check("scrollbackItemAt hits the row's centres only while the log spans pages") {
+        val prev = ChatPanelLayout.scrollPrevButton
+        val next = ChatPanelLayout.scrollNextButton
+        ChatPanelLayout.scrollbackItemAt(
+            prev.x + prev.w / 2f, prev.y + prev.h / 2f, 6,
+        ) == ChatScrollbackItem.PREV &&
+            ChatPanelLayout.scrollbackItemAt(
+                next.x + next.w / 2f, next.y + next.h / 2f, 6,
+            ) == ChatScrollbackItem.NEXT &&
+            ChatPanelLayout.scrollbackItemAt(
+                prev.x + prev.w / 2f, prev.y + prev.h / 2f, 1,
+            ) == null &&
+            ChatPanelLayout.scrollbackItemAt(0.5f, 0.5586f, 6) == null &&
+            ChatPanelLayout.scrollbackItemAt(0.5f, 0.5f, 6) == null &&
+            ChatPanelLayout.scrollbackItemAt(Float.NaN, 0.5586f, 6) == null
+    }
+    check("chat panel render draws the paging row only past one page") {
+        val log = twelveLineLog()
+        val pageCount = chatPageCount(log.lines.size)
+        val on = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val onePage = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = 1, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val off = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = false,
+            ),
+            1024, 512,
+        )
+        !on.contentEquals(onePage) && !on.contentEquals(off)
+    }
+    check("chat panel render dims PREV on the newest page and NEXT on the oldest") {
+        val log = twelveLineLog()
+        val pageCount = chatPageCount(log.lines.size)
+        val newest = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val oldest = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 1), page = 1,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ChatPanelLayout.scrollPrevButton, 1024, 512)
+        val (nx, ny, _, _) = formRectPx(ChatPanelLayout.scrollNextButton, 1024, 512)
+        formIs(formPx(newest, 1024, px + 3, py + 2), 24, 90, 84) &&
+            formIs(formPx(newest, 1024, nx + 3, ny + 2), 45, 212, 191) &&
+            formIs(formPx(oldest, 1024, px + 3, py + 2), 45, 212, 191) &&
+            formIs(formPx(oldest, 1024, nx + 3, ny + 2), 24, 90, 84)
+    }
+    check("chat panel render draws the page label between the paging buttons") {
+        val log = twelveLineLog()
+        val pageCount = chatPageCount(log.lines.size)
+        val on = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val onePage = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = 1, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        // The label band: between the two buttons, on the
+        // paging row (y 272..300 at 512 tall).
+        formCount(on, 1024, 288, 272, 448, 28, 203, 213, 225) > 0 &&
+            formCount(onePage, 1024, 288, 272, 448, 28, 203, 213, 225) == 0
+    }
+    check("chat panel render shows at most eight lines on a scrollback page") {
+        val log = twelveLineLog()
+        val pageCount = chatPageCount(log.lines.size)
+        val page = renderChatPanelPixels(
+            ChatPanelState(
+                lines = chatPageRows(log.lines, 0), page = 0,
+                pageCount = pageCount, showScrollback = true,
+            ),
+            1024, 512,
+        )
+        // The ninth row (y 272..300) carries the paging row,
+        // whose label is LABEL_TEXT and whose buttons are
+        // fills + dark text — no VALUE_TEXT line may draw
+        // there on a scrollback page.
+        formCount(page, 1024, 48, 272, 928, 28, 235, 240, 245) == 0
+    }
+    check("chat panel render keeps nine lines when scrollback is off") {
+        val log = twelveLineLog()
+        val nine = renderChatPanelPixels(
+            ChatPanelState(lines = log.panelLines()),
+            1024, 512,
+        )
+        // The ninth line draws in the ninth row when no
+        // paging row takes it — the thread / session views
+        // render exactly as before.
+        formCount(nine, 1024, 48, 272, 928, 28, 235, 240, 245) > 0
     }
 
     println()

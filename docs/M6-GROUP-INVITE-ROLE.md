@@ -1,6 +1,6 @@
 # M6 step 152 — pick a starting role for a group invite from VR
 
-Dec 9, 2026 (remote TBD). The named later chunk from
+Dec 9, 2026 (remote 1a09eb13083508cc4c126f8cc7ef0a02f19068ac). The named later chunk from
 docs/M6-GROUP-INVITE-SEND.md ("What is NOT here"): the
 step-151 invite carried the base's default role (Everyone,
 the zero UUID) because the shell had nowhere to pick one.

@@ -529,6 +529,7 @@ import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_SEARCHING
 import app.linkpoint.quest.xr.FriendAddReply
 import app.linkpoint.quest.xr.FriendAddSearch
+import app.linkpoint.quest.xr.GroupInviteRolePending
 import app.linkpoint.quest.xr.GroupInviteSearch
 import app.linkpoint.quest.xr.GroupInviteSent
 import app.linkpoint.quest.xr.exactPeopleMatch
@@ -540,6 +541,8 @@ import app.linkpoint.quest.xr.groupInviteInvitingLine
 import app.linkpoint.quest.xr.groupInviteResponseMatches
 import app.linkpoint.quest.xr.groupInviteSentLine
 import app.linkpoint.quest.xr.groupInviteTimedOut
+import app.linkpoint.quest.xr.inviteRoleIsDefault
+import app.linkpoint.quest.xr.inviteRoleLine
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendRightsDraft
 import app.linkpoint.quest.xr.FriendRightsPanelHit
@@ -37625,6 +37628,109 @@ fun main(args: Array<String>) {
             formCount(member, 1024, 656, 340, 32, 32, 94, 234, 212) == 0 &&
             formCount(roles, 1024, 656, 340, 32, 32, 45, 212, 191) == 0 &&
             formCount(roles, 1024, 656, 340, 32, 32, 94, 234, 212) == 0
+    }
+
+    // --- 206. M6, step 152 — pick a starting role for a group
+    // invite from VR (docs/M6-GROUP-INVITE-ROLE.md): the
+    // step-151 invite carried the base's default role
+    // (Everyone) because the shell had nowhere to pick one;
+    // now the name resolves first and the wearer picks the
+    // role the invite carries, on the step-72 role picker's
+    // shape — the group's roles, nine a page, a tap sending
+    // the invite with that role's id. The Everyone role
+    // rides the GroupRoleDataReply like any other, so the
+    // picker needs no synthetic default row, and no new wire
+    // rides this step: the InviteGroupRequest (Low 349)
+    // already carried the role.
+    check("invite role pending carries the group, the invitee and the name the picker titles itself with") {
+        val pending = GroupInviteRolePending(leaveGroupA, chatOther, "Pyn Resident")
+        pending.groupId == leaveGroupA && pending.inviteeId == chatOther &&
+            pending.inviteeName == "Pyn Resident"
+    }
+    check("inviteRoleLine is the role's own line, never an (IN ROLE) mark") {
+        val officer = GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5)
+        inviteRoleLine(officer) == "Officers - Officer (5)" &&
+            inviteRoleLine(officer) == officer.rowLine() &&
+            roleAssignLine(officer, true) == "Officers - Officer (5) (IN ROLE)"
+    }
+    check("inviteRoleIsDefault names the Everyone role, the zero UUID, and nothing else") {
+        inviteRoleIsDefault(UUID(0, 0)) && !inviteRoleIsDefault(roleA)
+    }
+    check("invite picker title names the invitee, with the count and the page") {
+        rolesForTitle("Pyn", 2, 2, 0, 1) == "ROLES FOR PYN (2)" &&
+            rolesForTitle("Pyn", 2, 300, 0, 1) == "ROLES FOR PYN (2 OF 300)" &&
+            rolesForTitle("Pyn", 9, 9, 1, 2) == "ROLES FOR PYN (9) (2/2)"
+    }
+    check("inviteToGroup sends the picked role id in the InviteGroupRequest body") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.inviteToGroup(leaveGroupA, chatOther, roleA)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.InviteGroupRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 81 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == leaveGroupA && r?.u8() == 1 && r?.uuid() == chatOther &&
+            r?.uuid() == roleA && r?.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("invite role picker renders the roles' own lines, with no (IN ROLE) mark") {
+        val roles = listOf(
+            GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5),
+            GroupRoleRow(roleB, "Members", "", "", 12),
+        )
+        val invite = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.INVITE_ROLES, roles = roles,
+                rolesForName = "Pyn", listedCount = 2, totalCount = 2,
+                rolesHasList = true,
+            ), 1024, 512,
+        )
+        val assigned = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, roles = roles,
+                assignedRoleIds = setOf(roleA), rolesForName = "Pyn",
+                listedCount = 2, totalCount = 2, rolesHasList = true,
+            ), 1024, 512,
+        )
+        val unassigned = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, roles = roles,
+                rolesForName = "Pyn", listedCount = 2, totalCount = 2,
+                rolesHasList = true,
+            ), 1024, 512,
+        )
+        invite.size == 1024 * 512 * 4 && !invite.contentEquals(assigned) &&
+            invite.contentEquals(unassigned)
+    }
+    check("invite role picker reads LOADING... before the reply and NO ROLES YET on an empty list") {
+        val loading = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.INVITE_ROLES, rolesForName = "Pyn",
+                rolesHasList = false,
+            ), 1024, 512,
+        )
+        val empty = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.INVITE_ROLES, rolesForName = "Pyn",
+                rolesHasList = true,
+            ), 1024, 512,
+        )
+        val roles = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.INVITE_ROLES,
+                roles = listOf(GroupRoleRow(roleA, "Officers", "Officer", "Runs things.", 5)),
+                rolesForName = "Pyn", listedCount = 1, totalCount = 1,
+                rolesHasList = true,
+            ), 1024, 512,
+        )
+        loading.size == 1024 * 512 * 4 && empty.size == 1024 * 512 * 4 &&
+            !loading.contentEquals(empty) && !loading.contentEquals(roles) &&
+            !empty.contentEquals(roles)
     }
 
     println()

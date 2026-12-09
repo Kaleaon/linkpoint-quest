@@ -339,6 +339,7 @@ import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.GROUP_INVITE_STATUS_SEARCHING
 import app.linkpoint.quest.xr.GroupInviteReply
+import app.linkpoint.quest.xr.GroupInviteRolePending
 import app.linkpoint.quest.xr.GroupInviteSearch
 import app.linkpoint.quest.xr.GroupInviteSent
 import app.linkpoint.quest.xr.groupInviteInvitingLine
@@ -2185,12 +2186,14 @@ class QuestVrActivity : Activity() {
      * starts blank); DONE returns with the draft standing;
      * the second INVITE tap resolves the name — from the
      * display-name cache at once, or over a people-directory
-     * search — and invites with the base's default role
-     * (Everyone). Closing the members list (BACK, or the
+     * search — and opens the role picker (M6 step 152), which
+     * sends the invite with the picked role (the Everyone
+     * role is the base's default, the zero UUID, for a wearer
+     * who picks it). Closing the members list (BACK, or the
      * chat panel) disarms it and clears the draft, the
-     * search, the reply, the sent invite and the response,
-     * so a standing name can never fire later by surprise; a
-     * fresh login clears it too.
+     * search, the reply, the sent invite, the response and
+     * the picker, so a standing name can never fire later by
+     * surprise; a fresh login clears it too.
      */
     private var groupInviteArmed: Boolean = false
     private var groupInviteDraft: String = ""
@@ -2203,6 +2206,18 @@ class QuestVrActivity : Activity() {
     private var groupInviteSent: GroupInviteSent? = null
     @Volatile
     private var groupInviteResponse: Incoming.GroupInviteResponse? = null
+    /**
+     * The invite's starting-role picker (M6 step 152 —
+     * docs/M6-GROUP-INVITE-ROLE.md): the invitee whose name
+     * resolved, waiting on the role the invite carries, plus
+     * the picker's page. Loop-thread only, like the invite
+     * arm — the picker opens on the loop thread (the cache
+     * hit, or the frame tick applying the search reply) and
+     * closes there (a role tapped, BACK, or any invite-flow
+     * clear), so one write swaps the whole value.
+     */
+    private var groupInviteRolePending: GroupInviteRolePending? = null
+    private var groupInviteRolePage: Int = 0
 
     /**
      * The group roles this login (M6, step 70 —
@@ -5595,6 +5610,33 @@ class QuestVrActivity : Activity() {
                             else "EJECT",
                         ejectLit = memberEject.armed && memberEject.pendingGroupId == groupId && memberEject.pendingMemberId == openMember.id,
                     )
+                } else if (groupInviteRolePending != null && groupInviteRolePending?.groupId == groupId) {
+                    // The invite's role picker (M6, step 152): the
+                    // group's roles for the invitee, nine a page,
+                    // with no "(IN ROLE)" marks — the list is read
+                    // from the live roles store each frame, so a
+                    // reply landing while the picker is open fills
+                    // it the same frame. A picker for another group
+                    // never renders here: the pending value carries
+                    // its group, and the list branch below clears
+                    // it when it does not match this view's group.
+                    val pending = groupInviteRolePending!!
+                    val rolesListed = groupRoles.listedRoles(groupId)
+                    val rolesCount = rolesPageCount(rolesListed)
+                    val pickerPage = groupInviteRolePage.coerceIn(0, rolesCount - 1)
+                    GroupMembersPanelState(
+                        mode = GroupMembersPanelMode.INVITE_ROLES,
+                        roles = rolesPageRows(rolesListed, pickerPage),
+                        rolesForName = pending.inviteeName,
+                        listedCount = rolesListed.size,
+                        totalCount = groupRoles.roleCount(groupId),
+                        rolesPage = pickerPage,
+                        rolesPageCount = rolesCount,
+                        rolesHasList = groupRoles.hasList(groupId),
+                        hover = hover,
+                        status = membersStatus,
+                        statusError = membersStatusError,
+                    )
                 } else {
                     // The member left the store under its
                     // detail — or under its picker — so the
@@ -5603,6 +5645,16 @@ class QuestVrActivity : Activity() {
                     if (rolesAssignOpen) {
                         rolesAssignOpen = false
                         rolesAssignPage = 0
+                    }
+                    // The invite's role picker for another group
+                    // (M6, step 152) never renders here: its group
+                    // rides the pending value, and a pending value
+                    // for a group this view does not show clears
+                    // with the list, so it can never invite into
+                    // the wrong group.
+                    if (groupInviteRolePending != null && groupInviteRolePending?.groupId != groupId) {
+                        groupInviteRolePending = null
+                        groupInviteRolePage = 0
                     }
                     GroupMembersPanelState(
                         mode = GroupMembersPanelMode.LIST,
@@ -8875,6 +8927,52 @@ class QuestVrActivity : Activity() {
                                 is MemberEjectTap.Confirm -> ejectMember(groupId, openMember.id, openMember.displayName)
                             }
                         }
+                    }
+                }
+            } else if (groupInviteRolePending != null) {
+                // The invite's role picker (M6, step 152): rows
+                // pick the starting role and send the invite with
+                // it, PREV / NEXT page, BACK abandons the invite
+                // with no send. The pending value carries its
+                // group, so a picker for another group clears
+                // instead of inviting into it — the tap is the
+                // fallback's, never a send to nowhere.
+                val pending = groupInviteRolePending!!
+                if (pending.groupId != groupId) {
+                    groupInviteRolePending = null
+                    groupInviteRolePage = 0
+                    return
+                }
+                when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
+                    null -> return
+                    GroupMembersPanelHit.Invite -> {
+                        // INVITE (M6 step 151): inert here — the
+                        // picker has no invite; the button draws
+                        // only on the list, and a tap on its rect
+                        // while the picker is open opens nothing.
+                    }
+                    GroupMembersPanelHit.Back -> {
+                        // BACK to the member list — the invite is
+                        // abandoned with no send, so a standing
+                        // pending invitee can never fire later by
+                        // surprise.
+                        groupInviteRolePending = null
+                        groupInviteRolePage = 0
+                        membersStatus = ""
+                    }
+                    GroupMembersPanelHit.Prev -> {
+                        if (groupInviteRolePage > 0) groupInviteRolePage--
+                    }
+                    GroupMembersPanelHit.Next -> {
+                        val rolesListed = groupRoles.listedRoles(groupId)
+                        val count = rolesPageCount(rolesListed)
+                        if (groupInviteRolePage < count - 1) groupInviteRolePage++
+                    }
+                    is GroupMembersPanelHit.Row -> {
+                        val rolesListed = groupRoles.listedRoles(groupId)
+                        val rows = rolesPageRows(rolesListed, groupInviteRolePage)
+                        val row = rows.getOrNull(hit.index) ?: return
+                        inviteToGroupId(pending.groupId, pending.inviteeId, row.id)
                     }
                 }
             } else {
@@ -13838,7 +13936,7 @@ class QuestVrActivity : Activity() {
                     }
                     membersStatusError = true
                 } else {
-                    inviteToGroupId(groupId, match)
+                    openInviteRolePicker(groupId, match, reply.name)
                 }
             }
             return
@@ -14926,6 +15024,8 @@ class QuestVrActivity : Activity() {
         groupInviteReply = null
         groupInviteSent = null
         groupInviteResponse = null
+        groupInviteRolePending = null
+        groupInviteRolePage = 0
     }
 
     /**
@@ -15029,18 +15129,18 @@ class QuestVrActivity : Activity() {
      * invite already in flight makes the tap inert (the
      * button stays lit while either runs). A name the shell
      * already knows — one id in the display-name cache
-     * carrying it — invites at once, no search; otherwise
-     * the people-directory search goes out (a reliable
-     * DirFindQuery, flags PEOPLE = 1) and the reply lands
-     * on the onPeopleSearchResults listener, which stashes
-     * the exact match for the frame tick to invite. A search
-     * that never went out ("NOT CONNECTED") stays armed
-     * with the draft standing, so the wearer retries; a
-     * search that went out disarms and clears the draft —
-     * the name rides in the pending search now, with the
-     * group beside it. No group open invites nobody: the
-     * view fell back, and the tap is the fallback's, never a
-     * send to nowhere.
+     * carrying it — opens the role picker at once, no search
+     * (M6 step 152); otherwise the people-directory search
+     * goes out (a reliable DirFindQuery, flags PEOPLE = 1)
+     * and the reply lands on the onPeopleSearchResults
+     * listener, which stashes the exact match for the frame
+     * tick to pick a role for. A search that never went out
+     * ("NOT CONNECTED") stays armed with the draft standing,
+     * so the wearer retries; a search that went out disarms
+     * and clears the draft — the name rides in the pending
+     * search now, with the group beside it. No group open
+     * invites nobody: the view fell back, and the tap is the
+     * fallback's, never a send to nowhere.
      */
     private fun searchGroupInviteeByName() {
         val groupId = membersGroupId ?: return
@@ -15054,7 +15154,7 @@ class QuestVrActivity : Activity() {
         val names = regionConnect?.displayNames?.names ?: emptyMap()
         val cached = friendAddCachedId(name, names)
         if (cached != null) {
-            inviteToGroupId(groupId, cached)
+            openInviteRolePicker(groupId, cached, names[cached] ?: name)
             return
         }
         val queryId = regionConnect?.searchPeopleByName(name)
@@ -15079,14 +15179,17 @@ class QuestVrActivity : Activity() {
      * MEMBER" — the listed join; the list can be partial
      * past 255 members, so an unlisted member's invite
      * still goes out and the grid's answer is the authority
-     * for them — and the invite goes out with the base's
-     * default role (Everyone) through the region connect's
-     * `inviteToGroup` (a reliable InviteGroupRequest, Low
-     * 349). A send with nowhere to go stays legible —
-     * "CANNOT INVITE YOURSELF" for ourselves, "NOT
-     * CONNECTED" otherwise — and never reads as invited; a
-     * failed send stays armed with the draft standing, so
-     * the wearer taps INVITE again to retry. A sent invite
+     * for them — and the invite goes out with [roleId]
+     * through the region connect's `inviteToGroup` (a
+     * reliable InviteGroupRequest, Low 349; the base's
+     * default role, Everyone, is the zero UUID — M6 step
+     * 152 picks it on the role picker). A send with nowhere
+     * to go stays legible — "CANNOT INVITE YOURSELF" for
+     * ourselves, "NOT CONNECTED" otherwise — and never reads
+     * as invited; a failed send stays armed with the draft
+     * standing, so the wearer taps INVITE again to retry —
+     * and the picker stays open, so the wearer taps the role
+     * again instead of retyping the name. A sent invite
      * disarms the flow, clears the draft, records the invite
      * in flight, and says "INVITING <name>..." — the grid's
      * InviteGroupResponse answers it, and the frame tick
@@ -15094,12 +15197,12 @@ class QuestVrActivity : Activity() {
      * rides the circuit's thread-safe `send`, so the loop
      * thread may call it.
      */
-    private fun inviteToGroupId(groupId: UUID, toId: UUID) {
+    private fun inviteToGroupId(groupId: UUID, toId: UUID, roleId: UUID = UUID(0, 0)) {
         if (groupMembers.member(groupId, toId) != null) {
             membersStatus = "ALREADY A MEMBER"
             membersStatusError = true
         } else {
-            val sent = regionConnect?.inviteToGroup(groupId, toId) ?: false
+            val sent = regionConnect?.inviteToGroup(groupId, toId, roleId) ?: false
             if (!sent) {
                 membersStatus = if (toId == viewerSession?.agentUuid) {
                     "CANNOT INVITE YOURSELF"
@@ -15115,7 +15218,46 @@ class QuestVrActivity : Activity() {
             membersStatus = groupInviteInvitingLine(name)
             membersStatusError = false
         }
+        groupInviteRolePending = null
+        groupInviteRolePage = 0
         clearGroupInviteArmed()
+    }
+
+    /**
+     * Opens the invite's starting-role picker for [inviteeId]
+     * (M6 step 152 — docs/M6-GROUP-INVITE-ROLE.md) — loop
+     * thread, from the name resolving (the display-name cache
+     * at once, or the frame tick applying the search reply).
+     * A resident already on the members list refuses with
+     * "ALREADY A MEMBER" and never reaches the picker — the
+     * step-151 refusal, at the open instead of the send — and
+     * the arm clears with it, the way the send-path refusal
+     * clears it. Otherwise the picker opens on the first page
+     * and the role list is asked for when the group has none
+     * (the roles view's dedup, [requestGroupRolesFor] — a
+     * group with a list opens straight onto it, so re-opening
+     * never re-asks); a send with nowhere to go (not
+     * connected) says so on the picker's status line, so
+     * opening the picker again retries it — a request that
+     * never went out never reads as a list still coming.
+     */
+    private fun openInviteRolePicker(groupId: UUID, inviteeId: UUID, inviteeName: String) {
+        if (groupMembers.member(groupId, inviteeId) != null) {
+            membersStatus = "ALREADY A MEMBER"
+            membersStatusError = true
+            clearGroupInviteArmed()
+            return
+        }
+        groupInviteRolePending = GroupInviteRolePending(groupId, inviteeId, inviteeName)
+        groupInviteRolePage = 0
+        membersStatus = ""
+        membersStatusError = false
+        clearGroupInviteArmed()
+        requestGroupRolesFor(groupId)
+        if (!groupRoles.hasList(groupId) && groupId !in rolesListsRequested) {
+            membersStatus = "COULD NOT LOAD"
+            membersStatusError = true
+        }
     }
 
     /**

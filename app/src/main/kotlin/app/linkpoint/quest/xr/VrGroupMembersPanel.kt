@@ -54,6 +54,11 @@ import kotlin.math.max
  * (GroupRoleChanges, Low 342); the picker reads
  * "(IN ROLE)" only for roles this login assigned, because
  * no wire reports the roles a member already holds.
+ * INVITE_ROLES picks the starting role for a group invite
+ * (M6, step 152 — docs/M6-GROUP-INVITE-ROLE.md): the same
+ * picker shape, naming the invitee instead of the member,
+ * a tap sending the invite with that role's id — the rows
+ * read the roles' own lines, with no "(IN ROLE)" mark.
  *
  * List state: a group whose reply has not landed reads
  * "LOADING..." while its request is out — the activity
@@ -68,11 +73,20 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** Which group-members view the panel shows — the member list, one member, or one member's role picker. */
+/** Which group-members view the panel shows — the member list, one member, one member's role picker, or one invitee's role picker. */
 enum class GroupMembersPanelMode {
     LIST,
     MEMBER,
     ROLES,
+    /**
+     * INVITE_ROLES (M6, step 152 — docs/M6-GROUP-INVITE-ROLE.md):
+     * the role picker for a group invite — the step-72 picker's
+     * shape, naming the invitee instead of the member, a tap
+     * sending the invite with that role's id instead of toggling
+     * an assignment. The rows read the roles' own lines, with no
+     * "(IN ROLE)" mark: nothing is assigned yet.
+     */
+    INVITE_ROLES,
 }
 
 /**
@@ -344,7 +358,10 @@ fun rolesForTitle(memberName: String, listedCount: Int, totalCount: Int?, page: 
  * under it. ROLES: the role picker for that member — one
  * row per role with " (IN ROLE)" on the roles this login
  * assigned, "LOADING..." while the reply is still on its
- * way, "NO ROLES YET" when the reply landed empty. A row
+ * way, "NO ROLES YET" when the reply landed empty. INVITE_ROLES
+ * (M6, step 152): the same picker for an invitee — the rows
+ * read the roles' own lines, with no "(IN ROLE)" mark, and a
+ * tap sends the invite with that role's id. A row
  * longer than the list area clips to its prefix; a status
  * longer than the panel clips to its centred prefix.
  */
@@ -364,11 +381,13 @@ fun renderGroupMembersPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    if (state.mode == GroupMembersPanelMode.ROLES) {
+    if (state.mode == GroupMembersPanelMode.ROLES || state.mode == GroupMembersPanelMode.INVITE_ROLES) {
         // Title, centred — with the member's name, the
         // count and the page, so the picker names whose
         // roles it lists and a partial list never reads as
-        // the whole group.
+        // the whole group. INVITE_ROLES (M6, step 152)
+        // names the invitee instead of the member — the
+        // title's shape is the same, only the name changes.
         val title = rolesForTitle(state.rolesForName, state.listedCount, state.totalCount, state.rolesPage, state.rolesPageCount)
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
@@ -381,7 +400,10 @@ fun renderGroupMembersPanelPixels(
         // member — or "LOADING..." while the reply is still
         // on its way, "NO ROLES YET" when the reply landed
         // empty. Every row draws bright: every row toggles
-        // the member in or out of the role.
+        // the member in or out of the role. INVITE_ROLES
+        // (M6, step 152) reads the roles' own lines
+        // instead, with no mark: nothing is assigned yet,
+        // and a tap sends the invite with that role's id.
         val (lx, ly, lw, lh) = intArrayOf(
             (ImPanelLayout.threadArea.x * width).toInt(),
             (ImPanelLayout.threadArea.y * height).toInt(),
@@ -404,9 +426,13 @@ fun renderGroupMembersPanelPixels(
             val shown = state.roles.take(GROUP_MEMBERS_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, role ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                val line = if (state.mode == GroupMembersPanelMode.INVITE_ROLES) {
+                    inviteRoleLine(role)
+                } else {
+                    roleAssignLine(role, role.id in state.assignedRoleIds)
+                }
                 drawText(
-                    pixels, width, height,
-                    roleAssignLine(role, role.id in state.assignedRoleIds).take(maxChars),
+                    pixels, width, height, line.take(maxChars),
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }

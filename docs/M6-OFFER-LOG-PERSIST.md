@@ -92,12 +92,11 @@ empty. Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   longer honor. The teleport-request log stays
   session-only with it, the same live shape the other way
   round.
-- No offer / friend / invite export: the logs live
-  on-device only, the same as the ledger's store and the
-  chat log's before steps 160/161. Exporting them is a
-  later chunk on the export model — and unlike chat there
-  is no flat-viewer export format for them to verify
-  against, so it waits on its own format decision.
+- No offer / friend / invite export: landed as step 174
+  (docs/M6-OFFER-EXPORT.md) — the export is the shell's
+  own format, modelled on the step-160/161 chat export,
+  since unlike chat there is no flat-viewer export format
+  for them to verify against.
 - No cross-account read: the key is this login's agent
   id, so another account's decisions can never ride along
   — the same rule the ledger, the mute cache and the chat

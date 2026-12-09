@@ -1,6 +1,6 @@
 # M6 step 177 — read an LSL script from the inventory view
 
-Dec 9, 2026 (remote —, to fill at landing). The one
+Dec 9, 2026 (remote e7f1cef980a5254d723c0e7575321e26efc3e19c). The one
 inventory kind no wear branch claimed after the notecard
 (step 176): a tap on a script row answered "NOT
 WEARABLE", while every other kind opened, wore, played

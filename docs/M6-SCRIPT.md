@@ -115,11 +115,6 @@ Quest.
   trunk's `saveTaskScript` two-step `UpdateScriptTask`
   capability — the flat viewer has it, the shell does
   not yet.
-- No running-state badge: the trunk's
-  `ScriptRunningReply` (Low 245) already feeds the
-  flat viewer's script-running states; the reader
-  shows the source only, never whether the script
-  runs.
 - No wire change, no trunk file changed: the fetch is
   the flat viewer's wire and no parser is vendored.
 - First run on a Quest.
@@ -151,5 +146,6 @@ run: exit 0, "M2 verify OK", first complete pass.
 ## Next
 
 Unlisted — a script row now opens its source instead of
-answering "NOT WEARABLE"; the next genuinely workable
-M6 piece is the next run's call.
+answering "NOT WEARABLE", and step 190 added the
+running-state badge for scripts inside objects; the next
+genuinely workable M6 piece is the next run's call.

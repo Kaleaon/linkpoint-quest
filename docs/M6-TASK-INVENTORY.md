@@ -113,10 +113,10 @@ in the saved output, plus the "M2 verify OK" tail.
 
 ## What is NOT here
 
-- The running-state badge on the script reader (the step-177 doc's named gap): the
-  wire exists (`GetScriptRunning`, Low 243) and this step supplies the object
-  context it needs, but the badge itself — plumbing objectId + itemId through
-  `openScript` and asking on open — is the next step, not this one.
+- The running-state badge on the script reader landed as step 190
+  (docs/M6-SCRIPT-RUNNING.md): the object context this step
+  supplies now feeds `openScript`'s objectId + itemId, and the
+  reader asks `GetScriptRunning` on open.
 - The script editor: it needs `UpdateScriptTask` (Low 337, already in the seam) and
   a composer for LSL text; this step only opens scripts read-only.
 - Texture and sound previews from the contents view: a texture or a sound row

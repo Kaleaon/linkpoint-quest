@@ -27,6 +27,7 @@ import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MediaPlayback
+import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.model.ObjectPayPrice
@@ -159,8 +160,14 @@ import app.linkpoint.quest.xr.AudioSettingsItem
 import app.linkpoint.quest.xr.AudioSettingsPanelLayout
 import app.linkpoint.quest.xr.AudioSettingsPanelState
 import app.linkpoint.quest.xr.VrAudioSettings
+import app.linkpoint.quest.xr.UserMediaControl
+import app.linkpoint.quest.xr.mediaControlToggle
+import app.linkpoint.quest.xr.mediaEffectivelyPlaying
+import app.linkpoint.quest.xr.mediaRowActionLabel
+import app.linkpoint.quest.xr.mediaRowStatus
 import app.linkpoint.quest.xr.parcelMusicPlan
 import app.linkpoint.quest.xr.parcelMusicStatusLine
+import app.linkpoint.quest.xr.playableParcelMedia
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
@@ -5657,6 +5664,19 @@ class QuestVrActivity : Activity() {
     /** The seek clock the parcel-music plan carries between frames — the flat player's `lastSeek`. */
     private var parcelMusicLastSeekSeconds: Float = Float.NaN
 
+    /**
+     * The wearer's local play override for the parcel
+     * media (M6 step 186 — docs/M6-MEDIA-PLAY.md):
+     * FOLLOW until the wearer taps PLAY / PAUSE on the
+     * MEDIA row. The media the override was set
+     * against rides beside it, so a new parcel's media
+     * — or the same parcel's new media — drops the
+     * override back to FOLLOW instead of inheriting
+     * the last parcel's tap.
+     */
+    private var userMediaControl: UserMediaControl = UserMediaControl.FOLLOW
+    private var lastParcelMediaForControl: ParcelMedia? = null
+
     private fun parcelMusicPlayer(): ParcelMusicPlayer {
         val existing = parcelMusicPlayer
         if (existing != null) return existing
@@ -5673,18 +5693,26 @@ class QuestVrActivity : Activity() {
      * disconnected shell plans silence, so a stale
      * stream never plays past its region. The seek clock
      * rides here, beside the player, so the frame's plan
-     * is the only writer.
+     * is the only writer. The wearer's media override
+     * (M6 step 186) resets to FOLLOW when the media
+     * itself changes — the connect already resets the
+     * playback on a media URL change, and the override
+     * follows the same rule.
      */
     private fun applyParcelMusic() {
         val rc = regionConnect
         val connected = rc?.state == RegionConnectState.CONNECTED
+        if (rc?.parcelMedia != lastParcelMediaForControl) {
+            lastParcelMediaForControl = rc?.parcelMedia
+            userMediaControl = UserMediaControl.FOLLOW
+        }
         val result = parcelMusicPlan(
             connected = connected,
             settings = audioSettings,
             parcel = rc?.parcelInfo,
             media = rc?.parcelMedia,
             playback = rc?.mediaPlayback ?: MediaPlayback(),
-            userMediaPlay = false,
+            userMediaControl = userMediaControl,
             lastSeekSeconds = parcelMusicLastSeekSeconds,
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
@@ -5696,9 +5724,14 @@ class QuestVrActivity : Activity() {
      * — the region-change / fresh-login / Exit VR shape:
      * the old parcel's stream never follows the wearer
      * into a new region, and the player re-fills from the
-     * new region's ParcelProperties event.
+     * new region's ParcelProperties event. The wearer's
+     * media override dies with it (M6 step 186): a new
+     * region's media starts under the simulator's
+     * command, never pre-paused by the last region's tap.
      */
     private fun stopParcelMusic() {
+        userMediaControl = UserMediaControl.FOLLOW
+        lastParcelMediaForControl = null
         parcelMusicPlayer?.stop()
     }
 
@@ -6098,6 +6131,21 @@ class QuestVrActivity : Activity() {
                     audioSettings.musicOn,
                     regionConnect?.parcelInfo?.musicUrl,
                     parcelMusicPlayer?.musicStatus?.name ?: "IDLE",
+                ),
+                // The MEDIA row's description + action (M6
+                // step 186): the parcel media's live state
+                // word and its PLAY / PAUSE, from the same
+                // feed the plan reads — the row and the
+                // player can never disagree about the media.
+                mediaStatus = mediaRowStatus(
+                    regionConnect?.parcelMedia,
+                    regionConnect?.mediaPlayback ?: MediaPlayback(),
+                    userMediaControl,
+                ),
+                mediaAction = mediaRowActionLabel(
+                    regionConnect?.parcelMedia,
+                    regionConnect?.mediaPlayback ?: MediaPlayback(),
+                    userMediaControl,
                 ),
             )
             val cached = lastSoundPixels
@@ -13166,6 +13214,35 @@ class QuestVrActivity : Activity() {
             if (item == AudioSettingsItem.DONE) {
                 soundOpen = false
                 soundStatus = ""
+                return
+            }
+            if (item == AudioSettingsItem.MEDIA) {
+                // The MEDIA row (M6 step 186): the wearer's
+                // local play override for the parcel media.
+                // No playable media, or music off, refuses
+                // on the view's status line — the row never
+                // promises a play it cannot start.
+                val media = regionConnect?.parcelMedia
+                val playback = regionConnect?.mediaPlayback ?: MediaPlayback()
+                val audio = playableParcelMedia(media)
+                if (audio == null) {
+                    soundStatus = if (media == null || media.isAudioOnly) "NO MEDIA" else "VIDEO - NOT PLAYED"
+                    soundStatusError = true
+                    return
+                }
+                if (!audioSettings.musicOn) {
+                    soundStatus = "MUSIC OFF"
+                    soundStatusError = true
+                    return
+                }
+                userMediaControl = mediaControlToggle(
+                    userMediaControl,
+                    mediaEffectivelyPlaying(media, playback, userMediaControl),
+                )
+                applyParcelMusic()
+                val playing = mediaEffectivelyPlaying(media, playback, userMediaControl)
+                soundStatus = "MEDIA ${if (playing) "PLAYING" else "PAUSED"}"
+                soundStatusError = false
                 return
             }
             val before = audioSettings

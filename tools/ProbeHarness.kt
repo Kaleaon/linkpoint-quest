@@ -388,8 +388,15 @@ import app.linkpoint.quest.xr.mediaType
 import app.linkpoint.quest.xr.parcelInfoOfEvent
 import app.linkpoint.quest.xr.parcelMediaOf
 import app.linkpoint.quest.xr.parcelMediaOfUpdate
+import app.linkpoint.quest.xr.UserMediaControl
+import app.linkpoint.quest.xr.mediaControlToggle
+import app.linkpoint.quest.xr.mediaEffectivelyPlaying
+import app.linkpoint.quest.xr.mediaRowActionLabel
+import app.linkpoint.quest.xr.mediaRowStatus
+import app.linkpoint.quest.xr.mediaWantedByControl
 import app.linkpoint.quest.xr.parcelMusicPlan
 import app.linkpoint.quest.xr.parcelMusicStatusLine
+import app.linkpoint.quest.xr.playableParcelMedia
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
@@ -43346,38 +43353,38 @@ fun main(args: Array<String>) {
             !applyMediaCommand(playing, 4L, 0f).unload
     }
     check("parcel music plan: disconnected plans silence, the URLs released not held") {
-        val result = parcelMusicPlan(false, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(), false, Float.NaN)
+        val result = parcelMusicPlan(false, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(), UserMediaControl.FOLLOW, Float.NaN)
         result.plan.music.url == null && !result.plan.music.play &&
             result.plan.media.url == null && !result.plan.media.play && result.plan.mediaSeekMs == null
     }
     check("parcel music plan: connected with music on plays the stream at the music volume, the media offered but not playing") {
-        val result = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(), false, Float.NaN)
+        val result = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(), UserMediaControl.FOLLOW, Float.NaN)
         result.plan.music.url == parcelMusicUrl && result.plan.music.play && result.plan.music.loop &&
             result.plan.music.volume == 0.6f &&
             result.plan.media.url == parcelMediaUrl && !result.plan.media.play && result.plan.media.loop
     }
     check("parcel music plan: a playing command plays the audio media, a video media never plays") {
         val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
-        val audio = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, false, Float.NaN)
+        val audio = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, UserMediaControl.FOLLOW, Float.NaN)
         audio.plan.media.play && audio.plan.media.url == parcelMediaUrl &&
             audio.plan.mediaSeekMs == 12500 && audio.lastSeekSeconds == 12.5f
         val video = ParcelMedia("http://example.com/video.mp4", parcelMediaId, false, "video/mp4", "", 0, 0, false)
-        val videoPlan = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, video, playing, false, Float.NaN)
+        val videoPlan = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, video, playing, UserMediaControl.FOLLOW, Float.NaN)
         videoPlan.plan.media.url == null && !videoPlan.plan.media.play && videoPlan.plan.mediaSeekMs == null
     }
     check("parcel music plan: music off releases both streams") {
         val off = VrAudioSettings.DEFAULT.withMusicOn(false)
-        val result = parcelMusicPlan(true, off, parcelInfoFull, parcelMediaAudio, MediaPlayback(), false, Float.NaN)
+        val result = parcelMusicPlan(true, off, parcelInfoFull, parcelMediaAudio, MediaPlayback(), UserMediaControl.FOLLOW, Float.NaN)
         result.plan.music.url == null && !result.plan.music.play &&
             result.plan.media.url == null && !result.plan.media.play &&
             result.plan.mediaSeekMs == null && result.lastSeekSeconds == 0f
     }
     check("parcel music plan: a seek fires once per distinct time, never at zero, never twice") {
         val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
-        val first = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, false, Float.NaN)
-        val second = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, false, first.lastSeekSeconds)
+        val first = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, UserMediaControl.FOLLOW, Float.NaN)
+        val second = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, UserMediaControl.FOLLOW, first.lastSeekSeconds)
         first.plan.mediaSeekMs == 12500 && second.plan.mediaSeekMs == null &&
-            parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(MediaState.PLAYING, 0f, false), false, Float.NaN).plan.mediaSeekMs == null
+            parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(MediaState.PLAYING, 0f, false), UserMediaControl.FOLLOW, Float.NaN).plan.mediaSeekMs == null
     }
     check("parcel music status line names off, no stream, and each player state") {
         parcelMusicStatusLine(false, parcelMusicUrl, "PLAYING") == "MUSIC OFF" &&
@@ -43441,6 +43448,99 @@ fun main(args: Array<String>) {
         // "PARCEL STREAM" (13 chars) reaches past x 204; "PLAYING" (7 chars) does not.
         formCount(idle, 1024, 204, 294, 72, 14, 203, 213, 225) > 0 &&
             formCount(playing, 1024, 204, 294, 72, 14, 203, 213, 225) == 0
+    }
+
+    // --- 240. M6, user play for parcel media from VR, step 186
+    // (docs/M6-MEDIA-PLAY.md): the MEDIA row on the sound
+    // view — the wearer's local play override for the
+    // parcel media (FOLLOW / PLAY / PAUSE) riding the
+    // step-185 plan, the row naming the media state and
+    // carrying PLAY / PAUSE at its right edge while
+    // audio media stands. The activity wiring (the tap
+    // dispatch, the override reset on a media change /
+    // region change / fresh login / Exit VR) is covered
+    // by the Android compile, not the harness — the
+    // harness owns the control, the plan, the row
+    // words, the layout, the hit test and the pixels.
+    val videoMedia = ParcelMedia("http://example.com/video.mp4", parcelMediaId, false, "video/mp4", "", 0, 0, false)
+    check("playable parcel media: audio with a URL stands, video / a page / a blank URL / nothing does not") {
+        playableParcelMedia(parcelMediaAudio) == parcelMediaAudio &&
+            playableParcelMedia(videoMedia) == null &&
+            playableParcelMedia(ParcelMedia("", parcelMediaId, false, "audio/mpeg", "", 0, 0, false)) == null &&
+            playableParcelMedia(null) == null
+    }
+    check("media control: FOLLOW asks the simulator, PLAY always wants it, PAUSE never does") {
+        mediaWantedByControl(UserMediaControl.FOLLOW, true) &&
+            !mediaWantedByControl(UserMediaControl.FOLLOW, false) &&
+            mediaWantedByControl(UserMediaControl.PLAY, false) &&
+            !mediaWantedByControl(UserMediaControl.PAUSE, true)
+    }
+    check("media control toggle: playing pauses, silent plays, from every state") {
+        mediaControlToggle(UserMediaControl.FOLLOW, true) == UserMediaControl.PAUSE &&
+            mediaControlToggle(UserMediaControl.FOLLOW, false) == UserMediaControl.PLAY &&
+            mediaControlToggle(UserMediaControl.PLAY, true) == UserMediaControl.PAUSE &&
+            mediaControlToggle(UserMediaControl.PAUSE, false) == UserMediaControl.PLAY
+    }
+    check("parcel music plan: the wearer's PLAY plays stopped media, PAUSE silences a playing command") {
+        val stopped = MediaPlayback(MediaState.STOPPED, 0f, false)
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
+        val byPlay = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, stopped, UserMediaControl.PLAY, Float.NaN)
+        byPlay.plan.media.play && byPlay.plan.media.url == parcelMediaUrl && byPlay.plan.mediaSeekMs == null &&
+            !parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, UserMediaControl.PAUSE, Float.NaN).plan.media.play
+    }
+    check("parcel music plan: a PAUSE hold keeps the URL while the stream plays on, the seek following the simulator's clock") {
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
+        val held = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, UserMediaControl.PAUSE, Float.NaN)
+        held.plan.media.url == parcelMediaUrl && !held.plan.media.play &&
+            held.plan.music.play && held.plan.mediaSeekMs == 12500
+    }
+    check("media row status names no media, video, and each playing state") {
+        val stopped = MediaPlayback(MediaState.STOPPED, 0f, false)
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
+        mediaRowStatus(null, MediaPlayback(), UserMediaControl.FOLLOW) == "NO MEDIA" &&
+            mediaRowStatus(videoMedia, MediaPlayback(), UserMediaControl.FOLLOW) == "VIDEO - NOT PLAYED" &&
+            mediaRowStatus(parcelMediaAudio, playing, UserMediaControl.FOLLOW) == "PLAYING" &&
+            mediaRowStatus(parcelMediaAudio, stopped, UserMediaControl.FOLLOW) == "STOPPED" &&
+            mediaRowStatus(parcelMediaAudio, MediaPlayback(MediaState.PAUSED, 3f, false), UserMediaControl.FOLLOW) == "PAUSED" &&
+            mediaRowStatus(parcelMediaAudio, playing, UserMediaControl.PAUSE) == "PAUSED" &&
+            mediaRowStatus(parcelMediaAudio, stopped, UserMediaControl.PLAY) == "PLAYING"
+    }
+    check("media row action label: PLAY / PAUSE while audio stands, nothing otherwise") {
+        val stopped = MediaPlayback(MediaState.STOPPED, 0f, false)
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
+        mediaRowActionLabel(null, MediaPlayback(), UserMediaControl.FOLLOW) == "" &&
+            mediaRowActionLabel(videoMedia, MediaPlayback(), UserMediaControl.FOLLOW) == "" &&
+            mediaRowActionLabel(parcelMediaAudio, playing, UserMediaControl.FOLLOW) == "PAUSE" &&
+            mediaRowActionLabel(parcelMediaAudio, stopped, UserMediaControl.FOLLOW) == "PLAY" &&
+            mediaRowActionLabel(parcelMediaAudio, stopped, UserMediaControl.PLAY) == "PAUSE" &&
+            mediaRowActionLabel(parcelMediaAudio, playing, UserMediaControl.PAUSE) == "PLAY"
+    }
+    check("sound hit test: the media row hits, the gap above it misses, DONE still hits") {
+        AudioSettingsPanelLayout.itemAt(0.3f, 0.7109f) == AudioSettingsItem.MEDIA &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.6445f) == null &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.8203f) == AudioSettingsItem.DONE &&
+            AudioSettingsPanelLayout.rect(AudioSettingsItem.MEDIA) == AudioSettingsPanelLayout.mediaRow
+    }
+    check("sound render draws the media action teal while audio stands and none while it does not") {
+        val withAction = renderAudioSettingsPanelPixels(AudioSettingsPanelState(mediaAction = "PLAY"), 1024, 512)
+        val withoutAction = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        formCount(withAction, 1024, 917, 358, 59, 14, 45, 212, 191) > 0 &&
+            formCount(withoutAction, 1024, 917, 358, 59, 14, 45, 212, 191) == 0
+    }
+    check("sound render draws the media state on the description line") {
+        val idle = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        val playing = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(mediaStatus = "PLAYING"), 1024, 512,
+        )
+        // The MEDIA row has no box, so its text starts at
+        // the row's left edge (x 48): "NO MEDIA" (8 chars)
+        // reaches past x 130; "PLAYING" (7 chars) does not.
+        formCount(idle, 1024, 130, 364, 14, 14, 203, 213, 225) > 0 &&
+            formCount(playing, 1024, 130, 364, 14, 14, 203, 213, 225) == 0
+    }
+    check("sound render draws the media label on the row") {
+        val pixels = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        formCount(pixels, 1024, 48, 350, 60, 14, 203, 213, 225) > 0
     }
 
     println()

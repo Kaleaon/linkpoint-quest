@@ -42,6 +42,14 @@ import java.util.UUID
  * the flat auto-play. A MEDIA row / play button is
  * the later chunk. Everything here is
  * UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ *
+ * M6 step 186 (docs/M6-MEDIA-PLAY.md) landed that
+ * chunk: the wearer's [UserMediaControl] — FOLLOW /
+ * PLAY / PAUSE — rides the plan, and the MEDIA row
+ * on the sound view plays / pauses the audio media
+ * from VR. The simulator still drives by default;
+ * the wearer's tap is a local override, never a
+ * command to the grid.
  */
 
 /** The zero UUID — "no media id", the flat viewer's null-id rule in UUID form. */
@@ -147,6 +155,86 @@ fun applyMediaCommand(playback: MediaPlayback, command: Long, time: Float): Medi
         else -> MediaCommandResult(playback)
     }
 
+/**
+ * The wearer's local override of the simulator's
+ * media command (M6 step 186 — docs/M6-MEDIA-PLAY.md):
+ * the simulator drives the parcel media by default
+ * (FOLLOW), the wearer pressing PLAY on the MEDIA row
+ * plays it even while the simulator says stopped
+ * (PLAY), pressing PAUSE silences it even while the
+ * simulator says playing (PAUSE). The override is
+ * local and stands until the media changes, the
+ * region changes, or a fresh login — a new parcel's
+ * media is never pre-paused by the last parcel's tap.
+ */
+enum class UserMediaControl {
+    /** The simulator's command decides — the step-185 behaviour. */
+    FOLLOW,
+    /** The wearer pressed play — the media sounds whatever the simulator says. */
+    PLAY,
+    /** The wearer pressed pause — the media stays silent whatever the simulator says. */
+    PAUSE,
+}
+
+/**
+ * The parcel media the player can actually sound:
+ * audio-only with a URL to open. A video, a page, a
+ * blank URL, or no media at all is no playable media —
+ * the plan and the MEDIA row share this one rule so
+ * they can never disagree about what plays.
+ */
+fun playableParcelMedia(media: ParcelMedia?): ParcelMedia? =
+    media?.takeIf { it.isAudioOnly && it.url.isNotBlank() }
+
+/**
+ * Whether the media is wanted this frame under the
+ * wearer's control — FOLLOW asks the simulator, PLAY
+ * always wants it, PAUSE never does.
+ */
+fun mediaWantedByControl(control: UserMediaControl, simulatorPlays: Boolean): Boolean = when (control) {
+    UserMediaControl.FOLLOW -> simulatorPlays
+    UserMediaControl.PLAY -> true
+    UserMediaControl.PAUSE -> false
+}
+
+/** Whether the media effectively plays — playable media whose control wants it. */
+fun mediaEffectivelyPlaying(media: ParcelMedia?, playback: MediaPlayback, control: UserMediaControl): Boolean =
+    playableParcelMedia(media) != null &&
+        mediaWantedByControl(control, playback.state == MediaState.PLAYING)
+
+/**
+ * The MEDIA row's tap: playing media pauses, silent
+ * media plays — the toggle, never a set, so the row
+ * never needs to know which state it is leaving.
+ */
+fun mediaControlToggle(control: UserMediaControl, effectivePlaying: Boolean): UserMediaControl =
+    if (effectivePlaying) UserMediaControl.PAUSE else UserMediaControl.PLAY
+
+/**
+ * The MEDIA row's description line: what the media
+ * is doing, or why nothing sounds. A wearer-paused
+ * stream reads PAUSED even while the simulator says
+ * PLAYING — the line names what the wearer hears,
+ * not what the grid commanded.
+ */
+fun mediaRowStatus(media: ParcelMedia?, playback: MediaPlayback, control: UserMediaControl): String = when {
+    media == null -> "NO MEDIA"
+    playableParcelMedia(media) == null -> "VIDEO - NOT PLAYED"
+    mediaEffectivelyPlaying(media, playback, control) -> "PLAYING"
+    control == UserMediaControl.PAUSE -> "PAUSED"
+    playback.state == MediaState.PAUSED -> "PAUSED"
+    else -> "STOPPED"
+}
+
+/**
+ * The MEDIA row's action at the right edge: PLAY /
+ * PAUSE while audio media stands, nothing when there
+ * is nothing to play — the row never offers a button
+ * it cannot honour.
+ */
+fun mediaRowActionLabel(media: ParcelMedia?, playback: MediaPlayback, control: UserMediaControl): String =
+    if (playableParcelMedia(media) == null) "" else if (mediaEffectivelyPlaying(media, playback, control)) "PAUSE" else "PLAY"
+
 /** One stream the player is asked to carry — the address, whether it should sound, its loop, its volume. */
 data class ParcelStreamPlan(
     val url: String?,
@@ -178,9 +266,12 @@ data class ParcelMusicPlanResult(
  *   loops forever at the music volume;
  * - media: wanted while connected, music on, the
  *   parcel media is audio-only, and the simulator
- *   commands PLAYING (or the wearer pressed play —
- *   false until the user-play chunk lands); the loop
- *   is the command's loop or the media's own;
+ *   commands PLAYING — or the wearer pressed play
+ *   ([UserMediaControl.PLAY], M6 step 186), or the
+ *   wearer pressed pause ([UserMediaControl.PAUSE])
+ *   silencing it even while the simulator commands
+ *   PLAYING; the loop is the command's loop or the
+ *   media's own;
  * - seek: a new playback time (distinct from the last
  *   one seen, and past zero) seeks the media player
  *   once — the flat rule applies it once per distinct
@@ -194,14 +285,14 @@ fun parcelMusicPlan(
     parcel: ParcelInfo?,
     media: ParcelMedia?,
     playback: MediaPlayback,
-    userMediaPlay: Boolean,
+    userMediaControl: UserMediaControl = UserMediaControl.FOLLOW,
     lastSeekSeconds: Float,
 ): ParcelMusicPlanResult {
     val musicUrl = parcel?.musicUrl?.takeIf { it.isNotBlank() }
     val musicWanted = connected && settings.musicOn && musicUrl != null
-    val audio = media?.takeIf { it.isAudioOnly && it.url.isNotBlank() }
-    val simulatorPlays = playback.state == MediaState.PLAYING
-    val mediaWanted = connected && settings.musicOn && audio != null && (simulatorPlays || userMediaPlay)
+    val audio = playableParcelMedia(media)
+    val mediaWanted = connected && settings.musicOn && audio != null &&
+        mediaWantedByControl(userMediaControl, playback.state == MediaState.PLAYING)
     val mediaLoop = playback.loop || (audio?.loop == true)
     val seekMs = if (audio != null && playback.timeSeconds != lastSeekSeconds && playback.timeSeconds > 0f) {
         (playback.timeSeconds * 1000).toInt()

@@ -29,10 +29,16 @@ import kotlin.math.max
  * VOL- / VOL+ steppers + the percent, the parcel music
  * player's row — the description names the stream state:
  * NO STREAM / PLAYING / PAUSED / LOADING STREAM... /
- * COULD NOT PLAY / MUSIC OFF). The volume steppers dim
- * while sound is off, the music steppers while music is
- * off — the flat slider's disabled rule, visible — and
- * a tap on them then is silence, never a step.
+ * COULD NOT PLAY / MUSIC OFF), MEDIA (M6 step 186 —
+ * the parcel media player's row: the description names
+ * the media state — NO MEDIA / VIDEO - NOT PLAYED /
+ * PLAYING / PAUSED / STOPPED — and the right edge
+ * carries PLAY / PAUSE while audio media stands, a
+ * tap toggling the wearer's local play override).
+ * The volume steppers dim while sound is off, the music
+ * steppers while music is off — the flat slider's
+ * disabled rule, visible — and a tap on them then is
+ * silence, never a step.
  *
  * The settings are the wearer's device preference, set
  * here pre-login and applied in-world: the world scene
@@ -58,6 +64,8 @@ enum class AudioSettingsItem {
     MUSIC_VOL_DOWN,
     /** One music-volume step up (0.1) — dimmed and inert while music is off. */
     MUSIC_VOL_UP,
+    /** The MEDIA row — toggles the wearer's local play override for the parcel media (M6 step 186). */
+    MEDIA,
     /** DONE — back to the login form. */
     DONE,
 }
@@ -68,7 +76,7 @@ enum class AudioSettingsItem {
  * The panel is 1024×512 by default
  * (VrPanelGeometry.DEFAULT); the fractions are the
  * 1024×512 pixel layout (title at y 20, hint at y 64,
- * the three rows at y 123 / 193 / 263, DONE at y
+ * the four rows at y 123 / 193 / 263 / 333, DONE at y
  * 398..442, the status line at y 477 — the capture
  * view's rows), so the layout survives any panel size.
  * A row is the full panel width, so the whole row — box,
@@ -86,6 +94,9 @@ object AudioSettingsPanelLayout {
 
     /** The MUSIC row — the capture view's third toggle row: the parcel music player's toggle + steppers. */
     val musicRow = PanelRect(0.0469f, 0.5137f, 0.9062f, 0.125f)
+
+    /** The MEDIA row — the capture view's fourth toggle row: the parcel media player's play / pause (M6 step 186). */
+    val mediaRow = PanelRect(0.0469f, 0.6504f, 0.9062f, 0.125f)
 
     /** DONE — the capture view's DONE button. */
     val doneButton = PanelRect(0.3828f, 0.7773f, 0.2344f, 0.0859f)
@@ -127,6 +138,7 @@ object AudioSettingsPanelLayout {
         AudioSettingsItem.MUSIC -> "MUSIC"
         AudioSettingsItem.MUSIC_VOL_DOWN -> "MUSIC"
         AudioSettingsItem.MUSIC_VOL_UP -> "MUSIC"
+        AudioSettingsItem.MEDIA -> "MEDIA"
         AudioSettingsItem.DONE -> ""
     }
 
@@ -138,6 +150,7 @@ object AudioSettingsPanelLayout {
         AudioSettingsItem.MUSIC -> "PARCEL STREAM"
         AudioSettingsItem.MUSIC_VOL_DOWN -> "PARCEL STREAM"
         AudioSettingsItem.MUSIC_VOL_UP -> "PARCEL STREAM"
+        AudioSettingsItem.MEDIA -> "PARCEL MEDIA"
         AudioSettingsItem.DONE -> ""
     }
 
@@ -148,6 +161,7 @@ object AudioSettingsPanelLayout {
         AudioSettingsItem.MUSIC -> musicRow
         AudioSettingsItem.MUSIC_VOL_DOWN -> musicVolDownButton
         AudioSettingsItem.MUSIC_VOL_UP -> musicVolUpButton
+        AudioSettingsItem.MEDIA -> mediaRow
         AudioSettingsItem.DONE -> doneButton
     }
 
@@ -168,6 +182,7 @@ object AudioSettingsPanelLayout {
         if (musicVolUpButton.contains(u, v)) return AudioSettingsItem.MUSIC_VOL_UP
         if (soundRow.contains(u, v)) return AudioSettingsItem.SOUND
         if (musicRow.contains(u, v)) return AudioSettingsItem.MUSIC
+        if (mediaRow.contains(u, v)) return AudioSettingsItem.MEDIA
         if (doneButton.contains(u, v)) return AudioSettingsItem.DONE
         return null
     }
@@ -185,6 +200,13 @@ object AudioSettingsPanelLayout {
  * PAUSED / LOADING STREAM... / COULD NOT PLAY / MUSIC
  * OFF), computed by the activity from the parcel music
  * player; empty reads as the static "PARCEL STREAM".
+ * [mediaStatus] is the MEDIA row's description line —
+ * the parcel media's state (NO MEDIA / VIDEO - NOT
+ * PLAYED / PLAYING / PAUSED / STOPPED), computed by
+ * the activity from the parcel media feed; empty reads
+ * as the static "NO MEDIA". [mediaAction] is the MEDIA
+ * row's right-edge action — PLAY / PAUSE while audio
+ * media stands, empty when there is nothing to play.
  */
 data class AudioSettingsPanelState(
     val settings: VrAudioSettings = VrAudioSettings.DEFAULT,
@@ -192,6 +214,8 @@ data class AudioSettingsPanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val musicStatus: String = "",
+    val mediaStatus: String = "",
+    val mediaAction: String = "",
 )
 
 /**
@@ -243,6 +267,12 @@ fun renderAudioSettingsPanelPixels(
     // stream state under the label, the percent at the
     // right edge.
     drawMusicRow(pixels, width, height, state, labelScale)
+
+    // The MEDIA row: the parcel media player's play /
+    // pause — the media state under the label, the PLAY
+    // / PAUSE action at the right edge while audio media
+    // stands (M6 step 186).
+    drawMediaRow(pixels, width, height, state, labelScale)
 
     // The DONE button.
     val (x0, y0, w, h) = rectPx(AudioSettingsPanelLayout.doneButton, width, height)
@@ -385,6 +415,38 @@ private fun drawStepper(
         pixels, width, height, glyph, labelScale,
         x0 + (w - glyphW) / 2, y0 + (h - 7 * labelScale) / 2, BUTTON_TEXT,
     )
+}
+
+private fun drawMediaRow(
+    pixels: ByteArray, width: Int, height: Int,
+    state: AudioSettingsPanelState, labelScale: Int,
+) {
+    val row = AudioSettingsPanelLayout.mediaRow
+    val (rx0, ry0, rw, rh) = rectPx(row, width, height)
+    val isHovered = state.hover?.let { row.contains(it.u, it.v) } ?: false
+    if (isHovered) {
+        drawRectOutline(pixels, width, height, rx0, ry0, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    // The label + the media state under it, at the row's
+    // left edge — no box on this row, the action at the
+    // right edge is the control. The state is the
+    // activity's line (NO MEDIA / VIDEO - NOT PLAYED /
+    // PLAYING / PAUSED / STOPPED), "NO MEDIA" while none
+    // stands.
+    val labelX = (0.0469f * width).toInt()
+    val labelY = ry0 + (rh - 7 * labelScale) / 2 - pxScale(8, height)
+    drawText(pixels, width, height, "MEDIA", labelScale, labelX, labelY, LABEL_TEXT)
+    val mediaLine = state.mediaStatus.ifEmpty { "NO MEDIA" }
+    drawText(pixels, width, height, mediaLine, labelScale, labelX, labelY + pxScale(14, height), LABEL_TEXT)
+    // The action at the right edge — PLAY / PAUSE in teal
+    // while audio media stands, nothing when there is
+    // nothing to play.
+    if (state.mediaAction.isNotEmpty()) {
+        val actionW = textWidth(state.mediaAction, labelScale)
+        val actionX = (0.9531f * width).toInt() - actionW
+        val actionY = ry0 + (rh - 7 * labelScale) / 2
+        drawText(pixels, width, height, state.mediaAction, labelScale, actionX, actionY, BORDER)
+    }
 }
 
 private fun drawMusicRow(

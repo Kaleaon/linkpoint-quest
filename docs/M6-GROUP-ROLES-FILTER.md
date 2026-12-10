@@ -113,13 +113,10 @@ right half. UNVERIFIED-ON-DEVICE until a real
 Quest runs it.
 
 Next: the group-roles list now filters and
-pages. The group-titles picker (step 134)
-pages already — nine rows a page, PREV /
-BACK / NEXT footer, the band y 0.6641 wholly
-free — but has no filter, so a full-width
-FILTER fits the free band like the landmark
-and teleport-history steps: the next
-genuinely workable M6 piece. Still owed:
-first run on a Quest; the Asset Blacklist,
-per-account and persisted, only if Joe wants
-it.
+pages. The group-titles picker was the next
+piece and landed as step 223
+(docs/M6-GROUP-TITLES-FILTER.md) — FILTER
+full width in the wholly free band. Still
+owed: first run on a Quest; the Asset
+Blacklist, per-account and persisted, only
+if Joe wants it.

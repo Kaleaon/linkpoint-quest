@@ -142,11 +142,9 @@ here.
 
 ## What is NOT here
 
-- The row reads "(Item)", not "(Snapshot)": the trunk's
-  `assetTypeLabelFor` table carries no Snapshot label, so
-  the row names the kind only by the preview it opens, not
-  by its label. A label is the table owner's chunk, not
-  this step's.
+- The row read "(Item)", not "(Snapshot)", until step 188 gave the label table its Snapshot
+  entry (docs/M6-SNAPSHOT-LABEL.md) — the row names the kind now, not only the preview it
+  opens.
 - No snapshot taking from VR: the wearer previews a
   snapshot they already own; capturing a new one from
   the headset is a later chunk (the Filament frame is

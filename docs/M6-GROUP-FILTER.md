@@ -9,6 +9,11 @@ This step adds both halves of the same shape: FILTER,
 narrowing the list already held, and PREV/NEXT paging
 over the (filtered) rows. No wire, no re-fetch. With
 this, every list view in the viewer filters.
+(Correction, step 212: it did not — the
+inventory-offer list, the friend-request list and
+the group-invite list were still first-nine-only.
+Offers landed as step 212, docs/M6-OFFER-FILTER.md;
+the other two remain.)
 
 ## What landed
 
@@ -134,4 +139,6 @@ UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: unlisted — every list view now filters; the
 next genuinely workable M6 piece is the next run's
-call. Still owed: first run on a Quest.
+call. Still owed: first run on a Quest. (Step 212
+found the offer, friend-request and group-invite
+lists still unfiltered; offers landed there.)

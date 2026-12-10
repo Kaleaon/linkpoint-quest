@@ -95,12 +95,12 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 
 ## What is NOT here
 
-- No sound preview from the contents: a tap on a sound
-  row still answers "NOT READABLE". The sound preview's
-  fetch tick and its status line both ride the inventory
-  view (`inventoryStatus`), so the contents half needs
-  its own status sink — the next genuinely workable M6
-  piece, the same shape as this step.
+- The sound preview from the contents landed as step 194
+  (docs/M6-TASK-SOUND-PREVIEW.md): a tap on a sound row
+  plays it now, through its own status sink — the
+  soundPreviewStatus / soundPreviewStatusError pair
+  routing the preview's writes to the contents view's
+  status line.
 - No script editing from the reader: the editor chunk's
   named pieces (badge, toggle, reset) are done; the
   editor itself needs `UpdateScriptTask` (Low 337,

@@ -122,9 +122,9 @@ in the saved output, plus the "M2 verify OK" tail.
 - The texture preview from the contents view landed as step 193
   (docs/M6-TASK-TEXTURE-PREVIEW.md): a texture row opens its picture
   now, the same shape as the inventory's texture preview (step 180).
-  A sound row still answers "NOT READABLE" — the sound preview from
-  the contents is the later chunk, the same shape as the inventory's
-  sound preview (step 181), needing its own status sink.
+  A sound row plays now — the sound preview from the contents landed
+  as step 194 (docs/M6-TASK-SOUND-PREVIEW.md), the same shape as the
+  inventory's sound preview (step 181), through its own status sink.
 - No timeout, no retry on the fetch: a simulator that never answers leaves the view
   on "LOADING..." until the wearer closes it, the mute seed's best-effort rule.
   Reopening re-asks.

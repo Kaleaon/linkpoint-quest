@@ -97,17 +97,19 @@ wearing at its own point. No earlier geometry
 check broke. UNVERIFIED-ON-DEVICE until a real
 Quest runs it.
 
-Next: the attachment-point picker now filters
-and pages. The give-recipient picker (step 45,
-VrInventoryGivePanel) pages already — nine rows
-a page, PREV / BACK / NEXT footer, the band
-y 0.6641 wholly free — but has no filter, so a
-full-width FILTER fits the free band like this
-step, narrowing by the displayed recipient
-label; its layout is MoveFolderPanelLayout,
-shared with the move/copy folder pickers, so
-the step-222 shared-hitAt trap needs surveying
-first: the next genuinely workable M6 piece.
+Next: step 225 landed the give-recipient
+filter this paragraph named
+(docs/M6-GIVE-RECIPIENT-FILTER.md) — FILTER in
+the free band narrowing by the displayed
+recipient label, in the picker's own
+GiveRecipientPanelLayout wrapper so the shared
+MoveFolderPanelLayout hit test the move/copy
+pickers use stayed untouched. The remaining
+unfiltered paging pickers all share the
+move-folder shape; the move-folder picker
+(step 40) is next, with FILTER gated to the
+move mode so the other modes sharing its
+renderer keep their exact pixels and hits.
 Still owed: first run on a Quest; the Asset
 Blacklist, per-account and persisted, only
 if Joe wants it.

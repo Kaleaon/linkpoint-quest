@@ -149,3 +149,8 @@ Next: the friend-request and group-invite lists are
 the same first-nine shape — filter + paging for each,
 in some order, is the named remainder. Still owed:
 first run on a Quest.
+
+Update (step 213, docs/M6-FRIEND-FILTER.md): the
+friend-request half landed — filter + paging, the
+same shape. The group-invite list is the remaining
+remainder.

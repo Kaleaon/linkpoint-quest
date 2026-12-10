@@ -91,6 +91,9 @@ share state.
   205), inventory (step 206), mute (step 207), friends
   (step 208) and now membership all filter; the
   filter shape is complete across the long lists.
+  (Step 210 took the one this missed: the IM thread
+  list filters now, by name or latest line, with
+  paging — docs/M6-IM-FILTER.md.)
 - The Asset Blacklist, per-account and persisted, only
   if Joe wants it (step-150 doc).
 

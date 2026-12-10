@@ -800,6 +800,12 @@ import app.linkpoint.quest.xr.TaskDeleteTap
 import app.linkpoint.quest.xr.taskDeleteTap
 import app.linkpoint.quest.xr.TaskContentsRefresh
 import app.linkpoint.quest.xr.taskContentsRefresh
+import app.linkpoint.quest.xr.TASK_CONTENTS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TaskContentsFilterTap
+import app.linkpoint.quest.xr.taskContentsFilter
+import app.linkpoint.quest.xr.taskContentsFilterApply
+import app.linkpoint.quest.xr.taskContentsFilterStatus
+import app.linkpoint.quest.xr.taskContentsFilterTap
 import app.linkpoint.quest.xr.taskDeleteConfirmStatus
 import app.linkpoint.quest.xr.taskDeleteStatus
 import app.linkpoint.quest.xr.taskContentsRowLine
@@ -45262,6 +45268,102 @@ fun main(args: Array<String>) {
         val retry = failed.markLoading(id)
         failed.hasFailed(id) && retry.isLoading(id) && !retry.hasFailed(id) &&
             retry.itemsFor(id) == listOf(item)
+    }
+
+    // --- 259. M6, filter a contents list by name/type,
+    // step 205 (docs/M6-TASK-FILTER.md): paging was the
+    // only way to find an item in a long contents list;
+    // FILTER narrows it locally, no wire. Blank is the
+    // identity, a second FILTER tap (or a blank DONE)
+    // clears, and no match never reads as empty.
+    check("the contents filter matches name or type, case-insensitively, order kept") {
+        val door = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 91), "Door Script", "", 10, 10)
+        val card = TaskInventoryItem(UUID(0, 2), UUID(0, 0), UUID(0, 92), "Read Me", "", 7, 7)
+        val bell = TaskInventoryItem(UUID(0, 3), UUID(0, 0), UUID(0, 93), "Door Bell", "", 1, 1)
+        val items = listOf(door, card, bell)
+        taskContentsFilter(items, "") == items &&
+            taskContentsFilter(items, "   ") == items &&
+            taskContentsFilter(items, "door") == listOf(door, bell) &&
+            taskContentsFilter(items, " DOOR ") == listOf(door, bell) &&
+            taskContentsFilter(items, "script") == listOf(door) &&
+            taskContentsFilter(items, "NOTECARD") == listOf(card) &&
+            taskContentsFilter(items, "zzz").isEmpty()
+    }
+    check("the FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        taskContentsFilterTap("") == TaskContentsFilterTap.OpenKeyboard &&
+            taskContentsFilterTap("door") == TaskContentsFilterTap.Clear &&
+            taskContentsFilterApply("  door ") == "door" &&
+            taskContentsFilterApply("   ") == "" &&
+            taskContentsFilterApply("x".repeat(80)).length == TASK_CONTENTS_FILTER_MAX_LENGTH &&
+            taskContentsFilterStatus("door", 2, 40) == "FILTER \"door\": 2 OF 40" &&
+            taskContentsFilterStatus("", 40, 40) == ""
+    }
+    check("the contents panel hit-tests FILTER top-left, clear of REFRESH and the rows") {
+        val filter = TaskInventoryPanelLayout.filterButton
+        val refresh = TaskInventoryPanelLayout.refreshButton
+        TaskInventoryPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == TaskInventoryPanelHit.Filter &&
+            filter.x + filter.w <= refresh.x &&
+            filter.y + filter.h <= 0.0938f &&
+            TaskInventoryPanelLayout.hitAt(0.5f, 0.12f) == TaskInventoryPanelHit.Row(0) &&
+            LoginFormLayout.rect(LoginFormField.TASK_CONTENTS_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TASK_CONTENTS_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TASK_CONTENTS_FILTER) == "FILTER"
+    }
+    check("a filtered title carries matches of total, and NO MATCHES is not NO CONTENTS") {
+        val noMatches = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(
+                items = emptyList(), listedCount = 0, hasList = true,
+                filterQuery = "zzz", totalCount = 40,
+            ), 1024, 512,
+        )
+        val noContents = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = emptyList(), listedCount = 0, hasList = true), 1024, 512,
+        )
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 91), "Door Script", "", 10, 10)
+        val lit = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(
+                items = listOf(item), listedCount = 1, hasList = true,
+                filterQuery = "door", totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true), 1024, 512,
+        )
+        contentsTitle(3, 0, 1, "door", 40) == "CONTENTS (3/40)" &&
+            contentsTitle(0, 0, 1, "zzz", 40) == "CONTENTS (0/40)" &&
+            contentsTitle(40, 0, 1) == "CONTENTS (40)" &&
+            !noMatches.contentEquals(noContents) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered paging and row resolution walk the matches, not the whole list") {
+        val items = (1..20).map { i ->
+            TaskInventoryItem(
+                UUID(0, i.toLong()), UUID(0, 0), UUID(0, 90L + i),
+                if (i % 2 == 0) "Door $i" else "Rock $i", "", 6, 6,
+            )
+        }
+        val filtered = taskContentsFilter(items, "door")
+        filtered.size == 10 &&
+            taskContentsPageCount(filtered) == 2 &&
+            taskContentsPageRows(filtered, 0).first().name == "Door 2" &&
+            taskContentsPageRows(filtered, 1).map { it.name } == listOf("Door 20") &&
+            taskContentsPageRows(filtered, 0).getOrNull(1)?.name == "Door 4"
+    }
+    check("the COPY/MOVE/DELETE arms gate on a filtered row exactly as unfiltered") {
+        val copyable = TaskInventoryItem(
+            UUID(0, 1), UUID(0, 0), UUID(0, 91), "Door Script", "", 10, 10,
+            ownerMask = ObjectPermBits.COPY,
+        )
+        val noCopy = TaskInventoryItem(
+            UUID(0, 2), UUID(0, 0), UUID(0, 92), "Door Card", "", 7, 7,
+            ownerMask = ObjectPermBits.MODIFY,
+        )
+        val root = UUID(0, 77)
+        val rows = taskContentsPageRows(taskContentsFilter(listOf(copyable, noCopy), "door"), 0)
+        taskCopyPick(rows[0], root) == TaskCopyPick.Picked(copyable) &&
+            taskMovePick(rows[1], root) == TaskMovePick.Picked(noCopy) &&
+            taskDeleteTap(rows[0], null) == TaskDeleteTap.Marked(copyable) &&
+            taskDeleteTap(rows[0], copyable.itemId) == TaskDeleteTap.Confirmed(copyable)
     }
 
     println()

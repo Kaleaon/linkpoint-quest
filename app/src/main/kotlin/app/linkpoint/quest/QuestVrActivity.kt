@@ -444,6 +444,12 @@ import app.linkpoint.quest.xr.taskDeleteConfirmStatus
 import app.linkpoint.quest.xr.taskDeleteStatus
 import app.linkpoint.quest.xr.TaskContentsRefresh
 import app.linkpoint.quest.xr.taskContentsRefresh
+import app.linkpoint.quest.xr.TASK_CONTENTS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TaskContentsFilterTap
+import app.linkpoint.quest.xr.taskContentsFilter
+import app.linkpoint.quest.xr.taskContentsFilterApply
+import app.linkpoint.quest.xr.taskContentsFilterStatus
+import app.linkpoint.quest.xr.taskContentsFilterTap
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
@@ -3390,6 +3396,21 @@ class QuestVrActivity : Activity() {
      * different row re-targets it.
      */
     private var taskDeletePending: app.linkpoint.core.model.TaskInventoryItem? = null
+
+    /**
+     * The contents filter query standing (step 205) —
+     * blank is no filter. Applied on the keyboard's
+     * DONE, cleared by a second FILTER tap or a blank
+     * DONE, and cleared on open / close / fresh login,
+     * so a query never carries across objects or
+     * accounts. It stands across a refresh (step 204):
+     * the new list is narrowed the same way. The draft
+     * + cursor are the keyboard's, on
+     * TASK_CONTENTS_FILTER, the search fields' shape.
+     */
+    private var taskContentsFilterQuery: String = ""
+    private var taskContentsFilterDraft: String = ""
+    private var taskContentsFilterCursor: Int = 0
 
     /**
      * Whether the panel shows the contents-copy destination
@@ -6545,6 +6566,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddDraft
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchDraft
+                    LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6585,6 +6607,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_ADD_NAME -> friendAddCursor
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchCursor
+                    LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8592,15 +8615,22 @@ class QuestVrActivity : Activity() {
                 contentsItems != null && contentsLoading -> "REFRESHING..."
                 else -> taskContentsStatus
             }
-            taskContentsPage = taskContentsPage.coerceIn(0, taskContentsPageCount(contentsItems ?: emptyList()) - 1)
+            // The filter (step 205) narrows the cached
+            // list before paging: rows, count and page
+            // count are the matches', the title carries
+            // matches against the whole, and a refresh
+            // landing under a standing query is narrowed
+            // the same way.
+            val filteredItems = taskContentsFilter(contentsItems ?: emptyList(), taskContentsFilterQuery)
+            taskContentsPage = taskContentsPage.coerceIn(0, taskContentsPageCount(filteredItems) - 1)
             val state = TaskInventoryPanelState(
-                items = taskContentsPageRows(contentsItems ?: emptyList(), taskContentsPage),
-                listedCount = contentsItems?.size ?: 0,
+                items = taskContentsPageRows(filteredItems, taskContentsPage),
+                listedCount = filteredItems.size,
                 hasList = contentsItems != null,
                 loading = contentsLoading,
                 failed = contentsFailed,
                 page = taskContentsPage,
-                pageCount = taskContentsPageCount(contentsItems ?: emptyList()),
+                pageCount = taskContentsPageCount(filteredItems),
                 hover = hover,
                 status = contentsStatus,
                 statusError = taskContentsStatusError,
@@ -8611,6 +8641,8 @@ class QuestVrActivity : Activity() {
                 pendingMoveId = taskMovePending?.itemId,
                 deleteArmed = taskDeleteArmed,
                 pendingDeleteId = taskDeletePending?.itemId,
+                filterQuery = taskContentsFilterQuery,
+                totalCount = contentsItems?.size ?: 0,
             )
             val cached = lastTaskContentsPixels
             if (cached != null && lastTaskContentsState == state) return cached
@@ -10413,7 +10445,13 @@ class QuestVrActivity : Activity() {
                     taskContentsPage = taskContentsPageUp(taskContentsPage)
                 }
                 TaskInventoryPanelHit.Next -> {
-                    val count = taskContentsObjectId?.let { taskContents.items[it]?.size } ?: 0
+                    // The filtered count (step 205): paging
+                    // walks the matches, never the whole
+                    // list behind the filter.
+                    val count = taskContentsFilter(
+                        taskContentsObjectId?.let { taskContents.items[it] } ?: emptyList(),
+                        taskContentsFilterQuery,
+                    ).size
                     taskContentsPage = taskContentsPageDown(taskContentsPage, count)
                 }
                 TaskInventoryPanelHit.Back -> {
@@ -10422,6 +10460,32 @@ class QuestVrActivity : Activity() {
                 }
                 TaskInventoryPanelHit.Refresh -> {
                     refreshTaskContents()
+                }
+                TaskInventoryPanelHit.Filter -> {
+                    // FILTER (step 205): no query standing
+                    // opens the keyboard on
+                    // TASK_CONTENTS_FILTER (draft blank);
+                    // a query standing clears on the tap,
+                    // the arms' toggle — the whole list
+                    // returns at page 0. DONE applies the
+                    // typed query (blank clears the same
+                    // way).
+                    when (taskContentsFilterTap(taskContentsFilterQuery)) {
+                        TaskContentsFilterTap.OpenKeyboard -> {
+                            taskContentsFilterDraft = ""
+                            taskContentsFilterCursor = 0
+                            this.keyboardField = LoginFormField.TASK_CONTENTS_FILTER
+                            keyboard.reset()
+                            taskContentsStatus = "TYPE A NAME OR TYPE"
+                            taskContentsStatusError = false
+                        }
+                        TaskContentsFilterTap.Clear -> {
+                            taskContentsFilterQuery = ""
+                            taskContentsPage = 0
+                            taskContentsStatus = ""
+                            taskContentsStatusError = false
+                        }
+                    }
                 }
                 TaskInventoryPanelHit.Copy -> {
                     taskCopyArmed = !taskCopyArmed
@@ -10487,7 +10551,15 @@ class QuestVrActivity : Activity() {
                     taskContentsStatusError = false
                 }
                 is TaskInventoryPanelHit.Row -> {
-                    val items = taskContentsObjectId?.let { taskContents.items[it] } ?: emptyList()
+                    // Resolve against the FILTERED list
+                    // (step 205): the row the wearer sees
+                    // is the row the tap acts on — COPY /
+                    // MOVE / DELETE picks included, their
+                    // sends re-resolving by item id.
+                    val items = taskContentsFilter(
+                        taskContentsObjectId?.let { taskContents.items[it] } ?: emptyList(),
+                        taskContentsFilterQuery,
+                    )
                     val item = taskContentsPageRows(items, taskContentsPage).getOrNull(hit.index)
                     if (item == null) {
                         // No row there — the tap landed on a row
@@ -14453,6 +14525,26 @@ class QuestVrActivity : Activity() {
                         }
                         friendListStatusError = !peopleSearchNameValid(peopleSearchDraft)
                     }
+                    if (keyboardField == LoginFormField.TASK_CONTENTS_FILTER) {
+                        // DONE on the contents-filter keyboard
+                        // returns to the contents view with
+                        // the query applied (step 205): the
+                        // draft trimmed, blank clearing the
+                        // filter, page back to 0, and the
+                        // status naming the query and the
+                        // match count against the whole list
+                        // — a narrowed list never reads as
+                        // the object's whole contents.
+                        taskContentsFilterQuery = taskContentsFilterApply(taskContentsFilterDraft)
+                        taskContentsPage = 0
+                        val all = taskContentsObjectId?.let { taskContents.items[it] } ?: emptyList()
+                        taskContentsStatus = taskContentsFilterStatus(
+                            taskContentsFilterQuery,
+                            taskContentsFilter(all, taskContentsFilterQuery).size,
+                            all.size,
+                        )
+                        taskContentsStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -14999,6 +15091,22 @@ class QuestVrActivity : Activity() {
                         peopleSearchCursor = result.cursor.coerceAtMost(peopleSearchDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TASK_CONTENTS_FILTER) {
+                        // The contents-filter draft is the same,
+                        // on the TASK_CONTENTS_FILTER field
+                        // (M6 step 205): the edit applies here,
+                        // on the loop thread, and the next
+                        // frame's pixels show it. DONE returns
+                        // to the contents view, not the form.
+                        // The draft is trimmed to the longest
+                        // item name as it is typed, so the
+                        // query the wearer sees is the query
+                        // that filters.
+                        val result = applyKeyboardEdit(taskContentsFilterDraft, taskContentsFilterCursor, edit) ?: return
+                        taskContentsFilterDraft = result.text.take(TASK_CONTENTS_FILTER_MAX_LENGTH)
+                        taskContentsFilterCursor = result.cursor.coerceAtMost(taskContentsFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -15363,6 +15471,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the friends
                 // list, never from a form tap.
                 LoginFormField.PEOPLE_SEARCH_NAME -> {}
+                // TASK CONTENTS FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6 step
+                // 205): the keyboard opens on it from the
+                // contents view, never from a form tap.
+                LoginFormField.TASK_CONTENTS_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -17311,6 +17424,12 @@ class QuestVrActivity : Activity() {
         taskMovePending = null
         taskDeleteArmed = false
         taskDeletePending = null
+        // The filter goes with the open (step 205): a
+        // query typed for one object never narrows
+        // another's list.
+        taskContentsFilterQuery = ""
+        taskContentsFilterDraft = ""
+        taskContentsFilterCursor = 0
         taskCopyFolderOpen = false
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
@@ -17434,6 +17553,11 @@ class QuestVrActivity : Activity() {
         taskMovePending = null
         taskDeleteArmed = false
         taskDeletePending = null
+        // The filter goes with the view (step 205): a
+        // reopen starts on the whole list.
+        taskContentsFilterQuery = ""
+        taskContentsFilterDraft = ""
+        taskContentsFilterCursor = 0
         taskCopyFolderOpen = false
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
@@ -26813,6 +26937,13 @@ class QuestVrActivity : Activity() {
                         taskCopyFolderOpen = false
                         taskCopyFolderStatus = ""
                         taskCopyFolderStatusError = false
+                        // The contents filter goes with it too
+                        // (step 205): a query from the old
+                        // account's object never narrows the
+                        // new one's list.
+                        taskContentsFilterQuery = ""
+                        taskContentsFilterDraft = ""
+                        taskContentsFilterCursor = 0
                         // Step 150 — the derender set goes with
                         // the login too: a fresh session starts
                         // with nothing derendered (the base's

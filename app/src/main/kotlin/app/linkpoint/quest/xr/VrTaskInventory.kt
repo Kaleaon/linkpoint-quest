@@ -789,6 +789,78 @@ fun taskContentsRefresh(objectId: UUID?, fetchObjectId: UUID?): TaskContentsRefr
     }
 
 /**
+ * The longest contents-filter query the keyboard takes
+ * (step 205 — docs/M6-TASK-FILTER.md): the longest item
+ * name, the people-search cap's shape — a query longer
+ * than any name or type label could never match, so the
+ * draft is trimmed to it as it is typed.
+ */
+const val TASK_CONTENTS_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The contents list narrowed to [query] (step 205): a
+ * prim can hold far more than nine rows a page, and
+ * paging was the only way to find an item. A blank
+ * query is the identity — the whole list, the parser's
+ * order untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of the
+ * item's name OR its type label ("script" finds every
+ * LSL Script whatever it is called), order preserved.
+ * Purely local: no wire, no re-request — the filter
+ * narrows the list the grid already sent, and a refresh
+ * (step 204) re-narrows the new list the same way.
+ */
+fun taskContentsFilter(items: List<TaskInventoryItem>, query: String): List<TaskInventoryItem> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return items
+    return items.filter {
+        it.name.contains(needle, ignoreCase = true) ||
+            it.typeLabel.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 205). */
+sealed interface TaskContentsFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : TaskContentsFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : TaskContentsFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 205): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the COPY / MOVE / DELETE arms' toggle, so
+ * clearing never means backspacing a query away.
+ * DONE on the keyboard with a blank draft clears the
+ * same way ([taskContentsFilterApply]).
+ */
+fun taskContentsFilterTap(query: String): TaskContentsFilterTap =
+    if (query.isBlank()) TaskContentsFilterTap.OpenKeyboard else TaskContentsFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 205): the
+ * draft trimmed, capped at [TASK_CONTENTS_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun taskContentsFilterApply(draft: String): String =
+    draft.trim().take(TASK_CONTENTS_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 205) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the object's
+ * whole contents; a blank query (the clear) reads
+ * empty, the arms' disarm shape. The title carries
+ * the standing count pair while the query stands.
+ */
+fun taskContentsFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
  * The inventory item the readers take, built from one
  * task item: the readers ([openScript] / [openNotecard])
  * ride the item's id + asset id only, so a task item

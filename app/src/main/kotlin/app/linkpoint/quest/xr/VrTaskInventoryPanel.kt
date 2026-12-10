@@ -148,6 +148,19 @@ data class TaskInventoryPanelState(
      * Null marks nothing.
      */
     val pendingDeleteId: UUID? = null,
+    /**
+     * The contents filter query standing (step 205):
+     * blank is no filter — the whole list, FILTER
+     * unlit. Non-blank, [items] / [listedCount] are
+     * the matches, the FILTER button draws lit, the
+     * title carries matches against [totalCount], and
+     * an empty match reads "NO MATCHES", never "NO
+     * CONTENTS" — the object is not empty, the query
+     * just found nothing.
+     */
+    val filterQuery: String = "",
+    /** The object's whole contents count (step 205) — [listedCount] is the filtered count while a query stands; equal to it unfiltered. */
+    val totalCount: Int = listedCount,
 )
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
@@ -168,6 +181,8 @@ sealed interface TaskInventoryPanelHit {
     object Delete : TaskInventoryPanelHit
     /** REFRESH — re-asks for this object's contents in place (step 204). */
     object Refresh : TaskInventoryPanelHit
+    /** FILTER — opens the keyboard for a name/type query, or clears the standing one (step 205). */
+    object Filter : TaskInventoryPanelHit
 }
 
 /**
@@ -195,6 +210,8 @@ object TaskInventoryPanelLayout {
     val deleteButton = PanelRect(0.6640f, 0.6600f, 0.2880f, 0.0859f)
     /** REFRESH — title row, top-right, the friends list's SEARCH geometry (step 204); the band and footer are full. */
     val refreshButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
+    /** FILTER — title row, top-left, the inspector's CONTENTS geometry mirrored (step 205); REFRESH holds the right. */
+    val filterButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -211,6 +228,7 @@ object TaskInventoryPanelLayout {
         if (moveButton.contains(u, v)) return TaskInventoryPanelHit.Move
         if (deleteButton.contains(u, v)) return TaskInventoryPanelHit.Delete
         if (refreshButton.contains(u, v)) return TaskInventoryPanelHit.Refresh
+        if (filterButton.contains(u, v)) return TaskInventoryPanelHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TaskInventoryPanelHit.Row(row)
     }
@@ -222,8 +240,22 @@ object TaskInventoryPanelLayout {
  * the page when there is more than one, so a long list
  * never reads as one page.
  */
-fun contentsTitle(listedCount: Int, page: Int, pageCount: Int): String {
-    val count = if (listedCount > 0) " ($listedCount)" else ""
+fun contentsTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    // Filtered (step 205): matches against the whole
+    // list — "CONTENTS (3/40)" — even at zero matches,
+    // so the title never lets a narrowed list read as
+    // the object's whole contents.
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
     val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
     return "CONTENTS$count$paging"
 }
@@ -271,7 +303,7 @@ fun renderTaskInventoryPanelPixels(
 
     // Title, centred — with the count and the page, so a
     // long list never reads as one page.
-    val title = contentsTitle(state.listedCount, state.page, state.pageCount)
+    val title = contentsTitle(state.listedCount, state.page, state.pageCount, state.filterQuery, state.totalCount)
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -300,8 +332,14 @@ fun renderTaskInventoryPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else if (state.items.isEmpty()) {
+        // Filtered to nothing (step 205) reads "NO
+        // MATCHES" — the object holds contents, the
+        // query found none; "NO CONTENTS" is only for
+        // a reply that landed empty.
         drawTextCentred(
-            pixels, width, height, "NO CONTENTS", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES" else "NO CONTENTS",
+            lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -388,6 +426,11 @@ fun renderTaskInventoryPanelPixels(
     // flight — a tap then is a no-op, so it never
     // draws live for a request it cannot make.
     drawFooterButton(TaskInventoryPanelLayout.refreshButton, "REFRESH", state.loading)
+    // FILTER (step 205): title-row button, lit while
+    // a query stands — the arms' lit shape, so the
+    // wearer sees the list is narrowed before paging
+    // it; a tap then clears the query.
+    drawArmButton(TaskInventoryPanelLayout.filterButton, "FILTER", state.filterQuery.isNotBlank())
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

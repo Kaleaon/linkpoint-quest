@@ -416,6 +416,18 @@ enum class LoginFormField {
      * not the profile about.
      */
     FIRST_LIFE_ABOUT,
+    /**
+     * The contents-filter draft (M6 step 205) — the VR
+     * keyboard's field when it types the name/type
+     * query narrowing one object's contents list. Same
+     * discipline as GROUP_SEARCH_NAME: no form rect,
+     * opened from the contents view, never from a form
+     * tap. A separate field from every search draft so
+     * the filter never shares state — a query typed
+     * after a group search starts blank, not prefilled
+     * with it.
+     */
+    TASK_CONTENTS_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -548,6 +560,7 @@ object LoginFormLayout {
         LoginFormField.PROFILE_ABOUT -> "ABOUT"
         LoginFormField.PROFILE_URL -> "URL"
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
+        LoginFormField.TASK_CONTENTS_FILTER -> "FILTER"
     }
 
     /**
@@ -582,6 +595,7 @@ object LoginFormLayout {
                 it != LoginFormField.PROFILE_ABOUT &&
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
+                it != LoginFormField.TASK_CONTENTS_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -748,6 +762,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the profile view's first-life tab, M6 step 98).
         LoginFormField.FIRST_LIFE_ABOUT -> PanelRect(0f, 0f, 0f, 0f)
+        // TASK CONTENTS FILTER has no form rect either —
+        // same discipline as CHAT (the keyboard opens on
+        // it from the contents view, M6 step 205).
+        LoginFormField.TASK_CONTENTS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

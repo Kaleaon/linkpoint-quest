@@ -108,8 +108,9 @@ already held, and PREV/NEXT paging over the
   unread threads in a long list proves painful on
   device.
 - No filter on the group session list — the same
-  first-nine shape lives there, and the same shape
-  would fit it if it runs long in practice.
+  first-nine shape lives there. (Landed as step 211,
+  docs/M6-GROUP-FILTER.md: the same shape, on the
+  session list.)
 - The Asset Blacklist, per-account and persisted, only
   if Joe wants it (step-150 doc).
 

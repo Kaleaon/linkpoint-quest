@@ -773,12 +773,14 @@ import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
 import app.linkpoint.quest.xr.taskContentsPageCount
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
 import app.linkpoint.quest.xr.taskContentsRowLine
+import app.linkpoint.quest.xr.taskContentsRowOpens
 import app.linkpoint.quest.xr.taskItemToInventoryItem
 import app.linkpoint.quest.xr.TRANS_OBJECT_SALE
 import app.linkpoint.quest.xr.BuyNotice
@@ -44154,20 +44156,20 @@ fun main(args: Array<String>) {
             UUID.fromString("11111111-1111-1111-1111-111111111111"), UUID(0, 0), null,
             "Greeter", "", 10, 10,
         )
-        val textureItem = TaskInventoryItem(
+        val soundItem = TaskInventoryItem(
             UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID(0, 0), null,
-            "Brick", "", 0, 0,
+            "Chime", "", 1, 1,
         )
         val scriptPixels = renderTaskInventoryPanelPixels(
             TaskInventoryPanelState(items = listOf(scriptItem), listedCount = 1, hasList = true), 1024, 512,
         )
-        val texturePixels = renderTaskInventoryPanelPixels(
-            TaskInventoryPanelState(items = listOf(textureItem), listedCount = 1, hasList = true), 1024, 512,
+        val soundPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(soundItem), listedCount = 1, hasList = true), 1024, 512,
         )
         val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
         formCount(scriptPixels, 1024, lx, ly, lw, lh, 235, 240, 245) >
-            formCount(texturePixels, 1024, lx, ly, lw, lh, 235, 240, 245) &&
-            formCount(texturePixels, 1024, lx, ly, lw, lh, 203, 213, 225) >
+            formCount(soundPixels, 1024, lx, ly, lw, lh, 235, 240, 245) &&
+            formCount(soundPixels, 1024, lx, ly, lw, lh, 203, 213, 225) >
                 formCount(scriptPixels, 1024, lx, ly, lw, lh, 203, 213, 225)
     }
     check("the inspector CONTENTS hit reads Contents at the new rect's centre, and null while no record stands") {
@@ -44441,6 +44443,82 @@ fun main(args: Array<String>) {
         )
         formCount(pixels, 1024, 48, 327, 240, 32, 45, 212, 191) > 0 &&
             formCount(pixels, 1024, 736, 327, 240, 32, 45, 212, 191) > 0
+    }
+
+    // --- 247. M6, preview a texture from the object's
+    // contents view, step 193 (docs/M6-TASK-TEXTURE-PREVIEW.md):
+    // the step-189 doc's named later chunk — a texture row
+    // in an object's contents answered "NOT READABLE", while
+    // the same texture in the inventory opened its picture
+    // since step 180. The tap now opens the step-180 preview
+    // over the contents (the bridge carries the task item's
+    // id + asset id across, so the preview fetches the same
+    // bytes the inventory row would have), and BACK from the
+    // preview falls back to the contents, which stayed open
+    // underneath. The row draws bright now — it opens
+    // something — and the sound preview stays the later
+    // chunk: a sound row still answers "NOT READABLE". No
+    // new wire, no trunk file changed, so no SEAM entry is
+    // owed. The activity wiring (the dispatch branch, the
+    // BACK fall-back) is covered by the Android compile, not
+    // the harness — the harness owns the kind rule, the
+    // reader/preview split, the bridge, and the pixels.
+    check("only a texture opens the preview from the contents") {
+        val kinds = listOf(0 to true, 10 to false, 7 to false, 1 to false, 15 to false, 6 to false, 3 to false, 56 to false)
+        kinds.all { (type, previews) ->
+            isTaskTextureItem(
+                TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
+            ) == previews
+        } && isTaskTextureItem(
+            TaskInventoryItem(UUID(0, 0), UUID(0, 0), null, "", "", 0, 0),
+        )
+    }
+    check("a texture is not readable — the preview is not a reader") {
+        val texture = TaskInventoryItem(UUID(0, 0), UUID(0, 0), null, "Brick", "", 0, 0)
+        val script = TaskInventoryItem(UUID(0, 10), UUID(0, 0), null, "Greeter", "", 10, 10)
+        val notecard = TaskInventoryItem(UUID(0, 7), UUID(0, 0), null, "Card", "", 7, 7)
+        !isTaskItemReadable(texture) && isTaskItemReadable(script) && isTaskItemReadable(notecard)
+    }
+    check("a contents row opens exactly for a reader kind or a texture") {
+        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to false, 15 to false, 6 to false, 3 to false, 56 to false)
+        kinds.all { (type, opens) ->
+            taskContentsRowOpens(
+                TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
+            ) == opens
+        }
+    }
+    check("the bridge carries a texture's asset id to the preview") {
+        val task = TaskInventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"),
+            UUID.fromString("77777777-7777-7777-7777-777777777777"),
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+            "Brick", "A brick texture", 0, 0,
+        )
+        val mapped = taskItemToInventoryItem(task)
+        mapped.id == task.itemId && mapped.assetId == task.assetId &&
+            mapped.name == "Brick" && mapped.assetType == 0 && mapped.invType == 0 &&
+            isTextureItem(mapped)
+    }
+    check("the contents panel draws a texture row bright now, and a sound row dim") {
+        val textureItem = TaskInventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID(0, 0), null,
+            "Brick", "", 0, 0,
+        )
+        val soundItem = TaskInventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"), UUID(0, 0), null,
+            "Chime", "", 1, 1,
+        )
+        val texturePixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(textureItem), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val soundPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(soundItem), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(texturePixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(texturePixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            formCount(soundPixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(soundPixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
     }
 
     println()

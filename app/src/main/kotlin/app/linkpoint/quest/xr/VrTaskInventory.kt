@@ -26,9 +26,10 @@ import kotlin.math.max
  * properties; this is the step that opens the object
  * itself — a tap on a script row reads the script in the
  * step-177 reader, a tap on a notecard row reads the card
- * in the step-176 reader, and every other kind answers
- * "NOT READABLE" on the view's status line instead of
- * opening a reader it cannot fill.
+ * in the step-176 reader, a tap on a texture row previews
+ * the picture in the step-180 preview (step 193), and
+ * every other kind answers "NOT READABLE" on the view's
+ * status line instead of opening a reader it cannot fill.
  *
  * The flow, all of it the trunk's wire (vendored
  * `Messages` builders + decodes + parser):
@@ -371,13 +372,37 @@ fun taskContentsRowLine(item: TaskInventoryItem): String =
 /**
  * Whether a tap on [item] opens a reader: a script opens
  * the step-177 reader, a notecard the step-176 reader.
- * Every other kind answers "NOT READABLE" on the view's
- * status line — the texture and sound previews are later
- * chunks, and an object, a landmark or a setting has no
- * reader to open.
+ * A texture does not open a reader — it opens the
+ * step-180 preview instead ([isTaskTextureItem]) — and
+ * every other kind answers "NOT READABLE" on the view's
+ * status line: the sound preview is the later chunk, and
+ * an object, a landmark or a setting has no reader to open.
  */
 fun isTaskItemReadable(item: TaskInventoryItem): Boolean =
     item.isScript || item.isNotecard
+
+/**
+ * Whether a tap on [item] opens the texture preview — a
+ * texture, asset type 0, keyed on the asset type alone,
+ * never the folder: the step-180 rule, the same shape as
+ * [app.linkpoint.quest.xr.isTextureItem] for inventory
+ * items, so a misfiled texture inside an object previews
+ * exactly like one in the inventory. The preview needs
+ * only the asset id, which [taskItemToInventoryItem]
+ * carries across.
+ */
+fun isTaskTextureItem(item: TaskInventoryItem): Boolean =
+    item.assetType == TEXTURE_ASSET_TYPE
+
+/**
+ * Whether a tap on [item] opens anything at all: a reader
+ * for a script or a notecard, the preview for a texture.
+ * Every other kind answers "NOT READABLE" — the row draws
+ * bright exactly while this is true, so the wearer sees
+ * what opens before tapping.
+ */
+fun taskContentsRowOpens(item: TaskInventoryItem): Boolean =
+    isTaskItemReadable(item) || isTaskTextureItem(item)
 
 /**
  * The inventory item the readers take, built from one

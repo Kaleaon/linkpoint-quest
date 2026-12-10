@@ -422,6 +422,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
 import app.linkpoint.quest.xr.taskContentsPageCount
 import app.linkpoint.quest.xr.taskContentsPageDown
@@ -8286,8 +8287,10 @@ class QuestVrActivity : Activity() {
         if (texturePreviewOpen) {
             // The texture preview (M6 step 180): one
             // texture's picture, fitted into the list area
-            // — the inventory view stays open underneath;
-            // BACK from the preview returns to it. The
+            // — the view underneath stays open (the
+            // inventory view, or the contents view when the
+            // preview opened from there — step 193); BACK
+            // from the preview returns to it. The
             // fetch tick rides here, the profile picture's
             // shape: request once (the fetcher dedups),
             // peek each frame, so the picture lands on the
@@ -10098,7 +10101,9 @@ class QuestVrActivity : Activity() {
         }
         if (texturePreviewOpen && keyboardField == null) {
             // The texture preview (M6 step 180): BACK
-            // returns to the inventory view. A tap on the
+            // returns to the view underneath — the inventory
+            // view, or the contents view when the preview
+            // opened from there (step 193). A tap on the
             // picture itself is no hit, never a close: the
             // preview's hit test claims only the footer.
             when (val hit = TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
@@ -10143,15 +10148,18 @@ class QuestVrActivity : Activity() {
             // stands, so no re-request). A readable row (a
             // script or a notecard) opens the reader for it —
             // the reader rides the task item's id + asset id,
-            // so it opens exactly like an inventory item —
-            // and an unreadable row says so on the status
-            // line instead of opening a reader that has
-            // nothing to read. The readers sit above this
-            // branch in the dispatch too, so BACK from a
-            // reader falls back to the contents. A tap on a
-            // row slot past the list's end is no hit, never
-            // a page turn: the panel's hit test claims only
-            // the rows + footer.
+            // so it opens exactly like an inventory item — a
+            // texture row opens the step-180 preview the same
+            // way (step 193: the preview draws over the
+            // contents and its BACK falls back to it), and an
+            // unreadable row says so on the status line
+            // instead of opening a reader that has nothing
+            // to read. The readers sit above this branch in
+            // the dispatch too, so BACK from a reader falls
+            // back to the contents. A tap on a row slot past
+            // the list's end is no hit, never a page turn:
+            // the panel's hit test claims only the rows +
+            // footer.
             when (val hit = TaskInventoryPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 TaskInventoryPanelHit.Prev -> {
@@ -10171,6 +10179,8 @@ class QuestVrActivity : Activity() {
                     if (item == null) {
                         // No row there — the tap landed on a row
                         // slot past the list's end; nothing to open.
+                    } else if (isTaskTextureItem(item)) {
+                        openTexturePreview(taskItemToInventoryItem(item))
                     } else if (!isTaskItemReadable(item)) {
                         taskContentsStatus = "NOT READABLE"
                         taskContentsStatusError = false

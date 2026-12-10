@@ -90,7 +90,7 @@ data class TaskInventoryPanelState(
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
 sealed interface TaskInventoryPanelHit {
-    /** A tap on the [index]-th visible row — opens that item's reader, or answers "NOT READABLE". */
+    /** A tap on the [index]-th visible row — opens that item's reader (or, for a texture, its preview), or answers "NOT READABLE". */
     data class Row(val index: Int) : TaskInventoryPanelHit
     /** PREV — one page back (a no-op on the first page). */
     object Prev : TaskInventoryPanelHit
@@ -159,10 +159,11 @@ fun contentsTitle(listedCount: Int, page: Int, pageCount: Int): String {
  * the height.
  *
  * One row per item — "NAME (TYPE)" ([taskContentsRowLine])
- * — bright while the row opens a reader (a script, a
- * notecard) and dim while it answers "NOT READABLE" (the
- * offer view's answered-row idiom), so the wearer sees
- * what opens before tapping; or "LOADING..." while the
+ * — bright while the row opens something (a reader for a
+ * script or a notecard, the preview for a texture — the
+ * [taskContentsRowOpens] rule) and dim while it answers
+ * "NOT READABLE" (the offer view's answered-row idiom), so
+ * the wearer sees what opens before tapping; or "LOADING..." while the
  * reply is still on its way, "COULD NOT LOAD" when the
  * request failed with no list to show, "NO CONTENTS"
  * when the reply landed empty, so a slow answer never
@@ -229,7 +230,7 @@ fun renderTaskInventoryPanelPixels(
             drawText(
                 pixels, width, height, taskContentsRowLine(item).take(maxChars),
                 lineScale, lx, y,
-                if (isTaskItemReadable(item)) VALUE_TEXT else LABEL_TEXT,
+                if (taskContentsRowOpens(item)) VALUE_TEXT else LABEL_TEXT,
             )
         }
     }

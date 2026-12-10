@@ -30,7 +30,9 @@ import kotlin.math.max
  * the picture in the step-180 preview (step 193), a tap
  * on a sound row plays the sound in the step-181 preview
  * (step 194), a tap on an animation row plays or stops it
- * the step-33 way (step 195), and every other kind answers
+ * the step-33 way (step 195), a tap on a calling-card row
+ * opens the resident's profile the step-179 way (step
+ * 197), and every other kind answers
  * "NOT READABLE"
  * on the view's status line instead of opening a reader
  * it cannot fill.
@@ -403,7 +405,9 @@ fun isTaskAnimationPlaying(item: TaskInventoryItem, playingAnimationIds: Set<UUI
  * sound does not open a reader either — it plays the
  * step-181 preview instead ([isTaskSoundItem]) — an
  * animation does not open a reader either — it plays or
- * stops the step-33 way ([isTaskAnimationItem]) — and
+ * stops the step-33 way ([isTaskAnimationItem]) — and a
+ * calling card does not open a reader either — it opens
+ * the resident's profile ([isTaskCallingCardItem]) — and
  * every other kind answers "NOT READABLE" on the view's
  * status line: an object, a landmark or a setting has no
  * reader to open.
@@ -458,16 +462,37 @@ fun isTaskAnimationItem(item: TaskInventoryItem): Boolean =
     item.assetType == ANIMATION_ASSET_TYPE && item.assetId != null
 
 /**
+ * Whether a tap on [item] opens a resident's profile — a
+ * calling card, asset type 2, keyed on the asset type
+ * alone, never the folder: the step-179 rule, the same
+ * shape as [isCallingCardItem] for inventory items, so a
+ * misfiled card inside an object opens its resident
+ * exactly like one in the inventory. The profile needs
+ * only the asset id (the resident's id,
+ * [callingCardPeerIdOf] on the bridged item), which
+ * [taskItemToInventoryItem] carries across — no inventory
+ * item is needed, unlike a gesture or a landmark, whose
+ * wire carries the inventory item id a task item does
+ * not have. A card with no asset id still claims the
+ * tap: the open refuses "NO RESIDENT" on the contents
+ * view's own line, the texture/sound shape, rather than
+ * the row answering the generic "NOT READABLE".
+ */
+fun isTaskCallingCardItem(item: TaskInventoryItem): Boolean =
+    item.assetType == CALLING_CARD_ASSET_TYPE
+
+/**
  * Whether a tap on [item] opens anything at all: a reader
  * for a script or a notecard, the preview for a texture,
- * the preview for a sound, play/stop for an animation.
+ * the preview for a sound, play/stop for an animation,
+ * a resident's profile for a calling card.
  * Every other kind answers "NOT READABLE" — the row
  * draws bright exactly while this is true, so the
  * wearer sees what opens before tapping.
  */
 fun taskContentsRowOpens(item: TaskInventoryItem): Boolean =
     isTaskItemReadable(item) || isTaskTextureItem(item) || isTaskSoundItem(item) ||
-        isTaskAnimationItem(item)
+        isTaskAnimationItem(item) || isTaskCallingCardItem(item)
 
 /**
  * The inventory item the readers take, built from one

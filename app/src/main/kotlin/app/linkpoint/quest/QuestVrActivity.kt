@@ -422,6 +422,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskAnimationItem
+import app.linkpoint.quest.xr.isTaskCallingCardItem
 import app.linkpoint.quest.xr.isTaskItemReadable
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
@@ -10211,6 +10212,14 @@ class QuestVrActivity : Activity() {
             // toggle's status rides the contents view's own
             // line — toggleAnimation's fromContents — and
             // the echo, not the tap, decides play vs stop),
+            // a calling-card row opens the resident's
+            // profile the step-179 way (step 197: the
+            // profile draws over the contents — its pixels
+            // and dispatch branches already sit above the
+            // contents' — and its BACK falls back to the
+            // contents; a card naming nobody refuses "NO
+            // RESIDENT" on the contents view's own line —
+            // openCallingCardProfile's fromContents),
             // and an unreadable row
             // says so on the status line instead of opening a
             // reader that has nothing to read. The readers sit
@@ -10244,6 +10253,8 @@ class QuestVrActivity : Activity() {
                         playSound(taskItemToInventoryItem(item), fromContents = true)
                     } else if (isTaskAnimationItem(item)) {
                         toggleAnimation(taskItemToInventoryItem(item), fromContents = true)
+                    } else if (isTaskCallingCardItem(item)) {
+                        openCallingCardProfile(taskItemToInventoryItem(item), fromContents = true)
                     } else if (!isTaskItemReadable(item)) {
                         taskContentsStatus = "NOT READABLE"
                         taskContentsStatusError = false
@@ -16470,12 +16481,28 @@ class QuestVrActivity : Activity() {
      * (the branch already checked `isCallingCardItem`),
      * but the helper refuses a card that names nobody
      * outright instead of asking the grid for a zero id.
+     *
+     * From an object's contents (M6 step 197 —
+     * docs/M6-TASK-CALLING-CARD.md) the same open runs —
+     * the profile request carries the card's asset id
+     * alone, so a task item opens its resident exactly
+     * like an inventory item — but the refusal rides the
+     * contents view's line ([fromContents]), the line the
+     * wearer is actually looking at; the profile itself
+     * draws over the contents (its pixels and dispatch
+     * branches already sit above the contents'), and its
+     * BACK falls back to the contents underneath.
      */
-    private fun openCallingCardProfile(item: InventoryItem) {
+    private fun openCallingCardProfile(item: InventoryItem, fromContents: Boolean = false) {
         val peerId = callingCardPeerIdOf(item)
         if (peerId == null) {
-            inventoryStatus = "NO RESIDENT"
-            inventoryStatusError = true
+            if (fromContents) {
+                taskContentsStatus = "NO RESIDENT"
+                taskContentsStatusError = true
+            } else {
+                inventoryStatus = "NO RESIDENT"
+                inventoryStatusError = true
+            }
             return
         }
         openProfile(peerId)

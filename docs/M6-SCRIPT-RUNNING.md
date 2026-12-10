@@ -115,6 +115,6 @@ usual — the Dec 10, 2026 run: exit 0, "M2 verify OK".
 
 ## Next
 
-Unlisted — a script's source now says whether it runs, for
-the scripts inside objects; the next genuinely workable M6
+Unlisted — the start / stop toggle landed as step 191
+(docs/M6-SCRIPT-TOGGLE.md); the next genuinely workable M6
 piece is the next run's call.

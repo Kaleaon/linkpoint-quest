@@ -1,6 +1,6 @@
 # M6 step 180 — preview a texture from the inventory view
 
-Dec 9, 2026. The one inventory kind no wear branch
+Dec 9, 2026 (remote 8d3f4933). The one inventory kind no wear branch
 claimed after the calling card (step 179): a tap on a
 texture row answered "NOT WEARABLE", while every other
 kind opened, wore, played, gestured, read, teleported

@@ -8545,6 +8545,10 @@ class QuestVrActivity : Activity() {
                 // request arm is radar-only, so no profile
                 // case reads here.
                 requestArmedFor = if (requestArmed) requestTarget else null,
+                // The SOUND button dims while sound is off (M6
+                // step 184) — the wearer reads the mute at a
+                // glance, without opening the view.
+                soundOn = audioSettings.soundOn,
             )
             val cached = lastRadarPixels
             if (cached != null && lastRadarState == state) return cached
@@ -12746,12 +12750,17 @@ class QuestVrActivity : Activity() {
         // only when the keyboard is not up from it (the
         // keyboard's keys are panel clicks too, and they
         // belong to the keyboard block below, which types the
-        // draft). A row whose resident has never messaged
+        // draft) and the sound view is not up over it (M6
+        // step 184 — the sound view sits over the radar view,
+        // so while it is up the clicks belong to its rows,
+        // not the radar's; the objects list rides the same
+        // precedence with its branch above the radar's). A row
+        // whose resident has never messaged
         // gains an empty thread first, so the composer works
         // at once; the plot itself is read, not pressed. The
         // plot is computed the pixels provider's way, so the
         // rows the hit-test reads are the rows the panel drew.
-        if (radarOpen && keyboardField == null) {
+        if (radarOpen && keyboardField == null && !soundOpen) {
             val head = currentRigPlacement()?.avatarPosition
             val presence = lastPresence
             val plot = when (radarRange) {
@@ -12785,6 +12794,16 @@ class QuestVrActivity : Activity() {
                     objectsPage = 0
                     objectsStatus = ""
                     objectsStatusError = false
+                }
+                RadarPanelHit.Sound -> {
+                    // The sound view (M6 step 184) — a sub-view
+                    // of the radar view: it opens on the same
+                    // panel, over the radar, and DONE returns
+                    // here. The settings stand (they are stored,
+                    // not panel state), the view just opens.
+                    soundOpen = true
+                    soundStatus = ""
+                    soundStatusError = false
                 }
                 is RadarPanelHit.Offer -> {
                     val row = rows.getOrNull(hit.index) ?: return
@@ -22490,6 +22509,13 @@ class QuestVrActivity : Activity() {
             requestDraft = ""
             requestCursor = 0
             radarOpen = false
+            // The sound view goes with the radar view (M6 step
+            // 184) — it is the radar's sub-view, so switching
+            // to chat closes it; otherwise its pixels would
+            // sit over the chat view while the chat branch
+            // took the clicks.
+            soundOpen = false
+            soundStatus = ""
             chatOpen = true
             keyboardField = null
             keyboard.reset()
@@ -22542,6 +22568,12 @@ class QuestVrActivity : Activity() {
         // names a tap that already happened).
         objectsOpen = false
         objectsPage = 0
+        // The sound view goes with the radar view too (M6 step
+        // 184) — it is a sub-view of the radar view, so it
+        // closes with it; the settings stand (they are stored,
+        // not panel state), the view just closes.
+        soundOpen = false
+        soundStatus = ""
         // The Area Search goes with it too (M6 step 143) —
         // it is a sub-view of the objects list, so it closes
         // with the radar; the keyboard goes with it when it

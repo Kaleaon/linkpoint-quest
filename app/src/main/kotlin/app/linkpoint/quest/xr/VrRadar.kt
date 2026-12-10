@@ -253,6 +253,20 @@ sealed interface RadarPanelHit {
      */
     data object Objects : RadarPanelHit
 
+    /**
+     * SOUND — opens the sound-settings view (M6 step 184,
+     * docs/M6-AUDIO-IN-WORLD.md): the step-183 sound view,
+     * in-world — the same VrAudioSettingsPanel the login
+     * form's SOUND button opens, on the same panel, with
+     * the same rows. DONE returns here. The chat view is
+     * full, so the button lives in this view's title row —
+     * the teleport PLACES / objects SEARCH geometry — the
+     * radar is the "what is around me" view and the
+     * family's overflow host for in-world views (the
+     * objects list's precedent, step 141).
+     */
+    data object Sound : RadarPanelHit
+
     /** One list row — opens that resident's IM thread. */
     data class Row(val index: Int) : RadarPanelHit
 
@@ -320,6 +334,17 @@ object RadarPanelLayout {
      */
     val objectsButton = PanelRect(0.4766f, 0.8594f, 0.4766f, 0.0625f)
 
+    /**
+     * SOUND — top-left in the title row (M6 step 184): the
+     * teleport PLACES button's geometry (192×32 px at
+     * 1024×512), mirrored — the centred title ("RADAR",
+     * 120 px at the default panel) ends well right of it,
+     * so the two never cover each other. The label
+     * ("SOUND", 5 characters) fits at line type with room,
+     * where it would not at value type.
+     */
+    val soundButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
+
     /** One list row's rect: the list's width, the header's row below the header, then down. */
     fun rowRect(index: Int): PanelRect =
         PanelRect(listArea.x, listArea.y + (index + 1) * rowPitch, listArea.w, rowPitch)
@@ -369,6 +394,7 @@ object RadarPanelLayout {
         RadarPanelHit.Back -> backButton
         RadarPanelHit.Range -> rangeButton
         RadarPanelHit.Objects -> objectsButton
+        RadarPanelHit.Sound -> soundButton
         is RadarPanelHit.Row -> rowRect(hit.index)
         is RadarPanelHit.Offer -> offerButton(hit.index)
         is RadarPanelHit.Request -> requestButton(hit.index)
@@ -390,6 +416,7 @@ object RadarPanelLayout {
         if (backButton.contains(u, v)) return RadarPanelHit.Back
         if (rangeButton.contains(u, v)) return RadarPanelHit.Range
         if (objectsButton.contains(u, v)) return RadarPanelHit.Objects
+        if (soundButton.contains(u, v)) return RadarPanelHit.Sound
         for (i in 0 until min(rowCount, RADAR_LIST_ROWS)) {
             if (requestButton(i).contains(u, v)) return RadarPanelHit.Request(i)
             if (offerButton(i).contains(u, v)) return RadarPanelHit.Offer(i)
@@ -442,6 +469,14 @@ data class RadarPanelState(
      * has no request arm — so no profile case reads here.
      */
     val requestArmedFor: UUID? = null,
+    /**
+     * Whether the world's sound is on (M6 step 184): the
+     * SOUND button draws dimmed while it is off — the
+     * BALANCE idiom — so the wearer sees at a glance that
+     * the world is muted without opening the view. Part of
+     * the state so the pixels cache re-renders on a toggle.
+     */
+    val soundOn: Boolean = true,
 )
 
 /** The unresolved dot's colour — dim slate, against the resolved dot's teal. */
@@ -487,6 +522,29 @@ fun renderRadarPanelPixels(
         pixels, width, height, "RADAR", titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
+
+    // SOUND — top-left in the title row (M6 step 184):
+    // opens the sound-settings view. Dimmed while sound
+    // is off (the BALANCE idiom), so the wearer sees at a
+    // glance that the world is muted without opening it.
+    val (sx, sy, sw, sh) = intArrayOf(
+        (RadarPanelLayout.soundButton.x * width).toInt(),
+        (RadarPanelLayout.soundButton.y * height).toInt(),
+        (RadarPanelLayout.soundButton.w * width).toInt(),
+        (RadarPanelLayout.soundButton.h * height).toInt(),
+    )
+    val soundHovered = state.hover?.let { RadarPanelLayout.soundButton.contains(it.u, it.v) } ?: false
+    val soundFill = when {
+        !state.soundOn -> BUTTON_FILL_BUSY
+        soundHovered -> BUTTON_FILL_HOVER
+        else -> BUTTON_FILL
+    }
+    fillRect(pixels, width, height, sx, sy, sw, sh, soundFill)
+    if (soundHovered) {
+        drawRectOutline(pixels, width, height, sx, sy, sw, sh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val soundY = sy + (sh - 7 * lineScale) / 2
+    drawTextCentred(pixels, width, height, "SOUND", lineScale, sx + sw / 2, soundY, BUTTON_TEXT)
 
     // The plot: border, rings, "N", dots, the wearer.
     val (px, py, pw, ph) = intArrayOf(

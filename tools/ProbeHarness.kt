@@ -43173,6 +43173,65 @@ fun main(args: Array<String>) {
             AudioSettingsPanelLayout.itemAt(0.5f, Float.POSITIVE_INFINITY) == null
     }
 
+    // --- 238. M6, in-world sound control from VR, step 184
+    // (docs/M6-AUDIO-IN-WORLD.md): the step-183 sound view,
+    // in-world — the same VrAudioSettingsPanel the login
+    // form's SOUND button opens, reached from a SOUND button
+    // in the radar view's title row (the chat view is full;
+    // the radar is the family's overflow host for in-world
+    // views, the objects list's precedent). DONE returns to
+    // the radar; the button dims while sound is off, so the
+    // mute reads at a glance. The activity wiring (the
+    // dispatch arm, the click precedence, the close sites)
+    // is covered by the Android compile, not the harness —
+    // the harness owns the layout, the hit test and the
+    // pixels.
+    check("radar SOUND button sits inside the panel, clear of the title, plot, list and buttons") {
+        val sound = RadarPanelLayout.soundButton
+        val titleHalfW = 5 * 6 * pxScale(4, 512) / 2f / 1024f
+        val inside = sound.x >= 0f && sound.y >= 0f && sound.w > 0f && sound.h > 0f &&
+            sound.x + sound.w <= 1f && sound.y + sound.h <= 1f
+        val clearTitle = sound.x + sound.w < 0.5f - titleHalfW
+        val clearPlot = sound.y + sound.h <= RadarPanelLayout.plotArea.y
+        val clearList = sound.y + sound.h <= RadarPanelLayout.listArea.y
+        val clearButtons = sound.y + sound.h <= RadarPanelLayout.rangeButton.y &&
+            sound.y + sound.h <= RadarPanelLayout.backButton.y &&
+            sound.y + sound.h <= RadarPanelLayout.objectsButton.y
+        inside && clearTitle && clearPlot && clearList && clearButtons &&
+            RadarPanelLayout.rect(RadarPanelHit.Sound) == sound
+    }
+    check("radar hit test: SOUND hits, title, plot, list gaps and bad UV miss") {
+        RadarPanelLayout.itemAt(0.1406f, 0.0625f, 0) == RadarPanelHit.Sound &&
+            RadarPanelLayout.itemAt(0.5f, 0.05f, 0) == null &&
+            RadarPanelLayout.itemAt(0.24f, 0.5f, 0) == null &&
+            RadarPanelLayout.itemAt(0.04f, 0.0625f, 0) == null &&
+            RadarPanelLayout.itemAt(0.24f, 0.0625f, 0) == null &&
+            RadarPanelLayout.itemAt(0.7f, 0.2f, 0) == null &&
+            RadarPanelLayout.itemAt(Float.NaN, 0.5f, 0) == null &&
+            RadarPanelLayout.itemAt(0.5f, Float.POSITIVE_INFINITY, 0) == null
+    }
+    check("radar render draws SOUND teal with its label, and no title white inside it") {
+        val pixels = renderRadarPanelPixels(RadarPanelState(), 1024, 512)
+        // The button's top-left corner (50, 17): above the
+        // glyph, so the fill reads clean.
+        formIs(formPx(pixels, 1024, 50, 17), 45, 212, 191) &&
+            formCount(pixels, 1024, 48, 15, 192, 32, 13, 17, 23) > 0 &&
+            formCount(pixels, 1024, 48, 15, 192, 32, 235, 240, 245) == 0
+    }
+    check("radar render dims SOUND while sound is off and lights it on hover") {
+        val off = renderRadarPanelPixels(
+            RadarPanelState(soundOn = false), 1024, 512,
+        )
+        val hovered = renderRadarPanelPixels(
+            RadarPanelState(hover = LoginFormHover(0.1406f, 0.0625f)), 1024, 512,
+        )
+        formIs(formPx(off, 1024, 50, 17), 24, 90, 84) &&
+            formIs(formPx(hovered, 1024, 50, 17), 94, 234, 212)
+    }
+    check("radar state defaults soundOn true") {
+        RadarPanelState().soundOn
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

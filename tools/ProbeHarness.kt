@@ -772,6 +772,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelHit
 import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
+import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskItemReadable
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
@@ -44487,8 +44488,8 @@ fun main(args: Array<String>) {
         val notecard = TaskInventoryItem(UUID(0, 7), UUID(0, 0), null, "Card", "", 7, 7)
         !isTaskItemReadable(texture) && isTaskItemReadable(script) && isTaskItemReadable(notecard)
     }
-    check("a contents row opens exactly for a reader kind, a texture or a sound") {
-        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to true, 15 to false, 6 to false, 3 to false, 56 to false)
+    check("a contents row opens exactly for a reader kind, a texture, a sound or a playable animation") {
+        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to true, 20 to false, 15 to false, 6 to false, 3 to false, 56 to false)
         kinds.all { (type, opens) ->
             taskContentsRowOpens(
                 TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
@@ -44576,6 +44577,78 @@ fun main(args: Array<String>) {
         mapped.id == task.itemId && mapped.assetId == task.assetId &&
             mapped.name == "Chime" && mapped.assetType == 1 && mapped.invType == 1 &&
             isSoundItem(mapped) && SoundPreviewState.IDLE.tap(mapped) is SoundPreviewTap.Start
+    }
+
+    // --- 249. M6, play / stop an animation from the
+    // object's contents view, step 195
+    // (docs/M6-TASK-ANIMATION.md): an animation row in an
+    // object's contents answered "NOT READABLE", while the
+    // same animation in the inventory played since step
+    // 33. The tap now toggles it the step-33 way — the
+    // bridge carries the task item's asset id across, and
+    // AgentAnimation names the asset alone, so no
+    // inventory item is needed — with the status riding
+    // the contents view's own line (toggleAnimation's
+    // fromContents). Unlike the texture and sound kinds,
+    // the kind rule requires a real asset id: an animation
+    // with none could never play, so its row stays dim.
+    // No new wire, no trunk file changed, so no SEAM entry
+    // is owed. The activity wiring (the dispatch arm, the
+    // status sink) is covered by the Android compile, not
+    // the harness — the harness owns the kind rule, the
+    // reader/preview split, the bridge and the row
+    // brightness.
+    check("only a playable animation toggles from the contents") {
+        val asset = UUID(0, 99)
+        val kinds = listOf(20 to true, 0 to false, 1 to false, 10 to false, 7 to false, 21 to false, 6 to false, 3 to false, 56 to false)
+        kinds.all { (type, plays) ->
+            isTaskAnimationItem(
+                TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), asset, "X", "", type, type),
+            ) == plays
+        } && isTaskAnimationItem(
+            TaskInventoryItem(UUID(0, 0), UUID(0, 0), asset, "", "", 20, 20),
+        ) && !isTaskAnimationItem(
+            TaskInventoryItem(UUID(0, 0), UUID(0, 0), null, "Wave", "", 20, 20),
+        )
+    }
+    check("an animation is not readable — play/stop is not a reader") {
+        val anim = TaskInventoryItem(UUID(0, 20), UUID(0, 0), UUID(0, 99), "Wave", "", 20, 20)
+        val script = TaskInventoryItem(UUID(0, 10), UUID(0, 0), null, "Greeter", "", 10, 10)
+        val notecard = TaskInventoryItem(UUID(0, 7), UUID(0, 0), null, "Card", "", 7, 7)
+        !isTaskItemReadable(anim) && isTaskItemReadable(script) && isTaskItemReadable(notecard) &&
+            taskContentsRowOpens(anim) &&
+            !taskContentsRowOpens(anim.copy(assetId = null))
+    }
+    check("the bridge carries an animation's asset id to the toggle") {
+        val task = TaskInventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            UUID.fromString("77777777-7777-7777-7777-777777777777"),
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+            "Wave", "A wave animation", 20, 20,
+        )
+        val mapped = taskItemToInventoryItem(task)
+        val entry = animationEntryOf(mapped)
+        mapped.id == task.itemId && mapped.assetId == task.assetId &&
+            mapped.name == "Wave" && mapped.assetType == 20 && mapped.invType == 20 &&
+            entry != null && entry.assetId == task.assetId && entry.label == "Wave"
+    }
+    check("the contents panel draws a playable animation row bright and an assetless one dim") {
+        val playable = TaskInventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"), UUID(0, 0),
+            UUID.fromString("66666666-6666-6666-6666-666666666666"), "Wave", "", 20, 20,
+        )
+        val assetless = playable.copy(assetId = null)
+        val brightPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(playable), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val dimPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(assetless), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(brightPixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(brightPixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            formCount(dimPixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(dimPixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
     }
 
     println()

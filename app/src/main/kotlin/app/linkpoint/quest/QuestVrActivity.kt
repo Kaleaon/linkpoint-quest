@@ -421,6 +421,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelHit
 import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
+import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskItemReadable
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
@@ -10204,7 +10205,12 @@ class QuestVrActivity : Activity() {
             // status line rides the contents view's own sink
             // — playSound's fromContents — and BACK to the
             // inspector leaves it playing, the inventory's
-            // folder-navigation rule), and an unreadable row
+            // folder-navigation rule), an animation row plays
+            // or stops it the step-33 way (step 195: the
+            // toggle's status rides the contents view's own
+            // line — toggleAnimation's fromContents — and
+            // the echo, not the tap, decides play vs stop),
+            // and an unreadable row
             // says so on the status line instead of opening a
             // reader that has nothing to read. The readers sit
             // above this branch in the dispatch too, so BACK
@@ -10235,6 +10241,8 @@ class QuestVrActivity : Activity() {
                         openTexturePreview(taskItemToInventoryItem(item))
                     } else if (isTaskSoundItem(item)) {
                         playSound(taskItemToInventoryItem(item), fromContents = true)
+                    } else if (isTaskAnimationItem(item)) {
+                        toggleAnimation(taskItemToInventoryItem(item), fromContents = true)
                     } else if (!isTaskItemReadable(item)) {
                         taskContentsStatus = "NOT READABLE"
                         taskContentsStatusError = false
@@ -22913,18 +22921,35 @@ class QuestVrActivity : Activity() {
      * echo ([playingAnimationIds]), so a refused play never
      * reads as playing. The view stays open — the wearer
      * sees the row gain (or lose) its mark on the next echo.
+     *
+     * From an object's contents (M6 step 195 —
+     * docs/M6-TASK-ANIMATION.md) the same toggle runs —
+     * `AgentAnimation` carries the asset id alone, so a
+     * task item toggles exactly like an inventory item —
+     * but the status rides the contents view's line
+     * ([fromContents]), the line the wearer is actually
+     * looking at; the contents row carries no "(PLAYING)"
+     * mark, so the status line is its confirmation until
+     * the echo lands.
      */
-    private fun toggleAnimation(item: InventoryItem) {
+    private fun toggleAnimation(item: InventoryItem, fromContents: Boolean = false) {
         val entry = animationEntryOf(item) ?: return
+        fun setStatus(text: String, error: Boolean) {
+            if (fromContents) {
+                taskContentsStatus = text
+                taskContentsStatusError = error
+            } else {
+                inventoryStatus = text
+                inventoryStatusError = error
+            }
+        }
         val start = entry.assetId !in playingAnimationIds
         val sent = regionConnect?.playAnimation(entry.assetId, start) ?: false
         if (!sent) {
-            inventoryStatus = "NOT CONNECTED"
-            inventoryStatusError = true
+            setStatus("NOT CONNECTED", true)
             return
         }
-        inventoryStatus = if (start) "PLAYING ${entry.label}" else "STOPPED ${entry.label}"
-        inventoryStatusError = false
+        setStatus(if (start) "PLAYING ${entry.label}" else "STOPPED ${entry.label}", false)
     }
 
     /**

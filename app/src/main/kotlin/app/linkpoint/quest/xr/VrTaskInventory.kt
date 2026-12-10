@@ -29,7 +29,9 @@ import kotlin.math.max
  * in the step-176 reader, a tap on a texture row previews
  * the picture in the step-180 preview (step 193), a tap
  * on a sound row plays the sound in the step-181 preview
- * (step 194), and every other kind answers "NOT READABLE"
+ * (step 194), a tap on an animation row plays or stops it
+ * the step-33 way (step 195), and every other kind answers
+ * "NOT READABLE"
  * on the view's status line instead of opening a reader
  * it cannot fill.
  *
@@ -377,7 +379,9 @@ fun taskContentsRowLine(item: TaskInventoryItem): String =
  * A texture does not open a reader — it opens the
  * step-180 preview instead ([isTaskTextureItem]) — and a
  * sound does not open a reader either — it plays the
- * step-181 preview instead ([isTaskSoundItem]) — and
+ * step-181 preview instead ([isTaskSoundItem]) — an
+ * animation does not open a reader either — it plays or
+ * stops the step-33 way ([isTaskAnimationItem]) — and
  * every other kind answers "NOT READABLE" on the view's
  * status line: an object, a landmark or a setting has no
  * reader to open.
@@ -414,14 +418,34 @@ fun isTaskSoundItem(item: TaskInventoryItem): Boolean =
     item.assetType == SOUND_ASSET_TYPE
 
 /**
+ * Whether a tap on [item] plays or stops an animation —
+ * an animation, asset type 20, with a real asset id,
+ * keyed on the asset type alone, never the folder: the
+ * step-33 rule, the same shape as [animationEntryOf] for
+ * inventory items, so a misfiled animation inside an
+ * object plays exactly like one in the inventory. The
+ * asset id is required here (unlike the texture and
+ * sound kinds, whose previews refuse a missing asset
+ * themselves): `AgentAnimation` carries the asset id
+ * and nothing else, so an animation with no asset id
+ * could never play — its row stays dim and answers "NOT
+ * READABLE" instead of drawing bright for a tap that
+ * sends nothing.
+ */
+fun isTaskAnimationItem(item: TaskInventoryItem): Boolean =
+    item.assetType == ANIMATION_ASSET_TYPE && item.assetId != null
+
+/**
  * Whether a tap on [item] opens anything at all: a reader
  * for a script or a notecard, the preview for a texture,
- * the preview for a sound. Every other kind answers "NOT
- * READABLE" — the row draws bright exactly while this is
- * true, so the wearer sees what opens before tapping.
+ * the preview for a sound, play/stop for an animation.
+ * Every other kind answers "NOT READABLE" — the row
+ * draws bright exactly while this is true, so the
+ * wearer sees what opens before tapping.
  */
 fun taskContentsRowOpens(item: TaskInventoryItem): Boolean =
-    isTaskItemReadable(item) || isTaskTextureItem(item) || isTaskSoundItem(item)
+    isTaskItemReadable(item) || isTaskTextureItem(item) || isTaskSoundItem(item) ||
+        isTaskAnimationItem(item)
 
 /**
  * The inventory item the readers take, built from one

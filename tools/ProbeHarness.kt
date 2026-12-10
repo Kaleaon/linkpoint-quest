@@ -1498,6 +1498,13 @@ import app.linkpoint.quest.xr.GroupRolesPanelHit
 import app.linkpoint.quest.xr.GroupRolesPanelLayout
 import app.linkpoint.quest.xr.GroupRolesPanelMode
 import app.linkpoint.quest.xr.GroupRolesPanelState
+import app.linkpoint.quest.xr.GROUP_ROLES_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupRolesFilterTap
+import app.linkpoint.quest.xr.groupRolesFilter
+import app.linkpoint.quest.xr.groupRolesFilterApply
+import app.linkpoint.quest.xr.groupRolesFilterStatus
+import app.linkpoint.quest.xr.groupRolesFilterTap
+import app.linkpoint.quest.xr.rolesTitle
 import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.ROLE_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
@@ -27657,8 +27664,10 @@ fun main(args: Array<String>) {
             store.withCreated(UUID.fromString("e9e9e9e9-e9e9-e9e9-e9e9-e9e9e9e9e9e9"), GroupRole(newRole, "Officers", "", "", 0xFFL, 0)) === store
     }
     check("GroupRolesPanelLayout hit-tests CREATE ROLE in the free band, and nothing else there") {
-        GroupRolesPanelLayout.hitAt(0.5f, 0.7071f) == GroupRolesPanelHit.Create &&
-            GroupRolesPanelLayout.hitAt(0.1641f, 0.7071f) == GroupRolesPanelHit.Create &&
+        // Step 222 halved the band: FILTER left, CREATE
+        // ROLE right, the gap between them no hit.
+        GroupRolesPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            GroupRolesPanelLayout.hitAt(0.1641f, 0.7071f) == GroupRolesPanelHit.Filter &&
             GroupRolesPanelLayout.hitAt(0.836f, 0.7071f) == GroupRolesPanelHit.Create &&
             GroupRolesPanelLayout.hitAt(0.5f, 0.61f) == null &&
             GroupRolesPanelLayout.hitAt(0.5f, 0.56f) == GroupRolesPanelHit.Row(8) &&
@@ -27695,10 +27704,12 @@ fun main(args: Array<String>) {
         // The probe sits left of the centred label — the
         // label's own glyphs are BUTTON_TEXT, the fill
         // around them is the button teal — so the probe
-        // reads the fill, never a glyph.
-        formIs(formPx(loading, 1024, 68, 362), 24, 90, 84) &&
-            formIs(formPx(full, 1024, 68, 362), 45, 212, 191) &&
-            formIs(formPx(atLimit, 1024, 68, 362), 24, 90, 84) &&
+        // reads the fill, never a glyph. Step 222 halved
+        // the band (FILTER left), so the probe sits in
+        // CREATE ROLE's right half at x 560.
+        formIs(formPx(loading, 1024, 560, 362), 24, 90, 84) &&
+            formIs(formPx(full, 1024, 560, 362), 45, 212, 191) &&
+            formIs(formPx(atLimit, 1024, 560, 362), 24, 90, 84) &&
             !loading.contentEquals(full) && !full.contentEquals(atLimit)
     }
     check("create composer render draws the name box, POWERS (n), and CREATE dimmed while blank, lit with a name") {
@@ -28005,8 +28016,14 @@ fun main(args: Array<String>) {
         beforeConnect && ok
     }
     check("powers editor layout: the band hit is APPLY, the gaps and non-finite UV read no hit") {
-        GroupRolesPanelLayout.hitAt(0.5f, 0.7071f) == GroupRolesPanelHit.Create &&
-            GroupRolesPanelLayout.hitAt(0.5f, 0.6719f) == GroupRolesPanelHit.Create &&
+        // Step 222 split the band only on the list: the
+        // halves read Filter / Create here and the
+        // activity takes both as APPLY (the whole band
+        // rect still draws it); the centre gap is no hit.
+        GroupRolesPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            GroupRolesPanelLayout.hitAt(0.1641f, 0.7071f) == GroupRolesPanelHit.Filter &&
+            GroupRolesPanelLayout.hitAt(0.836f, 0.6719f) == GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.bandButton == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
             GroupRolesPanelLayout.hitAt(0.5f, 0.6602f) == null &&
             GroupRolesPanelLayout.hitAt(0.5f, 0.7539f) == null &&
             GroupRolesPanelLayout.hitAt(Float.NaN, 0.7071f) == null &&
@@ -47694,6 +47711,148 @@ fun main(args: Array<String>) {
         row.fullId == prim.fullId &&
             row.localId == 778L &&
             !list.contentEquals(whole)
+    }
+
+    // --- 276. M6, filter the group-roles list by
+    // name, title or members, step 222
+    // (docs/M6-GROUP-ROLES-FILTER.md): the list
+    // already paged nine a page but had no filter.
+    // The row shows name, title and the shown
+    // member count "(N)"; the description and
+    // powers are detail-only and never haystacks,
+    // nor is the role id.
+    check("the group-roles filter matches name, title or member count, order kept") {
+        val officers = GroupRoleRow(UUID(0, 3301), "Officers", "Officer", "Runs the hall.", 12, 0xFFL)
+        val builders = GroupRoleRow(UUID(0, 3302), "Builders", "Officer", "Builds things.", 3, 0L)
+        val everyone = GroupRoleRow(UUID(0, 0), "Everyone", "", "", 120, 0L)
+        val rows = listOf(officers, builders, everyone)
+        officers.rowLine() == "Officers - Officer (12)" &&
+            groupRolesFilter(rows, "") == rows &&
+            groupRolesFilter(rows, "   ") == rows &&
+            groupRolesFilter(rows, "officer") == listOf(officers, builders) &&
+            groupRolesFilter(rows, " BUILD ") == listOf(builders) &&
+            groupRolesFilter(rows, "(12)") == listOf(officers) &&
+            groupRolesFilter(rows, "(120)") == listOf(everyone) &&
+            groupRolesFilter(rows, "12") == listOf(officers, everyone) &&
+            groupRolesFilter(rows, "hall").isEmpty() &&
+            groupRolesFilter(rows, "255").isEmpty() &&
+            groupRolesFilter(rows, "3301").isEmpty() &&
+            groupRolesFilter(rows, "officers officer").isEmpty() &&
+            groupRolesFilter(rows, "officer (12)").isEmpty() &&
+            groupRolesFilter(rows, "zzz").isEmpty()
+    }
+    check("the group-roles FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        groupRolesFilterTap("") == GroupRolesFilterTap.OpenKeyboard &&
+            groupRolesFilterTap("officer") == GroupRolesFilterTap.Clear &&
+            groupRolesFilterApply("  officer ") == "officer" &&
+            groupRolesFilterApply("   ") == "" &&
+            groupRolesFilterApply("x".repeat(80)).length ==
+                GROUP_ROLES_FILTER_MAX_LENGTH &&
+            groupRolesFilterStatus("officer", 3, 20) == "FILTER \"officer\": 3 OF 20" &&
+            groupRolesFilterStatus("", 20, 20) == ""
+    }
+    check("the group-roles band halves seat FILTER beside CREATE ROLE clear of the footer") {
+        val filter = GroupRolesPanelLayout.filterButton
+        val create = GroupRolesPanelLayout.createButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.4297f, 0.0859f) &&
+            create == PanelRect(0.5234f, 0.6641f, 0.4297f, 0.0859f) &&
+            GroupRolesPanelLayout.bandButton == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= create.x &&
+            GroupRolesPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                GroupRolesPanelHit.Filter &&
+            GroupRolesPanelLayout.hitAt(create.x + create.w / 2, create.y + create.h / 2) ==
+                GroupRolesPanelHit.Create &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.707f) == null &&
+            GroupRolesPanelLayout.hitAt(0.1641f, 0.8086f) == GroupRolesPanelHit.Prev &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.8086f) == GroupRolesPanelHit.Back &&
+            GroupRolesPanelLayout.hitAt(0.836f, 0.8086f) == GroupRolesPanelHit.Next &&
+            GroupRolesPanelLayout.hitAt(0.5f, 0.12f) == GroupRolesPanelHit.Row(0) &&
+            GroupRolesPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.GROUP_ROLES_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_ROLES_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_ROLES_FILTER) == "FILTER"
+    }
+    check("a filtered group-roles title carries matches of listed, and NO MATCHES is not NO ROLES YET") {
+        val noMatches = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = emptyList(),
+                listedCount = 20, totalCount = 20, hasList = true,
+                filterQuery = "zzz", matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST, hasList = true), 1024, 512,
+        )
+        val loading = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = false,
+                filterQuery = "zzz", matchedCount = 0,
+            ), 1024, 512,
+        )
+        val one = GroupRoleRow(UUID(0, 3301), "Officers", "Officer", "", 12, 0L)
+        val lit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = listOf(one),
+                listedCount = 20, totalCount = 20, hasList = true,
+                filterQuery = "officer", matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = listOf(one),
+                listedCount = 20, totalCount = 20, hasList = true,
+            ), 1024, 512,
+        )
+        rolesTitle(12, 12, 0, 1, "officer", 3) == "ROLES (3/12)" &&
+            rolesTitle(12, 12, 0, 1, "zzz", 0) == "ROLES (0/12)" &&
+            rolesTitle(12, 300, 0, 1, "officer", 3) == "ROLES (3/12 OF 300)" &&
+            rolesTitle(255, 255, 28, 29, "officer", 255) == "ROLES (255/255) (29/29)" &&
+            rolesTitle(255, 300, 28, 29, "officer", 255) == "ROLES (255/255 OF 300) (29/29)" &&
+            rolesTitle(255, 300, 28, 29, "officer", 255).length == 30 &&
+            rolesTitle(12, 12, 1, 3) == "ROLES (12) (2/3)" &&
+            rolesTitle(12, 300, 0, 1) == "ROLES (12 OF 300)" &&
+            rolesTitle(0, null, 0, 1) == "ROLES" &&
+            !noMatches.contentEquals(none) &&
+            !noMatches.contentEquals(loading) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered group-roles paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            GroupRoleRow(
+                UUID(0, 3300L + i), if (i % 2 == 0) "Officers $i" else "Builders $i",
+                "", "", i, 0L,
+            )
+        }
+        val filtered = groupRolesFilter(rows, "officers")
+        filtered.size == 10 &&
+            rolesPageCount(filtered) == 2 &&
+            rolesPageCount(rows) == 3 &&
+            rolesPageCount(emptyList()) == 1 &&
+            rolesPageRows(filtered, 0).first().name == "Officers 2" &&
+            rolesPageRows(filtered, 1).map { it.name } == listOf("Officers 20") &&
+            rolesPageRows(filtered, 0).getOrNull(1)?.name == "Officers 4" &&
+            rolesPageRows(filtered, 99).map { it.name } == listOf("Officers 20") &&
+            rolesPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered group-roles row opens its own role") {
+        val officers = GroupRoleRow(UUID(0, 3301), "Officers", "Officer", "", 12, 0L)
+        val builders = GroupRoleRow(UUID(0, 3302), "Builders", "Builder", "", 3, 0L)
+        val rows = rolesPageRows(groupRolesFilter(listOf(officers, builders), "builder"), 0)
+        val row = rows.single()
+        val detail = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = row),
+            1024, 512,
+        )
+        val list = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, roles = rows,
+                listedCount = 2, totalCount = 2, hasList = true,
+                filterQuery = "builder", matchedCount = 1,
+            ), 1024, 512,
+        )
+        row.id == builders.id &&
+            !detail.contentEquals(list)
     }
 
     println()

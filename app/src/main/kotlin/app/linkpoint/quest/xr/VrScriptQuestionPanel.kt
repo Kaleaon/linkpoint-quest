@@ -212,12 +212,13 @@ object ScriptQuestionPanelLayout {
     /**
      * APPLY — full width in the free band between the pick
      * rows and the footer (M6, step 159), the roles list's
-     * create rect at y 340..384 px: the pick rows end at y
+     * band rect at y 340..384 px (step 222 split
+     * the band only on the roles list): the pick rows end at y
      * 300 px and the footer sits at y 392 px, so the button
      * sits in the gap with room either side. Lit exactly
      * while a picked subset stands.
      */
-    val applyButton = GroupRolesPanelLayout.createButton
+    val applyButton = GroupRolesPanelLayout.bandButton
     /** PREV — left of BACK in the footer band, the roles list's footer shape. */
     val pickPrevButton = GroupRolesPanelLayout.prevButton
     /** BACK — the list layout's own BACK, centred under the rows. */

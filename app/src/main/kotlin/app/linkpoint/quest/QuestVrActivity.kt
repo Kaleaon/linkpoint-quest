@@ -946,6 +946,12 @@ import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
+import app.linkpoint.quest.xr.GROUP_ROLES_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupRolesFilterTap
+import app.linkpoint.quest.xr.groupRolesFilter
+import app.linkpoint.quest.xr.groupRolesFilterApply
+import app.linkpoint.quest.xr.groupRolesFilterStatus
+import app.linkpoint.quest.xr.groupRolesFilterTap
 import app.linkpoint.quest.xr.validateRoleCreate
 import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
@@ -5601,6 +5607,27 @@ class QuestVrActivity : Activity() {
     private var rolesStatusError: Boolean = false
 
     /**
+     * The group-roles filter query standing (step
+     * 222) — blank is no filter. Cleared on list
+     * open / BACK out of the list / panel close /
+     * fresh login / the group leaving or leaving
+     * the membership under the view; STANDS across
+     * a role-detail, powers, composer, picker and
+     * powers-editor visit (the group-members rule,
+     * step 220: reading happens in the detail, so a
+     * filtered list is worked role by role, page
+     * clamped). Draft + cursor on
+     * GROUP_ROLES_FILTER — not ROLE_CREATE_NAME
+     * (the new role's name, step 74), ROLE_NAME
+     * (the rename, step 73) or ROLE_TITLE (the
+     * title edit, step 75). [rolesPage] pages the
+     * matches.
+     */
+    private var groupRolesFilterQuery: String = ""
+    private var groupRolesFilterDraft: String = ""
+    private var groupRolesFilterCursor: Int = 0
+
+    /**
      * The titles view (M6, step 134): open while the wearer
      * reads one group's titles (the loop thread, a panel
      * click) and closed by the fresh-login clear (the UI
@@ -7009,6 +7036,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterDraft
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterDraft
                     LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
+                    LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7066,6 +7094,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterCursor
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterCursor
                     LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
+                    LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8126,10 +8155,18 @@ class QuestVrActivity : Activity() {
                 rolePowersDraft = RolePowersDraft.EMPTY
                 rolePowersDraftRoleId = null
                 rolesStatus = ""
+                groupRolesFilterQuery = ""
+                groupRolesFilterDraft = ""
+                groupRolesFilterCursor = 0
             } else {
                 val listed = groupRoles.listedRoles(groupId)
-                val count = rolesPageCount(listed)
+                // Filter narrows before paging (step 222),
+                // page clamped against the live list and
+                // written back.
+                val filtered = groupRolesFilter(listed, groupRolesFilterQuery)
+                val count = rolesPageCount(filtered)
                 val page = rolesPage.coerceIn(0, count - 1)
+                rolesPage = page
                 // The open role comes from the listed join,
                 // not the store alone: a reply landing while
                 // its detail is open re-sorts it the same
@@ -8304,7 +8341,7 @@ class QuestVrActivity : Activity() {
                     }
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.LIST,
-                        roles = rolesPageRows(listed, page),
+                        roles = rolesPageRows(filtered, page),
                         groupName = entry.displayName(),
                         listedCount = listed.size,
                         totalCount = groupRoles.roleCount(groupId),
@@ -8314,6 +8351,8 @@ class QuestVrActivity : Activity() {
                         hover = hover,
                         status = rolesStatus,
                         statusError = rolesStatusError,
+                        filterQuery = groupRolesFilterQuery,
+                        matchedCount = filtered.size,
                     )
                 }
                 val cached = lastGroupRolesPixels
@@ -12814,6 +12853,9 @@ class QuestVrActivity : Activity() {
                 rolePowersDraft = RolePowersDraft.EMPTY
                 rolePowersDraftRoleId = null
                 rolesStatus = ""
+                groupRolesFilterQuery = ""
+                groupRolesFilterDraft = ""
+                groupRolesFilterCursor = 0
             } else if (roleCreatePickOpen) {
                 // The powers picker (M6, step 74): PREV / NEXT
                 // walk the pick lines, BACK returns to the
@@ -12842,6 +12884,14 @@ class QuestVrActivity : Activity() {
                     GroupRolesPanelHit.Create -> {
                         // Dead space in the picker — no button
                         // lives there.
+                    }
+                    GroupRolesPanelHit.Filter -> {
+                        // FILTER (M6 step 222): inert here
+                        // — the powers picker has no filter;
+                        // the button draws only on the list,
+                        // and a tap on its rect while the
+                        // picker is open opens nothing. The
+                        // query stands across the visit.
                     }
                     is GroupRolesPanelHit.Row -> {
                         val lines = groupPowerPickLines()
@@ -12914,8 +12964,13 @@ class QuestVrActivity : Activity() {
                         val count = powerLinesPageCount(lines)
                         if (rolesPowersEditPage < count - 1) rolesPowersEditPage++
                     }
-                    GroupRolesPanelHit.Create -> {
-                        // APPLY — the draft goes out when it
+                    GroupRolesPanelHit.Create, GroupRolesPanelHit.Filter -> {
+                        // APPLY — the whole band is APPLY
+                        // here (step 222 split it only on
+                        // the list, so FILTER's half is
+                        // APPLY's left half; the query
+                        // stands across the visit). The
+                        // draft goes out when it
                         // differs from the role's mask; the role
                         // comes from the listed join, so a role
                         // that left the store under its editor
@@ -12980,8 +13035,13 @@ class QuestVrActivity : Activity() {
                         val count = powerLinesPageCount(lines)
                         if (rolesPowersPage < count - 1) rolesPowersPage++
                     }
-                    GroupRolesPanelHit.Create -> {
-                        // EDIT POWERS (M6, step 76) — the band
+                    GroupRolesPanelHit.Create, GroupRolesPanelHit.Filter -> {
+                        // EDIT POWERS (M6, step 76) — the
+                        // whole band is EDIT POWERS here
+                        // (step 222 split it only on the
+                        // list, so FILTER's half is its
+                        // left half; the query stands
+                        // across the visit). The band
                         // holds the editor's button now, not a
                         // CREATE ROLE button: it opens the editor
                         // on the role's current mask at the first
@@ -13188,6 +13248,26 @@ class QuestVrActivity : Activity() {
             } else {
                 when (val hit = GroupRolesPanelLayout.hitAt(click.u, click.v)) {
                     null -> return
+                    GroupRolesPanelHit.Filter -> {
+                        // FILTER (step 222): keyboard for a
+                        // query, or clear the standing one.
+                        when (groupRolesFilterTap(groupRolesFilterQuery)) {
+                            GroupRolesFilterTap.OpenKeyboard -> {
+                                groupRolesFilterDraft = ""
+                                groupRolesFilterCursor = 0
+                                this.keyboardField = LoginFormField.GROUP_ROLES_FILTER
+                                keyboard.reset()
+                                rolesStatus = "TYPE NAME, TITLE OR MEMBERS"
+                                rolesStatusError = false
+                            }
+                            GroupRolesFilterTap.Clear -> {
+                                groupRolesFilterQuery = ""
+                                rolesPage = 0
+                                rolesStatus = ""
+                                rolesStatusError = false
+                            }
+                        }
+                    }
                     GroupRolesPanelHit.Back -> {
                         // BACK to the membership detail — the
                         // page goes with it, so reopening starts
@@ -13196,17 +13276,32 @@ class QuestVrActivity : Activity() {
                         rolesGroupId = null
                         rolesPage = 0
                         rolesStatus = ""
+                        // The filter clears with the view too
+                        // (step 222).
+                        groupRolesFilterQuery = ""
+                        groupRolesFilterDraft = ""
+                        groupRolesFilterCursor = 0
                     }
                     GroupRolesPanelHit.Prev -> {
                         if (rolesPage > 0) rolesPage--
                     }
                     GroupRolesPanelHit.Next -> {
-                        val listed = groupRoles.listedRoles(groupId)
+                        // NEXT walks the FILTERED pages (step 222).
+                        val listed = groupRolesFilter(
+                            groupRoles.listedRoles(groupId),
+                            groupRolesFilterQuery,
+                        )
                         val count = rolesPageCount(listed)
                         if (rolesPage < count - 1) rolesPage++
                     }
                     is GroupRolesPanelHit.Row -> {
-                        val listed = groupRoles.listedRoles(groupId)
+                        // Resolve against the FILTERED page
+                        // (step 222); query stands across the
+                        // detail visit.
+                        val listed = groupRolesFilter(
+                            groupRoles.listedRoles(groupId),
+                            groupRolesFilterQuery,
+                        )
                         val rows = rolesPageRows(listed, rolesPage)
                         val row = rows.getOrNull(hit.index) ?: return
                         // Opening a role marks nothing — the
@@ -16436,6 +16531,22 @@ class QuestVrActivity : Activity() {
                         )
                         objectsStatusError = false
                     }
+                    if (keyboardField == LoginFormField.GROUP_ROLES_FILTER) {
+                        // DONE applies query (step 222): trimmed,
+                        // blank clears, page 0, status counts.
+                        groupRolesFilterQuery =
+                            groupRolesFilterApply(groupRolesFilterDraft)
+                        rolesPage = 0
+                        val all = rolesGroupId?.let {
+                            groupRoles.listedRoles(it)
+                        } ?: emptyList()
+                        rolesStatus = groupRolesFilterStatus(
+                            groupRolesFilterQuery,
+                            groupRolesFilter(all, groupRolesFilterQuery).size,
+                            all.size,
+                        )
+                        rolesStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17184,6 +17295,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(objectsFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_ROLES_FILTER) {
+                        val result = applyKeyboardEdit(
+                            groupRolesFilterDraft, groupRolesFilterCursor, edit,
+                        ) ?: return
+                        groupRolesFilterDraft =
+                            result.text.take(GROUP_ROLES_FILTER_MAX_LENGTH)
+                        groupRolesFilterCursor =
+                            result.cursor.coerceAtMost(groupRolesFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17629,6 +17750,10 @@ class QuestVrActivity : Activity() {
                 // step 221): keyboard opens from the
                 // objects-list view, never a form tap.
                 LoginFormField.OBJECTS_FILTER -> {}
+                // GROUP ROLES FILTER unreachable here too
+                // (M6 step 222): keyboard opens from the
+                // roles-list view, never a form tap.
+                LoginFormField.GROUP_ROLES_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -21264,6 +21389,10 @@ class QuestVrActivity : Activity() {
         rolePowersDraft = RolePowersDraft.EMPTY
         rolePowersDraftRoleId = null
         rolesPage = 0
+        // Fresh visit: whole list, first page (step 222).
+        groupRolesFilterQuery = ""
+        groupRolesFilterDraft = ""
+        groupRolesFilterCursor = 0
         rolesStatus = ""
         rolesStatusError = false
         groupRolesOpen = true
@@ -26473,6 +26602,10 @@ class QuestVrActivity : Activity() {
         rolesGroupId = null
         rolesRoleId = null
         rolesPage = 0
+        // The roles filter too (step 222).
+        groupRolesFilterQuery = ""
+        groupRolesFilterDraft = ""
+        groupRolesFilterCursor = 0
         // The group-titles view goes with it too (M6, step
         // 134) — it is a sub-view of the membership detail, so
         // it closes with the chat panel; the titles store
@@ -28776,6 +28909,9 @@ class QuestVrActivity : Activity() {
                         rolePowersDraft = RolePowersDraft.EMPTY
                         rolePowersDraftRoleId = null
                         rolesPage = 0
+                        groupRolesFilterQuery = ""
+                        groupRolesFilterDraft = ""
+                        groupRolesFilterCursor = 0
                         rolesStatus = ""
                         rolesStatusError = false
                         rolesListsRequested = emptySet()
@@ -29254,6 +29390,10 @@ class QuestVrActivity : Activity() {
                         objectsFilterQuery = ""
                         objectsFilterDraft = ""
                         objectsFilterCursor = 0
+                        // Group-roles filter too (step 222).
+                        groupRolesFilterQuery = ""
+                        groupRolesFilterDraft = ""
+                        groupRolesFilterCursor = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the
@@ -30504,6 +30644,9 @@ class QuestVrActivity : Activity() {
                                                 rolePowersDraft = RolePowersDraft.EMPTY
                                                 rolePowersDraftRoleId = null
                                                 rolesStatus = ""
+                                                groupRolesFilterQuery = ""
+                                                groupRolesFilterDraft = ""
+                                                groupRolesFilterCursor = 0
                                             }
                                             // The titles view goes
                                             // with it too (M6 step

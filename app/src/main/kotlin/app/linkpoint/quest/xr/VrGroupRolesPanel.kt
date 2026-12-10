@@ -101,6 +101,19 @@ import kotlin.math.max
  * whole group. The list is the grid's order by name —
  * the model owns the order, the panel only pages it.
  *
+ * FILTER (M6, step 222 — docs/M6-GROUP-ROLES-
+ * FILTER.md): the band CREATE ROLE held full width
+ * (step 74) splits into halves — FILTER left,
+ * CREATE ROLE right — narrowing the list by name,
+ * title or shown member count, lit while a query
+ * stands; the query stands across a role-detail,
+ * powers, composer, picker and powers-editor
+ * visit, so a filtered list is worked role by
+ * role. The full-width band rect survives as
+ * [GroupRolesPanelLayout.bandButton]: EDIT POWERS
+ * and APPLY still hold it whole on their modes,
+ * and the script-question APPLY still borrows it.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -227,6 +240,22 @@ data class GroupRolesPanelState(
     val editPowersPage: Int = 0,
     val editPowersPageCount: Int = 1,
     val editPowersLit: Boolean = false,
+    /**
+     * The group-roles filter query standing (step
+     * 222 — docs/M6-GROUP-ROLES-FILTER.md): blank
+     * is no filter. Non-blank, [roles] is one page
+     * of the [matchedCount] matches against the
+     * [listedCount]-row listed list, FILTER draws
+     * lit, the title carries matches against the
+     * listed count (and the grid's total when the
+     * list is partial), and an empty match reads "NO
+     * MATCHES", never "NO ROLES YET". List-only:
+     * the detail, powers, composer, picker and
+     * powers editor never pass it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 222) — [roles] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /** One hit of the roles list — a role row (by visible index), a footer button, or CREATE ROLE. */
@@ -241,6 +270,8 @@ sealed interface GroupRolesPanelHit {
     object Back : GroupRolesPanelHit
     /** CREATE ROLE — opens the role-creation composer (M6, step 74). */
     object Create : GroupRolesPanelHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 222). */
+    object Filter : GroupRolesPanelHit
 }
 
 /**
@@ -261,13 +292,40 @@ object GroupRolesPanelLayout {
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
     /**
-     * CREATE ROLE — full width in the free band between the
-     * rows and the footer (M6, step 74), the POWERS /
-     * HISTORY button's shape: the rows end at y 300 px and
-     * the footer sits at y 392 px, so the button at y
-     * 340..384 px sits in the gap with room either side.
+     * The full-width band between the rows and the
+     * footer at y 340..384 px (M6, step 74): the rows
+     * end at y 300 px and the footer sits at y 392 px,
+     * so the band sits in the gap with room either
+     * side. Step 222 splits it on the LIST (FILTER /
+     * CREATE ROLE halves below), but EDIT POWERS
+     * (step 76) and APPLY still hold it whole on
+     * their modes, and the script-question APPLY
+     * (step 159) still borrows it — so the whole
+     * rect survives under its own name.
      */
-    val createButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    val bandButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /**
+     * FILTER — left half of the band between the rows
+     * and the footer (M6, step 222): the band was not
+     * free (CREATE ROLE held it full width since step
+     * 74, and PREV / BACK / NEXT hold the footer), so
+     * the band splits into halves at its own y
+     * 340..384 — FILTER left, CREATE ROLE right,
+     * neither broken. It draws only on the list; on
+     * the powers view and powers editor, which share
+     * this layout's hit test, its half is the band's
+     * left half (EDIT POWERS / APPLY hold the whole
+     * band there), and in the powers picker it is
+     * inert like CREATE's half.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.4297f, 0.0859f)
+    /**
+     * CREATE ROLE — right half of the band between the
+     * rows and the footer (M6, step 74; halved step
+     * 222 to seat FILTER beside it), the POWERS /
+     * HISTORY button's shape at half width.
+     */
+    val createButton = PanelRect(0.5234f, 0.6641f, 0.4297f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -280,6 +338,7 @@ object GroupRolesPanelLayout {
         if (backButton.contains(u, v)) return GroupRolesPanelHit.Back
         if (prevButton.contains(u, v)) return GroupRolesPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupRolesPanelHit.Next
+        if (filterButton.contains(u, v)) return GroupRolesPanelHit.Filter
         if (createButton.contains(u, v)) return GroupRolesPanelHit.Create
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupRolesPanelHit.Row(row)
@@ -421,10 +480,30 @@ object GroupRolesCreateLayout {
  * whole, "ROLES (12 OF 300)" when it is partial — and the
  * page when there is more than one, so a partial list never
  * reads as the whole group and a long list never reads as
- * one page.
+ * one page. Filtered (step 222), the count is matches
+ * against the listed list — "ROLES (3/12)", even at zero
+ * matches — keeping the grid's total after it when the
+ * list is partial ("ROLES (3/12 OF 300)"), so a filtered
+ * partial list still never reads as the whole group. The
+ * longest realistic form, "ROLES (255/255 OF 300)
+ * (29/29)", is 30 chars, inside the 42-char title clip at
+ * 1024 wide.
  */
-fun rolesTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): String {
+fun rolesTitle(
+    listedCount: Int,
+    totalCount: Int?,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = listedCount,
+): String {
     val count = when {
+        filterQuery.isNotBlank() ->
+            if (totalCount != null && listedCount < totalCount) {
+                " ($matchedCount/$listedCount OF $totalCount)"
+            } else {
+                " ($matchedCount/$listedCount)"
+            }
         totalCount == null -> ""
         listedCount < totalCount -> " ($listedCount OF $totalCount)"
         else -> " ($totalCount)"
@@ -719,7 +798,8 @@ fun renderGroupRolesPanelPixels(
         // EDIT POWERS (M6, step 76): teal, full width in the
         // free band between the rows and the footer — the
         // CREATE ROLE button's shape, on the list layout's
-        // create rect — so the wearer edits the role's
+        // whole band rect (step 222 split the band only on
+        // the list) — so the wearer edits the role's
         // powers from the view that reads them. It is live
         // for the Everyone role too: the stock viewer's
         // role-properties panel leaves the abilities
@@ -727,12 +807,12 @@ fun renderGroupRolesPanelPixels(
         // for it — a tap there opens the editor, never a
         // refusal.
         val (ex, ey, ew, eh) = intArrayOf(
-            (GroupRolesPanelLayout.createButton.x * width).toInt(),
-            (GroupRolesPanelLayout.createButton.y * height).toInt(),
-            (GroupRolesPanelLayout.createButton.w * width).toInt(),
-            (GroupRolesPanelLayout.createButton.h * height).toInt(),
+            (GroupRolesPanelLayout.bandButton.x * width).toInt(),
+            (GroupRolesPanelLayout.bandButton.y * height).toInt(),
+            (GroupRolesPanelLayout.bandButton.w * width).toInt(),
+            (GroupRolesPanelLayout.bandButton.h * height).toInt(),
         )
-        val editHovered = state.hover?.let { GroupRolesPanelLayout.createButton.contains(it.u, it.v) } ?: false
+        val editHovered = state.hover?.let { GroupRolesPanelLayout.bandButton.contains(it.u, it.v) } ?: false
         fillRect(pixels, width, height, ex, ey, ew, eh, if (editHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
         if (editHovered) {
             drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
@@ -793,17 +873,18 @@ fun renderGroupRolesPanelPixels(
 
         // APPLY: teal, full width in the free band between
         // the rows and the footer — the CREATE ROLE button's
-        // shape, on the list layout's create rect — lit
+        // shape, on the list layout's whole band rect
+        // (step 222 split the band only on the list) — lit
         // exactly while the draft differs from the role's
         // mask, dimmed otherwise, so a tap on an unlit APPLY
         // can only say why, never send a no-op edit.
         val (ax, ay, aw, ah) = intArrayOf(
-            (GroupRolesPanelLayout.createButton.x * width).toInt(),
-            (GroupRolesPanelLayout.createButton.y * height).toInt(),
-            (GroupRolesPanelLayout.createButton.w * width).toInt(),
-            (GroupRolesPanelLayout.createButton.h * height).toInt(),
+            (GroupRolesPanelLayout.bandButton.x * width).toInt(),
+            (GroupRolesPanelLayout.bandButton.y * height).toInt(),
+            (GroupRolesPanelLayout.bandButton.w * width).toInt(),
+            (GroupRolesPanelLayout.bandButton.h * height).toInt(),
         )
-        val applyHovered = state.editPowersLit && state.hover?.let { GroupRolesPanelLayout.createButton.contains(it.u, it.v) } ?: false
+        val applyHovered = state.editPowersLit && state.hover?.let { GroupRolesPanelLayout.bandButton.contains(it.u, it.v) } ?: false
         val applyFill = when {
             !state.editPowersLit -> BUTTON_FILL_BUSY
             state.editPowersLit -> BUTTON_FILL_HOVER
@@ -1040,7 +1121,10 @@ fun renderGroupRolesPanelPixels(
     } else {
         // Title, centred — with the count and the page, so a
         // partial list never reads as the whole group.
-        val title = rolesTitle(state.listedCount, state.totalCount, state.page, state.pageCount)
+        val title = rolesTitle(
+            state.listedCount, state.totalCount, state.page, state.pageCount,
+            state.filterQuery, state.matchedCount,
+        )
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
             pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -1064,7 +1148,10 @@ fun renderGroupRolesPanelPixels(
             )
         } else if (state.roles.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO ROLES YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+                else "NO ROLES YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -1108,6 +1195,29 @@ fun renderGroupRolesPanelPixels(
         drawFooterButton(GroupRolesPanelLayout.prevButton, "PREV", state.page <= 0)
         drawFooterButton(GroupRolesPanelLayout.backButton, "BACK", false)
         drawFooterButton(GroupRolesPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+        // FILTER (M6, step 222): the left half of the
+        // band, lit while a query stands, so the wearer
+        // sees it without reading the status line; a
+        // hovered button wears the hover fill + outline.
+        // It draws only on the list: the detail, powers,
+        // composer, picker and powers editor have none.
+        val (fx, fy, fw, fh) = intArrayOf(
+            (GroupRolesPanelLayout.filterButton.x * width).toInt(),
+            (GroupRolesPanelLayout.filterButton.y * height).toInt(),
+            (GroupRolesPanelLayout.filterButton.w * width).toInt(),
+            (GroupRolesPanelLayout.filterButton.h * height).toInt(),
+        )
+        val filterHovered = state.hover?.let { GroupRolesPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+        fillRect(
+            pixels, width, height, fx, fy, fw, fh,
+            if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+        )
+        if (filterHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val filterY = fy + (fh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
         // CREATE ROLE (M6, step 74): teal while a role can
         // be created, dimmed while the list is still loading

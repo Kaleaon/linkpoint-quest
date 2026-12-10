@@ -51,6 +51,16 @@ import kotlin.math.max
  *   hex — a raw hex is not a permission the wearer can
  *   read.
  *
+ * FILTER (M6, step 222 — docs/M6-GROUP-ROLES-
+ * FILTER.md): the band CREATE ROLE held full width
+ * (step 74) splits into halves — FILTER left,
+ * CREATE ROLE right — narrowing the list by name,
+ * title or shown member count, lit while a query
+ * stands; the query stands across a role-detail,
+ * powers, composer, picker and powers-editor
+ * visit, so a filtered list is worked role by
+ * role.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -357,3 +367,78 @@ fun rolesPageRows(entries: List<GroupRoleRow>, page: Int): List<GroupRoleRow> {
     if (from >= entries.size) return emptyList()
     return entries.subList(from, to)
 }
+
+/** The longest group-roles-filter query the keyboard takes (step 222 — docs/M6-GROUP-ROLES-FILTER.md): the longest entry name, the group-members filter's cap. */
+const val GROUP_ROLES_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The group roles narrowed to [query] (step 222):
+ * the list already pages nine rows a page (step 70)
+ * but had no filter, so finding one role in a
+ * 255-row list meant paging through all of it. A
+ * blank query is the identity — the whole list, the
+ * grid's order untouched. Otherwise the query is
+ * trimmed and matched case-insensitively as a
+ * substring of the role name ([GroupRoleRow.name])
+ * OR the role title ([GroupRoleRow.title]) OR the
+ * shown member count ("(N)", the count the row
+ * prints — so "(12)" narrows to roles twelve
+ * members hold). Each haystack is checked alone,
+ * never concatenated, so a query cannot match
+ * across a boundary. The description and the
+ * powers are detail-only, never row text, so
+ * neither is a haystack; the role id never is
+ * either. Order preserved. Purely local: no wire,
+ * no re-fetch, and a role arriving under a standing
+ * query is narrowed the same way.
+ */
+fun groupRolesFilter(
+    roles: List<GroupRoleRow>,
+    query: String,
+): List<GroupRoleRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return roles
+    return roles.filter { role ->
+        role.name.contains(needle, ignoreCase = true) ||
+            role.title.contains(needle, ignoreCase = true) ||
+            "(${role.memberCount})".contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 222). */
+sealed interface GroupRolesFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupRolesFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupRolesFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 222): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([groupRolesFilterApply]).
+ */
+fun groupRolesFilterTap(query: String): GroupRolesFilterTap =
+    if (query.isBlank()) GroupRolesFilterTap.OpenKeyboard
+    else GroupRolesFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 222): the
+ * draft trimmed, capped at
+ * [GROUP_ROLES_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun groupRolesFilterApply(draft: String): String =
+    draft.trim().take(GROUP_ROLES_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 222)
+ * — the query and the match count against the whole
+ * listed list; a blank query (the clear) reads empty.
+ */
+fun groupRolesFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

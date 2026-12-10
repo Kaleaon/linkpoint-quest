@@ -623,6 +623,22 @@ enum class LoginFormField {
      * searching never narrows.
      */
     OBJECTS_FILTER,
+    /**
+     * The group-roles-filter draft (M6 step 222)
+     * — the VR keyboard's field when it types the
+     * name/title/member-count query narrowing the
+     * group-roles list. Same discipline as
+     * OBJECTS_FILTER: no form rect, opened from
+     * the roles-list view, never from a form tap.
+     * A separate field from ROLE_CREATE_NAME
+     * (step 74, the new role's name), ROLE_NAME
+     * (step 73, the rename) and ROLE_TITLE (step
+     * 75, the title edit) so the drafts never
+     * share state — filtering never creates,
+     * renames or retitles, and none of those
+     * narrows.
+     */
+    GROUP_ROLES_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -772,6 +788,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_NOTICES_FILTER -> "FILTER"
         LoginFormField.GROUP_MEMBERS_FILTER -> "FILTER"
         LoginFormField.OBJECTS_FILTER -> "FILTER"
+        LoginFormField.GROUP_ROLES_FILTER -> "FILTER"
     }
 
     /**
@@ -823,6 +840,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_NOTICES_FILTER &&
                 it != LoginFormField.GROUP_MEMBERS_FILTER &&
                 it != LoginFormField.OBJECTS_FILTER &&
+                it != LoginFormField.GROUP_ROLES_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1062,6 +1080,11 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the objects-list view, M6 step 221).
         LoginFormField.OBJECTS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP ROLES FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard
+        // opens on it from the roles-list view, M6
+        // step 222).
+        LoginFormField.GROUP_ROLES_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

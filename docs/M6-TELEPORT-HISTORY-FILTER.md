@@ -101,6 +101,6 @@ same-region rows distinct.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: the teleport-history picker now filters
-and pages; the next genuinely workable M6 piece
-is unlisted — the next run's call. Still owed:
-first run on a Quest.
+and pages. (Step 217 landed the teleport-lure
+list filter next — docs/M6-TELEPORT-LURE-FILTER.md.)
+Still owed: first run on a Quest.

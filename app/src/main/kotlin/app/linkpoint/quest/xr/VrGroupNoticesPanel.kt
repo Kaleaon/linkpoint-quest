@@ -49,6 +49,110 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
+/**
+ * The longest group-notices-filter query the keyboard
+ * takes (step 219 — docs/M6-GROUP-NOTICES-FILTER.md):
+ * the longest entry name, the teleport-request
+ * filter's cap.
+ */
+const val GROUP_NOTICES_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The group notices narrowed to [query] (step 219):
+ * the list already pages nine rows a page (step 57)
+ * but had no filter, so finding one notice in a
+ * 255-summary list meant paging through all of it.
+ * A blank query is the identity — the whole list,
+ * the grid's order untouched. Otherwise the query is
+ * trimmed and matched case-insensitively as a
+ * substring of the subject ([GroupNoticeEntry.subject])
+ * OR the sender's name ([GroupNoticeEntry.fromName])
+ * OR the displayed UTC date ([GroupNoticeEntry.dateLine],
+ * "2026-12-07" — the row shows it, so "2026-12"
+ * narrows to a month). Each haystack is checked
+ * alone, never concatenated, so a query cannot match
+ * across a boundary. There is no read/unread state on
+ * a notice, so no state word rides the filter — the
+ * body is never a haystack either (it may not have
+ * landed, and filtering must not depend on a fetch).
+ * Order preserved. Purely local: no wire, no
+ * re-fetch, and a notice arriving under a standing
+ * query is narrowed the same way.
+ */
+fun groupNoticesFilter(
+    notices: List<GroupNoticeEntry>,
+    query: String,
+): List<GroupNoticeEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return notices
+    return notices.filter { notice ->
+        notice.subject.contains(needle, ignoreCase = true) ||
+            notice.fromName.contains(needle, ignoreCase = true) ||
+            notice.dateLine().contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 219). */
+sealed interface GroupNoticesFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupNoticesFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupNoticesFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 219): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([groupNoticesFilterApply]).
+ */
+fun groupNoticesFilterTap(query: String): GroupNoticesFilterTap =
+    if (query.isBlank()) GroupNoticesFilterTap.OpenKeyboard
+    else GroupNoticesFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 219):
+ * the draft trimmed, capped at
+ * [GROUP_NOTICES_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun groupNoticesFilterApply(draft: String): String =
+    draft.trim().take(GROUP_NOTICES_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 219) — the query and the match count against
+ * the whole list; a blank query (the clear) reads
+ * empty.
+ */
+fun groupNoticesFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The notice list's title (step 219): "NOTICES",
+ * with the page when there is more than one (the
+ * step-57 shape, kept unfiltered). Filtered, the
+ * count is matches against the whole list —
+ * "NOTICES (3/20)" — even at zero matches, with
+ * the page after it. The longest form,
+ * "NOTICES (255/255) (29/29)", is 25 chars, inside
+ * the 42-char title clip at 1024 wide.
+ */
+fun groupNoticesTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($listedCount/$totalCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "NOTICES$count$paging"
+}
+
 /** Which group-notices view the panel shows — the notice list, or one notice. */
 enum class GroupNoticesPanelMode {
     LIST,
@@ -86,6 +190,21 @@ data class GroupNoticesPanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val attachmentAnswer: Boolean? = null,
+    /**
+     * The group-notices filter query standing (step
+     * 219 — docs/M6-GROUP-NOTICES-FILTER.md): blank
+     * is no filter. Non-blank, [notices] /
+     * [listedCount] are the matches, FILTER draws
+     * lit, the title carries matches against
+     * [totalCount], and an empty match reads "NO
+     * MATCHES", never "NO NOTICES YET". List-only:
+     * the detail never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 219) — [notices] is one page of them. */
+    val listedCount: Int = notices.size,
+    /** The whole list's count (step 219). */
+    val totalCount: Int = listedCount,
 )
 
 /** One hit of the notices list — a notice row (by visible index) or a footer button. */
@@ -104,6 +223,11 @@ sealed interface GroupNoticesPanelHit {
      * posts it through the region connect.
      */
     object Compose : GroupNoticesPanelHit
+    /**
+     * FILTER — opens the keyboard for a query, or
+     * clears the standing one (M6, step 219).
+     */
+    object Filter : GroupNoticesPanelHit
 }
 
 /**
@@ -124,13 +248,24 @@ object GroupNoticesPanelLayout {
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
     /**
-     * COMPOSE — full width in the free band between the rows
-     * and the footer (M6, step 61), the teleport view's LURES
-     * / HISTORY shape: the rows end at y 300 and the footer
-     * starts at y 392, so the band at y 320..372 holds the
-     * button that opens the composer for this group.
+     * FILTER — left half of the band between the rows
+     * and the footer (M6, step 219): the band was not
+     * free (COMPOSE held it full width since step 61,
+     * and PREV / BACK / NEXT hold the footer), so the
+     * band splits into halves — the detail's ACCEPT /
+     * DECLINE geometry — FILTER left, COMPOSE right,
+     * neither button broken.
      */
-    val composeButton = PanelRect(0.0469f, 0.625f, 0.9062f, 0.1016f)
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
+    /**
+     * COMPOSE — right half of the band between the rows
+     * and the footer (M6, step 61; halved step 219 to
+     * seat FILTER beside it): the rows end at y 300
+     * and the footer starts at y 392, so the band at
+     * y 320..372 holds the button that opens the
+     * composer for this group.
+     */
+    val composeButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -143,6 +278,7 @@ object GroupNoticesPanelLayout {
         if (backButton.contains(u, v)) return GroupNoticesPanelHit.Back
         if (prevButton.contains(u, v)) return GroupNoticesPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupNoticesPanelHit.Next
+        if (filterButton.contains(u, v)) return GroupNoticesPanelHit.Filter
         if (composeButton.contains(u, v)) return GroupNoticesPanelHit.Compose
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupNoticesPanelHit.Row(row)
@@ -348,11 +484,10 @@ fun renderGroupNoticesPanelPixels(
         // Title, centred — with the page when there is more
         // than one, because the status line belongs to the
         // load result, not the paging.
-        val title = if (state.pageCount > 1) {
-            "NOTICES (${state.page + 1}/${state.pageCount})"
-        } else {
-            "NOTICES"
-        }
+        val title = groupNoticesTitle(
+            state.listedCount, state.page, state.pageCount,
+            state.filterQuery, state.totalCount,
+        )
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
             pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -370,7 +505,10 @@ fun renderGroupNoticesPanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.notices.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO NOTICES YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO NOTICES YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -387,23 +525,34 @@ fun renderGroupNoticesPanelPixels(
             }
         }
 
-        // COMPOSE — full width in the free band between the
-        // rows and the footer (M6, step 61): teal, opening
-        // the composer for this group. A hovered button wears
-        // the hover fill + outline.
-        val (cx, cy, cw, ch) = intArrayOf(
-            (GroupNoticesPanelLayout.composeButton.x * width).toInt(),
-            (GroupNoticesPanelLayout.composeButton.y * height).toInt(),
-            (GroupNoticesPanelLayout.composeButton.w * width).toInt(),
-            (GroupNoticesPanelLayout.composeButton.h * height).toInt(),
-        )
-        val composeHovered = state.hover?.let { GroupNoticesPanelLayout.composeButton.contains(it.u, it.v) } ?: false
-        fillRect(pixels, width, height, cx, cy, cw, ch, if (composeHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
-        if (composeHovered) {
-            drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(2, height), HOVER_OUTLINE)
+        // FILTER / COMPOSE — the band between the rows
+        // and the footer in halves (M6, steps 61 + 219):
+        // FILTER lit while a query stands, COMPOSE teal
+        // opening the composer for this group. A hovered
+        // button wears the hover fill + outline.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            fillRect(
+                pixels, width, height, tx, ty, tw, th,
+                if (lit || hovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+            )
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
         }
-        val composeY = cy + (ch - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, "COMPOSE", valueScale, cx + cw / 2, composeY, BUTTON_TEXT)
+        drawBandButton(
+            GroupNoticesPanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(),
+        )
+        drawBandButton(GroupNoticesPanelLayout.composeButton, "COMPOSE", lit = false)
 
         // The footer: PREV / BACK / NEXT. A button past its
         // end draws dimmed ([BUTTON_FILL_BUSY], the offer

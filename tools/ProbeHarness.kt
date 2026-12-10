@@ -1405,6 +1405,13 @@ import app.linkpoint.quest.xr.GroupNoticesPanelHit
 import app.linkpoint.quest.xr.GroupNoticesPanelLayout
 import app.linkpoint.quest.xr.GroupNoticesPanelMode
 import app.linkpoint.quest.xr.GroupNoticesPanelState
+import app.linkpoint.quest.xr.GROUP_NOTICES_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupNoticesFilterTap
+import app.linkpoint.quest.xr.groupNoticesFilter
+import app.linkpoint.quest.xr.groupNoticesFilterApply
+import app.linkpoint.quest.xr.groupNoticesFilterStatus
+import app.linkpoint.quest.xr.groupNoticesFilterTap
+import app.linkpoint.quest.xr.groupNoticesTitle
 import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.GroupNoticeSendHit
 import app.linkpoint.quest.xr.GroupNoticeSendLayout
@@ -24977,9 +24984,12 @@ fun main(args: Array<String>) {
             !blankSubject && !blankBody && before == after && coldOk
     }
     check("notices list hitAt maps COMPOSE on its rect and nothing in the gaps around it") {
-        GroupNoticesPanelLayout.hitAt(0.5f, 0.6758f) == GroupNoticesPanelHit.Compose &&
+        // Step 219 halved the band: FILTER left, COMPOSE
+        // right, the centre gap hits nothing.
+        GroupNoticesPanelLayout.hitAt(0.7383f, 0.6758f) == GroupNoticesPanelHit.Compose &&
             GroupNoticesPanelLayout.composeButton ==
-            PanelRect(0.0469f, 0.625f, 0.9062f, 0.1016f) &&
+            PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f) &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.6758f) == null &&
             GroupNoticesPanelLayout.hitAt(0.5f, 0.60f) == null &&
             GroupNoticesPanelLayout.hitAt(0.5f, 0.75f) == null &&
             GroupNoticesPanelLayout.hitAt(0.5f, 0.12f) == GroupNoticesPanelHit.Row(0)
@@ -47273,6 +47283,137 @@ fun main(args: Array<String>) {
         row.fromId == sen.fromId &&
             teleportRequestFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
             teleportRequestFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
+            !detail.contentEquals(list)
+    }
+
+    // --- 273. M6, filter the group-notices list by
+    // subject, sender or date, step 219
+    // (docs/M6-GROUP-NOTICES-FILTER.md): the list
+    // already paged nine a page but had no filter.
+    // No read state exists on a notice, so no state
+    // word rides it; the body is never a haystack.
+    check("the group-notices filter matches subject, sender or date, order kept") {
+        fun entry(id: Long, ts: Long, from: String, subject: String, body: String? = null) =
+            GroupNoticeEntry(UUID(0, 2900L + id), UUID(0, 2950L + id), ts, from, subject, body = body)
+        val dance = entry(1, 1767225600L, "Pyn", "Dance night", body = "secretword")
+        val build = entry(2, 1769904000L, "Sen", "Build day")
+        val dance2 = entry(3, 1769904000L, "Jorge", "Dance again")
+        val rows = listOf(dance, build, dance2)
+        dance.dateLine() == "2026-01-01" && build.dateLine() == "2026-02-01" &&
+            groupNoticesFilter(rows, "") == rows &&
+            groupNoticesFilter(rows, "   ") == rows &&
+            groupNoticesFilter(rows, "dance") == listOf(dance, dance2) &&
+            groupNoticesFilter(rows, " PYN ") == listOf(dance) &&
+            groupNoticesFilter(rows, "2026-02") == listOf(build, dance2) &&
+            groupNoticesFilter(rows, "2026-01-01") == listOf(dance) &&
+            groupNoticesFilter(rows, "secretword").isEmpty() &&
+            groupNoticesFilter(rows, "night pyn").isEmpty() &&
+            groupNoticesFilter(rows, "pyn 2026").isEmpty() &&
+            groupNoticesFilter(rows, "zzz").isEmpty()
+    }
+    check("the group-notices FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        groupNoticesFilterTap("") == GroupNoticesFilterTap.OpenKeyboard &&
+            groupNoticesFilterTap("dance") == GroupNoticesFilterTap.Clear &&
+            groupNoticesFilterApply("  dance ") == "dance" &&
+            groupNoticesFilterApply("   ") == "" &&
+            groupNoticesFilterApply("x".repeat(80)).length ==
+                GROUP_NOTICES_FILTER_MAX_LENGTH &&
+            groupNoticesFilterStatus("dance", 3, 20) == "FILTER \"dance\": 3 OF 20" &&
+            groupNoticesFilterStatus("", 20, 20) == ""
+    }
+    check("the group-notices band halves seat FILTER beside COMPOSE clear of the footer") {
+        val filter = GroupNoticesPanelLayout.filterButton
+        val compose = GroupNoticesPanelLayout.composeButton
+        filter == PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f) &&
+            compose == PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= compose.x &&
+            GroupNoticesPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                GroupNoticesPanelHit.Filter &&
+            GroupNoticesPanelLayout.hitAt(compose.x + compose.w / 2, compose.y + compose.h / 2) ==
+                GroupNoticesPanelHit.Compose &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.6758f) == null &&
+            GroupNoticesPanelLayout.hitAt(0.1641f, 0.8086f) == GroupNoticesPanelHit.Prev &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.8086f) == GroupNoticesPanelHit.Back &&
+            GroupNoticesPanelLayout.hitAt(0.836f, 0.8086f) == GroupNoticesPanelHit.Next &&
+            GroupNoticesPanelLayout.hitAt(0.5f, 0.12f) == GroupNoticesPanelHit.Row(0) &&
+            GroupNoticesPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.GROUP_NOTICES_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_NOTICES_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_NOTICES_FILTER) == "FILTER"
+    }
+    check("a filtered group-notices title carries matches of total, and NO MATCHES is not NO NOTICES YET") {
+        val noMatches = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.LIST, notices = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val none = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.LIST), 1024, 512,
+        )
+        val one = GroupNoticeEntry(UUID(0, 2901), UUID(0, 2951), 1767225600L, "Pyn", "Dance night")
+        val lit = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.LIST, notices = listOf(one),
+                filterQuery = "dance", listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.LIST, notices = listOf(one),
+                listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        groupNoticesTitle(3, 0, 1, "dance", 20) == "NOTICES (3/20)" &&
+            groupNoticesTitle(0, 0, 1, "zzz", 20) == "NOTICES (0/20)" &&
+            groupNoticesTitle(10, 1, 2, "2026", 255) == "NOTICES (10/255) (2/2)" &&
+            groupNoticesTitle(255, 28, 29, "2026", 255) == "NOTICES (255/255) (29/29)" &&
+            groupNoticesTitle(20, 2, 3) == "NOTICES (3/3)" &&
+            groupNoticesTitle(0, 0, 1) == "NOTICES" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered group-notices paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            GroupNoticeEntry(
+                UUID(0, 2900L + i), UUID(0, 2950L + i), 1767225600L,
+                if (i % 2 == 0) "Pyn" else "Sen", "Notice $i",
+            )
+        }
+        val filtered = groupNoticesFilter(rows, "pyn")
+        filtered.size == 10 &&
+            noticesPageCount(filtered) == 2 &&
+            noticesPageCount(rows) == 3 &&
+            noticesPageCount(emptyList()) == 1 &&
+            noticesPageRows(filtered, 0).first().subject == "Notice 2" &&
+            noticesPageRows(filtered, 1).map { it.subject } == listOf("Notice 20") &&
+            noticesPageRows(filtered, 0).getOrNull(1)?.subject == "Notice 4" &&
+            noticesPageRows(filtered, 99).map { it.subject } == listOf("Notice 20") &&
+            noticesPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered group-notices row opens its own notice") {
+        val dance = GroupNoticeEntry(
+            UUID(0, 2901), UUID(0, 2951), 1767225600L, "Pyn", "Dance night",
+            body = "Bring your best moves",
+        )
+        val build = GroupNoticeEntry(
+            UUID(0, 2902), UUID(0, 2952), 1769904000L, "Sen", "Build day",
+            body = "Hammers out at noon",
+        )
+        val rows = noticesPageRows(groupNoticesFilter(listOf(dance, build), "build"), 0)
+        val row = rows.single()
+        val detail = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.NOTICE, notice = row),
+            1024, 512,
+        )
+        val list = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.LIST, notices = rows,
+                filterQuery = "build", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        row.noticeId == build.noticeId &&
             !detail.contentEquals(list)
     }
 

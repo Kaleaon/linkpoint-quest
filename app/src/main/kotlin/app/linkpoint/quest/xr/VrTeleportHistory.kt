@@ -169,3 +169,109 @@ fun teleportHistoryPageRows(entries: List<TeleportHistoryEntry>, page: Int): Lis
     val to = minOf(from + TELEPORT_HISTORY_VISIBLE_ROWS, entries.size)
     return entries.subList(from, to)
 }
+
+/** One page back (step 216) — a no-op on the first page. */
+fun teleportHistoryPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 216) — a no-op on the last page. */
+fun teleportHistoryPageDown(page: Int, entryCount: Int): Int {
+    val count = maxOf(
+        1,
+        (entryCount + TELEPORT_HISTORY_VISIBLE_ROWS - 1) / TELEPORT_HISTORY_VISIBLE_ROWS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The longest teleport-history-filter query the keyboard
+ * takes (step 216 — docs/M6-TELEPORT-HISTORY-FILTER.md):
+ * the landmark filter's cap.
+ */
+const val TELEPORT_HISTORY_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The history narrowed to [query] (step 216): paging
+ * already walked the arrivals nine rows at a time
+ * (step 60), but a wearer at the cap still paged to
+ * find one. A blank query is the identity — the whole
+ * history, newest-first order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively as a
+ * substring of the row's label — region and coordinates
+ * exactly as the wearer sees them ("Ahern - 128, 128,
+ * 30"), so a region name narrows and a coordinate
+ * fragment narrows too. The arrival time is never a
+ * haystack: the row does not show it, and a date or
+ * epoch query matches nothing. Order preserved.
+ * Purely local: no wire, no re-fetch, and an arrival
+ * landing under a standing query is narrowed the same
+ * way.
+ */
+fun teleportHistoryFilter(
+    entries: List<TeleportHistoryEntry>,
+    query: String,
+): List<TeleportHistoryEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return entries
+    return entries.filter { it.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 216). */
+sealed interface TeleportHistoryFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : TeleportHistoryFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : TeleportHistoryFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 216): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole history
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([teleportHistoryFilterApply]).
+ */
+fun teleportHistoryFilterTap(query: String): TeleportHistoryFilterTap =
+    if (query.isBlank()) TeleportHistoryFilterTap.OpenKeyboard
+    else TeleportHistoryFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 216): the
+ * draft trimmed, capped at
+ * [TELEPORT_HISTORY_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun teleportHistoryFilterApply(draft: String): String =
+    draft.trim().take(TELEPORT_HISTORY_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 216) —
+ * the query and the match count against the whole
+ * history; a blank query (the clear) reads empty.
+ */
+fun teleportHistoryFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The history picker's title (step 216): "TELEPORT
+ * HISTORY", with the page when there is more than one
+ * — the step-60 shape, unchanged unfiltered. Filtered,
+ * the count is matches against the whole history —
+ * "TELEPORT HISTORY (3/20)" — even at zero matches,
+ * and the page rides after it when the matches run
+ * past one. The longest form, "(20/20) (3/3)", is 30
+ * characters — inside the title's 42-character clip at
+ * 1024 wide, so nothing truncates.
+ */
+fun teleportHistoryTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($listedCount/$totalCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "TELEPORT HISTORY$count$paging"
+}

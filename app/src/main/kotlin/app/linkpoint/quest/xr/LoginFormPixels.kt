@@ -548,6 +548,15 @@ enum class LoginFormField {
      * narrows.
      */
     LANDMARK_LIST_FILTER,
+    /**
+     * The teleport-history-filter draft (M6 step 216) —
+     * the VR keyboard's field when it types the region /
+     * coordinate query narrowing the history picker.
+     * Same discipline as LANDMARK_LIST_FILTER: no form
+     * rect, opened from the history picker, never from a
+     * form tap.
+     */
+    TELEPORT_HISTORY_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -691,6 +700,7 @@ object LoginFormLayout {
         LoginFormField.FRIEND_REQUEST_FILTER -> "FILTER"
         LoginFormField.GROUP_INVITE_FILTER -> "FILTER"
         LoginFormField.LANDMARK_LIST_FILTER -> "FILTER"
+        LoginFormField.TELEPORT_HISTORY_FILTER -> "FILTER"
     }
 
     /**
@@ -736,6 +746,7 @@ object LoginFormLayout {
                 it != LoginFormField.FRIEND_REQUEST_FILTER &&
                 it != LoginFormField.GROUP_INVITE_FILTER &&
                 it != LoginFormField.LANDMARK_LIST_FILTER &&
+                it != LoginFormField.TELEPORT_HISTORY_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -948,6 +959,10 @@ object LoginFormLayout {
         // — same discipline as CHAT (the keyboard opens
         // on it from the landmark picker, M6 step 215).
         LoginFormField.LANDMARK_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // TELEPORT HISTORY FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard opens
+        // on it from the history picker, M6 step 216).
+        LoginFormField.TELEPORT_HISTORY_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

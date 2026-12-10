@@ -638,8 +638,17 @@ import app.linkpoint.quest.xr.derenderStatusLine
 import app.linkpoint.quest.xr.underenderStatusLine
 import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
+import app.linkpoint.quest.xr.TELEPORT_HISTORY_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TeleportHistoryFilterTap
+import app.linkpoint.quest.xr.teleportHistoryFilter
+import app.linkpoint.quest.xr.teleportHistoryFilterApply
+import app.linkpoint.quest.xr.teleportHistoryFilterStatus
+import app.linkpoint.quest.xr.teleportHistoryFilterTap
 import app.linkpoint.quest.xr.teleportHistoryPageCount
+import app.linkpoint.quest.xr.teleportHistoryPageDown
 import app.linkpoint.quest.xr.teleportHistoryPageRows
+import app.linkpoint.quest.xr.teleportHistoryPageUp
+import app.linkpoint.quest.xr.teleportHistoryTitle
 import app.linkpoint.quest.xr.parseTeleportHistoryEntries
 import app.linkpoint.quest.xr.restoredTeleportHistory
 import app.linkpoint.quest.xr.serializeTeleportHistory
@@ -46849,6 +46858,130 @@ fun main(args: Array<String>) {
         )
         rows == listOf(first, second) &&
             row?.itemId == second.itemId &&
+            !filtered.contentEquals(whole)
+    }
+
+
+    // --- 270. M6, filter the teleport-history picker by
+    // region/coordinate label, step 216
+    // (docs/M6-TELEPORT-HISTORY-FILTER.md): paging
+    // already walked the arrivals; FILTER narrows by
+    // the row label locally. The arrival time is never
+    // a haystack.
+    check("the history filter matches region or coordinates on the label, order kept, never the arrival time") {
+        val ahern = TeleportHistoryEntry("Ahern", 128, 128, 30, 1735689600000L)
+        val beach = TeleportHistoryEntry("Beach Club", 64, 200, 25, 1735689600000L)
+        val ahern2 = TeleportHistoryEntry("ahern", 10, 20, 30, 1735776000000L)
+        val rows = listOf(ahern, beach, ahern2)
+        teleportHistoryFilter(rows, "") == rows &&
+            teleportHistoryFilter(rows, "   ") == rows &&
+            teleportHistoryFilter(rows, "AHERN") == listOf(ahern, ahern2) &&
+            teleportHistoryFilter(rows, " 128, 128 ") == listOf(ahern) &&
+            teleportHistoryFilter(rows, "ahern - 10") == listOf(ahern2) &&
+            teleportHistoryFilter(rows, "2025").isEmpty() &&
+            teleportHistoryFilter(rows, "1735689600000").isEmpty() &&
+            teleportHistoryFilter(rows, "zzz").isEmpty()
+    }
+    check("the history FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        teleportHistoryFilterTap("") == TeleportHistoryFilterTap.OpenKeyboard &&
+            teleportHistoryFilterTap("ahern") == TeleportHistoryFilterTap.Clear &&
+            teleportHistoryFilterApply("  ahern ") == "ahern" &&
+            teleportHistoryFilterApply("   ") == "" &&
+            teleportHistoryFilterApply("x".repeat(80)).length ==
+                TELEPORT_HISTORY_FILTER_MAX_LENGTH &&
+            teleportHistoryFilterStatus("ahern", 2, 20) == "FILTER \"ahern\": 2 OF 20" &&
+            teleportHistoryFilterStatus("", 20, 20) == ""
+    }
+    check("the history FILTER rect sits in the gap clear of rows and footer, hit test its own") {
+        val filter = TeleportHistoryPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.5938f, 0.9062f, 0.0625f) &&
+            filter.y >= 0.586f &&
+            filter.y + filter.h <= TeleportHistoryPanelLayout.prevButton.y &&
+            TeleportHistoryPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                TeleportHistoryHit.Filter &&
+            TeleportHistoryPanelLayout.hitAt(0.5f, 0.8086f) == TeleportHistoryHit.Back &&
+            TeleportHistoryPanelLayout.hitAt(0.1641f, 0.8086f) == TeleportHistoryHit.Prev &&
+            TeleportHistoryPanelLayout.hitAt(0.8359f, 0.8086f) == TeleportHistoryHit.Next &&
+            TeleportHistoryPanelLayout.hitAt(0.668f, 0.8086f) == TeleportHistoryHit.Save &&
+            TeleportHistoryPanelLayout.hitAt(0.5f, 0.12f) == TeleportHistoryHit.HistoryRow(0) &&
+            TeleportHistoryPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.TELEPORT_HISTORY_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TELEPORT_HISTORY_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_HISTORY_FILTER) == "FILTER"
+    }
+    check("a filtered history title carries matches of total, NO MATCHES is not NO TELEPORTS YET, SAVE stays lit") {
+        val noMatches = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(
+                entries = emptyList(), filterQuery = "zzz",
+                listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val none = renderTeleportHistoryPanelPixels(TeleportHistoryPanelState(), 1024, 512)
+        val ahern = TeleportHistoryEntry("Ahern", 128, 128, 30)
+        val lit = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(
+                entries = listOf(ahern), filterQuery = "ahern",
+                listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(
+                entries = listOf(ahern), listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        teleportHistoryTitle(3, 0, 1, "ahern", 20) == "TELEPORT HISTORY (3/20)" &&
+            teleportHistoryTitle(0, 0, 1, "zzz", 20) == "TELEPORT HISTORY (0/20)" &&
+            teleportHistoryTitle(10, 1, 2, "beach", 20) == "TELEPORT HISTORY (10/20) (2/2)" &&
+            teleportHistoryTitle(20, 2, 3) == "TELEPORT HISTORY (3/3)" &&
+            teleportHistoryTitle(0, 0, 1) == "TELEPORT HISTORY" &&
+            teleportHistoryTitle(20, 2, 3, "a", 20).length <= 42 &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered history paging and row resolution walk the matches, not the whole history") {
+        val rows = (1..20).map { i ->
+            TeleportHistoryEntry(if (i % 2 == 0) "Beach $i" else "Hill $i", i, i, 30)
+        }
+        val filtered = teleportHistoryFilter(rows, "beach")
+        filtered.size == 10 &&
+            teleportHistoryPageCount(filtered) == 2 &&
+            teleportHistoryPageCount(rows) == 3 &&
+            teleportHistoryPageCount(emptyList()) == 1 &&
+            teleportHistoryPageRows(filtered, 0).first().region == "Beach 2" &&
+            teleportHistoryPageRows(filtered, 1).map { it.region } == listOf("Beach 20") &&
+            teleportHistoryPageRows(filtered, 0).getOrNull(1)?.region == "Beach 4" &&
+            teleportHistoryPageRows(rows, 2).map { it.region } == listOf("Hill 19", "Beach 20") &&
+            teleportHistoryPageRows(filtered, 99).map { it.region } == listOf("Beach 20") &&
+            teleportHistoryPageRows(filtered, -1).first().region == "Beach 2" &&
+            teleportHistoryPageRows(emptyList(), 0).isEmpty() &&
+            teleportHistoryPageDown(0, filtered.size) == 1 &&
+            teleportHistoryPageDown(1, filtered.size) == 1 &&
+            teleportHistoryPageUp(1) == 0 &&
+            teleportHistoryPageUp(0) == 0
+    }
+    check("a filtered history row refills its own destination, same-region rows distinct") {
+        val first = TeleportHistoryEntry("Ahern", 128, 128, 30)
+        val second = TeleportHistoryEntry("Ahern", 64, 64, 25)
+        val other = TeleportHistoryEntry("Babbage", 64, 200, 25)
+        val rows = teleportHistoryPageRows(
+            teleportHistoryFilter(listOf(first, other, second), "ahern"), 0,
+        )
+        val row = rows.getOrNull(1)
+        val filtered = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(
+                entries = rows, filterQuery = "ahern",
+                listedCount = 2, totalCount = 3,
+            ), 1024, 512,
+        )
+        val whole = renderTeleportHistoryPanelPixels(
+            TeleportHistoryPanelState(
+                entries = listOf(first, other, second),
+                listedCount = 3, totalCount = 3,
+            ), 1024, 512,
+        )
+        rows == listOf(first, second) &&
+            row == second &&
+            row?.form() == second.form() &&
             !filtered.contentEquals(whole)
     }
 

@@ -991,8 +991,16 @@ import app.linkpoint.quest.xr.TeleportPanelState
 import app.linkpoint.quest.xr.isCrossRegion
 import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
+import app.linkpoint.quest.xr.TELEPORT_HISTORY_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TeleportHistoryFilterTap
+import app.linkpoint.quest.xr.teleportHistoryFilter
+import app.linkpoint.quest.xr.teleportHistoryFilterApply
+import app.linkpoint.quest.xr.teleportHistoryFilterStatus
+import app.linkpoint.quest.xr.teleportHistoryFilterTap
 import app.linkpoint.quest.xr.teleportHistoryPageCount
+import app.linkpoint.quest.xr.teleportHistoryPageDown
 import app.linkpoint.quest.xr.teleportHistoryPageRows
+import app.linkpoint.quest.xr.teleportHistoryPageUp
 import app.linkpoint.quest.xr.parseTeleportHistoryEntries
 import app.linkpoint.quest.xr.restoredTeleportHistory
 import app.linkpoint.quest.xr.serializeTeleportHistory
@@ -4923,6 +4931,17 @@ class QuestVrActivity : Activity() {
         private set
     private var historyPage: Int = 0
 
+    /**
+     * The history filter query standing (step 216) —
+     * blank is no filter. Cleared on picker open / BACK
+     * out of the picker / row tap (which closes the
+     * picker) / panel close / fresh login. Draft +
+     * cursor on TELEPORT_HISTORY_FILTER.
+     */
+    private var historyFilterQuery: String = ""
+    private var historyFilterDraft: String = ""
+    private var historyFilterCursor: Int = 0
+
     /** The history picker's status line (M6 step 175) — loop-thread only, like the view flags above. */
     private var historyStatus: String = ""
     private var historyStatusError: Boolean = false
@@ -6863,6 +6882,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterDraft
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterDraft
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterDraft
+                    LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6914,6 +6934,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterCursor
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterCursor
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterCursor
+                    LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9276,16 +9297,23 @@ class QuestVrActivity : Activity() {
             // open fills its rows at once. The page clamps
             // against the live list, so a fresh login that
             // cleared it never reads past the end.
+            // Filter narrows before paging (step 216),
+            // page clamped against the live list.
             val all = teleportHistory.listedEntries()
-            val count = teleportHistoryPageCount(all)
+            val filtered = teleportHistoryFilter(all, historyFilterQuery)
+            val count = teleportHistoryPageCount(filtered)
             val page = historyPage.coerceIn(0, count - 1)
+            historyPage = page
             val state = TeleportHistoryPanelState(
-                entries = teleportHistoryPageRows(all, page),
+                entries = teleportHistoryPageRows(filtered, page),
                 page = page,
                 pageCount = count,
                 hover = hover,
                 status = historyStatus,
                 statusError = historyStatusError,
+                filterQuery = historyFilterQuery,
+                listedCount = filtered.size,
+                totalCount = all.size,
             )
             val cached = lastHistoryPixels
             if (cached != null && lastHistoryState == state) return cached
@@ -14329,12 +14357,25 @@ class QuestVrActivity : Activity() {
             val hit = TeleportHistoryPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
                 is TeleportHistoryHit.HistoryRow -> {
+                    // Resolve against the FILTERED page
+                    // (step 216): the tap refills the
+                    // destination the row names, never the
+                    // same index into the whole history.
+                    // The row tap closes the picker, and
+                    // the query clears with the close.
                     val entries = teleportHistoryPageRows(
-                        teleportHistory.listedEntries(), historyPage,
+                        teleportHistoryFilter(
+                            teleportHistory.listedEntries(), historyFilterQuery,
+                        ),
+                        historyPage,
                     )
                     entries.getOrNull(hit.index)?.let { entry ->
                         teleportForm = entry.form()
                         historyOpen = false
+                        historyFilterQuery = ""
+                        historyFilterDraft = ""
+                        historyFilterCursor = 0
+                        historyPage = 0
                         setTeleportStatus(
                             "FILLED IN ${entry.region.uppercase()}",
                             false,
@@ -14342,13 +14383,47 @@ class QuestVrActivity : Activity() {
                     }
                 }
                 TeleportHistoryHit.Prev -> {
-                    if (historyPage > 0) historyPage--
+                    historyPage = teleportHistoryPageUp(historyPage)
                 }
                 TeleportHistoryHit.Next -> {
-                    val count = teleportHistoryPageCount(teleportHistory.listedEntries())
-                    if (historyPage < count - 1) historyPage++
+                    val count = teleportHistoryFilter(
+                        teleportHistory.listedEntries(), historyFilterQuery,
+                    ).size
+                    historyPage = teleportHistoryPageDown(historyPage, count)
                 }
-                TeleportHistoryHit.Back -> historyOpen = false
+                TeleportHistoryHit.Filter -> {
+                    // FILTER (step 216): no query standing
+                    // opens the keyboard; a standing query
+                    // clears, page back to 0.
+                    when (teleportHistoryFilterTap(historyFilterQuery)) {
+                        TeleportHistoryFilterTap.OpenKeyboard -> {
+                            historyFilterDraft = ""
+                            historyFilterCursor = 0
+                            this.keyboardField = LoginFormField.TELEPORT_HISTORY_FILTER
+                            keyboard.reset()
+                            historyStatus = "TYPE REGION NAME"
+                            historyStatusError = false
+                        }
+                        TeleportHistoryFilterTap.Clear -> {
+                            historyFilterQuery = ""
+                            historyPage = 0
+                            historyStatus = ""
+                            historyStatusError = false
+                        }
+                    }
+                }
+                TeleportHistoryHit.Back -> {
+                    historyOpen = false
+                    // The filter clears with the view
+                    // (step 216).
+                    historyFilterQuery = ""
+                    historyFilterDraft = ""
+                    historyFilterCursor = 0
+                    historyPage = 0
+                }
+                // SAVE exports the whole history while a
+                // filter stands (step 216) — the export
+                // reads teleportHistory, never the matches.
                 TeleportHistoryHit.Save -> exportTeleportHistory()
             }
             return
@@ -14522,6 +14597,11 @@ class QuestVrActivity : Activity() {
                     historyPage = 0
                     historyStatus = ""
                     historyStatusError = false
+                    // Fresh visit: whole history, first
+                    // page (step 216).
+                    historyFilterQuery = ""
+                    historyFilterDraft = ""
+                    historyFilterCursor = 0
                 }
                 TeleportPanelItem.PLACES -> {
                     // PLACES (M6, step 119): opens the places
@@ -15843,6 +15923,19 @@ class QuestVrActivity : Activity() {
                         )
                         landmarkStatusError = false
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_HISTORY_FILTER) {
+                        // DONE applies query (step 216): trimmed,
+                        // blank clears, page 0, status counts.
+                        historyFilterQuery = teleportHistoryFilterApply(historyFilterDraft)
+                        historyPage = 0
+                        val all = teleportHistory.listedEntries()
+                        historyStatus = teleportHistoryFilterStatus(
+                            historyFilterQuery,
+                            teleportHistoryFilter(all, historyFilterQuery).size,
+                            all.size,
+                        )
+                        historyStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16539,6 +16632,12 @@ class QuestVrActivity : Activity() {
                         landmarkFilterCursor = result.cursor.coerceAtMost(landmarkFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_HISTORY_FILTER) {
+                        val result = applyKeyboardEdit(historyFilterDraft, historyFilterCursor, edit) ?: return
+                        historyFilterDraft = result.text.take(TELEPORT_HISTORY_FILTER_MAX_LENGTH)
+                        historyFilterCursor = result.cursor.coerceAtMost(historyFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16960,6 +17059,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 215): keyboard opens from the
                 // landmark picker, never a form tap.
                 LoginFormField.LANDMARK_LIST_FILTER -> {}
+                // TELEPORT HISTORY FILTER unreachable here
+                // too (M6 step 216): keyboard opens from
+                // the history picker, never a form tap.
+                LoginFormField.TELEPORT_HISTORY_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25413,6 +25516,10 @@ class QuestVrActivity : Activity() {
         landmarkFilterQuery = ""
         landmarkFilterDraft = ""
         landmarkFilterCursor = 0
+        // Teleport-history filter too (step 216).
+        historyFilterQuery = ""
+        historyFilterDraft = ""
+        historyFilterCursor = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -27193,6 +27300,10 @@ class QuestVrActivity : Activity() {
                     historyPage = 0
                     historyStatus = ""
                     historyStatusError = false
+                    // The history filter too (step 216).
+                    historyFilterQuery = ""
+                    historyFilterDraft = ""
+                    historyFilterCursor = 0
                     // The sit view's pose goes with it too (M6
                     // step 31) — a fresh login's avatar starts
                     // standing, and the old login's touched object
@@ -27939,6 +28050,10 @@ class QuestVrActivity : Activity() {
                         )
                         historyOpen = false
                         historyPage = 0
+                        // The history filter too (step 216).
+                        historyFilterQuery = ""
+                        historyFilterDraft = ""
+                        historyFilterCursor = 0
                         // The group-invite log goes with it (M6,
                         // step 51): same fresh-conversation rule
                         // — an invitation from the old region is
@@ -28780,6 +28895,10 @@ class QuestVrActivity : Activity() {
                         landmarkFilterQuery = ""
                         landmarkFilterDraft = ""
                         landmarkFilterCursor = 0
+                        // The history filter too (step 216).
+                        historyFilterQuery = ""
+                        historyFilterDraft = ""
+                        historyFilterCursor = 0
                         // The sit pose goes with it too (M6 step
                         // 31): a fresh login's avatar starts
                         // standing, and the old login's touched

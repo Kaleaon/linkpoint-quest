@@ -35,7 +35,15 @@ import kotlin.math.max
  * line carries the export result (M6 step 175 — "SAVED
  * <file>" / "NOTHING TO SAVE" / "EXPORT FAILED"); a row tap
  * closes the view, so the form view's status still carries
- * the "FILLED IN <region>" confirmation after one.
+ * the "FILLED IN <region>" confirmation after one. FILTER
+ * (M6 step 216, docs/M6-TELEPORT-HISTORY-FILTER.md) sits
+ * full width in the gap between the rows and the footer —
+ * PREV / BACK / NEXT / SAVE already hold the footer —
+ * lit while a query stands; the filtered list drives the
+ * rows, the page count and the title's "(m/t)", an empty
+ * match reads "NO MATCHES", never "NO TELEPORTS YET", and
+ * SAVE still exports the whole history while a filter
+ * stands, so its dim guard reads the whole-log count.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -57,6 +65,19 @@ data class TeleportHistoryPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The history filter query standing (step 216 —
+     * docs/M6-TELEPORT-HISTORY-FILTER.md): blank is no
+     * filter. Non-blank, [entries] / [listedCount] are
+     * the matches, FILTER draws lit, the title carries
+     * matches against [totalCount], and an empty match
+     * reads "NO MATCHES", never "NO TELEPORTS YET".
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 216) — [entries] is one page of them. */
+    val listedCount: Int = entries.size,
+    /** The whole history's count (step 216) — SAVE's dim guard reads this, never the page slice. */
+    val totalCount: Int = listedCount,
 )
 
 /** One hit of the history picker — a history row (by visible index) or a footer button. */
@@ -71,6 +92,12 @@ sealed interface TeleportHistoryHit {
     object Back : TeleportHistoryHit
     /** SAVE — exports the whole history as a plain-text file (M6 step 175). */
     object Save : TeleportHistoryHit
+    /**
+     * FILTER — opens the VR keyboard for a region /
+     * coordinate query (M6 step 216), or clears the
+     * standing query when one stands (the arms' toggle).
+     */
+    object Filter : TeleportHistoryHit
 }
 
 /**
@@ -116,6 +143,19 @@ object TeleportHistoryPanelLayout {
      * test).
      */
     val saveButton = PanelRect(0.6172f, 0.7656f, 0.1016f, 0.0859f)
+    /**
+     * FILTER — full width in the gap between the rows
+     * (the thread area ends y 0.586) and the footer
+     * (y 0.7656) (M6 step 216): PREV / BACK / NEXT /
+     * SAVE already hold the footer, so FILTER takes the
+     * free strip at the landmark picker's rect and the
+     * title-row FILTER height (h 0.0625), clear of the
+     * rows above and of the footer below; the status
+     * line at y 0.935 is nowhere near it. The hit test
+     * is the picker's own, so FILTER rides [hitAt] like
+     * SAVE does — no shared-layout arm.
+     */
+    val filterButton = PanelRect(0.0469f, 0.5938f, 0.9062f, 0.0625f)
 
     /**
      * The picker hit at a click's UV, or null when the click
@@ -130,6 +170,7 @@ object TeleportHistoryPanelLayout {
         if (prevButton.contains(u, v)) return TeleportHistoryHit.Prev
         if (nextButton.contains(u, v)) return TeleportHistoryHit.Next
         if (saveButton.contains(u, v)) return TeleportHistoryHit.Save
+        if (filterButton.contains(u, v)) return TeleportHistoryHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TeleportHistoryHit.HistoryRow(row)
     }
@@ -174,11 +215,10 @@ fun renderTeleportHistoryPanelPixels(
     // when there is more than one, clipped to the panel
     // like the status line, so a long title never draws
     // off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "TELEPORT HISTORY (${state.page + 1}/${state.pageCount})"
-    } else {
-        "TELEPORT HISTORY"
-    }
+    val title = teleportHistoryTitle(
+        state.listedCount, state.page, state.pageCount,
+        state.filterQuery, state.totalCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -201,7 +241,10 @@ fun renderTeleportHistoryPanelPixels(
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.entries.isEmpty()) {
         drawText(
-            pixels, width, height, "NO TELEPORTS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO TELEPORTS YET",
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -213,6 +256,27 @@ fun renderTeleportHistoryPanelPixels(
             )
         }
     }
+
+    // FILTER: teal, full width in the gap between the
+    // rows and the footer (M6 step 216,
+    // docs/M6-TELEPORT-HISTORY-FILTER.md); lit while a
+    // query stands, so the wearer sees the list is
+    // narrowed before tapping a row — and a second tap
+    // clears.
+    val (fx, fy, fw, fh) = intArrayOf(
+        (TeleportHistoryPanelLayout.filterButton.x * width).toInt(),
+        (TeleportHistoryPanelLayout.filterButton.y * height).toInt(),
+        (TeleportHistoryPanelLayout.filterButton.w * width).toInt(),
+        (TeleportHistoryPanelLayout.filterButton.h * height).toInt(),
+    )
+    val filterHovered = state.hover?.let { TeleportHistoryPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+    val filterFill = if (state.filterQuery.isNotBlank()) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, fx, fy, fw, fh, if (filterHovered) BUTTON_FILL_HOVER else filterFill)
+    if (filterHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val filterY = fy + (fh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
     // The footer: PREV / BACK / NEXT. A button past its end
     // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
@@ -244,10 +308,11 @@ fun renderTeleportHistoryPanelPixels(
     // SAVE (M6 step 175): teal while the history holds an
     // arrival, dimmed while empty — the empty history has
     // nothing to save, and the dimmed button says so before
-    // it is tapped. The state carries only the page's slice,
-    // and an empty history reads empty on every page, so the
-    // slice is the whole-history test.
-    drawFooterButton(TeleportHistoryPanelLayout.saveButton, "SAVE", state.entries.isEmpty())
+    // it is tapped. The guard reads the whole-history count
+    // (step 216), never the page slice: SAVE exports the
+    // whole history while a filter stands, so an empty match
+    // page must not dim it (the step-213 discipline).
+    drawFooterButton(TeleportHistoryPanelLayout.saveButton, "SAVE", state.totalCount == 0)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

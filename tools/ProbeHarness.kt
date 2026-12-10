@@ -781,6 +781,7 @@ import app.linkpoint.quest.xr.taskContentsPageCount
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
+import app.linkpoint.quest.xr.isTaskAnimationPlaying
 import app.linkpoint.quest.xr.taskContentsRowLine
 import app.linkpoint.quest.xr.taskContentsRowOpens
 import app.linkpoint.quest.xr.taskItemToInventoryItem
@@ -44649,6 +44650,63 @@ fun main(args: Array<String>) {
             formCount(brightPixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
             formCount(dimPixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
             formCount(dimPixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+
+    // --- 250. M6, the contents animation row's
+    // " (PLAYING)" mark, step 196
+    // (docs/M6-TASK-ANIMATION-PLAYING.md): step 195 played
+    // an animation from the contents but its row carried
+    // no mark — the status line was the only confirmation.
+    // The contents panel now carries the same echo set as
+    // the inventory panel (step 33), and only a playable
+    // animation whose asset id the echo reports active
+    // marks. No new wire, no trunk file changed, so no
+    // SEAM entry is owed. The activity wiring (passing
+    // playingAnimationIds into the contents state) is
+    // covered by the Android compile, not the harness —
+    // the harness owns the mark rule, the row line and
+    // the render.
+    check("only an echo-active playable animation marks PLAYING in the contents") {
+        val asset = UUID(0, 99)
+        val anim = TaskInventoryItem(UUID(0, 20), UUID(0, 0), asset, "Wave", "", 20, 20)
+        isTaskAnimationPlaying(anim, setOf(asset)) &&
+            !isTaskAnimationPlaying(anim, emptySet()) &&
+            !isTaskAnimationPlaying(anim, setOf(UUID(0, 100))) &&
+            !isTaskAnimationPlaying(anim.copy(assetId = null), setOf(asset)) &&
+            !isTaskAnimationPlaying(anim.copy(assetType = 1, invType = 1), setOf(asset)) &&
+            !isTaskAnimationPlaying(anim.copy(assetType = 21, invType = 21), setOf(asset))
+    }
+    check("the contents row line carries PLAYING only while the echo reports it") {
+        val asset = UUID(0, 99)
+        val anim = TaskInventoryItem(UUID(0, 20), UUID(0, 0), asset, "Wave", "", 20, 20)
+        val blank = anim.copy(name = "")
+        val sound = anim.copy(assetType = 1, invType = 1, name = "Chime")
+        taskContentsRowLine(anim, setOf(asset)) == "Wave (Animation) (PLAYING)" &&
+            taskContentsRowLine(anim) == "Wave (Animation)" &&
+            taskContentsRowLine(blank, setOf(asset)) == "Animation (PLAYING)" &&
+            taskContentsRowLine(sound, setOf(asset)) == "Chime (Sound)"
+    }
+    check("the contents panel draws the PLAYING mark only for an echo-active animation") {
+        val asset = UUID.fromString("66666666-6666-6666-6666-666666666666")
+        val anim = TaskInventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"), UUID(0, 0),
+            asset, "Wave", "", 20, 20,
+        )
+        val marked = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(
+                items = listOf(anim), listedCount = 1, hasList = true,
+                playingAnimationIds = setOf(asset),
+            ), 1024, 512,
+        )
+        val unmarked = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(anim), listedCount = 1, hasList = true),
+            1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        // The mark extends the row's bright text: more bright
+        // pixels with it than without, same row, same colour.
+        formCount(marked, 1024, lx, ly, lw, lh, 235, 240, 245) >
+            formCount(unmarked, 1024, lx, ly, lw, lh, 235, 240, 245)
     }
 
     println()

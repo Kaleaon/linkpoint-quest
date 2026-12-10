@@ -1,6 +1,7 @@
 package app.linkpoint.quest.xr
 
 import app.linkpoint.core.model.TaskInventoryItem
+import java.util.UUID
 import kotlin.math.max
 
 /**
@@ -86,6 +87,15 @@ data class TaskInventoryPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The animation asset ids the simulator's
+     * AvatarAnimation echo currently reports active for
+     * our own avatar (step 196): a playable animation
+     * row reads " (PLAYING)" while its asset id stands
+     * here — the inventory row's step-33 set, the grid's
+     * word, never the tap's.
+     */
+    val playingAnimationIds: Set<UUID> = emptySet(),
 )
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
@@ -228,7 +238,7 @@ fun renderTaskInventoryPanelPixels(
         shown.forEachIndexed { i, item ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
-                pixels, width, height, taskContentsRowLine(item).take(maxChars),
+                pixels, width, height, taskContentsRowLine(item, state.playingAnimationIds).take(maxChars),
                 lineScale, lx, y,
                 if (taskContentsRowOpens(item)) VALUE_TEXT else LABEL_TEXT,
             )

@@ -8479,6 +8479,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = contentsStatus,
                 statusError = taskContentsStatusError,
+                playingAnimationIds = playingAnimationIds,
             )
             val cached = lastTaskContentsPixels
             if (cached != null && lastTaskContentsState == state) return cached
@@ -22928,9 +22929,10 @@ class QuestVrActivity : Activity() {
      * task item toggles exactly like an inventory item —
      * but the status rides the contents view's line
      * ([fromContents]), the line the wearer is actually
-     * looking at; the contents row carries no "(PLAYING)"
-     * mark, so the status line is its confirmation until
-     * the echo lands.
+     * looking at; the contents row's " (PLAYING)" mark
+     * (step 196) follows the same echo as the inventory
+     * row's, so the status line names the request and
+     * the mark confirms it only once the grid does.
      */
     private fun toggleAnimation(item: InventoryItem, fromContents: Boolean = false) {
         val entry = animationEntryOf(item) ?: return

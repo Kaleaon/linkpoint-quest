@@ -368,10 +368,32 @@ data class VrTaskContents(
  * reads "Script" where this one reads "LSL Script" — the
  * parser's label, not a second table). A blank name reads
  * as the type label alone — never as a blank row — the
- * inventory row's discipline.
+ * inventory row's discipline. An animation the echo
+ * reports active reads " (PLAYING)" after it (step 196,
+ * [isTaskAnimationPlaying]).
  */
-fun taskContentsRowLine(item: TaskInventoryItem): String =
-    if (item.name.isBlank()) item.typeLabel else "${item.name} (${item.typeLabel})"
+fun taskContentsRowLine(
+    item: TaskInventoryItem,
+    playingAnimationIds: Set<UUID> = emptySet(),
+): String {
+    val base = if (item.name.isBlank()) item.typeLabel else "${item.name} (${item.typeLabel})"
+    return if (isTaskAnimationPlaying(item, playingAnimationIds)) "$base (PLAYING)" else base
+}
+
+/**
+ * Whether [item]'s row carries the " (PLAYING)" mark
+ * (step 196 — docs/M6-TASK-ANIMATION-PLAYING.md): only a
+ * playable animation ([isTaskAnimationItem]) whose asset
+ * id the simulator's AvatarAnimation echo currently
+ * reports active — the inventory row's step-33 rule, the
+ * grid's word, never the tap's, so a refused play never
+ * reads as playing and a stop clears the mark on the
+ * echo. A non-animation item that happens to share the
+ * asset id never marks, and neither does an assetless
+ * animation (it could never have played).
+ */
+fun isTaskAnimationPlaying(item: TaskInventoryItem, playingAnimationIds: Set<UUID>): Boolean =
+    isTaskAnimationItem(item) && item.assetId in playingAnimationIds
 
 /**
  * Whether a tap on [item] opens a reader: a script opens

@@ -652,6 +652,16 @@ enum class LoginFormField {
      * and retitling never narrows.
      */
     GROUP_TITLES_FILTER,
+    /**
+     * The attachment-point-filter draft (M6 step
+     * 224) — the VR keyboard's field when it types
+     * the point-label query narrowing the
+     * attachment-point picker. Same discipline as
+     * GROUP_TITLES_FILTER: no form rect, opened
+     * from the point-picker view, never from a
+     * form tap.
+     */
+    ATTACHMENT_POINT_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -803,6 +813,7 @@ object LoginFormLayout {
         LoginFormField.OBJECTS_FILTER -> "FILTER"
         LoginFormField.GROUP_ROLES_FILTER -> "FILTER"
         LoginFormField.GROUP_TITLES_FILTER -> "FILTER"
+        LoginFormField.ATTACHMENT_POINT_FILTER -> "FILTER"
     }
 
     /**
@@ -856,6 +867,7 @@ object LoginFormLayout {
                 it != LoginFormField.OBJECTS_FILTER &&
                 it != LoginFormField.GROUP_ROLES_FILTER &&
                 it != LoginFormField.GROUP_TITLES_FILTER &&
+                it != LoginFormField.ATTACHMENT_POINT_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1105,6 +1117,11 @@ object LoginFormLayout {
         // opens on it from the titles-picker view,
         // M6 step 223).
         LoginFormField.GROUP_TITLES_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // ATTACHMENT POINT FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the point-picker
+        // view, M6 step 224).
+        LoginFormField.ATTACHMENT_POINT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

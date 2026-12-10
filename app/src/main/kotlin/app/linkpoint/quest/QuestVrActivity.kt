@@ -672,6 +672,14 @@ import app.linkpoint.quest.xr.NoticeAttachment
 import app.linkpoint.quest.xr.attachmentPointDisplayName
 import app.linkpoint.quest.xr.attachmentPointPageCount
 import app.linkpoint.quest.xr.attachmentPointPageRows
+import app.linkpoint.quest.xr.attachmentPointRows
+import app.linkpoint.quest.xr.attachmentPointTitle
+import app.linkpoint.quest.xr.ATTACHMENT_POINT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.AttachmentPointFilterTap
+import app.linkpoint.quest.xr.attachmentPointFilter
+import app.linkpoint.quest.xr.attachmentPointFilterApply
+import app.linkpoint.quest.xr.attachmentPointFilterStatus
+import app.linkpoint.quest.xr.attachmentPointFilterTap
 import app.linkpoint.quest.xr.attachmentTap
 import app.linkpoint.quest.xr.noticeAttachmentRows
 import app.linkpoint.quest.xr.renderAttachmentPickerPixels
@@ -5869,6 +5877,25 @@ class QuestVrActivity : Activity() {
     private var pointPickerPage: Int = 0
 
     /**
+     * The attachment-point filter query standing
+     * (step 224) — blank is no filter. Cleared on
+     * picker open / BACK out of the picker (the
+     * wear closes it the same way) / panel close /
+     * fresh login, all through [closePointPicker]
+     * plus the explicit panel-close and
+     * fresh-login clears; STANDS across a refused
+     * wear (the picker has no sub-visit — a row
+     * tap wears and closes, a send with nowhere
+     * to go leaves it open on the narrowed list),
+     * page clamped. Draft + cursor on
+     * ATTACHMENT_POINT_FILTER. [pointPickerPage]
+     * pages the matches.
+     */
+    private var attachmentPointFilterQuery: String = ""
+    private var attachmentPointFilterDraft: String = ""
+    private var attachmentPointFilterCursor: Int = 0
+
+    /**
      * The last picker pixels rendered for the panel + the
      * state they were rendered from (M6 step 17) —
      * loop-thread only, the picker half of the inventory
@@ -7062,6 +7089,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
                     LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterDraft
                     LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterDraft
+                    LoginFormField.ATTACHMENT_POINT_FILTER -> attachmentPointFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7121,6 +7149,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
                     LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterCursor
                     LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterCursor
+                    LoginFormField.ATTACHMENT_POINT_FILTER -> attachmentPointFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8878,16 +8907,28 @@ class QuestVrActivity : Activity() {
             // page because the status line belongs to the wear
             // result, not the paging.
             val item = pointPickerItem!!
-            val pageCount = attachmentPointPageCount()
+            val listed = attachmentPointRows()
+            // Filter narrows before paging (step 224),
+            // page clamped against the live list and
+            // written back.
+            val filtered = attachmentPointFilter(listed, attachmentPointFilterQuery)
+            val pageCount = attachmentPointPageCount(filtered)
             val page = pointPickerPage.coerceIn(0, pageCount - 1)
+            pointPickerPage = page
             val state = AttachmentPickerPanelState(
-                title = "POINT FOR ${wearDisplayName(item)} (${page + 1}/$pageCount)",
-                rows = attachmentPointPageRows(page),
+                title = attachmentPointTitle(
+                    wearDisplayName(item), page, pageCount,
+                    attachmentPointFilterQuery, filtered.size, listed.size,
+                ),
+                rows = attachmentPointPageRows(filtered, page),
                 page = page,
                 pageCount = pageCount,
                 hover = hover,
                 status = inventoryStatus,
                 statusError = inventoryStatusError,
+                filterQuery = attachmentPointFilterQuery,
+                listedCount = listed.size,
+                matchedCount = filtered.size,
             )
             val cached = lastPickerPixels
             if (cached != null && lastPickerState == state) return cached
@@ -10591,8 +10632,8 @@ class QuestVrActivity : Activity() {
         // The attachment-point picker (M6 step 17): the
         // point list for the item the wearer tapped — the
         // click goes to its hits instead of the inventory
-        // list, and never to the keyboard (the picker has no
-        // composer, so no keyboard ever opens from it). A
+        // list, and only to the keyboard FILTER opens
+        // (step 224 — the picker has no composer). A
         // point row wears the item at that point and closes
         // the picker back to the inventory view; PREV / NEXT
         // walk the pages (a no-op past either end); BACK
@@ -10601,17 +10642,50 @@ class QuestVrActivity : Activity() {
             val item = pointPickerItem!!
             when (val hit = AttachmentPickerLayout.hitAt(click.u, click.v)) {
                 null -> return
+                AttachmentPickerHit.Filter -> {
+                    // FILTER (step 224): keyboard for a
+                    // query, or clear the standing one.
+                    when (attachmentPointFilterTap(attachmentPointFilterQuery)) {
+                        AttachmentPointFilterTap.OpenKeyboard -> {
+                            attachmentPointFilterDraft = ""
+                            attachmentPointFilterCursor = 0
+                            this.keyboardField = LoginFormField.ATTACHMENT_POINT_FILTER
+                            keyboard.reset()
+                            inventoryStatus = "TYPE POINT OR (HUD)"
+                            inventoryStatusError = false
+                        }
+                        AttachmentPointFilterTap.Clear -> {
+                            attachmentPointFilterQuery = ""
+                            pointPickerPage = 0
+                            inventoryStatus = ""
+                            inventoryStatusError = false
+                        }
+                    }
+                }
                 AttachmentPickerHit.Back -> closePointPicker()
                 AttachmentPickerHit.Prev -> {
                     pointPickerPage = (pointPickerPage - 1)
                         .coerceAtLeast(0)
                 }
                 AttachmentPickerHit.Next -> {
+                    // NEXT walks the FILTERED pages (step 224).
+                    val listed = attachmentPointFilter(
+                        attachmentPointRows(),
+                        attachmentPointFilterQuery,
+                    )
                     pointPickerPage = (pointPickerPage + 1)
-                        .coerceAtMost(attachmentPointPageCount() - 1)
+                        .coerceAtMost(attachmentPointPageCount(listed) - 1)
                 }
                 is AttachmentPickerHit.PointRow -> {
-                    val row = attachmentPointPageRows(pointPickerPage)
+                    // Resolve against the FILTERED page
+                    // (step 224); picking still wears at
+                    // the picked point id, and a refused
+                    // wear leaves the query standing.
+                    val listed = attachmentPointFilter(
+                        attachmentPointRows(),
+                        attachmentPointFilterQuery,
+                    )
+                    val row = attachmentPointPageRows(listed, pointPickerPage)
                         .getOrNull(hit.index) ?: return
                     wearItemAtPoint(item, row.pointId)
                 }
@@ -16638,6 +16712,20 @@ class QuestVrActivity : Activity() {
                         )
                         titlesStatusError = false
                     }
+                    if (keyboardField == LoginFormField.ATTACHMENT_POINT_FILTER) {
+                        // DONE applies query (step 224): trimmed,
+                        // blank clears, page 0, status counts.
+                        attachmentPointFilterQuery =
+                            attachmentPointFilterApply(attachmentPointFilterDraft)
+                        pointPickerPage = 0
+                        val all = attachmentPointRows()
+                        inventoryStatus = attachmentPointFilterStatus(
+                            attachmentPointFilterQuery,
+                            attachmentPointFilter(all, attachmentPointFilterQuery).size,
+                            all.size,
+                        )
+                        inventoryStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17406,6 +17494,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupTitlesFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.ATTACHMENT_POINT_FILTER) {
+                        val result = applyKeyboardEdit(
+                            attachmentPointFilterDraft, attachmentPointFilterCursor, edit,
+                        ) ?: return
+                        attachmentPointFilterDraft =
+                            result.text.take(ATTACHMENT_POINT_FILTER_MAX_LENGTH)
+                        attachmentPointFilterCursor =
+                            result.cursor.coerceAtMost(attachmentPointFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17859,6 +17957,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 223): keyboard opens from the
                 // titles-picker view, never a form tap.
                 LoginFormField.GROUP_TITLES_FILTER -> {}
+                // ATTACHMENT POINT FILTER unreachable here
+                // too (M6 step 224): keyboard opens from
+                // the point-picker view, never a form tap.
+                LoginFormField.ATTACHMENT_POINT_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25122,6 +25224,10 @@ class QuestVrActivity : Activity() {
         // until a point is picked or BACK closes it.
         pointPickerItem = item
         pointPickerPage = 0
+        // Fresh visit: whole list, first page (step 224).
+        attachmentPointFilterQuery = ""
+        attachmentPointFilterDraft = ""
+        attachmentPointFilterCursor = 0
         inventoryStatus = ""
         inventoryStatusError = false
     }
@@ -26189,6 +26295,13 @@ class QuestVrActivity : Activity() {
     private fun closePointPicker() {
         pointPickerItem = null
         pointPickerPage = 0
+        // The filter clears with the picker (step
+        // 224): BACK, the wear, the panel close,
+        // the inventory BACK and the fresh login
+        // all close through here.
+        attachmentPointFilterQuery = ""
+        attachmentPointFilterDraft = ""
+        attachmentPointFilterCursor = 0
     }
 
     /**
@@ -26728,6 +26841,11 @@ class QuestVrActivity : Activity() {
         groupTitlesFilterQuery = ""
         groupTitlesFilterDraft = ""
         groupTitlesFilterCursor = 0
+        // The attachment-point filter too (step 224;
+        // closePointPicker below clears it as well).
+        attachmentPointFilterQuery = ""
+        attachmentPointFilterDraft = ""
+        attachmentPointFilterCursor = 0
         // The role's powers view goes with it too (M6, step
         // 71) — it opened over the role detail, and the panel
         // is down.
@@ -29041,6 +29159,10 @@ class QuestVrActivity : Activity() {
                         groupTitlesFilterQuery = ""
                         groupTitlesFilterDraft = ""
                         groupTitlesFilterCursor = 0
+                        // Attachment-point filter too (step 224).
+                        attachmentPointFilterQuery = ""
+                        attachmentPointFilterDraft = ""
+                        attachmentPointFilterCursor = 0
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -29514,6 +29636,10 @@ class QuestVrActivity : Activity() {
                         groupTitlesFilterQuery = ""
                         groupTitlesFilterDraft = ""
                         groupTitlesFilterCursor = 0
+                        // Attachment-point filter too (step 224).
+                        attachmentPointFilterQuery = ""
+                        attachmentPointFilterDraft = ""
+                        attachmentPointFilterCursor = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

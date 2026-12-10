@@ -577,6 +577,13 @@ import app.linkpoint.quest.xr.attachmentPointPageCount
 import app.linkpoint.quest.xr.attachmentPointPageRows
 import app.linkpoint.quest.xr.attachmentPointRows
 import app.linkpoint.quest.xr.renderAttachmentPickerPixels
+import app.linkpoint.quest.xr.attachmentPointTitle
+import app.linkpoint.quest.xr.ATTACHMENT_POINT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.AttachmentPointFilterTap
+import app.linkpoint.quest.xr.attachmentPointFilter
+import app.linkpoint.quest.xr.attachmentPointFilterApply
+import app.linkpoint.quest.xr.attachmentPointFilterStatus
+import app.linkpoint.quest.xr.attachmentPointFilterTap
 import app.linkpoint.quest.xr.VrWear
 import app.linkpoint.quest.xr.VrWearables
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
@@ -47999,6 +48006,135 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         row.roleId == builder.roleId &&
+            !list.contentEquals(whole)
+    }
+
+    // --- 278. M6, filter the attachment-point picker
+    // by its displayed label, step 224
+    // (docs/M6-ATTACHMENT-POINT-FILTER.md): the
+    // picker already paged nine a page (56 rows,
+    // seven pages) but had no filter. The row
+    // shows the point label — "DEFAULT (LAST
+    // POINT)", the name, the "(HUD)" mark riding
+    // the label on HUD points; the point id never
+    // is a haystack.
+    check("the attachment-point filter matches the displayed label, order kept") {
+        val rows = attachmentPointRows()
+        attachmentPointFilter(rows, "") == rows &&
+            attachmentPointFilter(rows, "   ") == rows &&
+            attachmentPointFilter(rows, "default").map { it.pointId } == listOf(0) &&
+            attachmentPointFilter(rows, "(last point)").map { it.pointId } == listOf(0) &&
+            attachmentPointFilter(rows, " (HUD) ").map { it.pointId } == (31..38).toList() &&
+            attachmentPointFilter(rows, "hud").map { it.pointId } == (31..38).toList() &&
+            attachmentPointFilter(rows, "center").map { it.pointId } == listOf(31, 35, 40) &&
+            attachmentPointFilter(rows, " LEFT HAND ").map { it.pointId } == listOf(5) &&
+            attachmentPointFilter(rows, "left").map { it.pointId } == listOf(
+                3, 5, 7, 13, 15, 25, 29, 34, 36, 41, 45, 48, 50, 54,
+            ) &&
+            attachmentPointFilter(rows, "35").isEmpty() &&
+            attachmentPointFilter(rows, "31").isEmpty() &&
+            attachmentPointFilter(rows, "zzz").isEmpty()
+    }
+    check("the attachment-point FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        attachmentPointFilterTap("") == AttachmentPointFilterTap.OpenKeyboard &&
+            attachmentPointFilterTap("hud") == AttachmentPointFilterTap.Clear &&
+            attachmentPointFilterApply("  hud ") == "hud" &&
+            attachmentPointFilterApply("   ") == "" &&
+            attachmentPointFilterApply("x".repeat(80)).length ==
+                ATTACHMENT_POINT_FILTER_MAX_LENGTH &&
+            attachmentPointFilterStatus("hud", 8, 56) == "FILTER \"hud\": 8 OF 56" &&
+            attachmentPointFilterStatus("", 56, 56) == ""
+    }
+    check("the attachment-point FILTER holds the free band full width clear of rows and footer") {
+        val filter = AttachmentPickerLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            AttachmentPickerLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                AttachmentPickerHit.Filter &&
+            AttachmentPickerLayout.hitAt(0.1641f, 0.7071f) == AttachmentPickerHit.Filter &&
+            AttachmentPickerLayout.hitAt(0.836f, 0.7071f) == AttachmentPickerHit.Filter &&
+            AttachmentPickerLayout.hitAt(0.5f, 0.61f) == null &&
+            AttachmentPickerLayout.hitAt(0.1641f, 0.8086f) == AttachmentPickerHit.Prev &&
+            AttachmentPickerLayout.hitAt(0.5f, 0.8086f) == AttachmentPickerHit.Back &&
+            AttachmentPickerLayout.hitAt(0.836f, 0.8086f) == AttachmentPickerHit.Next &&
+            AttachmentPickerLayout.hitAt(0.5f, 0.12f) == AttachmentPickerHit.PointRow(0) &&
+            AttachmentPickerLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.ATTACHMENT_POINT_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.ATTACHMENT_POINT_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.ATTACHMENT_POINT_FILTER) == "FILTER"
+    }
+    check("a filtered attachment-point title carries matches of listed, and NO MATCHES is not NO POINTS") {
+        val noMatches = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (0/56)", rows = emptyList(),
+                pageCount = 1, filterQuery = "zzz",
+                listedCount = 56, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(title = "POINT FOR ZEBRA", rows = emptyList()),
+            1024, 512,
+        )
+        val one = attachmentPointFilter(attachmentPointRows(), "skull")
+        val lit = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (1/56)", rows = one,
+                pageCount = 1, filterQuery = "skull",
+                listedCount = 56, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (1/56)", rows = one,
+                pageCount = 1, listedCount = 56, matchedCount = 56,
+            ), 1024, 512,
+        )
+        attachmentPointTitle("Zebra", 0, 1, "hud", 8, 56) == "POINT FOR ZEBRA (8/56)" &&
+            attachmentPointTitle("Zebra", 0, 1, "zzz", 0, 56) == "POINT FOR ZEBRA (0/56)" &&
+            attachmentPointTitle("Zebra", 6, 7, "left", 56, 56) ==
+                "POINT FOR ZEBRA (56/56) (7/7)" &&
+            attachmentPointTitle("Zebra", 6, 7, "left", 56, 56).length <= 42 &&
+            attachmentPointTitle("Zebra", 1, 7) == "POINT FOR ZEBRA (2/7)" &&
+            attachmentPointTitle("Zebra", 0, 1) == "POINT FOR ZEBRA" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered attachment-point paging and row resolution walk the matches, not the whole list") {
+        val rows = attachmentPointRows()
+        val filtered = attachmentPointFilter(rows, "left")
+        filtered.size == 14 &&
+            attachmentPointPageCount(filtered) == 2 &&
+            attachmentPointPageCount(rows) == 7 &&
+            attachmentPointPageCount(emptyList()) == 1 &&
+            attachmentPointPageRows(filtered, 0).first().label == "Left Shoulder" &&
+            attachmentPointPageRows(filtered, 1).map { it.pointId } ==
+                listOf(41, 45, 48, 50, 54) &&
+            attachmentPointPageRows(filtered, 0).getOrNull(1)?.pointId == 5 &&
+            attachmentPointPageRows(filtered, 99).map { it.pointId } ==
+                listOf(41, 45, 48, 50, 54) &&
+            attachmentPointPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered attachment-point row wears at its own point") {
+        val rows = attachmentPointPageRows(
+            attachmentPointFilter(attachmentPointRows(), "skull"), 0,
+        )
+        val row = rows.single()
+        val list = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (1/56)", rows = rows,
+                pageCount = 1, filterQuery = "skull",
+                listedCount = 56, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = "POINT FOR ZEBRA (1/7)",
+                rows = attachmentPointPageRows(0),
+                pageCount = 7, listedCount = 56, matchedCount = 56,
+            ), 1024, 512,
+        )
+        row.pointId == 2 &&
+            VrWear.EMPTY.withWorn(invItemZebra, row.pointId).pointFor(invItemZebra) == 2 &&
             !list.contentEquals(whole)
     }
 

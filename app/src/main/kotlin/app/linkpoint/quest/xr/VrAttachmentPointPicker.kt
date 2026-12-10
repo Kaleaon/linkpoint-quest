@@ -53,6 +53,18 @@ import kotlin.math.max
  * open with the refusal on its status line, so the wearer
  * retries from the same point instead of losing it.
  *
+ * FILTER (M6, step 224 — docs/M6-ATTACHMENT-POINT-
+ * FILTER.md): the band between the rows and the
+ * footer was wholly free, so FILTER holds it full
+ * width, narrowing the picker by the displayed
+ * point label (the "(HUD)" mark rides the label,
+ * and DEFAULT reads "DEFAULT (LAST POINT)"), lit
+ * while a query stands. The picker has no
+ * sub-visit — a row tap wears and closes, a
+ * refused wear leaves it open on the narrowed
+ * list — so the query stands until BACK, the
+ * wear, the panel close or a fresh login.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -85,9 +97,17 @@ fun attachmentPointRows(): List<AttachmentPointRow> {
 }
 
 /** The picker's page count over the rows — 7 pages for 56 rows at 9 per page. */
-fun attachmentPointPageCount(): Int {
-    val rows = attachmentPointRows().size
-    return (rows + ATTACHMENT_PICKER_VISIBLE_POINTS - 1) / ATTACHMENT_PICKER_VISIBLE_POINTS
+fun attachmentPointPageCount(): Int = attachmentPointPageCount(attachmentPointRows())
+
+/**
+ * The page count over [rows] — the filtered matches
+ * when a filter stands (step 224), never less than
+ * one, so an empty match still reads as one page.
+ */
+fun attachmentPointPageCount(rows: List<AttachmentPointRow>): Int {
+    val count = (rows.size + ATTACHMENT_PICKER_VISIBLE_POINTS - 1) /
+        ATTACHMENT_PICKER_VISIBLE_POINTS
+    return maxOf(count, 1)
 }
 
 /**
@@ -97,12 +117,25 @@ fun attachmentPointPageCount(): Int {
  * reads past the list. A negative page reads as the first,
  * one past the end as the last.
  */
-fun attachmentPointPageRows(page: Int): List<AttachmentPointRow> {
-    val rows = attachmentPointRows()
-    val count = attachmentPointPageCount()
+fun attachmentPointPageRows(page: Int): List<AttachmentPointRow> =
+    attachmentPointPageRows(attachmentPointRows(), page)
+
+/**
+ * The rows on one page of [rows] — the filtered
+ * matches when a filter stands (step 224) — the
+ * page clamped into range the same way, so a
+ * stale page never reads past the matches and an
+ * empty match reads as no rows.
+ */
+fun attachmentPointPageRows(
+    rows: List<AttachmentPointRow>,
+    page: Int,
+): List<AttachmentPointRow> {
+    val count = attachmentPointPageCount(rows)
     val safe = page.coerceIn(0, count - 1)
     val from = safe * ATTACHMENT_PICKER_VISIBLE_POINTS
     val to = minOf(from + ATTACHMENT_PICKER_VISIBLE_POINTS, rows.size)
+    if (from >= rows.size) return emptyList()
     return rows.subList(from, to)
 }
 
@@ -115,6 +148,102 @@ fun attachmentPointPageRows(page: Int): List<AttachmentPointRow> {
 fun attachmentPointDisplayName(pointId: Int): String {
     if (pointId == DEFAULT_ATTACHMENT_POINT) return "DEFAULT"
     return AttachmentPoint.of(pointId)?.name ?: "POINT $pointId"
+}
+
+/** The longest attachment-point-filter query the keyboard takes (step 224 — docs/M6-ATTACHMENT-POINT-FILTER.md): the longest entry name, the group-titles filter's cap. */
+const val ATTACHMENT_POINT_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The point rows narrowed to [query] (step 224):
+ * the picker already pages nine rows a page (step
+ * 17) but had no filter, so finding one point in
+ * the 56-row list meant paging through all of it.
+ * A blank query is the identity — the whole list,
+ * the table order untouched. Otherwise the query
+ * is trimmed and matched case-insensitively as a
+ * substring of exactly what the row displays:
+ * the label — "DEFAULT (LAST POINT)" for point 0,
+ * the point's name, and the "(HUD)" mark riding
+ * the label on HUD points, so "(HUD)" narrows to
+ * the eight HUD points and "default" to the
+ * DEFAULT row. The point id is never a haystack.
+ * Order preserved. Purely local: no wire, no
+ * re-fetch.
+ */
+fun attachmentPointFilter(
+    rows: List<AttachmentPointRow>,
+    query: String,
+): List<AttachmentPointRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 224). */
+sealed interface AttachmentPointFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : AttachmentPointFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : AttachmentPointFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 224): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([attachmentPointFilterApply]).
+ */
+fun attachmentPointFilterTap(query: String): AttachmentPointFilterTap =
+    if (query.isBlank()) AttachmentPointFilterTap.OpenKeyboard
+    else AttachmentPointFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 224):
+ * the draft trimmed, capped at
+ * [ATTACHMENT_POINT_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun attachmentPointFilterApply(draft: String): String =
+    draft.trim().take(ATTACHMENT_POINT_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 224) — the query and the match count against
+ * the whole listed list; a blank query (the
+ * clear) reads empty.
+ */
+fun attachmentPointFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The picker's title: the item the picker is open
+ * for, with its page when there is more than one
+ * — so a long list never reads as one page.
+ * Filtered (step 224), the count is matches
+ * against the listed list — "(8/56)", even at
+ * zero matches — before the page, so a filtered
+ * list never reads as the whole picker; the
+ * step-17 shape is kept unfiltered. The counts'
+ * longest form, "(56/56) (7/7)", is 13 chars
+ * after the item name, inside the title's
+ * 42-character clip at 1024 wide for any item
+ * name that fit before.
+ */
+fun attachmentPointTitle(
+    itemName: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val base = "POINT FOR ${itemName.uppercase()}"
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "$base$count$paging"
 }
 
 /**
@@ -135,6 +264,21 @@ data class AttachmentPickerPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The attachment-point filter query standing
+     * (step 224 — docs/M6-ATTACHMENT-POINT-
+     * FILTER.md): blank is no filter. Non-blank,
+     * [rows] is one page of the [matchedCount]
+     * matches against the [listedCount]-row
+     * listed list, FILTER draws lit, the title
+     * carries matches against the listed count,
+     * and an empty match reads "NO MATCHES".
+     */
+    val filterQuery: String = "",
+    /** The listed list's count (step 224) — the whole picker list before filtering. */
+    val listedCount: Int = rows.size,
+    /** The matches' count (step 224) — [rows] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /** One hit of the point picker — a point row (by visible index) or a footer button. */
@@ -147,6 +291,8 @@ sealed interface AttachmentPickerHit {
     object Next : AttachmentPickerHit
     /** BACK — closes the picker without wearing. */
     object Back : AttachmentPickerHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 224). */
+    object Filter : AttachmentPickerHit
 }
 
 /**
@@ -165,6 +311,18 @@ object AttachmentPickerLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 224): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free before this step. This layout's hit
+     * test is the picker's own — no other panel
+     * or mode shares it — so the Filter arm
+     * changes nothing outside the picker.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The picker hit at a click's UV, or null when the click
@@ -178,6 +336,7 @@ object AttachmentPickerLayout {
         if (backButton.contains(u, v)) return AttachmentPickerHit.Back
         if (prevButton.contains(u, v)) return AttachmentPickerHit.Prev
         if (nextButton.contains(u, v)) return AttachmentPickerHit.Next
+        if (filterButton.contains(u, v)) return AttachmentPickerHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return AttachmentPickerHit.PointRow(row)
     }
@@ -237,6 +396,20 @@ fun renderAttachmentPickerPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
+    if (state.rows.isEmpty()) {
+        // No rows: an empty match reads "NO MATCHES"
+        // (step 224) — the unfiltered list is the
+        // fixed 56 rows and never empties, so "NO
+        // POINTS" is the unreachable guard, never a
+        // filter result wearing the wrong words.
+        drawTextCentred(
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+            else "NO POINTS",
+            lineScale,
+            lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    }
     val maxChars = max(1, lw / (6 * lineScale))
     state.rows.take(ATTACHMENT_PICKER_VISIBLE_POINTS).forEachIndexed { i, row ->
         val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
@@ -273,6 +446,27 @@ fun renderAttachmentPickerPixels(
     drawFooterButton(AttachmentPickerLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(AttachmentPickerLayout.backButton, "BACK", false)
     drawFooterButton(AttachmentPickerLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // FILTER (M6, step 224): full width in the free
+    // band, lit while a query stands, so the wearer
+    // sees it without reading the status line; a
+    // hovered button wears the hover fill + outline.
+    val (fx, fy, fw, fh) = intArrayOf(
+        (AttachmentPickerLayout.filterButton.x * width).toInt(),
+        (AttachmentPickerLayout.filterButton.y * height).toInt(),
+        (AttachmentPickerLayout.filterButton.w * width).toInt(),
+        (AttachmentPickerLayout.filterButton.h * height).toInt(),
+    )
+    val filterHovered = state.hover?.let { AttachmentPickerLayout.filterButton.contains(it.u, it.v) } ?: false
+    fillRect(
+        pixels, width, height, fx, fy, fw, fh,
+        if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+    )
+    if (filterHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val filterY = fy + (fh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

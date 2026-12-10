@@ -1,6 +1,6 @@
 # M6 step 182 — world sounds from VR
 
-Dec 9, 2026 (remote TBD). The region stayed silent: the
+Dec 9, 2026 (remote 659d78285ab8251ec0354650e3e95cc710783253). The region stayed silent: the
 simulator's SoundTrigger / AttachedSound / Preload events
 arrived on the circuit and nobody played them — the inventory
 preview (step 181) plays one sound, flat, from a tap, but a

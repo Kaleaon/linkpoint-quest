@@ -109,10 +109,10 @@ section-245 PASS lines are in it.
 - First run on a Quest.
 - The Asset Blacklist, per-account and persisted, only if Joe
   wants it (step-150 doc).
-- `ScriptReset` from VR, the editor chunk's next piece.
 
 ## Next
 
-Unlisted — a script's source now says whether it runs and
-lets the wearer flip it, for the scripts inside objects;
-the next genuinely workable M6 piece is the next run's call.
+Unlisted — the reset landed as step 192
+(docs/M6-SCRIPT-RESET.md); the editor chunk's named pieces
+are now done, and the next genuinely workable M6 piece is
+the next run's call.

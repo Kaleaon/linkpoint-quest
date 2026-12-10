@@ -422,6 +422,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.canCopyTaskItem
+import app.linkpoint.quest.xr.canMoveTaskItem
 import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskCallingCardItem
 import app.linkpoint.quest.xr.isTaskItemReadable
@@ -434,6 +435,9 @@ import app.linkpoint.quest.xr.taskCopyStatus
 import app.linkpoint.quest.xr.TaskCopyPick
 import app.linkpoint.quest.xr.taskCopyFolders
 import app.linkpoint.quest.xr.taskCopyPick
+import app.linkpoint.quest.xr.taskMoveStatus
+import app.linkpoint.quest.xr.TaskMovePick
+import app.linkpoint.quest.xr.taskMovePick
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
@@ -3352,6 +3356,20 @@ class QuestVrActivity : Activity() {
      * it, the inventory pick's rule.
      */
     private var taskCopyPending: app.linkpoint.core.model.TaskInventoryItem? = null
+
+    /** The contents view's MOVE arm (step 202) — while latched a row tap picks that no-copy item to move out of the object into inventory instead of opening it (the pick opens the same destination-folder picker, titled "MOVE TO"); a radio with the COPY arm, cleared on open / close like it. */
+    private var taskMoveArmed: Boolean = false
+
+    /**
+     * The contents item picked for moving out, waiting for
+     * its destination folder (step 202) — null when none
+     * is. [taskCopyPending]'s discipline: held by value
+     * from the pick, re-resolved against the live contents
+     * list by item id at send time, cleared with the arm
+     * on open / close / fresh login and on a successful
+     * send; BACK from the picker keeps it.
+     */
+    private var taskMovePending: app.linkpoint.core.model.TaskInventoryItem? = null
 
     /**
      * Whether the panel shows the contents-copy destination
@@ -8498,7 +8516,12 @@ class QuestVrActivity : Activity() {
             val count = moveFolderPageCount(all)
             val page = taskCopyFolderPage.coerceIn(0, count - 1)
             val state = MoveFolderPanelState(
-                title = "COPY TO",
+                // A standing move pick titles the shared
+                // picker "MOVE TO" (step 202): the title is
+                // part of the confirm shape, so the wearer
+                // sees the item leaves the object before
+                // tapping a folder.
+                title = if (taskMovePending != null) "MOVE TO" else "COPY TO",
                 rows = moveFolderPageRows(all, page),
                 page = page,
                 pageCount = count,
@@ -8564,6 +8587,8 @@ class QuestVrActivity : Activity() {
                 playingAnimationIds = playingAnimationIds,
                 copyArmed = taskCopyArmed,
                 pendingCopyId = taskCopyPending?.itemId,
+                moveArmed = taskMoveArmed,
+                pendingMoveId = taskMovePending?.itemId,
             )
             val cached = lastTaskContentsPixels
             if (cached != null && lastTaskContentsState == state) return cached
@@ -10307,7 +10332,11 @@ class QuestVrActivity : Activity() {
                     val count = moveFolderPageCount(rows)
                     val page = taskCopyFolderPage.coerceIn(0, count - 1)
                     val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
-                    sendTaskContentsCopy(row.folderId)
+                    if (taskMovePending != null) {
+                        sendTaskContentsMove(row.folderId)
+                    } else {
+                        sendTaskContentsCopy(row.folderId)
+                    }
                 }
             }
             return
@@ -10375,9 +10404,35 @@ class QuestVrActivity : Activity() {
                     // it (step 201): the "(COPY?)" mark must
                     // never outlive the arm, or a re-arm
                     // would resurrect a stale pick the
-                    // wearer already abandoned.
+                    // wearer already abandoned. Arming COPY
+                    // disarms MOVE and drops its pick (step
+                    // 202): the two arms are a radio, so a
+                    // row tap is never both a copy and a
+                    // move.
                     if (!taskCopyArmed) taskCopyPending = null
+                    if (taskCopyArmed) {
+                        taskMoveArmed = false
+                        taskMovePending = null
+                    }
                     taskContentsStatus = if (taskCopyArmed) "TAP AN ITEM TO COPY" else ""
+                    taskContentsStatusError = false
+                }
+                TaskInventoryPanelHit.Move -> {
+                    taskMoveArmed = !taskMoveArmed
+                    // Disarming drops any standing pick with
+                    // it (step 202): the "(MOVE?)" mark must
+                    // never outlive the arm, the COPY rule.
+                    // Arming MOVE disarms COPY and drops its
+                    // pick: the two arms are a radio. The
+                    // armed status names the consequence —
+                    // the item leaves the object — before
+                    // any row is tapped.
+                    if (!taskMoveArmed) taskMovePending = null
+                    if (taskMoveArmed) {
+                        taskCopyArmed = false
+                        taskCopyPending = null
+                    }
+                    taskContentsStatus = if (taskMoveArmed) "TAP AN ITEM TO MOVE OUT" else ""
                     taskContentsStatusError = false
                 }
                 is TaskInventoryPanelHit.Row -> {
@@ -10386,6 +10441,8 @@ class QuestVrActivity : Activity() {
                     if (item == null) {
                         // No row there — the tap landed on a row
                         // slot past the list's end; nothing to open.
+                    } else if (taskMoveArmed) {
+                        pickTaskContentsMove(item)
                     } else if (taskCopyArmed) {
                         pickTaskContentsCopy(item)
                     } else if (isTaskTextureItem(item)) {
@@ -17197,6 +17254,8 @@ class QuestVrActivity : Activity() {
         taskContentsStatusError = false
         taskCopyArmed = false
         taskCopyPending = null
+        taskMoveArmed = false
+        taskMovePending = null
         taskCopyFolderOpen = false
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
@@ -17253,6 +17312,8 @@ class QuestVrActivity : Activity() {
         taskContentsStatusError = false
         taskCopyArmed = false
         taskCopyPending = null
+        taskMoveArmed = false
+        taskMovePending = null
         taskCopyFolderOpen = false
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
@@ -17348,6 +17409,103 @@ class QuestVrActivity : Activity() {
         taskCopyFolderStatusError = false
         taskCopyArmed = false
         taskContentsStatus = taskCopyStatus(item)
+        taskContentsStatusError = false
+    }
+
+    /**
+     * Pick one contents item for moving out (step 202 —
+     * docs/M6-TASK-MOVE.md) — loop thread, an armed row
+     * tap. The gate is [taskMovePick]: a copyable item
+     * refuses "USE COPY" (the send would copy, not move),
+     * a zero mask refuses "NO MOVE PERM" (unknown), and
+     * no inventory root refuses "NO INVENTORY", all on the
+     * contents view's own line, all before any picker
+     * opens, and the arm stands either way so the wearer
+     * can tap a different row. A movable item becomes the
+     * pick and the destination-folder picker opens over
+     * the contents titled "MOVE TO" — the picker is the
+     * confirm shape: its status names that the item
+     * leaves the object, and nothing is sent until a
+     * folder row is tapped there.
+     */
+    private fun pickTaskContentsMove(item: app.linkpoint.core.model.TaskInventoryItem) {
+        when (val pick = taskMovePick(item, inventory.rootId)) {
+            TaskMovePick.UseCopy, TaskMovePick.NoMovePerm -> {
+                taskContentsStatus = taskMoveStatus(item)
+                taskContentsStatusError = true
+            }
+            TaskMovePick.NoInventory -> {
+                taskContentsStatus = "NO INVENTORY"
+                taskContentsStatusError = true
+            }
+            is TaskMovePick.Picked -> {
+                taskMovePending = pick.item
+                taskCopyFolderOpen = true
+                taskCopyFolderPage = 0
+                taskCopyFolderStatus = "LEAVES THE OBJECT - PICK FOLDER"
+                taskCopyFolderStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Send the picked contents move into [folderId] (step
+     * 202) — loop thread, a folder-row tap in the
+     * destination picker. The pick re-resolves against
+     * the live contents list by item id first, the copy
+     * send's discipline: an item that left the list
+     * refuses "ITEM GONE", and one that stopped being
+     * movable with a refresh refuses [taskMoveStatus]'s
+     * word — a COPY bit gained since the pick would make
+     * the send copy and leave the original standing, so
+     * it never rides the pick-time snapshot. The object's
+     * local id resolves from the live snapshot at send
+     * time — gone refuses "OBJECT GONE". Every refusal
+     * rides the picker's own status line and leaves the
+     * picker open with the arm and the pick standing.
+     * On a successful send the picker closes, the pick
+     * clears, the arm drops, and the contents line names
+     * the request ("MOVED <name>") — the grid sends no
+     * acknowledgement, so it never claims an arrival;
+     * the item arrives through the ordinary inventory
+     * update path, and the contents list refreshes on
+     * reopen, the copy's shape.
+     */
+    private fun sendTaskContentsMove(folderId: UUID) {
+        val pending = taskMovePending ?: return
+        val objectId = taskContentsObjectId
+        val item = objectId?.let { taskContents.items[it] }
+            ?.firstOrNull { it.itemId == pending.itemId }
+        if (item == null) {
+            taskCopyFolderStatus = "ITEM GONE"
+            taskCopyFolderStatusError = true
+            return
+        }
+        if (!canMoveTaskItem(item)) {
+            taskCopyFolderStatus = taskMoveStatus(item)
+            taskCopyFolderStatusError = true
+            return
+        }
+        val localId = objectId?.let { id ->
+            viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == id }?.localId
+        }
+        if (localId == null) {
+            taskCopyFolderStatus = "OBJECT GONE"
+            taskCopyFolderStatusError = true
+            return
+        }
+        val sent = regionConnect?.moveTaskItem(folderId, localId, item.itemId) ?: false
+        if (!sent) {
+            taskCopyFolderStatus = "NOT CONNECTED"
+            taskCopyFolderStatusError = true
+            return
+        }
+        taskMovePending = null
+        taskCopyFolderOpen = false
+        taskCopyFolderStatus = ""
+        taskCopyFolderStatusError = false
+        taskMoveArmed = false
+        taskContentsStatus = taskMoveStatus(item)
         taskContentsStatusError = false
     }
 
@@ -26465,6 +26623,8 @@ class QuestVrActivity : Activity() {
                         // and the picker closes with it.
                         taskCopyArmed = false
                         taskCopyPending = null
+                        taskMoveArmed = false
+                        taskMovePending = null
                         taskCopyFolderOpen = false
                         taskCopyFolderStatus = ""
                         taskCopyFolderStatusError = false

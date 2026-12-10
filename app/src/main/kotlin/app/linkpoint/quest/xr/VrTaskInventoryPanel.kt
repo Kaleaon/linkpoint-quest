@@ -112,6 +112,24 @@ data class TaskInventoryPanelState(
      * pendingCopyId shape. Null marks nothing.
      */
     val pendingCopyId: UUID? = null,
+    /**
+     * Whether the MOVE arm is latched (step 202): while
+     * armed a row tap picks that item to move out of the
+     * object into the wearer's inventory instead of
+     * opening it, the MOVE button draws lit, and a row
+     * draws bright exactly while it may be moved
+     * ([canMoveTaskItem]). The two arms are a radio:
+     * arming one disarms the other.
+     */
+    val moveArmed: Boolean = false,
+    /**
+     * The item id picked for a contents move, if any
+     * (step 202): its row reads " (MOVE?)" while the
+     * destination picker stands over the contents and
+     * after BACK from it, [pendingCopyId]'s shape. Null
+     * marks nothing.
+     */
+    val pendingMoveId: UUID? = null,
 )
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
@@ -126,6 +144,8 @@ sealed interface TaskInventoryPanelHit {
     object Back : TaskInventoryPanelHit
     /** COPY — latches / drops the copy-to-inventory arm (step 199). */
     object Copy : TaskInventoryPanelHit
+    /** MOVE — latches / drops the move-out-of-object arm (step 202). */
+    object Move : TaskInventoryPanelHit
 }
 
 /**
@@ -145,8 +165,10 @@ object TaskInventoryPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
-    /** COPY — the free band between the rows and the footer, centred (step 199; the inventory band's y + height). */
-    val copyButton = PanelRect(0.3946f, 0.6600f, 0.2108f, 0.0859f)
+    /** COPY — the free band between the rows and the footer, left of MOVE (step 199, paired step 202; the inventory band's y + height). */
+    val copyButton = PanelRect(0.2792f, 0.6600f, 0.2108f, 0.0859f)
+    /** MOVE — the free band between the rows and the footer, right of COPY (step 202; the same width, a 0.02 gap). */
+    val moveButton = PanelRect(0.5100f, 0.6600f, 0.2108f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -160,6 +182,7 @@ object TaskInventoryPanelLayout {
         if (prevButton.contains(u, v)) return TaskInventoryPanelHit.Prev
         if (nextButton.contains(u, v)) return TaskInventoryPanelHit.Next
         if (copyButton.contains(u, v)) return TaskInventoryPanelHit.Copy
+        if (moveButton.contains(u, v)) return TaskInventoryPanelHit.Move
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TaskInventoryPanelHit.Row(row)
     }
@@ -260,9 +283,14 @@ fun renderTaskInventoryPanelPixels(
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
                 pixels, width, height,
-                taskContentsRowLine(item, state.playingAnimationIds, state.pendingCopyId).take(maxChars),
+                taskContentsRowLine(item, state.playingAnimationIds, state.pendingCopyId, state.pendingMoveId).take(maxChars),
                 lineScale, lx, y,
-                if (if (state.copyArmed) canCopyTaskItem(item) else taskContentsRowOpens(item)) {
+                if (when {
+                        state.moveArmed -> canMoveTaskItem(item)
+                        state.copyArmed -> canCopyTaskItem(item)
+                        else -> taskContentsRowOpens(item)
+                    }
+                ) {
                     VALUE_TEXT
                 } else {
                     LABEL_TEXT
@@ -299,24 +327,32 @@ fun renderTaskInventoryPanelPixels(
     drawFooterButton(TaskInventoryPanelLayout.backButton, "BACK", false)
     drawFooterButton(TaskInventoryPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
 
-    // COPY: the band between the rows and the footer —
-    // latches the copy-to-inventory arm (step 199,
-    // docs/M6-TASK-COPY.md); lit while armed, so the
-    // wearer sees the arm is live before tapping a row.
-    val (cx, cy, cw, ch) = intArrayOf(
-        (TaskInventoryPanelLayout.copyButton.x * width).toInt(),
-        (TaskInventoryPanelLayout.copyButton.y * height).toInt(),
-        (TaskInventoryPanelLayout.copyButton.w * width).toInt(),
-        (TaskInventoryPanelLayout.copyButton.h * height).toInt(),
-    )
-    val copyHovered = state.hover?.let { TaskInventoryPanelLayout.copyButton.contains(it.u, it.v) } ?: false
-    val copyFill = if (state.copyArmed) BUTTON_FILL_HOVER else BUTTON_FILL
-    fillRect(pixels, width, height, cx, cy, cw, ch, if (copyHovered) BUTTON_FILL_HOVER else copyFill)
-    if (copyHovered) {
-        drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(2, height), HOVER_OUTLINE)
+    // COPY / MOVE: the band between the rows and the
+    // footer — latch the copy-to-inventory arm (step
+    // 199, docs/M6-TASK-COPY.md) and the
+    // move-out-of-object arm (step 202,
+    // docs/M6-TASK-MOVE.md); lit while armed, so the
+    // wearer sees which arm is live before tapping a
+    // row. The arms are a radio in the activity, so at
+    // most one draws lit.
+    fun drawArmButton(rect: PanelRect, label: String, armed: Boolean) {
+        val (bx, by, bw, bh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = if (armed || hovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, bx, by, bw, bh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
     }
-    val copyY = cy + (ch - 7 * valueScale) / 2
-    drawTextCentred(pixels, width, height, "COPY", valueScale, cx + cw / 2, copyY, BUTTON_TEXT)
+    drawArmButton(TaskInventoryPanelLayout.copyButton, "COPY", state.copyArmed)
+    drawArmButton(TaskInventoryPanelLayout.moveButton, "MOVE", state.moveArmed)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

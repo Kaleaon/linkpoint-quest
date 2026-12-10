@@ -790,6 +790,11 @@ import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
 import app.linkpoint.quest.xr.isTaskAnimationPlaying
 import app.linkpoint.quest.xr.isTaskCopyPending
+import app.linkpoint.quest.xr.canMoveTaskItem
+import app.linkpoint.quest.xr.isTaskMovePending
+import app.linkpoint.quest.xr.taskMoveStatus
+import app.linkpoint.quest.xr.TaskMovePick
+import app.linkpoint.quest.xr.taskMovePick
 import app.linkpoint.quest.xr.taskContentsRowLine
 import app.linkpoint.quest.xr.taskContentsRowOpens
 import app.linkpoint.quest.xr.taskItemToInventoryItem
@@ -45054,6 +45059,87 @@ fun main(args: Array<String>) {
             TaskInventoryPanelState(items = listOf(picked), listedCount = 1, hasList = true, copyArmed = true, pendingCopyId = UUID(0, 2)), 1024, 512,
         )
         !marked.contentEquals(unmarked) && otherPick.contentEquals(unmarked)
+    }
+
+    // --- 256. M6, move a no-copy contents item out, step
+    // 202 (docs/M6-TASK-MOVE.md): the step-199/200/201
+    // docs' named "What is NOT here" — a no-copy item
+    // could not leave the wearer's own object at all.
+    // The MOVE arm is the COPY arm's exact complement (a
+    // known mask without the COPY bit; a copyable item
+    // refuses "USE COPY" because the send would copy, a
+    // zero mask refuses "NO MOVE PERM" because unknown
+    // is not permission), the shared destination picker
+    // titled "MOVE TO" is the confirm shape, the picked
+    // row reads " (MOVE?)", and the send rides the same
+    // MoveTaskInventory wire through moveTaskItem. No
+    // new wire, no trunk change.
+    check("only a known no-copy mask may move out of the object") {
+        val base = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        canMoveTaskItem(base.copy(ownerMask = ObjectPermBits.MOVE or ObjectPermBits.MODIFY or ObjectPermBits.TRANSFER)) &&
+            !canMoveTaskItem(base.copy(ownerMask = ObjectPermBits.COPY)) &&
+            !canMoveTaskItem(base.copy(ownerMask = 0x7FFFFFFFL)) &&
+            !canMoveTaskItem(base.copy(ownerMask = 0L))
+    }
+    check("the move pick gates perm before inventory, copyable as USE COPY") {
+        val root = UUID(0, 50)
+        val movable = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.TRANSFER)
+        val copyable = movable.copy(ownerMask = ObjectPermBits.COPY)
+        val unknown = movable.copy(ownerMask = 0L)
+        taskMovePick(movable, root) == TaskMovePick.Picked(movable) &&
+            taskMovePick(copyable, root) == TaskMovePick.UseCopy &&
+            taskMovePick(unknown, root) == TaskMovePick.NoMovePerm &&
+            taskMovePick(movable, null) == TaskMovePick.NoInventory &&
+            taskMovePick(copyable, null) == TaskMovePick.UseCopy &&
+            taskMovePick(unknown, null) == TaskMovePick.NoMovePerm
+    }
+    check("the move status names the request or the refusal") {
+        val movable = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.TRANSFER)
+        taskMoveStatus(movable) == "MOVED Home" &&
+            taskMoveStatus(movable.copy(name = "")) == "MOVED Landmark" &&
+            taskMoveStatus(movable.copy(ownerMask = ObjectPermBits.COPY)) == "USE COPY" &&
+            taskMoveStatus(movable.copy(ownerMask = 0L)) == "NO MOVE PERM"
+    }
+    check("only the picked contents item carries the move-pending mark") {
+        val picked = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.TRANSFER)
+        val sameName = picked.copy(itemId = UUID(0, 2))
+        isTaskMovePending(picked, picked.itemId) &&
+            !isTaskMovePending(sameName, picked.itemId) &&
+            !isTaskMovePending(picked, null) &&
+            taskContentsRowLine(picked, pendingMoveId = picked.itemId) == "Home (Landmark) (MOVE?)" &&
+            taskContentsRowLine(picked.copy(name = ""), pendingMoveId = picked.itemId) == "Landmark (MOVE?)" &&
+            taskContentsRowLine(picked) == "Home (Landmark)"
+    }
+    check("the contents panel hit-tests MOVE beside COPY and renders the arm") {
+        val copy = TaskInventoryPanelLayout.copyButton
+        val move = TaskInventoryPanelLayout.moveButton
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.TRANSFER)
+        val armed = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true, moveArmed = true, pendingMoveId = item.itemId), 1024, 512,
+        )
+        val unarmed = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true), 1024, 512,
+        )
+        TaskInventoryPanelLayout.hitAt(copy.x + copy.w / 2, copy.y + copy.h / 2) == TaskInventoryPanelHit.Copy &&
+            TaskInventoryPanelLayout.hitAt(move.x + move.w / 2, move.y + move.h / 2) == TaskInventoryPanelHit.Move &&
+            copy.x + copy.w <= move.x &&
+            !armed.contentEquals(unarmed)
+    }
+    check("moveTaskItem sends the chosen folder, not the root, on the wire") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val chosen = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val item = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.moveTaskItem(chosen, 4242L, item)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.MoveTaskInventory }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent && r != null &&
+            r.uuid() != null && r.uuid() != null && r.uuid() == chosen &&
+            r.u32() == 4242L && r.uuid() == item && r.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

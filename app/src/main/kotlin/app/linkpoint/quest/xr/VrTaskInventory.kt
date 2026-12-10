@@ -383,11 +383,25 @@ fun taskContentsRowLine(
     item: TaskInventoryItem,
     playingAnimationIds: Set<UUID> = emptySet(),
     pendingCopyId: UUID? = null,
+    pendingMoveId: UUID? = null,
 ): String {
     val base = if (item.name.isBlank()) item.typeLabel else "${item.name} (${item.typeLabel})"
     val playing = if (isTaskAnimationPlaying(item, playingAnimationIds)) "$base (PLAYING)" else base
-    return if (isTaskCopyPending(item, pendingCopyId)) "$playing (COPY?)" else playing
+    val copying = if (isTaskCopyPending(item, pendingCopyId)) "$playing (COPY?)" else playing
+    return if (isTaskMovePending(item, pendingMoveId)) "$copying (MOVE?)" else copying
 }
+
+/**
+ * Whether [item] is the contents-move pick standing
+ * (step 202 — docs/M6-TASK-MOVE.md): its item id is the
+ * picked one, [isTaskCopyPending]'s rule for the move
+ * arm. Keyed on the item id alone; no pick (null) marks
+ * nothing. The mark names the pick, never a completed
+ * move: it clears with the pick (a successful send,
+ * disarming MOVE, open / close, a fresh login).
+ */
+fun isTaskMovePending(item: TaskInventoryItem, pendingMoveId: UUID?): Boolean =
+    pendingMoveId != null && item.itemId == pendingMoveId
 
 /**
  * Whether [item] is the contents-copy pick standing
@@ -614,6 +628,76 @@ fun taskCopyPick(item: TaskInventoryItem, inventoryRootId: UUID?): TaskCopyPick 
  */
 fun taskCopyFolders(inventory: VrInventory): List<MoveFolderRow> =
     copyFolders(inventory)
+
+/**
+ * Whether [item] may be moved out of the object into the
+ * wearer's inventory (step 202 — docs/M6-TASK-MOVE.md):
+ * a known owner mask (non-zero) without the COPY bit.
+ * `MoveTaskInventory` copies a copy-permitted item and
+ * MOVES one without — the original leaves the object —
+ * so the move arm is exactly the complement of the copy
+ * arm ([canCopyTaskItem]), never an overlap: a copyable
+ * item under MOVE would copy and leave the original
+ * standing while the status claimed a move. A zero mask
+ * refuses too: unknown is not permission, the copy
+ * gate's rule — the shell cannot tell a no-copy item
+ * from an unreported one, so it sends neither way.
+ */
+fun canMoveTaskItem(item: TaskInventoryItem): Boolean =
+    item.ownerMask != 0L && !canCopyTaskItem(item)
+
+/**
+ * The status line for a move tap on [item] once the send
+ * has gone out — "MOVED <name>" (the type label when
+ * the name is blank, the row line's discipline), or the
+ * refusal: "USE COPY" for a copyable item (the send
+ * would copy, not move), "NO MOVE PERM" for a zero mask
+ * (unknown). The grid sends no acknowledgement for
+ * MoveTaskInventory, so the line names the request,
+ * never a confirmed arrival — [taskCopyStatus]'s honesty.
+ */
+fun taskMoveStatus(item: TaskInventoryItem): String =
+    when {
+        canMoveTaskItem(item) -> "MOVED ${item.name.ifBlank { item.typeLabel }}"
+        canCopyTaskItem(item) -> "USE COPY"
+        else -> "NO MOVE PERM"
+    }
+
+/**
+ * What a tap on a contents row means while the MOVE arm
+ * is latched (step 202): the destination-folder picker
+ * opens for a movable item — the picker is the confirm
+ * shape the step-199 doc asked for, its title and status
+ * naming that the item leaves the object — or the tap
+ * refuses before any picker.
+ */
+sealed interface TaskMovePick {
+    /** The item is copyable — "USE COPY", nothing sent, no picker: the send would copy, not move. */
+    object UseCopy : TaskMovePick
+    /** A zero owner mask — "NO MOVE PERM", nothing sent, no picker: unknown is not permission. */
+    object NoMovePerm : TaskMovePick
+    /** No inventory root stands — "NO INVENTORY", nothing sent, no picker. */
+    object NoInventory : TaskMovePick
+    /** The item is picked; the folder picker opens for it. */
+    data class Picked(val item: TaskInventoryItem) : TaskMovePick
+}
+
+/**
+ * One armed row tap, gated (step 202): the permission
+ * gates first — copyable refuses "USE COPY" and a zero
+ * mask refuses "NO MOVE PERM", both even when no
+ * inventory stands either, because the perm is the
+ * safety rule ([canMoveTaskItem]) — then the inventory
+ * root, [taskCopyPick]'s order. Only a movable item with
+ * a root standing is [TaskMovePick.Picked].
+ */
+fun taskMovePick(item: TaskInventoryItem, inventoryRootId: UUID?): TaskMovePick =
+    when {
+        canCopyTaskItem(item) -> TaskMovePick.UseCopy
+        !canMoveTaskItem(item) -> TaskMovePick.NoMovePerm
+        inventoryRootId == null -> TaskMovePick.NoInventory
+        else -> TaskMovePick.Picked(item)
+    }
 
 /**
  * The inventory item the readers take, built from one

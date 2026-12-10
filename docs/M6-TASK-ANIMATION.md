@@ -84,11 +84,11 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 
 ## What is NOT here
 
-- No "(PLAYING)" mark on the contents row: the inventory
-  row's mark rides the echo through the inventory
-  panel's state; the contents panel carries no playing
-  set yet, so the status line is the confirmation. A
-  later chunk if the row needs it.
+- The "(PLAYING)" mark on the contents row landed as
+  step 196 (docs/M6-TASK-ANIMATION-PLAYING.md): the
+  contents panel now carries the same echo set as the
+  inventory panel, and only an echo-active playable
+  animation marks.
 - No gesture activation from the contents: a gesture
   (asset type 21) still answers "NOT READABLE" —
   `ActivateGestures` carries the inventory item id,

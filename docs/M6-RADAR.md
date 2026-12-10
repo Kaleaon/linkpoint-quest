@@ -134,3 +134,8 @@ residents in `ResidentPresence`, inside 32 m of the head.
   also carries a REQUEST button at its right end beside OFFER
   (the OFFER shrunk to 100 px), asking to be teleported to
   that resident on the radar-only request arm.
+- In-world sound control from the radar — LANDED Dec 9, 2026
+  as M6 step 184 (docs/M6-AUDIO-IN-WORLD.md): the title row
+  carries a SOUND button (the teleport PLACES geometry) opening
+  the same sound settings view the login form opens, DONE
+  returning to the radar; the button dims while sound is off.

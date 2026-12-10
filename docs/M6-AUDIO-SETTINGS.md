@@ -103,9 +103,10 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 
 ## What is NOT here
 
-- No in-world sound control yet: the SOUND view lives on the login panel, the shell's
-  settings surface (the capture toggles live here too) — the chat view is full, and an
-  in-world SOUND view is the named later chunk.
+- In-world sound control — LANDED Dec 9, 2026 as M6 step 184
+  (docs/M6-AUDIO-IN-WORLD.md): the SOUND view no longer lives only on the login
+  panel — the radar view's title row now carries a SOUND button opening the same
+  `VrAudioSettingsPanel`, DONE returning to the radar.
 - No parcel music player: musicOn / musicVolume are carried in the model + the store
   for the player that lands later — the MUSIC row says NOT HERE YET, and no music
   plays.

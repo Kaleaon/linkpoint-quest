@@ -46,8 +46,9 @@ for another pick), 3415 total. `verify.sh` exit 0,
 
 ## What is NOT here
 
-- Moving a no-copy item out of your own object: still refused
-  by design (step 199) — a move arm would need its own
+- Moving a no-copy item out of your own object landed as
+  step 202 (docs/M6-TASK-MOVE.md): the MOVE arm beside COPY,
+  the shared destination picker titled "MOVE TO" as its
   confirm shape.
 - The Asset Blacklist, per-account and persisted, only if Joe
   wants it (step-150 doc).

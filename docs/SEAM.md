@@ -749,7 +749,12 @@ Dec 4, 2026 — the remote main head read this run).
   carries no builder for it and parses no inbound
   InviteGroupResponse — same divergence class as the step-16
   port. New blob
-  `1a879cec40a0f482c390113929a2713599d742e5`.
+  `1a879cec40a0f482c390113929a2713599d742e5`. The blob moved
+  again Dec 10, 2026 (M6 step 199): the file now also carries
+  `moveTaskInventory` (Low 288) — the message id was already in
+  the vendored `Wire.kt`, the android trunk carries no builder
+  for it — same divergence class as the step-16 port. New blob
+  `168ad17125711ba49aa834a9c7b61e5b0024d9c6`.
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all eight blob SHAs.

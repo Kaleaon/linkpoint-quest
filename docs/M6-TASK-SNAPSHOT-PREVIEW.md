@@ -51,3 +51,6 @@ all four section-252 PASS lines in the output.
   does not have.
 - The Asset Blacklist, per-account and persisted, only if Joe
   wants it (step-150 doc).
+- Copying a contents item to inventory landed as step 199
+  (docs/M6-TASK-COPY.md) — the route for the kinds whose wire
+  needs an inventory item.

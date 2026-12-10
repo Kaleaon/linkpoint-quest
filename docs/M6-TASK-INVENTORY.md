@@ -136,6 +136,9 @@ in the saved output, plus the "M2 verify OK" tail.
   (docs/M6-TASK-SNAPSHOT-PREVIEW.md), the step-187 open
   through the bridge, since the GetTexture fetch
   carries the asset id alone.
+- Copying an item out to inventory landed as step 199
+  (docs/M6-TASK-COPY.md): the COPY arm, gated on the item's
+  copy permission so the original never moves.
 - No timeout, no retry on the fetch: a simulator that never answers leaves the view
   on "LOADING..." until the wearer closes it, the mute seed's best-effort rule.
   Reopening re-asks.

@@ -778,6 +778,9 @@ import app.linkpoint.quest.xr.isTaskItemReadable
 import app.linkpoint.quest.xr.canCopyTaskItem
 import app.linkpoint.quest.xr.isTaskSnapshotItem
 import app.linkpoint.quest.xr.taskCopyStatus
+import app.linkpoint.quest.xr.TaskCopyPick
+import app.linkpoint.quest.xr.taskCopyFolders
+import app.linkpoint.quest.xr.taskCopyPick
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
@@ -44924,6 +44927,86 @@ fun main(args: Array<String>) {
             formCount(armed, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
             formCount(armedDim, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
             formCount(armedDim, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+
+    // --- 254. M6, destination-folder picker for copying a
+    // contents item, step 200
+    // (docs/M6-TASK-COPY-DESTINATION.md): step 199 copied
+    // straight to the inventory root — its doc's named
+    // "What is NOT here". An armed row tap now picks the
+    // item and opens the inventory copy picker's shape
+    // ("COPY TO") over the contents view; a folder tap
+    // sends the same MoveTaskInventory to THAT folder
+    // (copyTaskItem already took the folder id — no new
+    // wire, no trunk change, no SEAM entry owed). The
+    // refusals still land before any picker: no-copy
+    // first, then no inventory root. The activity wiring
+    // is covered by the Android compile; the harness owns
+    // the pick gate, the folder list, the paging, the
+    // picker render and the chosen folder on the wire.
+    check("an armed contents tap picks only a copyable item with an inventory root") {
+        val root = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val copyable = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.COPY)
+        val noCopy = copyable.copy(ownerMask = 0L)
+        taskCopyPick(copyable, root) == TaskCopyPick.Picked(copyable) &&
+            taskCopyPick(noCopy, root) == TaskCopyPick.NoCopyPerm &&
+            taskCopyPick(copyable, null) == TaskCopyPick.NoInventory &&
+            taskCopyPick(noCopy, null) == TaskCopyPick.NoCopyPerm
+    }
+    check("the contents-copy folders list every folder and the root as INVENTORY") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2), invFolder(invTrash, "Trash", 14)),
+        )
+        val rows = taskCopyFolders(inv)
+        rows.map { it.label } == listOf("Calling Cards", "INVENTORY", "Trash") &&
+            rows.firstOrNull { it.folderId == invRoot }?.label == "INVENTORY" &&
+            taskCopyFolders(VrInventory.EMPTY).isEmpty()
+    }
+    check("the contents-copy picker pages nine folders at a time, clamped") {
+        val folders = (1..11).map { invFolder(UUID(0, 1000L + it), "Folder %02d".format(it), -1) }
+        val rows = taskCopyFolders(VrInventory.fromLogin(invRoot.toString(), folders))
+        moveFolderPageCount(rows) == 2 &&
+            moveFolderPageRows(rows, 0).size == 9 &&
+            moveFolderPageRows(rows, 1).size == 3 &&
+            moveFolderPageRows(rows, 99) == moveFolderPageRows(rows, 1) &&
+            moveFolderPageRows(rows, -1) == moveFolderPageRows(rows, 0)
+    }
+    check("the contents-copy picker renders COPY TO over its folder rows") {
+        val inv = VrInventory.fromLogin(
+            invRoot.toString(),
+            listOf(invFolder(invCards, "Calling Cards", 2)),
+        )
+        val rows = taskCopyFolders(inv)
+        val copyTo = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "COPY TO", rows = rows, status = "PICK THE DESTINATION FOLDER"),
+            1024, 512,
+        )
+        val moveTo = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "MOVE TO", rows = rows, status = "PICK THE DESTINATION FOLDER"),
+            1024, 512,
+        )
+        val empty = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "COPY TO", status = "PICK THE DESTINATION FOLDER"),
+            1024, 512,
+        )
+        !copyTo.contentEquals(moveTo) && !copyTo.contentEquals(empty)
+    }
+    check("copyTaskItem sends the chosen folder, not the root, on the wire") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val chosen = UUID.fromString("55555555-5555-5555-5555-555555555555")
+        val item = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.copyTaskItem(chosen, 4242L, item)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.MoveTaskInventory }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent && r != null &&
+            r.uuid() != null && r.uuid() != null && r.uuid() == chosen &&
+            r.u32() == 4242L && r.uuid() == item && r.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
     }
 
     println()

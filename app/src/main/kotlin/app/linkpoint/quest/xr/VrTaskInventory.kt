@@ -550,6 +550,51 @@ fun taskCopyStatus(item: TaskInventoryItem): String =
     }
 
 /**
+ * What a tap on a contents row means while the COPY arm
+ * is latched (step 200 — docs/M6-TASK-COPY-DESTINATION.md):
+ * the destination-folder picker opens for a copyable
+ * item, or the tap refuses before any picker — a no-copy
+ * item, or no inventory skeleton to copy into.
+ */
+sealed interface TaskCopyPick {
+    /** The item may not be copied — "NO COPY PERM", nothing sent, no picker. */
+    object NoCopyPerm : TaskCopyPick
+    /** No inventory root stands — "NO INVENTORY", nothing sent, no picker. */
+    object NoInventory : TaskCopyPick
+    /** The item is picked; the folder picker opens for it. */
+    data class Picked(val item: TaskInventoryItem) : TaskCopyPick
+}
+
+/**
+ * One armed row tap, gated (step 200): the copy-permission
+ * gate first — a no-copy item refuses even when no
+ * inventory stands either, because the perm is the safety
+ * rule ([canCopyTaskItem]) — then the inventory root: a
+ * skeleton that names none refuses instead of opening a
+ * picker with nowhere honest to send. Only a copyable
+ * item with a root standing is [TaskCopyPick.Picked].
+ */
+fun taskCopyPick(item: TaskInventoryItem, inventoryRootId: UUID?): TaskCopyPick =
+    when {
+        !canCopyTaskItem(item) -> TaskCopyPick.NoCopyPerm
+        inventoryRootId == null -> TaskCopyPick.NoInventory
+        else -> TaskCopyPick.Picked(item)
+    }
+
+/**
+ * The destination folders for a contents copy (step 200):
+ * every folder the shell knows and the inventory root
+ * itself (reading "INVENTORY") — the inventory copy
+ * picker's list ([copyFolders]) unchanged, because a task
+ * item sits in no inventory folder, so nothing is ever
+ * excluded: the root step 199 copied into stays pickable,
+ * and any other folder is one tap instead of a copy to
+ * the root plus a move.
+ */
+fun taskCopyFolders(inventory: VrInventory): List<MoveFolderRow> =
+    copyFolders(inventory)
+
+/**
  * The inventory item the readers take, built from one
  * task item: the readers ([openScript] / [openNotecard])
  * ride the item's id + asset id only, so a task item

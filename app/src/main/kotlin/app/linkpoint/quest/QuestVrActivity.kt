@@ -431,6 +431,9 @@ import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
 import app.linkpoint.quest.xr.taskContentsPageCount
 import app.linkpoint.quest.xr.taskCopyStatus
+import app.linkpoint.quest.xr.TaskCopyPick
+import app.linkpoint.quest.xr.taskCopyFolders
+import app.linkpoint.quest.xr.taskCopyPick
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
@@ -3334,8 +3337,46 @@ class QuestVrActivity : Activity() {
     private var taskContentsStatus: String = ""
     private var taskContentsStatusError: Boolean = false
 
-    /** The contents view's COPY arm (step 199) — while latched a row tap copies that item to inventory instead of opening it; cleared on open / close, so a reopen never inherits a live arm. */
+    /** The contents view's COPY arm (step 199) — while latched a row tap picks that item for copying to inventory instead of opening it (step 200: the pick opens the destination-folder picker); cleared on open / close, so a reopen never inherits a live arm. */
     private var taskCopyArmed: Boolean = false
+
+    /**
+     * The contents item picked for copying, waiting for its
+     * destination folder (step 200) — null when none is.
+     * Held by value from the pick; the send re-resolves it
+     * against the live contents list by item id, so a perm
+     * revoked (or the item leaving) between pick and folder
+     * tap refuses instead of sending on the stale snapshot.
+     * Cleared with the arm on open / close / fresh login,
+     * and on a successful send; BACK from the picker keeps
+     * it, the inventory pick's rule.
+     */
+    private var taskCopyPending: app.linkpoint.core.model.TaskInventoryItem? = null
+
+    /**
+     * Whether the panel shows the contents-copy destination
+     * picker instead of the contents view (step 200) — the
+     * inventory copy picker's shape with a "COPY TO" title,
+     * a sub-view of the contents view: the contents stays
+     * open underneath (the pixels provider checks this flag
+     * before the contents', the click dispatch too), and
+     * BACK from the picker returns to it with the arm and
+     * the pick standing. Volatile: the frame loop thread
+     * reads it (the pixels provider) while the loop thread
+     * writes it (a panel click, an armed row tap).
+     */
+    @Volatile
+    var taskCopyFolderOpen: Boolean = false
+        private set
+    private var taskCopyFolderPage: Int = 0
+
+    /** The contents-copy picker's status line (step 200) — loop-thread only, like the view flags above. */
+    private var taskCopyFolderStatus: String = ""
+    private var taskCopyFolderStatusError: Boolean = false
+
+    /** The last contents-copy picker pixels + the state they were rendered from (step 200) — loop-thread only, the contents cache's picker half. */
+    private var lastTaskCopyFolderPixels: ByteArray? = null
+    private var lastTaskCopyFolderState: MoveFolderPanelState? = null
 
     /**
      * The object whose contents fetch is in flight (M6 step
@@ -8440,6 +8481,40 @@ class QuestVrActivity : Activity() {
             lastSnapshotPreviewState = state
             return pixels
         }
+        if (taskCopyFolderOpen) {
+            // The contents-copy destination picker (step
+            // 200): the folders the picked contents item may
+            // be copied into, read live each frame — every
+            // folder the shell knows and the root itself
+            // (taskCopyFolders), so a fetch landing while
+            // the picker is open fills its rows at once and
+            // the root step 199 copied into stays pickable.
+            // The page clamps against the live list. The
+            // contents view stands underneath — BACK returns
+            // to it with the arm and the pick standing. The
+            // title reads "COPY TO": the inventory copy
+            // picker's shape, the same panel and hit test.
+            val all = taskCopyFolders(inventory)
+            val count = moveFolderPageCount(all)
+            val page = taskCopyFolderPage.coerceIn(0, count - 1)
+            val state = MoveFolderPanelState(
+                title = "COPY TO",
+                rows = moveFolderPageRows(all, page),
+                page = page,
+                pageCount = count,
+                hover = hover,
+                status = taskCopyFolderStatus,
+                statusError = taskCopyFolderStatusError,
+            )
+            val cached = lastTaskCopyFolderPixels
+            if (cached != null && lastTaskCopyFolderState == state) return cached
+            val pixels = renderMoveFolderPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastTaskCopyFolderPixels = pixels
+            lastTaskCopyFolderState = state
+            return pixels
+        }
         if (taskContentsOpen) {
             // The contents view (M6 step 189 —
             // docs/M6-TASK-INVENTORY.md): one object's
@@ -10199,6 +10274,43 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The contents-copy destination picker (step 200):
+        // the destination folders for the picked contents
+        // item — a sub-view of the contents view, so this
+        // branch runs before the contents' and no click
+        // reaches the rows underneath. A folder row sends
+        // the copy there; PREV / NEXT walk the pages; BACK
+        // returns to the contents view with the arm and the
+        // pick standing, so the wearer can pick a different
+        // folder — or a different item — instead of starting
+        // over. The root is a row here, reading "INVENTORY":
+        // the destination step 199 always used stays one tap.
+        if (taskCopyFolderOpen && keyboardField == null) {
+            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MoveFolderHit.Back -> {
+                    taskCopyFolderOpen = false
+                    taskCopyFolderStatus = ""
+                    taskCopyFolderStatusError = false
+                }
+                MoveFolderHit.Prev -> {
+                    taskCopyFolderPage = (taskCopyFolderPage - 1).coerceAtLeast(0)
+                }
+                MoveFolderHit.Next -> {
+                    val rows = taskCopyFolders(inventory)
+                    taskCopyFolderPage = (taskCopyFolderPage + 1)
+                        .coerceAtMost(moveFolderPageCount(rows) - 1)
+                }
+                is MoveFolderHit.FolderRow -> {
+                    val rows = taskCopyFolders(inventory)
+                    val count = moveFolderPageCount(rows)
+                    val page = taskCopyFolderPage.coerceIn(0, count - 1)
+                    val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
+                    sendTaskContentsCopy(row.folderId)
+                }
+            }
+            return
+        }
         if (taskContentsOpen && keyboardField == null) {
             // The contents view (M6 step 189 —
             // docs/M6-TASK-INVENTORY.md): PREV / NEXT walk the
@@ -10268,7 +10380,7 @@ class QuestVrActivity : Activity() {
                         // No row there — the tap landed on a row
                         // slot past the list's end; nothing to open.
                     } else if (taskCopyArmed) {
-                        copyTaskContentsItem(item)
+                        pickTaskContentsCopy(item)
                     } else if (isTaskTextureItem(item)) {
                         openTexturePreview(taskItemToInventoryItem(item))
                     } else if (isTaskSoundItem(item)) {
@@ -17077,6 +17189,10 @@ class QuestVrActivity : Activity() {
         taskContentsStatus = ""
         taskContentsStatusError = false
         taskCopyArmed = false
+        taskCopyPending = null
+        taskCopyFolderOpen = false
+        taskCopyFolderStatus = ""
+        taskCopyFolderStatusError = false
         inspectOpen = false
         if (taskFetchObjectId == objectId) {
             // Already in flight for this object — the view
@@ -17129,50 +17245,100 @@ class QuestVrActivity : Activity() {
         taskContentsStatus = ""
         taskContentsStatusError = false
         taskCopyArmed = false
+        taskCopyPending = null
+        taskCopyFolderOpen = false
+        taskCopyFolderStatus = ""
+        taskCopyFolderStatusError = false
     }
 
     /**
-     * Copy one contents item to the wearer's inventory
-     * (step 199 — docs/M6-TASK-COPY.md) — loop thread.
-     * The copy-permission gate comes first: a no-copy
-     * item refuses "NO COPY PERM" and sends nothing,
-     * because MoveTaskInventory would move the original
-     * out of the object. The destination is the
-     * inventory root (the folder the skeleton names);
-     * no root refuses "NO INVENTORY". The object's local
-     * id resolves from the live snapshot at tap time —
-     * gone refuses "OBJECT GONE", the open's idiom. On a
-     * successful send the arm drops and the status names
-     * the request ("COPIED <name>") — the grid sends no
-     * acknowledgement, so it never claims an arrival.
+     * Pick one contents item for copying (step 200 —
+     * docs/M6-TASK-COPY-DESTINATION.md) — loop thread, an
+     * armed row tap. The gate is [taskCopyPick]: a no-copy
+     * item refuses "NO COPY PERM" and no inventory root
+     * refuses "NO INVENTORY", both on the contents view's
+     * own line, both before any picker opens, and the arm
+     * stands either way (step 199's refusal shape) so the
+     * wearer can tap a different row. A copyable item
+     * becomes the pick and the destination-folder picker
+     * opens over the contents — nothing is sent until a
+     * folder row is tapped there.
      */
-    private fun copyTaskContentsItem(item: app.linkpoint.core.model.TaskInventoryItem) {
-        if (!canCopyTaskItem(item)) {
-            taskContentsStatus = taskCopyStatus(item)
-            taskContentsStatusError = true
-            return
+    private fun pickTaskContentsCopy(item: app.linkpoint.core.model.TaskInventoryItem) {
+        when (val pick = taskCopyPick(item, inventory.rootId)) {
+            TaskCopyPick.NoCopyPerm -> {
+                taskContentsStatus = taskCopyStatus(item)
+                taskContentsStatusError = true
+            }
+            TaskCopyPick.NoInventory -> {
+                taskContentsStatus = "NO INVENTORY"
+                taskContentsStatusError = true
+            }
+            is TaskCopyPick.Picked -> {
+                taskCopyPending = pick.item
+                taskCopyFolderOpen = true
+                taskCopyFolderPage = 0
+                taskCopyFolderStatus = "PICK THE DESTINATION FOLDER"
+                taskCopyFolderStatusError = false
+            }
         }
-        val folderId = inventory.rootId
-        if (folderId == null) {
-            taskContentsStatus = "NO INVENTORY"
-            taskContentsStatusError = true
-            return
-        }
+    }
+
+    /**
+     * Send the picked contents copy into [folderId] (steps
+     * 199 + 200) — loop thread, a folder-row tap in the
+     * destination picker. The pick re-resolves against the
+     * live contents list by item id first: an item that
+     * left the list refuses "ITEM GONE", and one whose
+     * COPY bit went with a refresh refuses "NO COPY PERM"
+     * — MoveTaskInventory would move the original out, so
+     * the send never rides the pick-time snapshot. The
+     * object's local id resolves from the live snapshot at
+     * send time — gone refuses "OBJECT GONE", the open's
+     * idiom. Every refusal rides the picker's own status
+     * line and leaves the picker open with the arm and the
+     * pick standing, the inventory pickers' rule, so BACK
+     * — not a lost pick — is how the wearer abandons it.
+     * On a successful send the picker closes, the pick
+     * clears, the arm drops, and the contents line names
+     * the request ("COPIED <name>") — the grid sends no
+     * acknowledgement, so it never claims an arrival; the
+     * copied item arrives through the ordinary inventory
+     * update path, in the folder that was tapped.
+     */
+    private fun sendTaskContentsCopy(folderId: UUID) {
+        val pending = taskCopyPending ?: return
         val objectId = taskContentsObjectId
+        val item = objectId?.let { taskContents.items[it] }
+            ?.firstOrNull { it.itemId == pending.itemId }
+        if (item == null) {
+            taskCopyFolderStatus = "ITEM GONE"
+            taskCopyFolderStatusError = true
+            return
+        }
+        if (!canCopyTaskItem(item)) {
+            taskCopyFolderStatus = taskCopyStatus(item)
+            taskCopyFolderStatusError = true
+            return
+        }
         val localId = objectId?.let { id ->
             viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == id }?.localId
         }
         if (localId == null) {
-            taskContentsStatus = "OBJECT GONE"
-            taskContentsStatusError = true
+            taskCopyFolderStatus = "OBJECT GONE"
+            taskCopyFolderStatusError = true
             return
         }
         val sent = regionConnect?.copyTaskItem(folderId, localId, item.itemId) ?: false
         if (!sent) {
-            taskContentsStatus = "NOT CONNECTED"
-            taskContentsStatusError = true
+            taskCopyFolderStatus = "NOT CONNECTED"
+            taskCopyFolderStatusError = true
             return
         }
+        taskCopyPending = null
+        taskCopyFolderOpen = false
+        taskCopyFolderStatus = ""
+        taskCopyFolderStatusError = false
         taskCopyArmed = false
         taskContentsStatus = taskCopyStatus(item)
         taskContentsStatusError = false
@@ -23652,6 +23818,15 @@ class QuestVrActivity : Activity() {
         // the same way.
         copyFolderOpen = false
         copyFolderStatus = ""
+        // The contents-copy destination picker goes with it
+        // too (step 200) — a sub-view of the contents view
+        // like the folder pickers are of the inventory view,
+        // so it closes with the chat panel the same way; the
+        // arm and the pick stand underneath, so reopening
+        // the panel shows the contents with the copy still
+        // armed and a row tap reopens the picker.
+        taskCopyFolderOpen = false
+        taskCopyFolderStatus = ""
         // The give-recipient picker goes with it too (M6
         // step 45) — the move picker's shape with a "GIVE
         // TO" title, a sub-view of the inventory view like
@@ -26274,6 +26449,18 @@ class QuestVrActivity : Activity() {
                         taskContentsStatus = ""
                         taskContentsStatusError = false
                         taskFetchObjectId = null
+                        // The contents COPY arm and its
+                        // destination picker go with it too
+                        // (steps 199 + 200): the pick names an
+                        // item from the old account's object,
+                        // so a fresh login disarms it instead
+                        // of offering the old item's copy —
+                        // and the picker closes with it.
+                        taskCopyArmed = false
+                        taskCopyPending = null
+                        taskCopyFolderOpen = false
+                        taskCopyFolderStatus = ""
+                        taskCopyFolderStatusError = false
                         // Step 150 — the derender set goes with
                         // the login too: a fresh session starts
                         // with nothing derendered (the base's

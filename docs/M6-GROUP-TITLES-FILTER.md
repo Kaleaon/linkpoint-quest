@@ -101,15 +101,10 @@ the seated FILTER. UNVERIFIED-ON-DEVICE until
 a real Quest runs it.
 
 Next: the group-titles picker now filters and
-pages. The attachment-point picker (step 17,
-VrAttachmentPointPicker) pages already — 56
-rows (DEFAULT + 55 points), seven pages,
-PREV / BACK / NEXT footer, the band y 0.6641
-wholly free — but has no filter, so a
-full-width FILTER fits the free band like
-this step, narrowing by the displayed point
-label (the "(HUD)" mark rides the label):
-the next genuinely workable M6 piece. Still
-owed: first run on a Quest; the Asset
-Blacklist, per-account and persisted, only
-if Joe wants it.
+pages. The attachment-point picker remainder
+named here landed as step 224
+(docs/M6-ATTACHMENT-POINT-FILTER.md): FILTER
+full width in the free band, narrowing by the
+displayed point label. Still owed: first run
+on a Quest; the Asset Blacklist, per-account
+and persisted, only if Joe wants it.

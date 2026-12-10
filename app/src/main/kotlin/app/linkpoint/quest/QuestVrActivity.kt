@@ -274,7 +274,6 @@ import app.linkpoint.quest.xr.requestedPermissionCount
 import app.linkpoint.quest.xr.VrScriptDialogs
 import app.linkpoint.quest.xr.VrScriptQuestions
 import app.linkpoint.quest.xr.MuteListSeed
-import app.linkpoint.quest.xr.MUTE_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.MuteKind
 import app.linkpoint.quest.xr.MutedObjectRow
 import app.linkpoint.quest.xr.MuteListDetailHit
@@ -283,6 +282,16 @@ import app.linkpoint.quest.xr.MuteListPanelHit
 import app.linkpoint.quest.xr.MuteListPanelLayout
 import app.linkpoint.quest.xr.MuteListPanelMode
 import app.linkpoint.quest.xr.MuteListPanelState
+import app.linkpoint.quest.xr.MUTE_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MuteListFilterTap
+import app.linkpoint.quest.xr.muteListFilter
+import app.linkpoint.quest.xr.muteListFilterApply
+import app.linkpoint.quest.xr.muteListFilterStatus
+import app.linkpoint.quest.xr.muteListFilterTap
+import app.linkpoint.quest.xr.muteListPageCount
+import app.linkpoint.quest.xr.muteListPageDown
+import app.linkpoint.quest.xr.muteListPageRows
+import app.linkpoint.quest.xr.muteListPageUp
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
@@ -3962,6 +3971,25 @@ class QuestVrActivity : Activity() {
     private var muteListStatusError: Boolean = false
 
     /**
+     * The mute-list filter query standing (step 207) —
+     * blank is no filter. Applied on the keyboard's
+     * DONE, cleared by a second FILTER tap or a blank
+     * DONE, and cleared on open / close / fresh login,
+     * so a reopen starts on the whole list. It stands
+     * across a detail visit and an unmute: the list the
+     * wearer returns to is narrowed the same way, its
+     * page clamped against the live set. The draft +
+     * cursor are the keyboard's, on MUTE_LIST_FILTER,
+     * the inventory filter's shape. [muteListPage] is
+     * the page shown — the list pages nine rows at a
+     * time (step 207), filtered or not.
+     */
+    private var muteListFilterQuery: String = ""
+    private var muteListFilterDraft: String = ""
+    private var muteListFilterCursor: Int = 0
+    private var muteListPage: Int = 0
+
+    /**
      * The last mute-list pixels rendered for the panel + the
      * state they were rendered from (M6 step 37) —
      * loop-thread only, the mute-list half of the
@@ -6597,6 +6625,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchDraft
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterDraft
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterDraft
+                    LoginFormField.MUTE_LIST_FILTER -> muteListFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6639,6 +6668,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchCursor
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterCursor
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterCursor
+                    LoginFormField.MUTE_LIST_FILTER -> muteListFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8289,6 +8319,16 @@ class QuestVrActivity : Activity() {
                 mutedObjects.mutedGroupIds, mutedGroupNames,
             )
             val row = muteListRowId?.let { id -> rows.firstOrNull { it.id == id } }
+            // The filter (step 207) narrows the list
+            // before paging: rows, count and page count
+            // are the matches', the title carries matches
+            // against the whole, and a mute or unmute
+            // landing under a standing query is narrowed
+            // the same way. The detail lookup above stays
+            // on the whole set — an open detail never
+            // falls back just because its row filtered out.
+            val filteredRows = muteListFilter(rows, muteListFilterQuery)
+            muteListPage = muteListPage.coerceIn(0, muteListPageCount(filteredRows) - 1)
             val state = if (row != null) {
                 MuteListPanelState(
                     mode = MuteListPanelMode.DETAIL,
@@ -8300,10 +8340,15 @@ class QuestVrActivity : Activity() {
             } else {
                 MuteListPanelState(
                     mode = MuteListPanelMode.LIST,
-                    rows = rows.take(MUTE_LIST_PANEL_VISIBLE_ROWS),
+                    rows = muteListPageRows(filteredRows, muteListPage),
                     hover = hover,
                     status = muteListStatus,
                     statusError = muteListStatusError,
+                    filterQuery = muteListFilterQuery,
+                    listedCount = filteredRows.size,
+                    totalCount = rows.size,
+                    page = muteListPage,
+                    pageCount = muteListPageCount(filteredRows),
                 )
             }
             val cached = lastMuteListPixels
@@ -9811,8 +9856,8 @@ class QuestVrActivity : Activity() {
         }
         // The mute-list view (M6 step 37): the muted-object
         // list, or one object's detail — but only when the
-        // keyboard is not up from it (the view opens no
-        // keyboard, so this is the whole branch). A detail
+        // keyboard is not up from it (FILTER opens the
+        // keyboard on MUTE_LIST_FILTER, step 207). A detail
         // whose object left the set falls back to the list;
         // BACK from the list returns to the inventory view,
         // BACK from a detail returns to the list.
@@ -9845,13 +9890,72 @@ class QuestVrActivity : Activity() {
                 MuteListPanelHit.Back -> {
                     muteListOpen = false
                     muteListStatus = ""
+                    // The filter goes with the view (step
+                    // 207): a reopen starts on the whole
+                    // list.
+                    muteListFilterQuery = ""
+                    muteListFilterDraft = ""
+                    muteListFilterCursor = 0
+                    muteListPage = 0
+                }
+                MuteListPanelHit.Filter -> {
+                    // FILTER (step 207): no query standing
+                    // opens the keyboard on
+                    // MUTE_LIST_FILTER (draft blank); a
+                    // query standing clears on the tap,
+                    // the arms' toggle — the whole list
+                    // returns at page 0. DONE applies the
+                    // typed query (blank clears the same
+                    // way).
+                    when (muteListFilterTap(muteListFilterQuery)) {
+                        MuteListFilterTap.OpenKeyboard -> {
+                            muteListFilterDraft = ""
+                            muteListFilterCursor = 0
+                            this.keyboardField = LoginFormField.MUTE_LIST_FILTER
+                            keyboard.reset()
+                            muteListStatus = "TYPE A NAME OR KIND"
+                            muteListStatusError = false
+                        }
+                        MuteListFilterTap.Clear -> {
+                            muteListFilterQuery = ""
+                            muteListPage = 0
+                            muteListStatus = ""
+                            muteListStatusError = false
+                        }
+                    }
+                }
+                MuteListPanelHit.Prev -> {
+                    muteListPage = muteListPageUp(muteListPage)
+                }
+                MuteListPanelHit.Next -> {
+                    // The filtered count (step 207):
+                    // paging walks the matches, never
+                    // the whole list behind the filter.
+                    val count = muteListFilter(
+                        listedMuteRows(
+                            mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                            mutedObjects.mutedResidentIds, mutedResidentNames,
+                            mutedObjects.mutedGroupIds, mutedGroupNames,
+                        ),
+                        muteListFilterQuery,
+                    ).size
+                    muteListPage = muteListPageDown(muteListPage, count)
                 }
                 is MuteListPanelHit.Row -> {
-                    val rows = listedMuteRows(
-                        mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
-                        mutedObjects.mutedResidentIds, mutedResidentNames,
-                        mutedObjects.mutedGroupIds, mutedGroupNames,
-                    ).take(MUTE_LIST_PANEL_VISIBLE_ROWS)
+                    // Resolve against the FILTERED page
+                    // (step 207): the row the wearer sees
+                    // is the row whose detail opens.
+                    val rows = muteListPageRows(
+                        muteListFilter(
+                            listedMuteRows(
+                                mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                                mutedObjects.mutedResidentIds, mutedResidentNames,
+                                mutedObjects.mutedGroupIds, mutedGroupNames,
+                            ),
+                            muteListFilterQuery,
+                        ),
+                        muteListPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     muteListRowId = row.id
                     muteListStatus = ""
@@ -10657,6 +10761,12 @@ class QuestVrActivity : Activity() {
                     muteListRowId = null
                     muteListStatus = ""
                     muteListStatusError = false
+                    // A fresh visit starts on the whole
+                    // list, first page (step 207).
+                    muteListFilterQuery = ""
+                    muteListFilterDraft = ""
+                    muteListFilterCursor = 0
+                    muteListPage = 0
                 }
                 InventoryPanelHit.Delete -> {
                     // DELETE: latch — or drop — the delete arm
@@ -14672,6 +14782,30 @@ class QuestVrActivity : Activity() {
                         )
                         inventoryStatusError = false
                     }
+                    if (keyboardField == LoginFormField.MUTE_LIST_FILTER) {
+                        // DONE on the mute-list-filter
+                        // keyboard returns to the mute list
+                        // with the query applied (step
+                        // 207): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole list — a narrowed list
+                        // never reads as the whole mute set.
+                        muteListFilterQuery = muteListFilterApply(muteListFilterDraft)
+                        muteListPage = 0
+                        val all = listedMuteRows(
+                            mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                            mutedObjects.mutedResidentIds, mutedResidentNames,
+                            mutedObjects.mutedGroupIds, mutedGroupNames,
+                        )
+                        muteListStatus = muteListFilterStatus(
+                            muteListFilterQuery,
+                            muteListFilter(all, muteListFilterQuery).size,
+                            all.size,
+                        )
+                        muteListStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -15251,6 +15385,22 @@ class QuestVrActivity : Activity() {
                         inventoryFilterCursor = result.cursor.coerceAtMost(inventoryFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.MUTE_LIST_FILTER) {
+                        // The mute-list-filter draft is the
+                        // same, on the MUTE_LIST_FILTER
+                        // field (step 207): the edit applies
+                        // here, on the loop thread, and the
+                        // next frame's pixels show it. DONE
+                        // returns to the mute list, not the
+                        // form. The draft is trimmed to the
+                        // longest entry name as it is typed,
+                        // so the query the wearer sees is
+                        // the query that filters.
+                        val result = applyKeyboardEdit(muteListFilterDraft, muteListFilterCursor, edit) ?: return
+                        muteListFilterDraft = result.text.take(MUTE_LIST_FILTER_MAX_LENGTH)
+                        muteListFilterCursor = result.cursor.coerceAtMost(muteListFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -15625,6 +15775,11 @@ class QuestVrActivity : Activity() {
                 // step 206): the keyboard opens on it from
                 // the inventory view, never from a form tap.
                 LoginFormField.INVENTORY_FILTER -> {}
+                // MUTE LIST FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6
+                // step 207): the keyboard opens on it from
+                // the mute-list view, never from a form tap.
+                LoginFormField.MUTE_LIST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24228,6 +24383,13 @@ class QuestVrActivity : Activity() {
         // statuses' rule.
         muteListOpen = false
         muteListRowId = null
+        // The mute-list filter goes with it too (step
+        // 207): a query never stands while the panel is
+        // down.
+        muteListFilterQuery = ""
+        muteListFilterDraft = ""
+        muteListFilterCursor = 0
+        muteListPage = 0
         // The notecard reader goes with it too (M6, step
         // 176) — it is a sub-view of the inventory view, so
         // it closes with the chat panel; the card's text
@@ -26744,6 +26906,14 @@ class QuestVrActivity : Activity() {
                         muteListRowId = null
                         muteListStatus = ""
                         muteListStatusError = false
+                        // The mute-list filter goes with it
+                        // too (step 207): a query from the
+                        // old account's list never narrows
+                        // the new one's.
+                        muteListFilterQuery = ""
+                        muteListFilterDraft = ""
+                        muteListFilterCursor = 0
+                        muteListPage = 0
                         // The notecard reader goes with it (M6,
                         // step 176): the card belongs to the old
                         // login's inventory — a fresh login starts

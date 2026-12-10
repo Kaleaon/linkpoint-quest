@@ -440,6 +440,17 @@ enum class LoginFormField {
      * it.
      */
     INVENTORY_FILTER,
+    /**
+     * The mute-list-filter draft (M6 step 207) — the VR
+     * keyboard's field when it types the name/kind
+     * query narrowing the mute list. Same discipline as
+     * INVENTORY_FILTER: no form rect, opened from the
+     * mute-list view, never from a form tap. A separate
+     * field from the inventory filter so the two never
+     * share state — a query typed after an inventory
+     * filter starts blank, not prefilled with it.
+     */
+    MUTE_LIST_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -574,6 +585,7 @@ object LoginFormLayout {
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
         LoginFormField.TASK_CONTENTS_FILTER -> "FILTER"
         LoginFormField.INVENTORY_FILTER -> "FILTER"
+        LoginFormField.MUTE_LIST_FILTER -> "FILTER"
     }
 
     /**
@@ -610,6 +622,7 @@ object LoginFormLayout {
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
                 it != LoginFormField.TASK_CONTENTS_FILTER &&
                 it != LoginFormField.INVENTORY_FILTER &&
+                it != LoginFormField.MUTE_LIST_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -784,6 +797,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the inventory view, M6 step 206).
         LoginFormField.INVENTORY_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // MUTE LIST FILTER has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it
+        // from the mute-list view, M6 step 207).
+        LoginFormField.MUTE_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

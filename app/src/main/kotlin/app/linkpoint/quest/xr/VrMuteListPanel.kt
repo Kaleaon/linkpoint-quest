@@ -66,8 +66,155 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** How many muted objects the list shows — the newest ones, by name. */
+/** How many muted entries one page of the list shows (step 207 pages past the first nine). */
 const val MUTE_LIST_PANEL_VISIBLE_ROWS: Int = 9
+
+/**
+ * The longest mute-list-filter query the keyboard takes
+ * (step 207 — docs/M6-MUTE-FILTER.md): the longest entry
+ * name, the inventory filter's cap — a query longer than
+ * any name or kind label could never match, so the draft
+ * is trimmed to it as it is typed.
+ */
+const val MUTE_LIST_FILTER_MAX_LENGTH: Int = 63
+
+/** A mute row's kind label — the detail's TYPE line and the filter's type word (step 207). */
+fun muteKindLabel(kind: MuteKind): String = when (kind) {
+    MuteKind.RESIDENT -> "RESIDENT"
+    MuteKind.GROUP -> "GROUP"
+    MuteKind.OBJECT -> "OBJECT"
+}
+
+/**
+ * The muted rows narrowed to [query] (step 207): the
+ * mute list can run far past one page — until this step
+ * only the first nine rows showed at all, so entry ten
+ * onward could not be read or unmuted from VR. A blank
+ * query is the identity — the whole list, the
+ * by-name order untouched. Otherwise the query is
+ * trimmed and matched case-insensitively as a substring
+ * of the row's display name OR its kind label
+ * ("resident" finds every muted resident whatever they
+ * are called; a nameless row matches its fallback name
+ * too, the text the wearer actually sees). Order
+ * preserved. Purely local: no wire, no re-fetch — the
+ * filter narrows the set already held, and a mute or
+ * unmute landing under a standing query is narrowed
+ * the same way.
+ */
+fun muteListFilter(rows: List<MutedObjectRow>, query: String): List<MutedObjectRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row ->
+        row.displayName.contains(needle, ignoreCase = true) ||
+            muteKindLabel(row.kind).contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 207). */
+sealed interface MuteListFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : MuteListFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : MuteListFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 207): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([muteListFilterApply]).
+ */
+fun muteListFilterTap(query: String): MuteListFilterTap =
+    if (query.isBlank()) MuteListFilterTap.OpenKeyboard else MuteListFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 207): the
+ * draft trimmed, capped at [MUTE_LIST_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun muteListFilterApply(draft: String): String =
+    draft.trim().take(MUTE_LIST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 207) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the whole
+ * mute set; a blank query (the clear) reads empty, the
+ * arms' disarm shape. The title carries the standing
+ * count pair while the query stands.
+ */
+fun muteListFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) mute list runs to (step
+ * 207) — nine rows a page, at least one page even
+ * when nothing is muted, the inventory list's shape.
+ * The list pages now, filtered or not: until this
+ * step only the first nine rows showed at all.
+ */
+fun muteListPageCount(rows: List<MutedObjectRow>): Int {
+    val count = (rows.size + MUTE_LIST_PANEL_VISIBLE_ROWS - 1) / MUTE_LIST_PANEL_VISIBLE_ROWS
+    return maxOf(count, 1)
+}
+
+/**
+ * The rows on one page (step 207) — the page clamped
+ * into range, so a stale page (an unmute that shrank
+ * the list, a filter that narrowed it) never reads
+ * past the end. The order is [listedMuteRows]' own:
+ * by display name, then id.
+ */
+fun muteListPageRows(rows: List<MutedObjectRow>, page: Int): List<MutedObjectRow> {
+    val count = muteListPageCount(rows)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * MUTE_LIST_PANEL_VISIBLE_ROWS
+    val to = minOf(from + MUTE_LIST_PANEL_VISIBLE_ROWS, rows.size)
+    if (from >= rows.size) return emptyList()
+    return rows.subList(from, to)
+}
+
+/** One page back (step 207) — a no-op on the first page. */
+fun muteListPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 207) — a no-op on the last page. */
+fun muteListPageDown(page: Int, rowCount: Int): Int {
+    val count = maxOf(
+        1,
+        (rowCount + MUTE_LIST_PANEL_VISIBLE_ROWS - 1) / MUTE_LIST_PANEL_VISIBLE_ROWS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The mute list's title (step 207): "MUTED", with the
+ * count and the page when there is more than one, so
+ * a long list never reads as one page. Filtered, the
+ * count is matches against the whole list —
+ * "MUTED (3/40)" — even at zero matches, so the title
+ * never lets a narrowed list read as the whole set.
+ */
+fun muteListTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "MUTED$count$paging"
+}
 
 /** Which mute-list view the panel shows — the muted list, or one entry's detail. */
 enum class MuteListPanelMode {
@@ -92,14 +239,39 @@ data class MuteListPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The mute-list filter query standing (step 207 —
+     * docs/M6-MUTE-FILTER.md): blank is no filter — the
+     * whole list, FILTER unlit. Non-blank, [rows] /
+     * [listedCount] are the matches, the FILTER button
+     * draws lit, the title carries matches against
+     * [totalCount], and an empty match reads "NO
+     * MATCHES", never "NOTHING MUTED" — the set is not
+     * empty, the query just found nothing.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 207) — [rows] is one page of them; the whole list's count unfiltered. */
+    val listedCount: Int = rows.size,
+    /** The whole mute list's count (step 207) — equal to [listedCount] unfiltered. */
+    val totalCount: Int = listedCount,
+    /** The page shown (step 207) — the list pages nine rows at a time, filtered or not. */
+    val page: Int = 0,
+    /** How many pages the (filtered) list runs to (step 207) — at least one. */
+    val pageCount: Int = 1,
 )
 
-/** One hit of the mute list — a muted-object row (by visible index) or BACK. */
+/** One hit of the mute list — a muted row (by visible index), FILTER, PREV, NEXT, or BACK. */
 sealed interface MuteListPanelHit {
-    /** A tap on the [index]-th visible row — opens that object's detail. */
+    /** A tap on the [index]-th visible row — opens that entry's detail. */
     data class Row(val index: Int) : MuteListPanelHit
     /** BACK — returns to the inventory view. */
     object Back : MuteListPanelHit
+    /** FILTER — opens the keyboard for a name/kind query, or clears the standing one (step 207). */
+    object Filter : MuteListPanelHit
+    /** PREV — one page back through the (filtered) rows (step 207). */
+    object Prev : MuteListPanelHit
+    /** NEXT — one page forward through the (filtered) rows (step 207). */
+    object Next : MuteListPanelHit
 }
 
 /**
@@ -112,12 +284,38 @@ sealed interface MuteListPanelHit {
  */
 object MuteListPanelLayout {
     /**
+     * FILTER — title row, top-left, the inventory view's
+     * FILTER geometry (step 207): opens the keyboard for
+     * a name/kind query narrowing this list, or clears
+     * the standing one. The title row was free, so the
+     * button takes the free slot without moving anything.
+     */
+    val filterButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
+
+    /**
+     * PREV / NEXT — bottom row, either side of BACK, the
+     * contents view's paging geometry (step 207): the
+     * list pages nine rows at a time. The bottom corners
+     * are free here (BACK sits centred, nothing else
+     * shares its row), so paging rides the footer's free
+     * slots, clear of the rows — and the title keeps the
+     * row's centre for its count and page.
+     */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
      * The list hit at a click's UV, or null when the click
-     * lands on no hit (title, gaps, status line). BACK wins
-     * over a row — the rects do not overlap, so the order is
-     * only a guard. A non-finite UV is no hit, never a crash.
+     * lands on no hit (title, gaps, status line). FILTER /
+     * PREV / NEXT win over a row — the rects do not
+     * overlap, so the order is only a guard. A non-finite
+     * UV is no hit, never a crash.
      */
     fun hitAt(u: Float, v: Float): MuteListPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return MuteListPanelHit.Filter
+        if (prevButton.contains(u, v)) return MuteListPanelHit.Prev
+        if (nextButton.contains(u, v)) return MuteListPanelHit.Next
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> MuteListPanelHit.Back
@@ -240,11 +438,7 @@ fun renderMuteListPanelPixels(
                 else "STATUS: MUTED — THIS VIEWER ONLY"
             val lines = listOf(
                 "NAME: ${row.displayName}",
-                "TYPE: ${when (row.kind) {
-                    MuteKind.RESIDENT -> "RESIDENT"
-                    MuteKind.GROUP -> "GROUP"
-                    else -> "OBJECT"
-                }}",
+                "TYPE: ${muteKindLabel(row.kind)}",
                 "ID: ${row.id}",
                 statusLine,
             )
@@ -287,9 +481,16 @@ fun renderMuteListPanelPixels(
     } else {
         // Title, centred — the list holds objects and
         // residents both now (M6 step 53), so it is
-        // "MUTED", never "MUTED OBJECTS".
+        // "MUTED", never "MUTED OBJECTS"; the count and
+        // page ride it (step 207), matches against total
+        // while filtered.
         drawTextCentred(
-            pixels, width, height, "MUTED", titleScale,
+            pixels, width, height,
+            muteListTitle(
+                state.listedCount, state.page, state.pageCount,
+                state.filterQuery, state.totalCount,
+            ),
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
@@ -303,8 +504,15 @@ fun renderMuteListPanelPixels(
         )
         val linePitch = pxScale(14, height) * 2
         if (state.rows.isEmpty()) {
+            // An empty match is not an empty set (step
+            // 207): "NO MATCHES" while a query stands over
+            // a non-empty list, "NOTHING MUTED" only when
+            // nothing is muted at all.
             drawTextCentred(
-                pixels, width, height, "NOTHING MUTED", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NOTHING MUTED",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -335,6 +543,42 @@ fun renderMuteListPanelPixels(
         }
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+        // FILTER / PREV / NEXT (step 207). FILTER draws
+        // lit while a query stands — the arms' lit shape,
+        // so the wearer sees the list is narrowed before
+        // paging it; a tap then clears the query. PREV /
+        // NEXT page the (filtered) rows and draw dimmed
+        // past their end, the contents view's footer idiom.
+        fun drawListButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, tx, ty, tw, th, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+        }
+        drawListButton(
+            MuteListPanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(), dimmed = false,
+        )
+        drawListButton(MuteListPanelLayout.prevButton, "PREV", lit = false, dimmed = state.page <= 0)
+        drawListButton(
+            MuteListPanelLayout.nextButton, "NEXT",
+            lit = false, dimmed = state.page >= state.pageCount - 1,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

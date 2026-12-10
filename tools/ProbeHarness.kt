@@ -662,6 +662,18 @@ import app.linkpoint.quest.xr.MuteListPanelState
 import app.linkpoint.quest.xr.MutedObjectRow
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
+import app.linkpoint.quest.xr.MUTE_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MuteListFilterTap
+import app.linkpoint.quest.xr.muteKindLabel
+import app.linkpoint.quest.xr.muteListFilter
+import app.linkpoint.quest.xr.muteListFilterApply
+import app.linkpoint.quest.xr.muteListFilterStatus
+import app.linkpoint.quest.xr.muteListFilterTap
+import app.linkpoint.quest.xr.muteListPageCount
+import app.linkpoint.quest.xr.muteListPageDown
+import app.linkpoint.quest.xr.muteListPageRows
+import app.linkpoint.quest.xr.muteListPageUp
+import app.linkpoint.quest.xr.muteListTitle
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendEntry
 import app.linkpoint.quest.xr.FriendListPanelHit
@@ -45508,6 +45520,133 @@ fun main(args: Array<String>) {
             marked.pendingId == door.item.id &&
             second is InventoryDeleteTap.Confirm &&
             (second as InventoryDeleteTap.Confirm).itemId == door.item.id
+    }
+
+    // --- 261. M6, filter the mute list by name/kind,
+    // step 207 (docs/M6-MUTE-FILTER.md): the list showed
+    // only its first nine rows at all; FILTER narrows it
+    // locally, no wire, and the list pages. Blank is the
+    // identity, a second FILTER tap (or a blank DONE)
+    // clears, kinds match their label, and no match
+    // never reads as nothing muted.
+    check("the mute-list filter matches name or kind, fallback included, order kept") {
+        val bell = MutedObjectRow(UUID(0, 81), "Doorbell", true, MuteKind.OBJECT)
+        val pyn = MutedObjectRow(UUID(0, 82), "Pyn", true, MuteKind.RESIDENT)
+        val fans = MutedObjectRow(UUID(0, 83), "Door Fans", true, MuteKind.GROUP)
+        val nameless = MutedObjectRow(UUID(0, 84), "", false, MuteKind.OBJECT)
+        val rows = listOf(bell, pyn, fans, nameless)
+        muteListFilter(rows, "") == rows &&
+            muteListFilter(rows, "   ") == rows &&
+            muteListFilter(rows, "door") == listOf(bell, fans) &&
+            muteListFilter(rows, " DOOR ") == listOf(bell, fans) &&
+            muteListFilter(rows, "resident") == listOf(pyn) &&
+            muteListFilter(rows, "GROUP") == listOf(fans) &&
+            muteListFilter(rows, "object") == listOf(bell, nameless) &&
+            muteListFilter(rows, nameless.displayName) == listOf(nameless) &&
+            muteListFilter(rows, "zzz").isEmpty() &&
+            muteKindLabel(MuteKind.OBJECT) == "OBJECT" &&
+            muteKindLabel(MuteKind.RESIDENT) == "RESIDENT" &&
+            muteKindLabel(MuteKind.GROUP) == "GROUP"
+    }
+    check("the mute-list FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        muteListFilterTap("") == MuteListFilterTap.OpenKeyboard &&
+            muteListFilterTap("door") == MuteListFilterTap.Clear &&
+            muteListFilterApply("  door ") == "door" &&
+            muteListFilterApply("   ") == "" &&
+            muteListFilterApply("x".repeat(80)).length == MUTE_LIST_FILTER_MAX_LENGTH &&
+            muteListFilterStatus("door", 3, 40) == "FILTER \"door\": 3 OF 40" &&
+            muteListFilterStatus("", 40, 40) == ""
+    }
+    check("the mute-list panel hit-tests FILTER in the title row and PREV/NEXT beside BACK") {
+        val filter = MuteListPanelLayout.filterButton
+        val prev = MuteListPanelLayout.prevButton
+        val next = MuteListPanelLayout.nextButton
+        val back = ImPanelLayout.backButton
+        MuteListPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+            MuteListPanelHit.Filter &&
+            MuteListPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) ==
+            MuteListPanelHit.Prev &&
+            MuteListPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) ==
+            MuteListPanelHit.Next &&
+            filter.y + filter.h <= 0.0938f &&
+            prev.x + prev.w <= back.x &&
+            next.x >= back.x + back.w &&
+            prev.y == back.y && next.y == back.y &&
+            MuteListPanelLayout.hitAt(0.5f, 0.12f) == MuteListPanelHit.Row(0) &&
+            MuteListPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.MUTE_LIST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.MUTE_LIST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.MUTE_LIST_FILTER) == "FILTER"
+    }
+    check("a filtered mute-list title carries matches of total, and NO MATCHES is not NOTHING MUTED") {
+        val noMatches = renderMuteListPanelPixels(
+            MuteListPanelState(
+                mode = MuteListPanelMode.LIST, rows = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 40,
+            ), 1024, 512,
+        )
+        val nothingMuted = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.LIST, rows = emptyList()),
+            1024, 512,
+        )
+        val bell = MutedObjectRow(UUID(0, 81), "Doorbell", true, MuteKind.OBJECT)
+        val lit = renderMuteListPanelPixels(
+            MuteListPanelState(
+                mode = MuteListPanelMode.LIST, rows = listOf(bell),
+                filterQuery = "door", listedCount = 1, totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.LIST, rows = listOf(bell)),
+            1024, 512,
+        )
+        muteListTitle(3, 0, 1, "door", 40) == "MUTED (3/40)" &&
+            muteListTitle(0, 0, 1, "zzz", 40) == "MUTED (0/40)" &&
+            muteListTitle(40, 1, 5) == "MUTED (40) (2/5)" &&
+            muteListTitle(0, 0, 1) == "MUTED" &&
+            !noMatches.contentEquals(nothingMuted) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered mute-list paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            MutedObjectRow(
+                UUID(0, 100L + i),
+                if (i % 2 == 0) "Door $i" else "Rock $i",
+                true, MuteKind.OBJECT,
+            )
+        }
+        val filtered = muteListFilter(rows, "door")
+        filtered.size == 10 &&
+            muteListPageCount(filtered) == 2 &&
+            muteListPageCount(rows) == 3 &&
+            muteListPageRows(filtered, 0).first().displayName == "Door 2" &&
+            muteListPageRows(filtered, 1).map { it.displayName } == listOf("Door 20") &&
+            muteListPageRows(filtered, 0).getOrNull(1)?.displayName == "Door 4" &&
+            muteListPageRows(filtered, 99).map { it.displayName } == listOf("Door 20") &&
+            muteListPageDown(0, filtered.size) == 1 &&
+            muteListPageDown(1, filtered.size) == 1 &&
+            muteListPageUp(1) == 0 &&
+            muteListPageUp(0) == 0
+    }
+    check("a filtered mute row opens its own detail exactly as unfiltered") {
+        val bell = MutedObjectRow(UUID(0, 81), "Doorbell", true, MuteKind.OBJECT)
+        val pyn = MutedObjectRow(UUID(0, 82), "Pyn", true, MuteKind.RESIDENT)
+        val rows = muteListPageRows(muteListFilter(listOf(bell, pyn), "resident"), 0)
+        val row = rows.single()
+        val detail = renderMuteListPanelPixels(
+            MuteListPanelState(mode = MuteListPanelMode.DETAIL, row = row), 1024, 512,
+        )
+        val list = renderMuteListPanelPixels(
+            MuteListPanelState(
+                mode = MuteListPanelMode.LIST, rows = rows,
+                filterQuery = "resident", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        val unmute = MuteListDetailLayout.unmuteButton
+        row.id == pyn.id && row.kind == MuteKind.RESIDENT &&
+            !detail.contentEquals(list) &&
+            MuteListDetailLayout.hitAt(unmute.x + unmute.w / 2, unmute.y + unmute.h / 2) ==
+            MuteListDetailHit.Unmute
     }
 
     println()

@@ -1179,6 +1179,20 @@ sound — the activity stops the preview channel before
 every play, so the preview never meets it.
 See docs/M6-SOUND-PREVIEW.md.
 
+**Ported, not vendored:** `quest/audio/StreamPlayer.kt`
+(the flat viewer's streaming-audio player, from
+`app/src/main/kotlin/app/linkpoint/viewer/audio/StreamPlayer.kt`
+at the same head — ported field-for-field apart from its
+package, `app.linkpoint.viewer.audio` →
+`app.linkpoint.quest.audio`; source blob
+`0a8c274630d29f9253c270f7faf7ee39f62e05b3`, ported blob
+`221acae8fd47b9892a5f0ce487070040a22573f4`).
+The harness asserts the ported blob SHA. The parcel
+music player owns two of them — music at `musicVolume`,
+media at `previewVolume` — and applies the
+`parcelMusicPlan` to them on the UI thread.
+See docs/M6-PARCEL-MUSIC.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

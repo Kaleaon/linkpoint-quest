@@ -40,7 +40,7 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   sound-over-radar is open, and the Exit-VR teardown and fresh-login sites already
   close `soundOpen` explicitly.
 - The view is the step-183 view, unchanged: the same `VrAudioSettingsPanel` (SOUND
-  toggle, VOLUME steppers, dim MUSIC row, DONE), the same `AUDIO_PREFS` store, the same
+  toggle, VOLUME steppers, the MUSIC row live since step 185, DONE), the same `AUDIO_PREFS` store, the same
   `applyAudioSettings` — DONE returns to the radar, and the setting stands across
   logins because it is the wearer's device preference, not one session's.
 
@@ -75,9 +75,10 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 
 ## What is NOT here
 
-- No parcel music player: musicOn / musicVolume are still carried in the model + the
-  store for the player that lands later — the MUSIC row still says NOT HERE YET, and
-  no music plays.
+- Parcel music player — LANDED Dec 9, 2026 as M6 step 185
+  (docs/M6-PARCEL-MUSIC.md): the MUSIC row is live, the parcel's MusicURL stream plays
+  while connected and music is on, the audio-only parcel media plays on the simulator's
+  command.
 - No SoundWAV in the world or the preview either: the fetcher is Ogg-only by the flat
   viewer's own design, so a WAV the grid triggers fails the Ogg check and never plays
   — the WAV path is a flat-viewer gap, not a Quest one.

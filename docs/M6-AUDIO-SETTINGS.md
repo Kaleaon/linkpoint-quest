@@ -27,21 +27,24 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   SoundController rule: `scene.enabled = soundOn; scene.masterVolume = soundVolume`) +
   `fromPrefs` (each key read with its own type, a missing or wrong-typed value reading
   as the flat default, the volume clamped 0..1 — a stored value outside the range never
-  reaches the scene). Music is carried, not applied: the shell has no parcel music
-  player, so musicOn / musicVolume stand at the flat defaults in the store for the
-  player that lands later.
+  reaches the scene). Music is applied now: LANDED Dec 9, 2026 as M6 step 185
+  (docs/M6-PARCEL-MUSIC.md) — the parcel music player plays the parcel's MusicURL
+  stream while connected and music is on, and the audio-only parcel media on the
+  simulator's command, music at musicVolume, media at previewVolume.
 - The view (`quest/xr/VrAudioSettingsPanel.kt`): the capture view's shape — the same
   panel geometry, the same rows, the same laser + trigger-click pointer. Three rows:
   SOUND (the on/off toggle — the capture row's box + X, the state at the right edge),
   VOLUME (the level bar + VOL- / VOL+ steppers + the percent — the flat slider's drag
-  replaced by step buttons, the panel has no slider), MUSIC (dim, not a hit — the shell
-  has no parcel music player yet, so the row reads "NOT HERE YET" instead of offering a
-  toggle that changes nothing audible). The volume steppers dim while sound is off —
+  replaced by step buttons, the panel has no slider), MUSIC (live since step 185 — the
+  toggle box + the stream-state description + the music steppers + the percent, the
+  steppers hit before the row). The volume steppers dim while sound is off —
   the flat slider's disabled rule, visible — and a tap on them then is silence, never a
   step. DONE returns to the form. The layout is the single source of truth for the
   pixels and the hit test, the form's discipline: the steppers are checked before the
   volume row they sit inside, so a tap on VOL- steps down and never toggles sound, and
-  the music row, the level bar, the title and a non-finite UV are never a hit.
+  the music steppers are checked before the music row they sit inside, so a tap on a
+  music stepper steps the music volume and never toggles music, and the level bar, the
+  title and a non-finite UV are never a hit.
 - The form button (`quest/xr/LoginFormPixels.kt`): `LoginFormField.SOUND` + the SOUND
   button on the login form's title row, top-left right of ACCOUNTS (the same size,
   clear of the centred LINKPOINT title) — the capture-toggles precedent for device
@@ -97,7 +100,7 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   YET — never a toggle that changes nothing audible.
 - The SOUND button sits clear of the title and of ACCOUNTS, and the form's layout
   check still holds: every field rect inside the panel, none overlapping.
-- The sound view's rows, steppers and DONE hit, and the music row, the level bar, the
+- The sound view's rows, music row, steppers and DONE hit, and the level bar, the
   title and a non-finite UV miss — the drawn view and the clickable view are the one
   layout, so they can never drift.
 
@@ -107,9 +110,10 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   (docs/M6-AUDIO-IN-WORLD.md): the SOUND view no longer lives only on the login
   panel — the radar view's title row now carries a SOUND button opening the same
   `VrAudioSettingsPanel`, DONE returning to the radar.
-- No parcel music player: musicOn / musicVolume are carried in the model + the store
-  for the player that lands later — the MUSIC row says NOT HERE YET, and no music
-  plays.
+- Parcel music player — LANDED Dec 9, 2026 as M6 step 185
+  (docs/M6-PARCEL-MUSIC.md): the MUSIC row is live, the parcel's MusicURL stream plays
+  while connected and music is on, the audio-only parcel media plays on the simulator's
+  command.
 - No SoundWAV in the world or the preview either: the fetcher is Ogg-only by the flat
   viewer's own design, so a WAV the grid triggers fails the Ogg check and never plays
   — the WAV path is a flat-viewer gap, not a Quest one.

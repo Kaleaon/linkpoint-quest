@@ -518,6 +518,7 @@ sealed class PendingOffer {
             8 -> "Folder"
             10 -> "Script"
             13 -> "Body Part"
+            15 -> "Snapshot"
             20 -> "Animation"
             21 -> "Gesture"
             49 -> "Mesh"

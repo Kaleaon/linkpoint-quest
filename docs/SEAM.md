@@ -66,7 +66,16 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   `GroupTitleChoice` (title, roleId, selected), ported from
   linkpoint-base — the android trunk carries no titles model —
   same divergence class as the step-16 port. New blob
-  `00a2b75a266314a274ab33774ddc4537661eda10`.
+  `00a2b75a266314a274ab33774ddc4537661eda10`. The blob moved
+  again Dec 10, 2026 (M6 step 188): `assetTypeLabelFor` now
+  also carries `15 -> "Snapshot"` — the step-187 doc's named
+  gap, so a snapshot row reads "(Snapshot)" instead of
+  "(Item)". The table is shell-maintained in this vendored
+  copy: the android trunk at head `df950a1` carries no
+  `assetTypeLabelFor` at all (verified by grep), so there is
+  no trunk entry to port from — a future trunk re-vendor must
+  preserve the label. New blob
+  `53f8f2b969995acab389f45ba4a462cb17908ebd`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
   — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
   (`Http` interface + `UrlConnectionHttp` over `java.net`)

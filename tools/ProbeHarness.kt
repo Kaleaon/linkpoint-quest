@@ -1974,7 +1974,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Models blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==
-            "00a2b75a266314a274ab33774ddc4537661eda10"
+            "53f8f2b969995acab389f45ba4a462cb17908ebd"
     }
     check("build version in sync") {
         QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
@@ -43630,8 +43630,8 @@ fun main(args: Array<String>) {
         )
         isSnapshotItem(snapshot)
     }
-    check("the trunk's label table carries no Snapshot label — the row reads (Item), the known imperfection") {
-        PendingOffer.assetTypeLabelFor(SNAPSHOT_ASSET_TYPE) == "Item"
+    check("the label table names a snapshot Snapshot now — the row reads (Snapshot), the step-187 imperfection closed") {
+        PendingOffer.assetTypeLabelFor(SNAPSHOT_ASSET_TYPE) == "Snapshot"
     }
     check("a 4:3 snapshot fits height-bound and centred in the list area, the shared texture fit") {
         // List area at the default panel: x 48, y 48, w 927,
@@ -43678,6 +43678,84 @@ fun main(args: Array<String>) {
         formIs(formPx(pixels, 1024, 343, 48), 0, 255, 255) &&
             formIs(formPx(pixels, 1024, 343, 299), 255, 0, 0) &&
             !formIs(formPx(pixels, 1024, 48, 48), 0, 255, 255)
+    }
+
+    // --- 242. M6, the Snapshot label on inventory rows,
+    // step 188 (docs/M6-SNAPSHOT-LABEL.md): the step-187
+    // doc's named gap — the row read "(Item)" because the
+    // label table carried no Snapshot entry, so the kind
+    // was named only by the preview it opened. The table
+    // lives in the shell's vendored Models.kt (the trunk
+    // at android-seed head df950a1 carries no
+    // assetTypeLabelFor at all — verified by grep — so the
+    // shell's copy is the table now); the label lands
+    // there, one line, and the row, the blank-name
+    // fallback and the offer label all read it.
+    check("the label table names a snapshot Snapshot and leaves every neighbour alone") {
+        PendingOffer.assetTypeLabelFor(15) == "Snapshot" &&
+            PendingOffer.assetTypeLabelFor(0) == "Texture" &&
+            PendingOffer.assetTypeLabelFor(1) == "Sound" &&
+            PendingOffer.assetTypeLabelFor(2) == "Calling Card" &&
+            PendingOffer.assetTypeLabelFor(3) == "Landmark" &&
+            PendingOffer.assetTypeLabelFor(5) == "Clothing" &&
+            PendingOffer.assetTypeLabelFor(6) == "Object" &&
+            PendingOffer.assetTypeLabelFor(7) == "Notecard" &&
+            PendingOffer.assetTypeLabelFor(8) == "Folder" &&
+            PendingOffer.assetTypeLabelFor(10) == "Script" &&
+            PendingOffer.assetTypeLabelFor(13) == "Body Part" &&
+            PendingOffer.assetTypeLabelFor(20) == "Animation" &&
+            PendingOffer.assetTypeLabelFor(21) == "Gesture" &&
+            PendingOffer.assetTypeLabelFor(49) == "Mesh" &&
+            PendingOffer.assetTypeLabelFor(56) == "Settings" &&
+            PendingOffer.assetTypeLabelFor(57) == "Material" &&
+            PendingOffer.assetTypeLabelFor(4) == "Item" &&
+            PendingOffer.assetTypeLabelFor(14) == "Item" &&
+            PendingOffer.assetTypeLabelFor(16) == "Item" &&
+            PendingOffer.assetTypeLabelFor(99) == "Item" &&
+            PendingOffer.assetTypeLabelFor(-1) == "Item"
+    }
+    check("a snapshot row reads NAME (Snapshot)") {
+        val snapshot = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A snapshot", 15, 15, "",
+            UUID.fromString("13131313-1313-1313-1313-131313131313"),
+        )
+        InventoryEntry.Item(snapshot).describe() == "A snapshot (Snapshot)"
+    }
+    check("a blank-named snapshot row reads Snapshot, never a blank row") {
+        val snapshot = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "", 15, 15, "",
+            UUID.fromString("13131313-1313-1313-1313-131313131313"),
+        )
+        InventoryEntry.Item(snapshot).describe() == "Snapshot"
+    }
+    check("a snapshot inventory offer carries the Snapshot label and a texture offer keeps Texture") {
+        val snapshotOffer = PendingOffer.InventoryOffer(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "Pyn", "A snapshot for you",
+            UUID.fromString("22222222-2222-2222-2222-222222222222"),
+            assetType = 15,
+        )
+        val textureOffer = PendingOffer.InventoryOffer(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            "Pyn", "A texture for you",
+            UUID.fromString("22222222-2222-2222-2222-222222222222"),
+            assetType = 0,
+        )
+        snapshotOffer.assetTypeLabel == "Snapshot" && textureOffer.assetTypeLabel == "Texture"
+    }
+    check("the snapshot kind rule and the snapshot label agree on the same item") {
+        val snapshot = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A snapshot", 15, 15, "",
+            UUID.fromString("13131313-1313-1313-1313-131313131313"),
+        )
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        isSnapshotItem(snapshot) &&
+            PendingOffer.assetTypeLabelFor(snapshot.assetType) == "Snapshot" &&
+            !isSnapshotItem(texture) &&
+            PendingOffer.assetTypeLabelFor(texture.assetType) == "Texture"
     }
 
     println()

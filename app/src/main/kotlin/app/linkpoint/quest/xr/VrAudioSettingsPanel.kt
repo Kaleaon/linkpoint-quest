@@ -25,11 +25,13 @@ import kotlin.math.max
  * the state at the right edge), VOLUME (the level bar +
  * VOL- / VOL+ steppers + the percent — the flat slider
  * is a continuous drag, the panel has no slider, so the
- * wearer steps 0.1 a tap), MUSIC (dim, not a hit — the
- * shell has no parcel music player yet, so the row says
- * NOT HERE YET instead of offering a toggle that changes
- * nothing audible). The volume steppers dim while sound
- * is off — the flat slider's disabled rule, visible — and
+ * wearer steps 0.1 a tap), MUSIC (the on/off toggle +
+ * VOL- / VOL+ steppers + the percent, the parcel music
+ * player's row — the description names the stream state:
+ * NO STREAM / PLAYING / PAUSED / LOADING STREAM... /
+ * COULD NOT PLAY / MUSIC OFF). The volume steppers dim
+ * while sound is off, the music steppers while music is
+ * off — the flat slider's disabled rule, visible — and
  * a tap on them then is silence, never a step.
  *
  * The settings are the wearer's device preference, set
@@ -50,6 +52,12 @@ enum class AudioSettingsItem {
     VOL_DOWN,
     /** One volume step up (0.1) — dimmed and inert while sound is off. */
     VOL_UP,
+    /** The MUSIC toggle row — flips parcel music on/off. */
+    MUSIC,
+    /** One music-volume step down (0.1) — dimmed and inert while music is off. */
+    MUSIC_VOL_DOWN,
+    /** One music-volume step up (0.1) — dimmed and inert while music is off. */
+    MUSIC_VOL_UP,
     /** DONE — back to the login form. */
     DONE,
 }
@@ -76,7 +84,7 @@ object AudioSettingsPanelLayout {
     /** The VOLUME row — the capture view's second toggle row. */
     val volumeRow = PanelRect(0.0469f, 0.3770f, 0.9062f, 0.125f)
 
-    /** The MUSIC row — the capture view's third toggle row, dim, never a hit. */
+    /** The MUSIC row — the capture view's third toggle row: the parcel music player's toggle + steppers. */
     val musicRow = PanelRect(0.0469f, 0.5137f, 0.9062f, 0.125f)
 
     /** DONE — the capture view's DONE button. */
@@ -96,6 +104,17 @@ object AudioSettingsPanelLayout {
     /** The level bar's rect inside the volume row — ten blocks, never stretched. */
     val volumeBar = PanelRect(0.2813f, 0.4160f, 0.3437f, 0.0469f)
 
+    /**
+     * MUSIC VOL- — inside the music row, left of MUSIC
+     * VOL+, the same x as the volume steppers, the same
+     * size: the row's label ends before the steppers
+     * start, so nothing overlaps.
+     */
+    val musicVolDownButton = PanelRect(0.6406f, 0.5351f, 0.0781f, 0.0781f)
+
+    /** MUSIC VOL+ — inside the music row, right of MUSIC VOL-, the same size. */
+    val musicVolUpButton = PanelRect(0.7344f, 0.5351f, 0.0781f, 0.0781f)
+
     /** The checkbox box drawn inside the SOUND row (48×48 at 1024×512, the capture row's box). */
     fun boxRect(row: PanelRect): PanelRect =
         PanelRect(row.x, row.y + (row.h - 0.0938f) / 2f, 0.0469f, 0.0938f)
@@ -105,6 +124,9 @@ object AudioSettingsPanelLayout {
         AudioSettingsItem.SOUND -> "SOUND"
         AudioSettingsItem.VOL_DOWN -> "VOLUME"
         AudioSettingsItem.VOL_UP -> "VOLUME"
+        AudioSettingsItem.MUSIC -> "MUSIC"
+        AudioSettingsItem.MUSIC_VOL_DOWN -> "MUSIC"
+        AudioSettingsItem.MUSIC_VOL_UP -> "MUSIC"
         AudioSettingsItem.DONE -> ""
     }
 
@@ -113,6 +135,9 @@ object AudioSettingsPanelLayout {
         AudioSettingsItem.SOUND -> "PLAY SOUNDS IN 3D"
         AudioSettingsItem.VOL_DOWN -> "WORLD + PREVIEW"
         AudioSettingsItem.VOL_UP -> "WORLD + PREVIEW"
+        AudioSettingsItem.MUSIC -> "PARCEL STREAM"
+        AudioSettingsItem.MUSIC_VOL_DOWN -> "PARCEL STREAM"
+        AudioSettingsItem.MUSIC_VOL_UP -> "PARCEL STREAM"
         AudioSettingsItem.DONE -> ""
     }
 
@@ -120,22 +145,29 @@ object AudioSettingsPanelLayout {
         AudioSettingsItem.SOUND -> soundRow
         AudioSettingsItem.VOL_DOWN -> volDownButton
         AudioSettingsItem.VOL_UP -> volUpButton
+        AudioSettingsItem.MUSIC -> musicRow
+        AudioSettingsItem.MUSIC_VOL_DOWN -> musicVolDownButton
+        AudioSettingsItem.MUSIC_VOL_UP -> musicVolUpButton
         AudioSettingsItem.DONE -> doneButton
     }
 
     /**
      * The item at a click's UV, or null when the click
      * lands on no item (title, hint, gaps, status line,
-     * the music row, the level bar). The steppers are
-     * checked before the volume row they sit inside, so
-     * a tap on VOL- steps down and never toggles sound.
-     * A non-finite UV is no item, never a crash.
+     * the level bar). The steppers are checked before
+     * the row they sit inside, so a tap on VOL- steps
+     * down and never toggles sound — and a tap on MUSIC
+     * VOL- steps the music volume, never the music
+     * toggle. A non-finite UV is no item, never a crash.
      */
     fun itemAt(u: Float, v: Float): AudioSettingsItem? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (volDownButton.contains(u, v)) return AudioSettingsItem.VOL_DOWN
         if (volUpButton.contains(u, v)) return AudioSettingsItem.VOL_UP
+        if (musicVolDownButton.contains(u, v)) return AudioSettingsItem.MUSIC_VOL_DOWN
+        if (musicVolUpButton.contains(u, v)) return AudioSettingsItem.MUSIC_VOL_UP
         if (soundRow.contains(u, v)) return AudioSettingsItem.SOUND
+        if (musicRow.contains(u, v)) return AudioSettingsItem.MUSIC
         if (doneButton.contains(u, v)) return AudioSettingsItem.DONE
         return null
     }
@@ -148,12 +180,18 @@ object AudioSettingsPanelLayout {
  * preview take it from there. [hover] is the loop
  * thread's live hover. [status] is the one-line
  * confirmation / refusal shown at the bottom.
+ * [musicStatus] is the MUSIC row's description line —
+ * the parcel stream's state (NO STREAM / PLAYING /
+ * PAUSED / LOADING STREAM... / COULD NOT PLAY / MUSIC
+ * OFF), computed by the activity from the parcel music
+ * player; empty reads as the static "PARCEL STREAM".
  */
 data class AudioSettingsPanelState(
     val settings: VrAudioSettings = VrAudioSettings.DEFAULT,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val musicStatus: String = "",
 )
 
 /**
@@ -200,9 +238,10 @@ fun renderAudioSettingsPanelPixels(
     // the steppers, the percent at the right edge.
     drawVolumeRow(pixels, width, height, state, labelScale)
 
-    // The MUSIC row: dim, no box, no hit — the shell has
-    // no parcel music player yet, so the row says so
-    // instead of offering a toggle that changes nothing.
+    // The MUSIC row: the parcel music player's toggle +
+    // steppers — the box + X while music is on, the
+    // stream state under the label, the percent at the
+    // right edge.
     drawMusicRow(pixels, width, height, state, labelScale)
 
     // The DONE button.
@@ -311,8 +350,8 @@ private fun drawVolumeRow(
     // The steppers: teal while sound is on, dim while off
     // (the flat slider's disabled rule, visible), hover
     // lightens them only while they work.
-    drawStepper(pixels, width, height, AudioSettingsPanelLayout.volDownButton, "-", state, labelScale)
-    drawStepper(pixels, width, height, AudioSettingsPanelLayout.volUpButton, "+", state, labelScale)
+    drawStepper(pixels, width, height, AudioSettingsPanelLayout.volDownButton, "-", state, labelScale, state.settings.soundOn)
+    drawStepper(pixels, width, height, AudioSettingsPanelLayout.volUpButton, "+", state, labelScale, state.settings.soundOn)
     // The percent at the right edge.
     val percent = state.settings.volumePercent
     val percentW = textWidth(percent, labelScale)
@@ -328,16 +367,17 @@ private fun drawStepper(
     pixels: ByteArray, width: Int, height: Int,
     rect: PanelRect, glyph: String,
     state: AudioSettingsPanelState, labelScale: Int,
+    enabled: Boolean,
 ) {
     val (x0, y0, w, h) = rectPx(rect, width, height)
     val isHovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
     val fill = when {
-        !state.settings.soundOn -> BUTTON_FILL_BUSY
+        !enabled -> BUTTON_FILL_BUSY
         isHovered -> BUTTON_FILL_HOVER
         else -> BUTTON_FILL
     }
     fillRect(pixels, width, height, x0, y0, w, h, fill)
-    if (isHovered && state.settings.soundOn) {
+    if (isHovered && enabled) {
         drawRectOutline(pixels, width, height, x0, y0, w, h, pxScale(2, height), HOVER_OUTLINE)
     }
     val glyphW = textWidth(glyph, labelScale)
@@ -352,17 +392,46 @@ private fun drawMusicRow(
     state: AudioSettingsPanelState, labelScale: Int,
 ) {
     val row = AudioSettingsPanelLayout.musicRow
-    val (rx0, ry0, _, rh) = rectPx(row, width, height)
-    // No box, no hit: the label + description dim, the
-    // reason at the right edge — the row reads as
-    // unavailable, the capture view's dead-row idiom.
-    val labelX = (0.0469f * width).toInt()
-    val labelY = ry0 + (rh - 7 * labelScale) / 2 - pxScale(8, height)
+    val box = AudioSettingsPanelLayout.boxRect(row)
+    val (bx0, by0, bw, bh) = rectPx(box, width, height)
+    val isHovered = state.hover?.let { row.contains(it.u, it.v) } ?: false
+    // The box: hover lightens the fill; the row is always
+    // available — parcel music has no capability to lack.
+    fillRect(pixels, width, height, bx0, by0, bw, bh, if (isHovered) BOX_FILL_HOVER else BOX_FILL)
+    drawRectOutline(pixels, width, height, bx0, by0, bw, bh, pxScale(1, height), BOX_BORDER)
+    if (isHovered) {
+        drawRectOutline(pixels, width, height, bx0, by0, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    if (state.settings.musicOn) {
+        // A teal X inside the box (the form's checkbox mark).
+        val inset = pxScale(5, height)
+        val thick = pxScale(2, height)
+        val inner = minOf(bw, bh) - 2 * inset
+        for (i in 0 until inner) {
+            fillRect(pixels, width, height, bx0 + inset + i, by0 + inset + i, thick, thick, BORDER)
+            fillRect(pixels, width, height, bx0 + inset + inner - 1 - i, by0 + inset + i, thick, thick, BORDER)
+        }
+    }
+    // The label + the stream state under it, right of the
+    // box — the state is the activity's line (NO STREAM /
+    // PLAYING / ...), "PARCEL STREAM" while none stands.
+    val labelX = (0.1172f * width).toInt()
+    val labelY = by0 + (bh - 7 * labelScale) / 2 - pxScale(8, height)
     drawText(pixels, width, height, "MUSIC", labelScale, labelX, labelY, LABEL_TEXT)
-    drawText(pixels, width, height, "PARCEL MUSIC NEEDS A PLAYER", labelScale, labelX, labelY + pxScale(14, height), LABEL_TEXT)
-    val reason = "NOT HERE YET"
-    val reasonW = textWidth(reason, labelScale)
-    val reasonX = (0.9531f * width).toInt() - reasonW
-    val reasonY = ry0 + (rh - 7 * labelScale) / 2
-    drawText(pixels, width, height, reason, labelScale, reasonX, reasonY, LABEL_TEXT)
+    val streamLine = state.musicStatus.ifEmpty { "PARCEL STREAM" }
+    drawText(pixels, width, height, streamLine, labelScale, labelX, labelY + pxScale(14, height), LABEL_TEXT)
+    // The music steppers: teal while music is on, dim
+    // while off (the flat slider's disabled rule,
+    // visible), hover lightens them only while they work.
+    drawStepper(pixels, width, height, AudioSettingsPanelLayout.musicVolDownButton, "-", state, labelScale, state.settings.musicOn)
+    drawStepper(pixels, width, height, AudioSettingsPanelLayout.musicVolUpButton, "+", state, labelScale, state.settings.musicOn)
+    // The music percent at the right edge.
+    val percent = state.settings.musicVolumePercent
+    val percentW = textWidth(percent, labelScale)
+    val percentX = (0.9531f * width).toInt() - percentW
+    val percentY = by0 + (bh - 7 * labelScale) / 2
+    drawText(
+        pixels, width, height, percent, labelScale, percentX, percentY,
+        if (state.settings.musicOn) VALUE_TEXT else LABEL_TEXT,
+    )
 }

@@ -26,6 +26,7 @@ import app.linkpoint.core.model.DirPeopleResult
 import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.MediaPlayback
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.model.ObjectPayPrice
@@ -54,6 +55,7 @@ import app.linkpoint.quest.login.loadQuestMfaHash
 import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.audio.AndroidSoundBackend
+import app.linkpoint.quest.audio.ParcelMusicPlayer
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentEngineFactory
@@ -157,6 +159,8 @@ import app.linkpoint.quest.xr.AudioSettingsItem
 import app.linkpoint.quest.xr.AudioSettingsPanelLayout
 import app.linkpoint.quest.xr.AudioSettingsPanelState
 import app.linkpoint.quest.xr.VrAudioSettings
+import app.linkpoint.quest.xr.parcelMusicPlan
+import app.linkpoint.quest.xr.parcelMusicStatusLine
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
@@ -5157,6 +5161,11 @@ class QuestVrActivity : Activity() {
                 scene.stopAll()
             }
         }
+        // The parcel music rides the same settings (M6
+        // step 185): a music toggle or volume step applies
+        // at once, and turning music off stops the streams
+        // — the player plans silence while music is off.
+        applyParcelMusic()
         if (!settings.soundOn && soundPreview.isActive) {
             // A loading preview is cancelled too — its fetch
             // result lands on an IDLE state, so the tick never
@@ -5635,6 +5644,65 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The parcel music player (M6 parcel music, step 185
+     * — docs/M6-PARCEL-MUSIC.md): the parcel's music
+     * stream + audio-only parcel media, behind two
+     * MediaPlayers. Created lazily on the UI thread
+     * (MediaPlayer's rule) — a silent region never opens
+     * one, and the player applies the pure plan each
+     * time the parcel feed or the settings move.
+     */
+    private var parcelMusicPlayer: ParcelMusicPlayer? = null
+
+    /** The seek clock the parcel-music plan carries between frames — the flat player's `lastSeek`. */
+    private var parcelMusicLastSeekSeconds: Float = Float.NaN
+
+    private fun parcelMusicPlayer(): ParcelMusicPlayer {
+        val existing = parcelMusicPlayer
+        if (existing != null) return existing
+        val created = ParcelMusicPlayer()
+        parcelMusicPlayer = created
+        return created
+    }
+
+    /**
+     * Applies the parcel music plan (M6 step 185) — UI
+     * thread only. The plan is the pure decision over
+     * the connect's parcel feed (music URL + media +
+     * playback state) and the stored music settings; a
+     * disconnected shell plans silence, so a stale
+     * stream never plays past its region. The seek clock
+     * rides here, beside the player, so the frame's plan
+     * is the only writer.
+     */
+    private fun applyParcelMusic() {
+        val rc = regionConnect
+        val connected = rc?.state == RegionConnectState.CONNECTED
+        val result = parcelMusicPlan(
+            connected = connected,
+            settings = audioSettings,
+            parcel = rc?.parcelInfo,
+            media = rc?.parcelMedia,
+            playback = rc?.mediaPlayback ?: MediaPlayback(),
+            userMediaPlay = false,
+            lastSeekSeconds = parcelMusicLastSeekSeconds,
+        )
+        parcelMusicLastSeekSeconds = result.lastSeekSeconds
+        parcelMusicPlayer().apply(result.plan)
+    }
+
+    /**
+     * Stops the parcel music at once, keeping the player
+     * — the region-change / fresh-login / Exit VR shape:
+     * the old parcel's stream never follows the wearer
+     * into a new region, and the player re-fills from the
+     * new region's ParcelProperties event.
+     */
+    private fun stopParcelMusic() {
+        parcelMusicPlayer?.stop()
+    }
+
+    /**
      * The Filament stereo renderer (M2 renderer step): created on
      * Enter VR after the swapchains, destroyed on Exit VR. Null
      * outside a VR session. The renderer owns its Vulkan engine
@@ -5837,6 +5905,11 @@ class QuestVrActivity : Activity() {
         // The world scene holds nothing beyond the backend, but
         // a stale scene must never tick after the pool is gone.
         worldSoundScene = null
+        // The parcel music player goes with it too (M6 step
+        // 185): its MediaPlayers are released, so no stream
+        // outlives the activity.
+        parcelMusicPlayer?.release()
+        parcelMusicPlayer = null
         regionConnect?.disconnect()
         regionScope.cancel()
         super.onDestroy()
@@ -6016,6 +6089,16 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = soundStatus,
                 statusError = soundStatusError,
+                // The MUSIC row's description (M6 step 185):
+                // the parcel music player's live state word —
+                // the player reports IDLE before any stream
+                // opens, so a streamless parcel reads NO
+                // STREAM, never a stale PLAYING.
+                musicStatus = parcelMusicStatusLine(
+                    audioSettings.musicOn,
+                    regionConnect?.parcelInfo?.musicUrl,
+                    parcelMusicPlayer?.musicStatus?.name ?: "IDLE",
+                ),
             )
             val cached = lastSoundPixels
             if (cached != null && lastSoundState == state) return cached
@@ -13090,14 +13173,20 @@ class QuestVrActivity : Activity() {
                 AudioSettingsItem.SOUND -> before.withSoundOn(!before.soundOn)
                 AudioSettingsItem.VOL_DOWN -> before.volumeDown()
                 AudioSettingsItem.VOL_UP -> before.volumeUp()
+                AudioSettingsItem.MUSIC -> before.withMusicOn(!before.musicOn)
+                AudioSettingsItem.MUSIC_VOL_DOWN -> before.musicVolumeDown()
+                AudioSettingsItem.MUSIC_VOL_UP -> before.musicVolumeUp()
                 AudioSettingsItem.DONE -> before // unreachable — DONE returns above
             }
             if (after == before) {
-                // Refused: stepping while sound is off — the
-                // flat slider's disabled rule, visible on the
-                // view's status line, so the wearer is never
+                // Refused: stepping while its stream is off —
+                // the flat slider's disabled rule, visible on
+                // the view's status line, so the wearer is never
                 // left wondering why the bar did not move.
-                soundStatus = "SOUND OFF"
+                soundStatus = when (item) {
+                    AudioSettingsItem.MUSIC_VOL_DOWN, AudioSettingsItem.MUSIC_VOL_UP -> "MUSIC OFF"
+                    else -> "SOUND OFF"
+                }
                 soundStatusError = true
             } else {
                 audioSettings = after
@@ -13107,6 +13196,9 @@ class QuestVrActivity : Activity() {
                     AudioSettingsItem.SOUND -> "SOUND ${if (after.soundOn) "ON" else "OFF"}"
                     AudioSettingsItem.VOL_DOWN -> "VOLUME ${after.volumePercent}"
                     AudioSettingsItem.VOL_UP -> "VOLUME ${after.volumePercent}"
+                    AudioSettingsItem.MUSIC -> "MUSIC ${if (after.musicOn) "ON" else "OFF"}"
+                    AudioSettingsItem.MUSIC_VOL_DOWN -> "MUSIC ${after.musicVolumePercent}"
+                    AudioSettingsItem.MUSIC_VOL_UP -> "MUSIC ${after.musicVolumePercent}"
                     AudioSettingsItem.DONE -> "" // unreachable — DONE returns above
                 }
                 soundStatusError = false
@@ -23658,6 +23750,11 @@ class QuestVrActivity : Activity() {
                     // to place it against. Re-entering VR starts
                     // the scene again from the region's events.
                     worldSoundScene?.stopAll()
+                    // The parcel music dies with it (M6 step
+                    // 185): no frame loop, no plan — a stream
+                    // left playing would have no feed to follow.
+                    // Re-entering VR re-plans from the parcel.
+                    stopParcelMusic()
                     // The pose calibration dies with the VR session
                     // (docs/M3-CALIBRATION.md): the LOCAL origin is
                     // re-established each time VR starts, so an
@@ -24294,6 +24391,10 @@ class QuestVrActivity : Activity() {
                         // the scene re-fills from the new region's
                         // events.
                         worldSoundScene?.stopAll()
+                        // The parcel music goes with them (M6 step
+                        // 185): the old parcel's stream never plays
+                        // into the new login.
+                        stopParcelMusic()
                         wornMeshAttachments = null
                         bakedTextures = null
                         attachmentFaceTextures = null
@@ -25337,6 +25438,8 @@ class QuestVrActivity : Activity() {
                                     followRunning = false
                                     // A region change stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
                                     worldSoundScene?.stopAll()
+                                    // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.
+                                    stopParcelMusic()
                                     runOnUiThread {
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
@@ -27165,6 +27268,8 @@ class QuestVrActivity : Activity() {
                                     followRunning = false
                                     // The arrival stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
                                     worldSoundScene?.stopAll()
+                                    // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.
+                                    stopParcelMusic()
                                     // The arrival joins the teleport
                                     // history (M6 step 60): a
                                     // cross-region landing is a real
@@ -27235,6 +27340,18 @@ class QuestVrActivity : Activity() {
                                 // scene is synchronized, so no UI
                                 // post is needed.
                                 onSoundEvent = { event -> worldSoundScene().onEvent(event) },
+                                // Parcel music (M6 step 185 —
+                                // docs/M6-PARCEL-MUSIC.md): the
+                                // parcel feed (ParcelProperties +
+                                // ParcelMediaUpdate +
+                                // ParcelMediaCommandMessage) re-plans
+                                // the player — the callbacks fire on
+                                // the event queue's / circuit's scope
+                                // and the player is main-thread only,
+                                // so each posts to the UI thread.
+                                onParcelProperties = { runOnUiThread { applyParcelMusic() } },
+                                onParcelMedia = { runOnUiThread { applyParcelMusic() } },
+                                onMediaPlayback = { runOnUiThread { applyParcelMusic() } },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

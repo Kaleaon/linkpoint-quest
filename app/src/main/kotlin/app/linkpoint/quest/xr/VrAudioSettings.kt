@@ -27,11 +27,14 @@ import kotlin.math.roundToInt
  * disabled while sound is off, so the value cannot move
  * while off.
  *
- * Music is carried, not applied: the shell has no parcel
- * music player, so musicOn / musicVolume stand at the flat
- * defaults in the store for the player that lands later —
- * the view says so, dim, instead of offering a toggle
- * that changes nothing audible.
+ * Music is applied by the parcel music player (M6
+ * step 185 — docs/M6-PARCEL-MUSIC.md): the parcel's
+ * music stream URL plays while music is on, the
+ * parcel media plays when it is audio-only and the
+ * simulator commands it, both at the music volume —
+ * the flat viewer's ParcelAudioPlayer rule. The MUSIC
+ * row on the sound view is the toggle + the music
+ * volume steppers.
  *
  * Application is the flat viewer's SoundController rule:
  * `scene.enabled = soundOn; scene.masterVolume =
@@ -47,6 +50,37 @@ data class VrAudioSettings(
 ) {
     /** The sound toggle flipped — the volume stands, so turning sound back on restores it. */
     fun withSoundOn(on: Boolean): VrAudioSettings = copy(soundOn = on)
+
+    /** The music toggle flipped — the volume stands, so turning music back on restores it. */
+    fun withMusicOn(on: Boolean): VrAudioSettings = copy(musicOn = on)
+
+    /**
+     * One music-volume step up (0.1), clamped at full — a
+     * no-op while music is off, the sound volume's rule:
+     * the flat music slider is disabled while music is
+     * off, so the value cannot move while off. The step
+     * lands on a clean tenth, like the sound steppers.
+     */
+    fun musicVolumeUp(): VrAudioSettings =
+        if (!musicOn) this else copy(musicVolume = stepped(musicVolume + VOLUME_STEP))
+
+    /**
+     * One music-volume step down (0.1), clamped at
+     * silent — a no-op while music is off, like
+     * musicVolumeUp. Zero music volume is not off: the
+     * player still runs, its streams silent.
+     */
+    fun musicVolumeDown(): VrAudioSettings =
+        if (!musicOn) this else copy(musicVolume = stepped(musicVolume - VOLUME_STEP))
+
+    /** The music volume as 0..10 filled blocks for the view's level bar — rounded, like the sound level. */
+    val musicVolumeLevel: Int get() = (musicVolume * VOLUME_LEVELS).roundToInt().coerceIn(0, VOLUME_LEVELS)
+
+    /** The music volume as a percent — "60%", from the level, never the raw float. */
+    val musicVolumePercent: String get() = "${musicVolumeLevel * 10}%"
+
+    /** The volume the parcel music player plays at: silent while music is off, the stored volume otherwise. */
+    fun musicVolume(): Float = if (!musicOn) 0f else musicVolume.coerceIn(0f, 1f)
 
     /**
      * One volume step up (0.1), clamped at full — a no-op

@@ -22,13 +22,17 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.MediaPlayback
 import app.linkpoint.core.model.MuteCacheStore
+import app.linkpoint.core.model.ParcelInfo
+import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.allowPublishOf
+import app.linkpoint.quest.xr.applyMediaCommand
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_PEOPLE
@@ -87,6 +91,8 @@ import app.linkpoint.quest.xr.TRANSACTION_FLAGS_DEST_GROUP
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.ProfileEntry
 import app.linkpoint.quest.xr.parseTeleportFinish
+import app.linkpoint.quest.xr.parcelInfoOfEvent
+import app.linkpoint.quest.xr.parcelMediaOfUpdate
 import app.linkpoint.quest.xr.regionHandleFor
 import java.io.IOException
 import java.util.UUID
@@ -1150,6 +1156,41 @@ class RegionConnect(
      * activity posts to the UI thread itself.
      */
     private val onSoundEvent: ((SoundEvent) -> Unit)? = null,
+    /**
+     * Called with the parcel the wearer stands in (M6 parcel
+     * music, step 185 — docs/M6-PARCEL-MUSIC.md): the
+     * `ParcelInfo` (music stream URL + media) from the caps
+     * ParcelProperties event, the flat viewer's
+     * `ViewerSession.onEvent` arm. The simulator sends it on
+     * entering a region and whenever the parcel changes; the
+     * listener's player plays the stream. Null means nobody
+     * listens: the event is dropped, the connect itself is
+     * unaffected. Invoked on the event queue's scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onParcelProperties: ((ParcelInfo) -> Unit)? = null,
+    /**
+     * Called with the parcel media (M6 parcel music, step
+     * 185): the `ParcelMedia` (or null when the parcel
+     * carries none) — from the caps ParcelProperties
+     * event's MediaData, or from a UDP ParcelMediaUpdate
+     * (Low 420) after it. Null means nobody listens: the
+     * update is dropped, the connect itself is unaffected.
+     * Invoked on the event queue's / circuit's scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onParcelMedia: ((ParcelMedia?) -> Unit)? = null,
+    /**
+     * Called with the parcel media's playback state (M6
+     * parcel music, step 185): the `MediaPlayback` after
+     * each ParcelMediaCommandMessage (Low 419) the circuit
+     * delivers — STOP / PAUSE / PLAY / LOOP / TIME / UNLOAD
+     * / LOOP_SET, the flat viewer's table. Null means nobody
+     * listens: the command is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope
+     * — the activity posts to the UI thread itself.
+     */
+    private val onMediaPlayback: ((MediaPlayback) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -1212,6 +1253,38 @@ class RegionConnect(
      * once per connect, never per use.
      */
     var capabilities: Map<String, String> = emptyMap()
+        private set
+
+    /**
+     * The parcel the wearer stands in (M6 parcel music,
+     * step 185 — docs/M6-PARCEL-MUSIC.md): the music
+     * stream URL + the media, from the caps
+     * ParcelProperties event. Null until the first event
+     * lands; cleared on disconnect, so a stale parcel's
+     * stream never follows the wearer into a new region.
+     * Read by the activity's parcel-music apply.
+     */
+    var parcelInfo: ParcelInfo? = null
+        private set
+
+    /**
+     * The parcel media (M6 parcel music, step 185): the
+     * parcel's media settings, from the ParcelProperties
+     * event's MediaData or a later ParcelMediaUpdate
+     * (Low 420). Null when the parcel carries no media;
+     * cleared on disconnect with the parcel.
+     */
+    var parcelMedia: ParcelMedia? = null
+        private set
+
+    /**
+     * The parcel media's playback state (M6 parcel music,
+     * step 185): STOPPED until a ParcelMediaCommandMessage
+     * (Low 419) says otherwise. Reset whenever the media
+     * URL changes — the flat viewer's rule — and cleared
+     * on disconnect with the parcel.
+     */
+    var mediaPlayback: MediaPlayback = MediaPlayback()
         private set
 
     /**
@@ -1671,6 +1744,16 @@ class RegionConnect(
         textureFetcher = null
         displayNames.clear()
         capabilities = emptyMap()
+        // The parcel belongs to this region's circuit too
+        // (M6 parcel music, step 185): a disconnect (or a
+        // re-enter teardown) drops it with the playback
+        // state, so the next region never plays the old
+        // parcel's stream. The listeners are not invoked
+        // here — the activity stops the player at its own
+        // disconnect / region-change sites.
+        parcelInfo = null
+        parcelMedia = null
+        mediaPlayback = MediaPlayback()
         // The mute-list fetch belongs to this circuit too (M6
         // step 36): a download in flight is dead with it, so
         // the next connect starts a fresh request instead of
@@ -1949,6 +2032,27 @@ class RegionConnect(
             "AgentGroupDataUpdate" -> {
                 val listing = groupListingFromEvent(event.body)
                 if (listing.isNotEmpty()) onGroupListing?.invoke(listing)
+            }
+            "ParcelProperties" -> {
+                // The parcel the wearer stands in (M6 parcel
+                // music, step 185 — docs/M6-PARCEL-MUSIC.md):
+                // the flat viewer's `ViewerSession.onEvent`
+                // arm — MusicURL + the MediaData block. A
+                // media URL change resets the playback state
+                // (the flat rule: a new stream starts
+                // stopped, never mid-command); the parcel +
+                // media go to their listeners, and the player
+                // applies from the stored state.
+                val info = parcelInfoOfEvent(event.body) ?: return
+                val oldMediaUrl = parcelMedia?.url
+                parcelInfo = info
+                parcelMedia = info.media
+                if (info.media == null || oldMediaUrl != info.media.url) {
+                    mediaPlayback = MediaPlayback()
+                    onMediaPlayback?.invoke(mediaPlayback)
+                }
+                onParcelProperties?.invoke(info)
+                onParcelMedia?.invoke(info.media)
             }
         }
     }
@@ -2333,6 +2437,36 @@ class RegionConnect(
                 // listener drops the event without affecting
                 // the connection.
                 soundEventOf(m)?.let { onSoundEvent?.invoke(it) }
+            }
+            is Incoming.ParcelMediaUpdate -> {
+                // The parcel media, updated (M6 parcel music,
+                // step 185 — docs/M6-PARCEL-MUSIC.md): the
+                // flat viewer's `ViewerSession.onMessage` arm
+                // — a blank URL with a zero media id unloads
+                // the media, anything else replaces it. The
+                // playback state is NOT reset here (the flat
+                // rule resets it only on a ParcelProperties
+                // media change); the listener's player
+                // applies from the stored state.
+                parcelMedia = parcelMediaOfUpdate(m)
+                onParcelMedia?.invoke(parcelMedia)
+            }
+            is Incoming.ParcelMediaCommand -> {
+                // The parcel media's playback command (M6
+                // parcel music, step 185): the flat viewer's
+                // command table — STOP / PAUSE / PLAY / LOOP
+                // / TIME / UNLOAD / LOOP_SET. UNLOAD clears
+                // the media with the state (the flat rule);
+                // anything else leaves the media standing.
+                // The listener's player applies from the
+                // stored state.
+                val result = applyMediaCommand(mediaPlayback, m.command, m.time)
+                mediaPlayback = result.playback
+                if (result.unload) {
+                    parcelMedia = null
+                    onParcelMedia?.invoke(null)
+                }
+                onMediaPlayback?.invoke(mediaPlayback)
             }
             is Incoming.GroupProfileReply -> {
                 // A group's profile (M6 group-profile lookup,

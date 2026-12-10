@@ -30,8 +30,12 @@ import app.linkpoint.core.model.GroupProfile
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.MediaPlayback
+import app.linkpoint.core.model.MediaState
 import app.linkpoint.core.model.MuteListCodec
 import app.linkpoint.core.model.ObjectPayPrice
+import app.linkpoint.core.model.ParcelInfo
+import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidationResult
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.model.PendingOffer
@@ -379,6 +383,13 @@ import app.linkpoint.quest.xr.cursorOf
 import app.linkpoint.quest.xr.AudioSettingsItem
 import app.linkpoint.quest.xr.AudioSettingsPanelLayout
 import app.linkpoint.quest.xr.AudioSettingsPanelState
+import app.linkpoint.quest.xr.applyMediaCommand
+import app.linkpoint.quest.xr.mediaType
+import app.linkpoint.quest.xr.parcelInfoOfEvent
+import app.linkpoint.quest.xr.parcelMediaOf
+import app.linkpoint.quest.xr.parcelMediaOfUpdate
+import app.linkpoint.quest.xr.parcelMusicPlan
+import app.linkpoint.quest.xr.parcelMusicStatusLine
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
@@ -42462,6 +42473,10 @@ fun main(args: Array<String>) {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/AndroidSoundBackend.kt").readBytes()
         gitBlobSha(bytes) == "fe6280bf4afd7880660f15b43f70d4e6bfcd0682"
     }
+    check("stream player port blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/StreamPlayer.kt").readBytes()
+        gitBlobSha(bytes) == "221acae8fd47b9892a5f0ce487070040a22573f4"
+    }
     check("a sound row is a sound and a texture / notecard / script / landmark / card row is not") {
         val sound = InventoryItem(
             UUID.fromString("12121212-1212-1212-1212-121212121212"),
@@ -43156,17 +43171,20 @@ fun main(args: Array<String>) {
         formIs(formPx(off, 1024, 660, 208), 24, 90, 84) &&
             formIs(formPx(on, 1024, 660, 208), 45, 212, 191)
     }
-    check("sound render music row says NOT HERE YET") {
+    check("sound render music row names the stream state, never NOT HERE YET") {
         val pixels = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
-        // The reason at the music row's right edge (832, 288, 144, 14).
-        formCount(pixels, 1024, 832, 288, 144, 14, 203, 213, 225) > 0
+        // The music row's right edge (832, 288, 144, 14) used to
+        // carry NOT HERE YET in LABEL_TEXT; the percent lives
+        // there now, in VALUE_TEXT while music is on.
+        formCount(pixels, 1024, 832, 288, 144, 14, 203, 213, 225) == 0 &&
+            formCount(pixels, 1024, 832, 288, 144, 14, 235, 240, 245) > 0
     }
-    check("sound hit test: rows, steppers and DONE hit; music row, bar, title and bad UV miss") {
+    check("sound hit test: rows, music row, steppers and DONE hit; bar, title and bad UV miss") {
         AudioSettingsPanelLayout.itemAt(0.5f, 0.3027f) == AudioSettingsItem.SOUND &&
             AudioSettingsPanelLayout.itemAt(0.6797f, 0.4375f) == AudioSettingsItem.VOL_DOWN &&
             AudioSettingsPanelLayout.itemAt(0.7734f, 0.4375f) == AudioSettingsItem.VOL_UP &&
             AudioSettingsPanelLayout.itemAt(0.5f, 0.8203f) == AudioSettingsItem.DONE &&
-            AudioSettingsPanelLayout.itemAt(0.5f, 0.5762f) == null &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.5762f) == AudioSettingsItem.MUSIC &&
             AudioSettingsPanelLayout.itemAt(0.4531f, 0.4395f) == null &&
             AudioSettingsPanelLayout.itemAt(0.5f, 0.05f) == null &&
             AudioSettingsPanelLayout.itemAt(Float.NaN, 0.5f) == null &&
@@ -43230,6 +43248,199 @@ fun main(args: Array<String>) {
     }
     check("radar state defaults soundOn true") {
         RadarPanelState().soundOn
+    }
+
+    // --- 239. M6, parcel music from VR, step 185
+    // (docs/M6-PARCEL-MUSIC.md): the parcel's music
+    // stream URL (ParcelProperties, caps event) plays
+    // while connected and music is on, and audio-only
+    // parcel media plays on the simulator's command
+    // (ParcelMediaUpdate / ParcelMediaCommandMessage) —
+    // the flat viewer's ParcelAudioPlayer rule. The
+    // MUSIC row on the sound view is live now: toggle +
+    // music-volume steppers + percent, the description
+    // naming the stream state. The activity wiring (the
+    // connect listeners, the player apply, the stop
+    // sites) is covered by the Android compile, not the
+    // harness — the harness owns the feed parse, the
+    // command table, the plan, the settings, the layout,
+    // the hit test and the pixels.
+    val parcelMusicUrl = "http://example.com/stream.mp3"
+    val parcelMediaUrl = "http://example.com/media.mp3"
+    val parcelMediaId = UUID.fromString("11111111-2222-3333-4444-555555555555")
+    val parcelMediaAudio = ParcelMedia(parcelMediaUrl, parcelMediaId, false, "audio/mpeg", "", 0, 0, true)
+    val parcelInfoFull = ParcelInfo(
+        localId = 1, name = "Test Parcel", description = "", areaSqm = 1024,
+        ownerId = null, maxPrims = null, totalPrims = null,
+        musicUrl = parcelMusicUrl, mediaUrl = parcelMediaUrl, media = parcelMediaAudio,
+    )
+    val parcelEventBody: Map<String, Any?> = mapOf(
+        "ParcelData" to listOf(
+            mapOf<String, Any?>(
+                "LocalID" to 1, "Name" to "Test Parcel", "Area" to 1024,
+                "MusicURL" to parcelMusicUrl, "MediaURL" to parcelMediaUrl,
+                "MediaID" to parcelMediaId,
+            ),
+        ),
+        "MediaData" to listOf(
+            mapOf<String, Any?>("MediaType" to "audio/mpeg", "MediaLoop" to true),
+        ),
+    )
+    check("parcel event carries the music URL and the media, type and loop out of MediaData") {
+        val info = parcelInfoOfEvent(parcelEventBody)
+        info != null && info.musicUrl == parcelMusicUrl && info.media != null &&
+            info.media.url == parcelMediaUrl && info.media.type == "audio/mpeg" &&
+            info.media.loop && info.media.isAudioOnly
+    }
+    check("parcel event without ParcelData is no parcel, never an empty record") {
+        parcelInfoOfEvent(mapOf("MediaData" to listOf(mapOf<String, Any?>("MediaType" to "audio/mpeg")))) == null &&
+            parcelInfoOfEvent(emptyMap()) == null
+    }
+    check("parcel event without MediaData reads the media out of ParcelData, none/none is no type") {
+        val body: Map<String, Any?> = mapOf(
+            "ParcelData" to listOf(
+                mapOf<String, Any?>(
+                    "LocalID" to 1, "MusicURL" to parcelMusicUrl, "MediaURL" to "http://example.com/media",
+                    "MediaType" to "none/none",
+                ),
+            ),
+        )
+        val info = parcelInfoOfEvent(body)
+        info != null && info.media != null && info.media.type == "" && !info.media.isAudioOnly
+    }
+    check("parcel media: blank URL with a zero id is no media") {
+        parcelMediaOf(mapOf("MediaURL" to ""), null) == null &&
+            parcelMediaOf(mapOf("MediaURL" to "", "MediaID" to UUID(0L, 0L)), null) == null
+    }
+    check("parcel media: blank URL with a real id is a record carrying the id") {
+        val media = parcelMediaOf(mapOf("MediaURL" to "", "MediaID" to parcelMediaId), null)
+        media != null && media.url == "" && media.mediaId == parcelMediaId
+    }
+    check("media type none/none is no type, an audio type stands") {
+        mediaType("none/none") == "" && mediaType("NONE/NONE") == "" && mediaType("audio/mpeg") == "audio/mpeg"
+    }
+    check("parcel media update: blank URL with a zero id unloads, a URL with none/none type keeps an empty type") {
+        parcelMediaOfUpdate(Incoming.ParcelMediaUpdate("", UUID(0L, 0L), false, "", "", 0, 0, false)) == null &&
+            parcelMediaOfUpdate(Incoming.ParcelMediaUpdate(parcelMediaUrl, parcelMediaId, false, "none/none", "", 0, 0, false))?.type == ""
+    }
+    check("media command table: STOP resets the time and keeps the loop, PAUSE and PLAY keep the rest") {
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, true)
+        val stopped = applyMediaCommand(playing, 0L, 0f)
+        stopped.playback == MediaPlayback(MediaState.STOPPED, 0f, true) && !stopped.unload &&
+            applyMediaCommand(playing, 1L, 0f).playback.state == MediaState.PAUSED &&
+            applyMediaCommand(MediaPlayback(MediaState.PAUSED, 3f, false), 2L, 0f).playback.state == MediaState.PLAYING
+    }
+    check("media command table: LOOP sets playing + loop, TIME seeks clamped at zero, LOOP_SET flips the loop") {
+        val stopped = MediaPlayback()
+        applyMediaCommand(stopped, 3L, 0f).playback == MediaPlayback(MediaState.PLAYING, 0f, true) &&
+            applyMediaCommand(MediaPlayback(MediaState.PLAYING, 5f, false), 6L, 30f).playback.timeSeconds == 30f &&
+            applyMediaCommand(MediaPlayback(MediaState.PLAYING, 5f, false), 6L, -2f).playback.timeSeconds == 0f &&
+            applyMediaCommand(stopped, 13L, 1f).playback.loop &&
+            !applyMediaCommand(MediaPlayback(MediaState.PLAYING, 0f, true), 13L, 0f).playback.loop
+    }
+    check("media command table: UNLOAD resets the state and clears the media, an unknown command changes nothing") {
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, true)
+        val unloaded = applyMediaCommand(playing, 8L, 0f)
+        unloaded.playback == MediaPlayback() && unloaded.unload &&
+            applyMediaCommand(playing, 4L, 0f).playback == playing &&
+            !applyMediaCommand(playing, 4L, 0f).unload
+    }
+    check("parcel music plan: disconnected plans silence, the URLs released not held") {
+        val result = parcelMusicPlan(false, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(), false, Float.NaN)
+        result.plan.music.url == null && !result.plan.music.play &&
+            result.plan.media.url == null && !result.plan.media.play && result.plan.mediaSeekMs == null
+    }
+    check("parcel music plan: connected with music on plays the stream at the music volume, the media offered but not playing") {
+        val result = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(), false, Float.NaN)
+        result.plan.music.url == parcelMusicUrl && result.plan.music.play && result.plan.music.loop &&
+            result.plan.music.volume == 0.6f &&
+            result.plan.media.url == parcelMediaUrl && !result.plan.media.play && result.plan.media.loop
+    }
+    check("parcel music plan: a playing command plays the audio media, a video media never plays") {
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
+        val audio = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, false, Float.NaN)
+        audio.plan.media.play && audio.plan.media.url == parcelMediaUrl &&
+            audio.plan.mediaSeekMs == 12500 && audio.lastSeekSeconds == 12.5f
+        val video = ParcelMedia("http://example.com/video.mp4", parcelMediaId, false, "video/mp4", "", 0, 0, false)
+        val videoPlan = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, video, playing, false, Float.NaN)
+        videoPlan.plan.media.url == null && !videoPlan.plan.media.play && videoPlan.plan.mediaSeekMs == null
+    }
+    check("parcel music plan: music off releases both streams") {
+        val off = VrAudioSettings.DEFAULT.withMusicOn(false)
+        val result = parcelMusicPlan(true, off, parcelInfoFull, parcelMediaAudio, MediaPlayback(), false, Float.NaN)
+        result.plan.music.url == null && !result.plan.music.play &&
+            result.plan.media.url == null && !result.plan.media.play &&
+            result.plan.mediaSeekMs == null && result.lastSeekSeconds == 0f
+    }
+    check("parcel music plan: a seek fires once per distinct time, never at zero, never twice") {
+        val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
+        val first = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, false, Float.NaN)
+        val second = parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, playing, false, first.lastSeekSeconds)
+        first.plan.mediaSeekMs == 12500 && second.plan.mediaSeekMs == null &&
+            parcelMusicPlan(true, VrAudioSettings.DEFAULT, parcelInfoFull, parcelMediaAudio, MediaPlayback(MediaState.PLAYING, 0f, false), false, Float.NaN).plan.mediaSeekMs == null
+    }
+    check("parcel music status line names off, no stream, and each player state") {
+        parcelMusicStatusLine(false, parcelMusicUrl, "PLAYING") == "MUSIC OFF" &&
+            parcelMusicStatusLine(true, null, "PLAYING") == "NO STREAM" &&
+            parcelMusicStatusLine(true, "", "PLAYING") == "NO STREAM" &&
+            parcelMusicStatusLine(true, parcelMusicUrl, "PREPARING") == "LOADING STREAM..." &&
+            parcelMusicStatusLine(true, parcelMusicUrl, "PLAYING") == "PLAYING" &&
+            parcelMusicStatusLine(true, parcelMusicUrl, "PAUSED") == "PAUSED" &&
+            parcelMusicStatusLine(true, parcelMusicUrl, "ERROR") == "COULD NOT PLAY" &&
+            parcelMusicStatusLine(true, parcelMusicUrl, "IDLE") == "PARCEL STREAM"
+    }
+    check("music settings: toggle flips, steppers step a tenth and freeze while off, percent from the level") {
+        val on = VrAudioSettings.DEFAULT
+        on.musicVolume == 0.6f && on.musicVolumeLevel == 6 && on.musicVolumePercent == "60%" &&
+            on.withMusicOn(false).musicOn == false &&
+            on.musicVolumeUp().musicVolume == 0.7f &&
+            on.musicVolumeDown().musicVolume == 0.5f &&
+            on.withMusicOn(false).musicVolumeUp() == on.withMusicOn(false) &&
+            on.withMusicOn(false).musicVolumeDown() == on.withMusicOn(false) &&
+            VrAudioSettings(musicOn = true, musicVolume = 0.95f).musicVolumeUp().musicVolume == 1.0f
+    }
+    check("sound hit test: music steppers hit before the music row, the row hits, gaps and bad UV miss") {
+        AudioSettingsPanelLayout.itemAt(0.6797f, 0.5742f) == AudioSettingsItem.MUSIC_VOL_DOWN &&
+            AudioSettingsPanelLayout.itemAt(0.7735f, 0.5742f) == AudioSettingsItem.MUSIC_VOL_UP &&
+            AudioSettingsPanelLayout.itemAt(0.3f, 0.5742f) == AudioSettingsItem.MUSIC &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.5f) == null &&
+            AudioSettingsPanelLayout.itemAt(0.9f, 0.5742f) == AudioSettingsItem.MUSIC &&
+            AudioSettingsPanelLayout.itemAt(Float.NaN, 0.5742f) == null &&
+            AudioSettingsPanelLayout.rect(AudioSettingsItem.MUSIC) == AudioSettingsPanelLayout.musicRow &&
+            AudioSettingsPanelLayout.rect(AudioSettingsItem.MUSIC_VOL_DOWN) == AudioSettingsPanelLayout.musicVolDownButton
+    }
+    check("sound render draws the music box X while on and none while off") {
+        val on = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        val off = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings.DEFAULT.withMusicOn(false)), 1024, 512,
+        )
+        formIs(formPx(on, 1024, 60, 283), 45, 212, 191) &&
+            formIs(formPx(off, 1024, 60, 283), 30, 41, 59)
+    }
+    check("sound render draws the music steppers teal while on and dim while off") {
+        val on = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        val off = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings.DEFAULT.withMusicOn(false)), 1024, 512,
+        )
+        formIs(formPx(on, 1024, 656, 273), 45, 212, 191) &&
+            formIs(formPx(off, 1024, 656, 273), 24, 90, 84)
+    }
+    check("sound render draws the music percent bright while on and never bright while off") {
+        val on = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        val off = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings.DEFAULT.withMusicOn(false)), 1024, 512,
+        )
+        formCount(on, 1024, 942, 288, 34, 14, 235, 240, 245) > 0 &&
+            formCount(off, 1024, 942, 288, 34, 14, 235, 240, 245) == 0
+    }
+    check("sound render draws the music stream state on the description line") {
+        val idle = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        val playing = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(musicStatus = "PLAYING"), 1024, 512,
+        )
+        // "PARCEL STREAM" (13 chars) reaches past x 204; "PLAYING" (7 chars) does not.
+        formCount(idle, 1024, 204, 294, 72, 14, 203, 213, 225) > 0 &&
+            formCount(playing, 1024, 204, 294, 72, 14, 203, 213, 225) == 0
     }
 
     println()

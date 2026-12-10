@@ -1,0 +1,244 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.llsd.asLlsdList
+import app.linkpoint.core.llsd.asLlsdMap
+import app.linkpoint.core.model.MediaPlayback
+import app.linkpoint.core.model.MediaState
+import app.linkpoint.core.model.ParcelInfo
+import app.linkpoint.core.model.ParcelMedia
+import app.linkpoint.core.net.Incoming
+import java.util.UUID
+
+/**
+ * M6 parity, step 185 — the parcel music player from VR
+ * (docs/M6-PARCEL-MUSIC.md).
+ *
+ * Pure Kotlin, no Android imports: the parcel music
+ * feed + the player plan — the flat viewer's parcel
+ * audio, carried into VR. The step-183/184 docs named
+ * the gap: musicOn / musicVolume rode the model + the
+ * store for a player that did not exist, and the MUSIC
+ * row said NOT HERE YET. This step lands the player:
+ * the parcel's music stream URL (ParcelProperties,
+ * caps event) plays whenever the wearer is connected
+ * and has music on, and the parcel media plays when
+ * it is audio-only and the simulator commands it
+ * (ParcelMediaUpdate / ParcelMediaCommandMessage on
+ * the circuit) — the flat viewer's
+ * `ParcelAudioPlayer` rule, field for field.
+ *
+ * The feed is the flat viewer's `ViewerSession` rule:
+ * the ParcelProperties event carries the parcel
+ * (MusicURL + the MediaData block), a media URL
+ * change resets the playback state, and the UDP
+ * ParcelMediaUpdate / ParcelMediaCommandMessage
+ * messages update the media + the playback state
+ * after it. The plan is the flat player's `apply`
+ * rule as a pure decision: the activity feeds it to
+ * the two stream players and nothing else decides.
+ *
+ * The media stream has no user-play button this
+ * step — it plays only on the simulator's command,
+ * the flat auto-play. A MEDIA row / play button is
+ * the later chunk. Everything here is
+ * UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** The zero UUID — "no media id", the flat viewer's null-id rule in UUID form. */
+private val ZERO_UUID = UUID(0L, 0L)
+
+/**
+ * The parcel from a caps ParcelProperties event body,
+ * or null when the event carries no ParcelData — the
+ * flat viewer's `ViewerSession.onEvent`
+ * "ParcelProperties" arm, field for field: LocalID /
+ * Name / Desc / Area / OwnerID / MaxPrims /
+ * TotalPrims / MusicURL / MediaURL out of ParcelData,
+ * the media out of the MediaData block beside it (or
+ * alongside, on some grids — the flat `parcelMediaOf`
+ * reads each key from the extra block first, then the
+ * ParcelData map).
+ */
+fun parcelInfoOfEvent(body: Map<String, Any?>): ParcelInfo? {
+    val d = body["ParcelData"].asLlsdList()?.firstOrNull().asLlsdMap() ?: return null
+    val extra = body["MediaData"].asLlsdList()?.firstOrNull().asLlsdMap()
+    fun int(k: String) = (d[k] as? Number)?.toInt()
+    fun str(k: String) = d[k]?.toString() ?: ""
+    return ParcelInfo(
+        localId = int("LocalID") ?: -1,
+        name = str("Name"),
+        description = str("Desc"),
+        areaSqm = int("Area") ?: 0,
+        ownerId = (d["OwnerID"] as? UUID)?.takeIf { it != ZERO_UUID },
+        maxPrims = int("MaxPrims"),
+        totalPrims = int("TotalPrims"),
+        musicUrl = str("MusicURL"),
+        mediaUrl = str("MediaURL"),
+        media = parcelMediaOf(d, extra),
+    )
+}
+
+/**
+ * The parcel's media settings from a ParcelProperties
+ * event — the flat viewer's `parcelMediaOf`: the URL
+ * out of ParcelData's MediaURL, the id out of
+ * MediaID (a zero id is no id), the description /
+ * size / type / loop out of the MediaData block
+ * first, then ParcelData. A blank URL with no id is
+ * no media at all, never an empty record.
+ */
+fun parcelMediaOf(d: Map<String, Any?>, extra: Map<String, Any?>?): ParcelMedia? {
+    fun str(k: String) = (extra?.get(k) ?: d[k])?.toString().orEmpty()
+    fun int(k: String) = ((extra?.get(k) ?: d[k]) as? Number)?.toInt() ?: 0
+    fun bool(k: String) = when (val v = extra?.get(k) ?: d[k]) {
+        is Boolean -> v
+        is Number -> v.toInt() != 0
+        else -> false
+    }
+    val url = d["MediaURL"]?.toString().orEmpty()
+    val id = (d["MediaID"] as? UUID)?.takeIf { it != ZERO_UUID }
+    if (url.isBlank() && id == null) return null
+    return ParcelMedia(url, id, bool("MediaAutoScale"), mediaType(str("MediaType")), str("MediaDesc"), int("MediaWidth"), int("MediaHeight"), bool("MediaLoop"))
+}
+
+/** Grids send "none/none" for "no type given"; that is the absence of a type, not a type. */
+fun mediaType(raw: String): String =
+    raw.takeUnless { it.equals("none/none", ignoreCase = true) }.orEmpty()
+
+/**
+ * The parcel media from a UDP ParcelMediaUpdate (Low
+ * 420) — the flat viewer's `ViewerSession.onMessage`
+ * arm: a blank URL with a zero media id is no media
+ * (the update unloads it), anything else is a record,
+ * the type through the same "none/none" rule.
+ */
+fun parcelMediaOfUpdate(m: Incoming.ParcelMediaUpdate): ParcelMedia? {
+    val id = m.mediaId.takeIf { it != ZERO_UUID }
+    if (m.url.isBlank() && id == null) return null
+    return ParcelMedia(m.url, id, m.autoScale, mediaType(m.type), m.description, m.width, m.height, m.loop)
+}
+
+/** What one ParcelMediaCommandMessage (Low 419) does to the playback state. */
+data class MediaCommandResult(
+    /** The playback state after the command. */
+    val playback: MediaPlayback,
+    /** True only for UNLOAD (8): the media itself goes with the command. */
+    val unload: Boolean = false,
+)
+
+/**
+ * The flat viewer's `ViewerSession.applyMediaCommand`
+ * table, as a pure function: 0 STOP, 1 PAUSE, 2 PLAY,
+ * 3 LOOP, 6 TIME (seek — the time clamped at zero),
+ * 8 UNLOAD (the state resets AND the media clears),
+ * 13 LOOP_SET — anything else (texture / url /
+ * agent / align / type / size / desc, which arrive
+ * as a ParcelMediaUpdate) leaves the state alone.
+ */
+fun applyMediaCommand(playback: MediaPlayback, command: Long, time: Float): MediaCommandResult =
+    when (command) {
+        0L -> MediaCommandResult(MediaPlayback(MediaState.STOPPED, 0f, playback.loop))
+        1L -> MediaCommandResult(playback.copy(state = MediaState.PAUSED))
+        2L -> MediaCommandResult(playback.copy(state = MediaState.PLAYING))
+        3L -> MediaCommandResult(MediaPlayback(MediaState.PLAYING, playback.timeSeconds, true))
+        6L -> MediaCommandResult(playback.copy(timeSeconds = time.coerceAtLeast(0f)))
+        8L -> MediaCommandResult(MediaPlayback(), unload = true)
+        13L -> MediaCommandResult(playback.copy(loop = time != 0f))
+        else -> MediaCommandResult(playback)
+    }
+
+/** One stream the player is asked to carry — the address, whether it should sound, its loop, its volume. */
+data class ParcelStreamPlan(
+    val url: String?,
+    val play: Boolean,
+    val loop: Boolean,
+    val volume: Float,
+)
+
+/** The whole parcel-music decision for one frame: the music stream + the media stream + a seek, if one is due. */
+data class ParcelMusicPlan(
+    val music: ParcelStreamPlan,
+    val media: ParcelStreamPlan,
+    /** A seek in milliseconds, applied once — null when no seek is due this frame. */
+    val mediaSeekMs: Int?,
+)
+
+/** A plan plus the seek clock the next frame needs — the flat player's `lastSeek`, carried out. */
+data class ParcelMusicPlanResult(
+    val plan: ParcelMusicPlan,
+    /** The playback time the next plan compares against — the flat rule updates it whenever audio stands. */
+    val lastSeekSeconds: Float,
+)
+
+/**
+ * The flat viewer's `ParcelAudioPlayer.apply` rule as
+ * a pure decision, for one frame:
+ * - music: wanted while connected, music on, and the
+ *   parcel names a non-blank stream URL — a stream
+ *   loops forever at the music volume;
+ * - media: wanted while connected, music on, the
+ *   parcel media is audio-only, and the simulator
+ *   commands PLAYING (or the wearer pressed play —
+ *   false until the user-play chunk lands); the loop
+ *   is the command's loop or the media's own;
+ * - seek: a new playback time (distinct from the last
+ *   one seen, and past zero) seeks the media player
+ *   once — the flat rule applies it once per distinct
+ *   target time, never every frame.
+ * Nothing here touches a player: the activity feeds
+ * the plan to the two stream players.
+ */
+fun parcelMusicPlan(
+    connected: Boolean,
+    settings: VrAudioSettings,
+    parcel: ParcelInfo?,
+    media: ParcelMedia?,
+    playback: MediaPlayback,
+    userMediaPlay: Boolean,
+    lastSeekSeconds: Float,
+): ParcelMusicPlanResult {
+    val musicUrl = parcel?.musicUrl?.takeIf { it.isNotBlank() }
+    val musicWanted = connected && settings.musicOn && musicUrl != null
+    val audio = media?.takeIf { it.isAudioOnly && it.url.isNotBlank() }
+    val simulatorPlays = playback.state == MediaState.PLAYING
+    val mediaWanted = connected && settings.musicOn && audio != null && (simulatorPlays || userMediaPlay)
+    val mediaLoop = playback.loop || (audio?.loop == true)
+    val seekMs = if (audio != null && playback.timeSeconds != lastSeekSeconds && playback.timeSeconds > 0f) {
+        (playback.timeSeconds * 1000).toInt()
+    } else {
+        null
+    }
+    val nextSeek = if (audio != null) playback.timeSeconds else lastSeekSeconds
+    return ParcelMusicPlanResult(
+        plan = ParcelMusicPlan(
+            // The URL rides only while the stream is wanted
+            // (the flat player's rule): an unwanted stream
+            // is released, not held paused — a disconnect
+            // or a music-off drops the MediaPlayer, and a
+            // fresh want re-opens it.
+            music = ParcelStreamPlan(if (musicWanted) musicUrl else null, musicWanted, true, settings.musicVolume.coerceIn(0f, 1f)),
+            media = ParcelStreamPlan(if (connected && settings.musicOn) audio?.url else null, mediaWanted, mediaLoop, settings.musicVolume.coerceIn(0f, 1f)),
+            mediaSeekMs = seekMs,
+        ),
+        lastSeekSeconds = nextSeek,
+    )
+}
+
+/**
+ * The MUSIC row's description line: what the wearer
+ * is hearing (or why nothing sounds) — music off
+ * first, then no stream, then the player's own state
+ * word. The row's right edge carries the music
+ * volume percent, so this line never repeats it.
+ */
+fun parcelMusicStatusLine(musicOn: Boolean, musicUrl: String?, status: String): String = when {
+    !musicOn -> "MUSIC OFF"
+    musicUrl.isNullOrBlank() -> "NO STREAM"
+    else -> when (status) {
+        "PREPARING" -> "LOADING STREAM..."
+        "PLAYING" -> "PLAYING"
+        "PAUSED" -> "PAUSED"
+        "ERROR" -> "COULD NOT PLAY"
+        else -> "PARCEL STREAM"
+    }
+}

@@ -153,6 +153,10 @@ import app.linkpoint.quest.xr.BODY_TRACKING_PERMISSION
 import app.linkpoint.quest.xr.CHAT_CHANNEL_PUBLIC
 import app.linkpoint.quest.xr.CapturePermissions
 import app.linkpoint.quest.xr.CaptureSampler
+import app.linkpoint.quest.xr.AudioSettingsItem
+import app.linkpoint.quest.xr.AudioSettingsPanelLayout
+import app.linkpoint.quest.xr.AudioSettingsPanelState
+import app.linkpoint.quest.xr.VrAudioSettings
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
@@ -877,6 +881,7 @@ import app.linkpoint.quest.xr.applyKeyboardEdit
 import app.linkpoint.quest.xr.captureUnavailableReason
 import app.linkpoint.quest.xr.cursorOf
 import app.linkpoint.quest.xr.panelLines
+import app.linkpoint.quest.xr.renderAudioSettingsPanelPixels
 import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.renderChatPanelPixels
 import app.linkpoint.quest.xr.renderGroupPanelPixels
@@ -1236,6 +1241,21 @@ class QuestVrActivity : Activity() {
     private var captureToggles: CaptureToggles = CaptureToggles.DEFAULT
 
     /**
+     * The wearer's stored sound settings (M6 step 183):
+     * loaded from SharedPreferences at startup, flipped /
+     * stepped from the sound view, persisted on every
+     * change. Volatile: the frame loop reads them (the
+     * world scene + the preview tick) while the UI / loop
+     * thread writes them. Defaults sound on at 0.8, music
+     * on at 0.6 — the flat viewer's defaults (its Prefs),
+     * so a Quest wearer and a flat wearer start at the
+     * same volume. The music half rides the model for the
+     * future parcel player; nothing plays it yet.
+     */
+    @Volatile
+    private var audioSettings: VrAudioSettings = VrAudioSettings.DEFAULT
+
+    /**
      * The current pose calibration (docs/M3-CALIBRATION.md): the
      * yaw offset that re-bases the grid-facing body yaw onto the
      * wearer's facing at the moment they tapped CALIBRATE on the
@@ -1270,6 +1290,27 @@ class QuestVrActivity : Activity() {
     /** The capture view's status line (M5 step 4) — loop-thread only, like the view flag above. */
     private var captureStatus: String = ""
     private var captureStatusError: Boolean = false
+
+    /**
+     * Whether the panel shows the sound-settings view instead
+     * of the form (M6 step 183). Volatile: the frame loop
+     * thread reads it (the pixels provider) while the UI
+     * thread writes it; the loop thread also writes it (a
+     * click's item) so the next frame's pixels switch at
+     * once, and the UI thread overwrites it consistently
+     * when it refreshes. The sound view's own state (the
+     * settings) is stepped on the loop thread (panel
+     * clicks) and read on the loop thread (the pixels
+     * provider) — the same thread, so no cross-thread
+     * write races it.
+     */
+    @Volatile
+    var soundOpen: Boolean = false
+        private set
+
+    /** The sound view's status line (M6 step 183) — loop-thread only, like the view flag above. */
+    private var soundStatus: String = ""
+    private var soundStatusError: Boolean = false
 
     /**
      * The saved accounts (M6 step 165 —
@@ -5009,6 +5050,14 @@ class QuestVrActivity : Activity() {
     private var lastCaptureState: CaptureSettingsState? = null
 
     /**
+     * The last sound pixels rendered for the panel + the state
+     * they were rendered from (M6 step 183) — loop-thread only,
+     * the sound half of the form's cache above.
+     */
+    private var lastSoundPixels: ByteArray? = null
+    private var lastSoundState: AudioSettingsPanelState? = null
+
+    /**
      * The wearer's effective capture toggles: the stored toggles
      * resolved against the probed capabilities, fresh on every
      * call — so a flip (or a permission change) takes effect the
@@ -5062,6 +5111,63 @@ class QuestVrActivity : Activity() {
             .putBoolean(CaptureToggles.PREFS_EYE_LOOK_AT, toggles.eyeLookAt)
             .putBoolean(CaptureToggles.PREFS_FACE, toggles.face)
             .apply()
+    }
+
+    /** Loads the stored sound settings (SharedPreferences — the flat key names, the flat defaults). */
+    private fun loadAudioSettings(): VrAudioSettings {
+        val prefs = getSharedPreferences(AUDIO_PREFS, Context.MODE_PRIVATE)
+        return VrAudioSettings.fromPrefs(
+            mapOf(
+                VrAudioSettings.PREFS_SOUND_ON to prefs.getBoolean(VrAudioSettings.PREFS_SOUND_ON, true),
+                VrAudioSettings.PREFS_SOUND_VOLUME to prefs.getFloat(VrAudioSettings.PREFS_SOUND_VOLUME, 0.8f),
+                VrAudioSettings.PREFS_MUSIC_ON to prefs.getBoolean(VrAudioSettings.PREFS_MUSIC_ON, true),
+                VrAudioSettings.PREFS_MUSIC_VOLUME to prefs.getFloat(VrAudioSettings.PREFS_MUSIC_VOLUME, 0.6f),
+            ),
+        )
+    }
+
+    /** Persists the stored sound settings (write-through on every change). */
+    private fun saveAudioSettings(settings: VrAudioSettings) {
+        getSharedPreferences(AUDIO_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(VrAudioSettings.PREFS_SOUND_ON, settings.soundOn)
+            .putFloat(VrAudioSettings.PREFS_SOUND_VOLUME, settings.soundVolume)
+            .putBoolean(VrAudioSettings.PREFS_MUSIC_ON, settings.musicOn)
+            .putFloat(VrAudioSettings.PREFS_MUSIC_VOLUME, settings.musicVolume)
+            .apply()
+    }
+
+    /**
+     * Applies the stored sound settings to the world scene
+     * (M6 step 183) — loop thread: the scene takes enabled +
+     * masterVolume, and turning sound off stops the playing
+     * preview at once (its channel is the backend's, not
+     * the scene's — the scene's stopAll only stops its own
+     * channels — so the preview is stopped explicitly, the
+     * playSound Stop arm's idiom) and stops the scene at
+     * once. A null scene applies nothing — the factory
+     * applies at creation, so a scene never starts
+     * un-applied.
+     */
+    private fun applyAudioSettings() {
+        val settings = audioSettings
+        val scene = worldSoundScene
+        if (scene != null) {
+            settings.applyToScene(scene)
+            if (!settings.soundOn) {
+                scene.stopAll()
+            }
+        }
+        if (!settings.soundOn && soundPreview.isActive) {
+            // A loading preview is cancelled too — its fetch
+            // result lands on an IDLE state, so the tick never
+            // starts it at volume 0 while sound is off.
+            soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
+            soundPreview = soundPreview.withStopped()
+            if (inventoryStatus.startsWith("PLAYING ") || inventoryStatus == "LOADING...") {
+                inventoryStatus = ""
+                inventoryStatusError = false
+            }
+        }
     }
 
     /**
@@ -5411,6 +5517,9 @@ class QuestVrActivity : Activity() {
         /** SharedPreferences file for the capture toggles (booleans only). */
         private const val CAPTURE_PREFS = "linkpoint_quest_capture"
 
+        /** SharedPreferences file for the sound settings (M6 step 183 — the flat key names). */
+        private const val AUDIO_PREFS = "linkpoint_quest_audio"
+
         /** SharedPreferences file for the cached mute list (text + CRC). */
         private const val MUTE_CACHE_PREFS = "linkpoint_quest_mute_cache"
 
@@ -5517,6 +5626,10 @@ class QuestVrActivity : Activity() {
             soundBackend(), soundFetcher,
             maxChannels = WORLD_SOUND_MAX_CHANNELS,
         )
+        // The wearer's sound settings ride the new scene at
+        // once (M6 step 183) — a scene never starts at full
+        // volume when the wearer asked for off or 0.5.
+        audioSettings.applyToScene(created)
         worldSoundScene = created
         return created
     }
@@ -5587,6 +5700,12 @@ class QuestVrActivity : Activity() {
         // consumes the effective value. A first run loads all
         // off — the proposed default, Joe to confirm.
         captureToggles = loadCaptureToggles()
+
+        // The wearer's stored sound settings (M6 step 183):
+        // the panel's sound view flips / steps them, the world
+        // scene + the preview consume them. A first run loads
+        // the flat defaults — sound on at 0.8, music on at 0.6.
+        audioSettings = loadAudioSettings()
 
         // The real M1 login binding: trunk LoginClient over plain
         // java.net HTTP, per-install device id, this shell's version.
@@ -5844,9 +5963,14 @@ class QuestVrActivity : Activity() {
                     // preview rides one channel, and a play
                     // over a channel whose one-shot finish is
                     // still scheduled would let the stale
-                    // finish drop the new sound.
+                    // finish drop the new sound. The preview
+                    // plays flat at the wearer's volume (M6
+                    // step 183) — 0 while sound is off, else
+                    // the level — so the wearer hears the
+                    // preview at the volume they chose.
                     soundBackend().stop(SOUND_PREVIEW_CHANNEL)
-                    soundBackend().play(SOUND_PREVIEW_CHANNEL, previewId, false, 1f, 1f)
+                    val volume = audioSettings.previewVolume()
+                    soundBackend().play(SOUND_PREVIEW_CHANNEL, previewId, false, volume, volume)
                     soundPreview = soundPreview.withReady()
                     inventoryStatus = soundPreview.statusLine()
                     inventoryStatusError = false
@@ -5884,6 +6008,22 @@ class QuestVrActivity : Activity() {
             )
             lastCapturePixels = pixels
             lastCaptureState = state
+            return pixels
+        }
+        if (soundOpen) {
+            val state = AudioSettingsPanelState(
+                settings = audioSettings,
+                hover = hover,
+                status = soundStatus,
+                statusError = soundStatusError,
+            )
+            val cached = lastSoundPixels
+            if (cached != null && lastSoundState == state) return cached
+            val pixels = renderAudioSettingsPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastSoundPixels = pixels
+            lastSoundState = state
             return pixels
         }
         if (accountsOpen) {
@@ -12919,6 +13059,41 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        if (soundOpen) {
+            val item = AudioSettingsPanelLayout.itemAt(click.u, click.v) ?: return
+            if (item == AudioSettingsItem.DONE) {
+                soundOpen = false
+                soundStatus = ""
+                return
+            }
+            val before = audioSettings
+            val after = when (item) {
+                AudioSettingsItem.SOUND -> before.withSoundOn(!before.soundOn)
+                AudioSettingsItem.VOL_DOWN -> before.volumeDown()
+                AudioSettingsItem.VOL_UP -> before.volumeUp()
+                AudioSettingsItem.DONE -> before // unreachable — DONE returns above
+            }
+            if (after == before) {
+                // Refused: stepping while sound is off — the
+                // flat slider's disabled rule, visible on the
+                // view's status line, so the wearer is never
+                // left wondering why the bar did not move.
+                soundStatus = "SOUND OFF"
+                soundStatusError = true
+            } else {
+                audioSettings = after
+                saveAudioSettings(after)
+                applyAudioSettings()
+                soundStatus = when (item) {
+                    AudioSettingsItem.SOUND -> "SOUND ${if (after.soundOn) "ON" else "OFF"}"
+                    AudioSettingsItem.VOL_DOWN -> "VOLUME ${after.volumePercent}"
+                    AudioSettingsItem.VOL_UP -> "VOLUME ${after.volumePercent}"
+                    AudioSettingsItem.DONE -> "" // unreachable — DONE returns above
+                }
+                soundStatusError = false
+            }
+            return
+        }
         // The saved-accounts picker (M6 step 165): the
         // shell's saved logins, newest first — a tap on a row
         // fills the form with that account's grid + avatar
@@ -14184,6 +14359,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 165) — the picker switch shows on
                 // the next frame.
                 LoginFormField.ACCOUNTS -> {}
+                // SOUND does its work below, on the loop thread
+                // too (M6 step 183) — the sound-view switch shows
+                // on the next frame.
+                LoginFormField.SOUND -> {}
                 // CHAT is unreachable here — fieldAt never returns
                 // it (zero rect, not a form hit) — but the enum
                 // exhaustive `when` needs the branch.
@@ -14371,6 +14550,18 @@ class QuestVrActivity : Activity() {
             this.keyboardField = null
             keyboard.reset()
             captureStatus = ""
+        }
+        // SOUND opens the sound-settings view on the next
+        // frame (M6 step 183) — the panel switches from the
+        // form to the on/off + volume rows, and the keyboard
+        // closes if it was up. The capture view is never open
+        // here (its branch returns first), so the two sub-views
+        // never show together and the sound view opens clean.
+        if (field == LoginFormField.SOUND) {
+            this.soundOpen = true
+            this.keyboardField = null
+            keyboard.reset()
+            soundStatus = ""
         }
         // ACCOUNTS opens the saved-accounts picker on the next
         // frame (M6 step 165) — the panel switches from the form
@@ -19622,6 +19813,16 @@ class QuestVrActivity : Activity() {
      * carries the failure so a re-tap retries it.
      */
     private fun playSound(item: InventoryItem) {
+        // Sound off refuses the tap at once (M6 step 183) —
+        // the NO ASSET ID / NOT CONNECTED idiom: the state
+        // carries the failure so a re-tap retries it, and the
+        // line reads on the inventory view.
+        if (!audioSettings.soundOn) {
+            soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
+            inventoryStatus = "SOUND OFF"
+            inventoryStatusError = true
+            return
+        }
         when (val tap = soundPreview.tap(item)) {
             SoundPreviewTap.Ignore -> return
             SoundPreviewTap.Stop -> {
@@ -23504,6 +23705,11 @@ class QuestVrActivity : Activity() {
                     // 4) — the toggles stand, the view just closes.
                     captureOpen = false
                     captureStatus = ""
+                    // The sound view goes with the panel (M6 step
+                    // 183) — the settings stand, the view just
+                    // closes.
+                    soundOpen = false
+                    soundStatus = ""
                     // The saved-accounts picker goes with the panel
                     // too (M6 step 165) — the list stands (it is
                     // stored, not panel state), the view just
@@ -23703,6 +23909,11 @@ class QuestVrActivity : Activity() {
                             // on the form, the toggles stand.
                             captureOpen = false
                             captureStatus = ""
+                            // A fresh panel is a fresh sound view
+                            // too (M6 step 183) — a re-enter starts
+                            // on the form, the settings stand.
+                            soundOpen = false
+                            soundStatus = ""
                             // A fresh panel is a fresh accounts
                             // picker too (M6 step 165) — a re-enter
                             // starts on the form, the list stands.
@@ -24038,6 +24249,12 @@ class QuestVrActivity : Activity() {
                         // just closes.
                         captureOpen = false
                         captureStatus = ""
+                        // The sound view goes with the panel too
+                        // (M6 step 183) — the settings stand (they
+                        // are stored, not panel state), the view
+                        // just closes.
+                        soundOpen = false
+                        soundStatus = ""
                         regionConnect?.disconnect()
                         // The world sounds go with it (M6, step
                         // 182): the sounds belong to the old login's

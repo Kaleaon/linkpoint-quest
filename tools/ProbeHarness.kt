@@ -376,10 +376,15 @@ import app.linkpoint.quest.xr.pxScale
 import app.linkpoint.quest.xr.renderKeyboardPixels
 import app.linkpoint.quest.xr.valueOf
 import app.linkpoint.quest.xr.cursorOf
+import app.linkpoint.quest.xr.AudioSettingsItem
+import app.linkpoint.quest.xr.AudioSettingsPanelLayout
+import app.linkpoint.quest.xr.AudioSettingsPanelState
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
 import app.linkpoint.quest.xr.captureUnavailableReason
+import app.linkpoint.quest.xr.renderAudioSettingsPanelPixels
+import app.linkpoint.quest.xr.VrAudioSettings
 import app.linkpoint.quest.xr.renderCaptureSettingsPixels
 import app.linkpoint.quest.xr.toggleEyeBones
 import app.linkpoint.quest.xr.toggleEyeLookAt
@@ -42947,6 +42952,225 @@ fun main(args: Array<String>) {
         scene.tick(Listener.atYaw(Vec3(0f, 0f, 0f), 0f), SceneStore())
         played.size == 1 && played[0] == Triple(1, soundId, false) &&
             scene.activeChannels == 1
+    }
+
+    // --- 237. M6, sound settings from VR, step 183
+    // (docs/M6-AUDIO-SETTINGS.md): the wearer's sound
+    // on/off + volume, set from the login panel's SOUND
+    // view — the flat viewer's Sound screen in VR shape
+    // (the flat defaults, the flat key names, the flat
+    // slider's disabled rule as dim steppers). The settings
+    // ride the world scene (enabled + masterVolume) and the
+    // inventory preview (flat at the same volume); music
+    // rides the model for the future parcel player and is
+    // never offered as a working toggle.
+    check("sound defaults are the flat defaults and the prefs keys are the flat names") {
+        VrAudioSettings.DEFAULT == VrAudioSettings(true, 0.8f, true, 0.6f) &&
+            VrAudioSettings.PREFS_SOUND_ON == "sound_on" &&
+            VrAudioSettings.PREFS_SOUND_VOLUME == "sound_volume" &&
+            VrAudioSettings.PREFS_MUSIC_ON == "music_on" &&
+            VrAudioSettings.PREFS_MUSIC_VOLUME == "music_volume"
+    }
+    check("sound fromPrefs round-trips, missing keys default, out-of-range volume clamps") {
+        val stored = VrAudioSettings.fromPrefs(
+            mapOf(
+                VrAudioSettings.PREFS_SOUND_ON to false,
+                VrAudioSettings.PREFS_SOUND_VOLUME to 0.5f,
+                VrAudioSettings.PREFS_MUSIC_ON to false,
+                VrAudioSettings.PREFS_MUSIC_VOLUME to 0.25f,
+            ),
+        )
+        val missing = VrAudioSettings.fromPrefs(emptyMap())
+        val clamped = VrAudioSettings.fromPrefs(
+            mapOf(VrAudioSettings.PREFS_SOUND_VOLUME to 2f),
+        )
+        val negative = VrAudioSettings.fromPrefs(
+            mapOf(VrAudioSettings.PREFS_SOUND_VOLUME to -1f),
+        )
+        stored == VrAudioSettings(false, 0.5f, false, 0.25f) &&
+            missing == VrAudioSettings.DEFAULT &&
+            clamped.soundVolume == 1f && negative.soundVolume == 0f
+    }
+    check("volumeUp steps 0.1 and clamps at full") {
+        VrAudioSettings.DEFAULT.volumeUp() == VrAudioSettings(true, 0.9f, true, 0.6f) &&
+            VrAudioSettings(true, 0.95f, true, 0.6f).volumeUp().soundVolume == 1f &&
+            VrAudioSettings(true, 1f, true, 0.6f).volumeUp().soundVolume == 1f
+    }
+    check("volumeDown steps 0.1 and clamps at silent") {
+        VrAudioSettings.DEFAULT.volumeDown() == VrAudioSettings(true, 0.7f, true, 0.6f) &&
+            VrAudioSettings(true, 0.05f, true, 0.6f).volumeDown().soundVolume == 0f &&
+            VrAudioSettings(true, 0f, true, 0.6f).volumeDown().soundVolume == 0f
+    }
+    check("stepping while sound is off is a no-op") {
+        val off = VrAudioSettings(false, 0.8f, true, 0.6f)
+        off.volumeUp() == off && off.volumeDown() == off &&
+            off.withSoundOn(true) == VrAudioSettings(true, 0.8f, true, 0.6f)
+    }
+    check("volumeLevel and volumePercent read from the level, never the raw float") {
+        VrAudioSettings.DEFAULT.volumeLevel == 8 &&
+            VrAudioSettings.DEFAULT.volumePercent == "80%" &&
+            VrAudioSettings(true, 0f, true, 0.6f).volumeLevel == 0 &&
+            VrAudioSettings(true, 0f, true, 0.6f).volumePercent == "0%" &&
+            VrAudioSettings(true, 1f, true, 0.6f).volumeLevel == 10 &&
+            VrAudioSettings(true, 1f, true, 0.6f).volumePercent == "100%" &&
+            VrAudioSettings(true, 0.85f, true, 0.6f).volumeLevel == 9 &&
+            VrAudioSettings(true, 0.85f, true, 0.6f).volumePercent == "90%"
+    }
+    check("previewVolume is the level while on and 0 while off") {
+        VrAudioSettings.DEFAULT.previewVolume() == 0.8f &&
+            VrAudioSettings(false, 0.8f, true, 0.6f).previewVolume() == 0f &&
+            VrAudioSettings(true, 0.5f, true, 0.6f).previewVolume() == 0.5f
+    }
+    check("applyToScene sets the scene's enabled and masterVolume") {
+        val backend = object : SoundBackend {
+            override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {}
+            override fun setVolume(channel: Int, left: Float, right: Float) {}
+            override fun stop(channel: Int) {}
+        }
+        val assets = object : SoundAssets {
+            override fun request(soundId: UUID) {}
+            override fun isReady(soundId: UUID): Boolean = true
+        }
+        val on = SoundScene(backend, assets, maxChannels = WORLD_SOUND_MAX_CHANNELS)
+        VrAudioSettings(true, 0.5f, true, 0.6f).applyToScene(on)
+        val off = SoundScene(backend, assets, maxChannels = WORLD_SOUND_MAX_CHANNELS)
+        VrAudioSettings(false, 0.8f, true, 0.6f).applyToScene(off)
+        on.enabled && on.masterVolume == 0.5f && !off.enabled && off.masterVolume == 0.8f
+    }
+    check("applyToScene off means an attached loop never plays") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val played = ArrayList<Triple<Int, UUID, Boolean>>()
+        val backend = object : SoundBackend {
+            override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {
+                played += Triple(channel, soundId, loop)
+            }
+            override fun setVolume(channel: Int, left: Float, right: Float) {}
+            override fun stop(channel: Int) {}
+        }
+        val assets = object : SoundAssets {
+            override fun request(soundId: UUID) {}
+            override fun isReady(soundId: UUID): Boolean = true
+        }
+        val scene = SoundScene(backend, assets, maxChannels = WORLD_SOUND_MAX_CHANNELS)
+        VrAudioSettings(false, 0.8f, true, 0.6f).applyToScene(scene)
+        val store = SceneStore()
+        store.putForTest(
+            SimObject(
+                localId = 1, fullId = objectId, position = Vec3(0f, 0f, 0f),
+                sound = ObjectSound(soundId, 0.5f, SoundFlags.LOOP, 0f),
+            ),
+        )
+        scene.onEvent(SoundEvent.Attached(soundId, objectId, 0.5f, SoundFlags.LOOP))
+        scene.tick(Listener.atYaw(Vec3(0f, 0f, 0f), 0f), store)
+        played.isEmpty() && scene.activeChannels == 0
+    }
+    check("applyToScene at 0.5 scales an attached loop to a quarter") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val played = ArrayList<Triple<Int, UUID, Boolean>>()
+        val volumes = ArrayList<Pair<Float, Float>>()
+        val backend = object : SoundBackend {
+            override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {
+                played += Triple(channel, soundId, loop)
+                volumes += left to right
+            }
+            override fun setVolume(channel: Int, left: Float, right: Float) {}
+            override fun stop(channel: Int) {}
+        }
+        val assets = object : SoundAssets {
+            override fun request(soundId: UUID) {}
+            override fun isReady(soundId: UUID): Boolean = true
+        }
+        val scene = SoundScene(backend, assets, maxChannels = WORLD_SOUND_MAX_CHANNELS)
+        VrAudioSettings(true, 0.5f, true, 0.6f).applyToScene(scene)
+        val store = SceneStore()
+        store.putForTest(
+            SimObject(
+                localId = 1, fullId = objectId, position = Vec3(0f, 0f, 0f),
+                sound = ObjectSound(soundId, 0.5f, SoundFlags.LOOP, 0f),
+            ),
+        )
+        scene.onEvent(SoundEvent.Attached(soundId, objectId, 0.5f, SoundFlags.LOOP))
+        scene.tick(Listener.atYaw(Vec3(0f, 0f, 0f), 0f), store)
+        played.size == 1 && played[0] == Triple(1, soundId, true) &&
+            volumes.size == 1 && approx(volumes[0].first.toDouble(), 0.25, 1e-6) &&
+            approx(volumes[0].second.toDouble(), 0.25, 1e-6) &&
+            scene.activeChannels == 1
+    }
+    check("form fieldAt hits the SOUND button and the form draws it teal") {
+        LoginFormLayout.fieldAt(0.2149f, 0.0547f) == LoginFormField.SOUND &&
+            LoginFormLayout.fieldAt(0.5f, 0.0547f) == null &&
+            LoginFormLayout.fieldAt(0.082f, 0.0547f) == LoginFormField.ACCOUNTS &&
+            LoginFormLayout.fieldAt(0.1485f, 0.0547f) == null &&
+            run {
+                val pixels = renderLoginFormPixels(LoginFormState(), 1024, 512)
+                formIs(formPx(pixels, 1024, 165, 16), 45, 212, 191)
+            }
+    }
+    check("sound render returns width*height*4 RGBA bytes at any size") {
+        renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512).size ==
+            1024 * 512 * 4 &&
+            renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 256, 128).size ==
+            256 * 128 * 4
+    }
+    check("sound render title draws SOUND centred") {
+        val pixels = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        formCount(pixels, 1024, 0, 19, 1024, 28, 235, 240, 245) > 0
+    }
+    check("sound render ON row wears the teal X, OFF row wears the box fill") {
+        val on = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings.DEFAULT), 1024, 512,
+        )
+        val off = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings(false, 0.8f, true, 0.6f)),
+            1024, 512,
+        )
+        // The SOUND row's box centre (72, 155): the X crosses it when on.
+        formIs(formPx(on, 1024, 72, 155), 45, 212, 191) &&
+            formIs(formPx(off, 1024, 72, 155), 30, 41, 59)
+    }
+    check("sound render volume bar fills eight blocks at 0.8 and none at 0.0") {
+        val loud = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings.DEFAULT), 1024, 512,
+        )
+        val silent = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings(true, 0f, true, 0.6f)),
+            1024, 512,
+        )
+        // The bar rect (288, 212, 351, 24): eight filled blocks
+        // of 31x24 teal at 0.8, none at 0.0.
+        formCount(loud, 1024, 288, 212, 351, 24, 45, 212, 191) == 8 * 31 * 24 &&
+            formCount(silent, 1024, 288, 212, 351, 24, 45, 212, 191) == 0
+    }
+    check("sound render VOL steppers dim while off and glow teal while on") {
+        val off = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings(false, 0.8f, true, 0.6f)),
+            1024, 512,
+        )
+        val on = renderAudioSettingsPanelPixels(
+            AudioSettingsPanelState(settings = VrAudioSettings.DEFAULT), 1024, 512,
+        )
+        // The VOL- button's top-left corner (660, 208): above
+        // its glyph, so the fill reads clean.
+        formIs(formPx(off, 1024, 660, 208), 24, 90, 84) &&
+            formIs(formPx(on, 1024, 660, 208), 45, 212, 191)
+    }
+    check("sound render music row says NOT HERE YET") {
+        val pixels = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
+        // The reason at the music row's right edge (832, 288, 144, 14).
+        formCount(pixels, 1024, 832, 288, 144, 14, 203, 213, 225) > 0
+    }
+    check("sound hit test: rows, steppers and DONE hit; music row, bar, title and bad UV miss") {
+        AudioSettingsPanelLayout.itemAt(0.5f, 0.3027f) == AudioSettingsItem.SOUND &&
+            AudioSettingsPanelLayout.itemAt(0.6797f, 0.4375f) == AudioSettingsItem.VOL_DOWN &&
+            AudioSettingsPanelLayout.itemAt(0.7734f, 0.4375f) == AudioSettingsItem.VOL_UP &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.8203f) == AudioSettingsItem.DONE &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.5762f) == null &&
+            AudioSettingsPanelLayout.itemAt(0.4531f, 0.4395f) == null &&
+            AudioSettingsPanelLayout.itemAt(0.5f, 0.05f) == null &&
+            AudioSettingsPanelLayout.itemAt(Float.NaN, 0.5f) == null &&
+            AudioSettingsPanelLayout.itemAt(0.5f, Float.POSITIVE_INFINITY) == null
     }
 
     println()

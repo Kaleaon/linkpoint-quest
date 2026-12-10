@@ -60,6 +60,12 @@ enum class LoginFormField {
      */
     ACCOUNTS,
     /**
+     * Opens the sound-settings view (M6 step 183) — the
+     * in-viewer sound on/off + volume. A row tap switches
+     * the panel to it; DONE returns to the form.
+     */
+    SOUND,
+    /**
      * The chat draft (M6 step 2) — the VR keyboard's field when
      * it types the chat composer's draft. It has no rect on the
      * form: the keyboard opens on it from the chat view, never
@@ -464,6 +470,7 @@ data class PanelRect(
  * at y 90 / 142 / 194 / 246 / 298, checkboxes at y 354, the
  * button at y 398..442, the status line at y 454, the CAPTURE
  * button top-right at y 12..44, the ACCOUNTS button top-left at
+ * y 12..44, the SOUND button top-left right of ACCOUNTS at
  * y 12..44), so the layout survives any panel size.
  */
 object LoginFormLayout {
@@ -483,6 +490,13 @@ object LoginFormLayout {
      * the centred title, opening the saved-accounts picker.
      */
     val accountsButton = PanelRect(0.0234f, 0.0234f, 0.1172f, 0.0625f)
+    /**
+     * The SOUND button (M6 step 183): top-left, right of
+     * ACCOUNTS — the same size, clear of the centred title
+     * (LINKPOINT ends at 0.6055; this button ends at
+     * 0.2734), opening the sound-settings view.
+     */
+    val soundButton = PanelRect(0.1563f, 0.0234f, 0.1172f, 0.0625f)
 
     /** The label drawn next to a field ("" for the button — it carries its own text). */
     fun label(field: LoginFormField): String = when (field) {
@@ -496,6 +510,7 @@ object LoginFormLayout {
         LoginFormField.LOGIN -> ""
         LoginFormField.CAPTURE -> "CAPTURE"
         LoginFormField.ACCOUNTS -> "ACCOUNTS"
+        LoginFormField.SOUND -> "SOUND"
         LoginFormField.CHAT -> "CHAT"
         LoginFormField.IM -> "IM"
         LoginFormField.GROUP -> "GROUP"
@@ -590,6 +605,9 @@ object LoginFormLayout {
         // ACCOUNTS opens the saved-accounts picker (M6 step
         // 165) — top-left, the CAPTURE button's mirror.
         LoginFormField.ACCOUNTS -> accountsButton
+        // SOUND opens the sound-settings view (M6 step 183)
+        // — top-left, right of ACCOUNTS, clear of the title.
+        LoginFormField.SOUND -> soundButton
         // CHAT has no form rect — a zero rect, so fieldAt never
         // returns it (the keyboard opens on it from the chat
         // view, never from a form tap).
@@ -800,6 +818,10 @@ fun renderLoginFormPixels(
     // saved-accounts picker — the logins this shell has made.
     drawAccountsButton(pixels, width, height, state, labelScale)
 
+    // The SOUND button (M6 step 183): opens the
+    // sound-settings view — on/off + volume.
+    drawSoundButton(pixels, width, height, state, labelScale)
+
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {
         val maxChars = max(1, width / (6 * statusScale))
@@ -933,6 +955,24 @@ private fun drawCaptureButton(
     }
     val textY = y0 + (h - 7 * textScale) / 2
     drawTextCentred(pixels, width, height, "CAPTURE", textScale, x0 + w / 2, textY, BUTTON_TEXT)
+}
+
+/** The SOUND button (M6 step 183): the small teal button top-left, right of ACCOUNTS, that opens the sound view. */
+private fun drawSoundButton(
+    pixels: ByteArray, width: Int, height: Int,
+    state: LoginFormState, textScale: Int,
+) {
+    val rect = LoginFormLayout.soundButton
+    val (x0, y0, w, h) = rectPx(rect, width, height)
+    val isHovered = hovered(state, LoginFormField.SOUND)
+    val isFocused = state.focused == LoginFormField.SOUND
+    fillRect(pixels, width, height, x0, y0, w, h, if (isHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+    if (isFocused) {
+        val ring = pxScale(3, height)
+        drawRectOutline(pixels, width, height, x0 - ring, y0 - ring, w + 2 * ring, h + 2 * ring, ring, TITLE_TEXT)
+    }
+    val textY = y0 + (h - 7 * textScale) / 2
+    drawTextCentred(pixels, width, height, "SOUND", textScale, x0 + w / 2, textY, BUTTON_TEXT)
 }
 
 /** The ACCOUNTS button (M6 step 165): the small teal button top-left that opens the saved-accounts picker. */

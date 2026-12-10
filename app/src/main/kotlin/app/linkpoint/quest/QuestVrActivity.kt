@@ -424,6 +424,7 @@ import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskCallingCardItem
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.isTaskSnapshotItem
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
@@ -10172,10 +10173,12 @@ class QuestVrActivity : Activity() {
         }
         if (snapshotPreviewOpen && keyboardField == null) {
             // The snapshot preview (M6 step 187): BACK
-            // returns to the inventory view — the texture
-            // preview's dispatch, the same panel, the same
-            // hit test. A tap on the picture itself is no
-            // hit, never a close.
+            // returns to the view underneath — the
+            // inventory view, or the contents view when
+            // the preview opened from there (step 198) —
+            // the texture preview's dispatch, the same
+            // panel, the same hit test. A tap on the
+            // picture itself is no hit, never a close.
             when (val hit = TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 TexturePreviewPanelHit.Back -> {
@@ -10220,6 +10223,12 @@ class QuestVrActivity : Activity() {
             // contents; a card naming nobody refuses "NO
             // RESIDENT" on the contents view's own line —
             // openCallingCardProfile's fromContents),
+            // a snapshot row opens the step-187 preview
+            // the same way (step 198: the preview draws
+            // over the contents and its BACK falls back
+            // to it, the texture's shape — its refusals
+            // ride the preview's own line, so no
+            // fromContents sink is owed),
             // and an unreadable row
             // says so on the status line instead of opening a
             // reader that has nothing to read. The readers sit
@@ -10255,6 +10264,8 @@ class QuestVrActivity : Activity() {
                         toggleAnimation(taskItemToInventoryItem(item), fromContents = true)
                     } else if (isTaskCallingCardItem(item)) {
                         openCallingCardProfile(taskItemToInventoryItem(item), fromContents = true)
+                    } else if (isTaskSnapshotItem(item)) {
+                        openSnapshotPreview(taskItemToInventoryItem(item))
                     } else if (!isTaskItemReadable(item)) {
                         taskContentsStatus = "NOT READABLE"
                         taskContentsStatusError = false

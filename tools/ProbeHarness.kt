@@ -775,6 +775,7 @@ import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskCallingCardItem
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.isTaskSnapshotItem
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
@@ -44490,8 +44491,8 @@ fun main(args: Array<String>) {
         val notecard = TaskInventoryItem(UUID(0, 7), UUID(0, 0), null, "Card", "", 7, 7)
         !isTaskItemReadable(texture) && isTaskItemReadable(script) && isTaskItemReadable(notecard)
     }
-    check("a contents row opens exactly for a reader kind, a texture, a sound or a playable animation") {
-        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to true, 20 to false, 15 to false, 6 to false, 3 to false, 56 to false)
+    check("a contents row opens exactly for a reader kind, a texture, a sound, a calling card or a snapshot") {
+        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to true, 2 to true, 15 to true, 20 to false, 6 to false, 3 to false, 56 to false)
         kinds.all { (type, opens) ->
             taskContentsRowOpens(
                 TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
@@ -44772,6 +44773,75 @@ fun main(args: Array<String>) {
         val crate = card.copy(assetType = 6, invType = 6, name = "Crate")
         val brightPixels = renderTaskInventoryPanelPixels(
             TaskInventoryPanelState(items = listOf(card), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val dimPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(crate), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(brightPixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(brightPixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
+            formCount(dimPixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(dimPixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+
+    // --- 252. M6, preview a snapshot from the object's
+    // contents view, step 198
+    // (docs/M6-TASK-SNAPSHOT-PREVIEW.md): a snapshot row
+    // in an object's contents answered "NOT READABLE",
+    // while the same snapshot in the inventory previewed
+    // since step 187. The tap now opens it the step-187
+    // way — the bridge carries the snapshot's asset id
+    // across, and the GetTexture fetch names that alone,
+    // so no inventory item is needed, unlike a gesture
+    // or a landmark whose wire carries the inventory
+    // item id a task item does not have. A snapshot with
+    // no asset id still claims the tap and refuses "NO
+    // ASSET ID" on the preview's own line, the texture
+    // shape. No new wire, no trunk file changed, so no
+    // SEAM entry is owed. The activity wiring (the
+    // dispatch arm) is covered by the Android compile,
+    // not the harness — the harness owns the kind rule,
+    // the reader split, the bridge and the row
+    // brightness.
+    check("only a snapshot opens the snapshot preview from the contents") {
+        val asset = UUID(0, 99)
+        val kinds = listOf(15 to true, 0 to false, 1 to false, 2 to false, 10 to false, 7 to false, 20 to false, 21 to false, 6 to false, 3 to false)
+        kinds.all { (type, opens) ->
+            isTaskSnapshotItem(
+                TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), asset, "X", "", type, type),
+            ) == opens
+        } && isTaskSnapshotItem(
+            TaskInventoryItem(UUID(0, 0), UUID(0, 0), null, "Shot", "", 15, 15),
+        )
+    }
+    check("a snapshot is not readable — a preview is not a reader") {
+        val shot = TaskInventoryItem(UUID(0, 15), UUID(0, 0), UUID(0, 99), "Shot", "", 15, 15)
+        val script = TaskInventoryItem(UUID(0, 10), UUID(0, 0), null, "Greeter", "", 10, 10)
+        !isTaskItemReadable(shot) && isTaskItemReadable(script) &&
+            taskContentsRowOpens(shot) &&
+            taskContentsRowOpens(shot.copy(assetId = null)) &&
+            !taskContentsRowOpens(shot.copy(assetType = 6, invType = 6))
+    }
+    check("the bridge carries a snapshot's asset to the preview open") {
+        val task = TaskInventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            UUID.fromString("77777777-7777-7777-7777-777777777777"),
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+            "Shot", "", 15, 15,
+        )
+        val mapped = taskItemToInventoryItem(task)
+        mapped.id == task.itemId && mapped.assetId == task.assetId &&
+            isSnapshotItem(mapped) && !isTextureItem(mapped) &&
+            isSnapshotItem(taskItemToInventoryItem(task.copy(assetId = null)))
+    }
+    check("the contents panel draws a snapshot row bright and an object row dim") {
+        val shot = TaskInventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"), UUID(0, 0),
+            UUID.fromString("66666666-6666-6666-6666-666666666666"), "Shot", "", 15, 15,
+        )
+        val crate = shot.copy(assetType = 6, invType = 6, name = "Crate")
+        val brightPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(shot), listedCount = 1, hasList = true), 1024, 512,
         )
         val dimPixels = renderTaskInventoryPanelPixels(
             TaskInventoryPanelState(items = listOf(crate), listedCount = 1, hasList = true), 1024, 512,

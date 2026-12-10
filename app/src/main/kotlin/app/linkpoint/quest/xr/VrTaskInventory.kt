@@ -408,6 +408,8 @@ fun isTaskAnimationPlaying(item: TaskInventoryItem, playingAnimationIds: Set<UUI
  * stops the step-33 way ([isTaskAnimationItem]) — and a
  * calling card does not open a reader either — it opens
  * the resident's profile ([isTaskCallingCardItem]) — and
+ * a snapshot does not open a reader either — it opens
+ * the step-187 preview ([isTaskSnapshotItem]) — and
  * every other kind answers "NOT READABLE" on the view's
  * status line: an object, a landmark or a setting has no
  * reader to open.
@@ -482,17 +484,38 @@ fun isTaskCallingCardItem(item: TaskInventoryItem): Boolean =
     item.assetType == CALLING_CARD_ASSET_TYPE
 
 /**
+ * Whether a tap on [item] opens the snapshot preview — a
+ * snapshot, asset type 15, keyed on the asset type alone,
+ * never the folder: the step-187 rule, the same shape as
+ * [isSnapshotItem] for inventory items, so a snapshot
+ * inside an object previews exactly like one in the
+ * inventory. The preview needs only the asset id, which
+ * [taskItemToInventoryItem] carries across — no inventory
+ * item is needed, unlike a gesture or a landmark, whose
+ * wire carries the inventory item id a task item does
+ * not have. A snapshot with no asset id still claims the
+ * tap: the open refuses "NO ASSET ID" on the preview's
+ * own line, the texture shape, rather than the row
+ * answering the generic "NOT READABLE". A texture (type
+ * 0) is never a snapshot: the kinds stay disjoint even
+ * though they share the preview panel.
+ */
+fun isTaskSnapshotItem(item: TaskInventoryItem): Boolean =
+    item.assetType == SNAPSHOT_ASSET_TYPE
+
+/**
  * Whether a tap on [item] opens anything at all: a reader
  * for a script or a notecard, the preview for a texture,
  * the preview for a sound, play/stop for an animation,
- * a resident's profile for a calling card.
+ * a resident's profile for a calling card, the preview
+ * for a snapshot.
  * Every other kind answers "NOT READABLE" — the row
  * draws bright exactly while this is true, so the
  * wearer sees what opens before tapping.
  */
 fun taskContentsRowOpens(item: TaskInventoryItem): Boolean =
     isTaskItemReadable(item) || isTaskTextureItem(item) || isTaskSoundItem(item) ||
-        isTaskAnimationItem(item) || isTaskCallingCardItem(item)
+        isTaskAnimationItem(item) || isTaskCallingCardItem(item) || isTaskSnapshotItem(item)
 
 /**
  * The inventory item the readers take, built from one

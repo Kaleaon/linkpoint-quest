@@ -518,6 +518,38 @@ fun taskContentsRowOpens(item: TaskInventoryItem): Boolean =
         isTaskAnimationItem(item) || isTaskCallingCardItem(item) || isTaskSnapshotItem(item)
 
 /**
+ * Whether [item] may be copied out of the object into the
+ * wearer's inventory (step 199 —
+ * docs/M6-TASK-COPY.md): the item's owner mask carries
+ * the COPY bit ([ObjectPermBits.COPY]). The gate is the
+ * safety rule, not a courtesy: `MoveTaskInventory`
+ * copies a copy-permitted item and MOVES one without —
+ * the original leaves the object — so a no-copy item is
+ * refused here and never sent, and the wearer is told
+ * why instead of silently emptying someone's prim. A
+ * mask the grid sent as zero refuses too: unknown is not
+ * permission.
+ */
+fun canCopyTaskItem(item: TaskInventoryItem): Boolean =
+    item.ownerMask and ObjectPermBits.COPY != 0L
+
+/**
+ * The status line for a copy tap on [item] once the send
+ * has gone out — "COPIED <name>" (the type label when
+ * the name is blank, the row line's discipline), or the
+ * refusal when the item may not be copied. The grid
+ * sends no acknowledgement for MoveTaskInventory, so
+ * the line names the request, never a confirmed arrival
+ * — the inventory copy's step-44 honesty.
+ */
+fun taskCopyStatus(item: TaskInventoryItem): String =
+    if (canCopyTaskItem(item)) {
+        "COPIED ${item.name.ifBlank { item.typeLabel }}"
+    } else {
+        "NO COPY PERM"
+    }
+
+/**
  * The inventory item the readers take, built from one
  * task item: the readers ([openScript] / [openNotecard])
  * ride the item's id + asset id only, so a task item

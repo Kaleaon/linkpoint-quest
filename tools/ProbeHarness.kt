@@ -775,7 +775,9 @@ import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskCallingCardItem
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.canCopyTaskItem
 import app.linkpoint.quest.xr.isTaskSnapshotItem
+import app.linkpoint.quest.xr.taskCopyStatus
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
@@ -3954,7 +3956,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "1a879cec40a0f482c390113929a2713599d742e5"
+        gitBlobSha(bytes) == "168ad17125711ba49aa834a9c7b61e5b0024d9c6"
     }
     check("feed message ids distinct") {
         val ids = listOf(
@@ -44851,6 +44853,77 @@ fun main(args: Array<String>) {
             formCount(brightPixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
             formCount(dimPixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
             formCount(dimPixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+
+    // --- 253. M6, copy a contents item to inventory,
+    // step 199 (docs/M6-TASK-COPY.md): a landmark, gesture
+    // or wearable inside an object could not be used from
+    // the contents view — their wire needs an inventory
+    // item — and there was no way to take a copy out. The
+    // COPY arm now sends MoveTaskInventory (Low 288) to
+    // the inventory root, gated on the item's COPY bit:
+    // without it the same message would move the original
+    // out of the object, so a no-copy item refuses and
+    // sends nothing. No acknowledgement exists, so the
+    // status names the request. The activity wiring is
+    // covered by the Android compile; the harness owns
+    // the gate, the status, the wire shape, the connect
+    // send and the panel hit/brightness.
+    check("only a copy-permitted contents item may be copied out") {
+        val base = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "LM", "", 3, 3)
+        canCopyTaskItem(base.copy(ownerMask = ObjectPermBits.COPY)) &&
+            canCopyTaskItem(base.copy(ownerMask = 0x7FFFFFFFL)) &&
+            !canCopyTaskItem(base.copy(ownerMask = 0L)) &&
+            !canCopyTaskItem(base.copy(ownerMask = ObjectPermBits.MOVE or ObjectPermBits.MODIFY or ObjectPermBits.TRANSFER))
+    }
+    check("the copy status names the request or the refusal") {
+        val lm = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.COPY)
+        taskCopyStatus(lm) == "COPIED Home" &&
+            taskCopyStatus(lm.copy(name = "")) == "COPIED Landmark" &&
+            taskCopyStatus(lm.copy(ownerMask = 0L)) == "NO COPY PERM"
+    }
+    check("Messages.moveTaskInventory writes agent, session, folder, local id, item") {
+        val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val session = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        val folder = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val item = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val out = Messages.moveTaskInventory(agent, session, folder, 4242L, item)
+        val r = WireReader(out.body)
+        out.id == Msg.MoveTaskInventory && out.reliable && out.body.size == 68 &&
+            r.uuid() == agent && r.uuid() == session && r.uuid() == folder &&
+            r.u32() == 4242L && r.uuid() == item && r.remaining == 0
+    }
+    check("copyTaskItem sends a reliable MoveTaskInventory once connected, nothing before") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val folder = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val item = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val before = !rc.copyTaskItem(folder, 4242L, item) && created.isEmpty()
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.copyTaskItem(folder, 4242L, item)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.MoveTaskInventory }
+        val ok = before && result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 68
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+    check("the COPY button hit-tests and armed rows brighten by copy permission") {
+        val rect = TaskInventoryPanelLayout.copyButton
+        val hit = TaskInventoryPanelLayout.hitAt(rect.x + rect.w / 2, rect.y + rect.h / 2)
+        val copyable = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "LM", "", 3, 3, ownerMask = ObjectPermBits.COPY)
+        val noCopy = copyable.copy(ownerMask = 0L, name = "Locked")
+        val armed = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(copyable), listedCount = 1, hasList = true, copyArmed = true), 1024, 512,
+        )
+        val armedDim = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(noCopy), listedCount = 1, hasList = true, copyArmed = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        hit == TaskInventoryPanelHit.Copy &&
+            formCount(armed, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(armedDim, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(armedDim, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
     }
 
     println()

@@ -421,6 +421,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelHit
 import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
+import app.linkpoint.quest.xr.canCopyTaskItem
 import app.linkpoint.quest.xr.isTaskAnimationItem
 import app.linkpoint.quest.xr.isTaskCallingCardItem
 import app.linkpoint.quest.xr.isTaskItemReadable
@@ -429,6 +430,7 @@ import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
 import app.linkpoint.quest.xr.taskContentsPageCount
+import app.linkpoint.quest.xr.taskCopyStatus
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
@@ -3331,6 +3333,9 @@ class QuestVrActivity : Activity() {
     /** The contents view's status line (M6 step 189) — loop-thread only, like the view flags above, except the fetch's listener clearing the loading narration from its UI-thread post (the step-90 idiom). */
     private var taskContentsStatus: String = ""
     private var taskContentsStatusError: Boolean = false
+
+    /** The contents view's COPY arm (step 199) — while latched a row tap copies that item to inventory instead of opening it; cleared on open / close, so a reopen never inherits a live arm. */
+    private var taskCopyArmed: Boolean = false
 
     /**
      * The object whose contents fetch is in flight (M6 step
@@ -8482,6 +8487,7 @@ class QuestVrActivity : Activity() {
                 status = contentsStatus,
                 statusError = taskContentsStatusError,
                 playingAnimationIds = playingAnimationIds,
+                copyArmed = taskCopyArmed,
             )
             val cached = lastTaskContentsPixels
             if (cached != null && lastTaskContentsState == state) return cached
@@ -10250,12 +10256,19 @@ class QuestVrActivity : Activity() {
                     closeTaskContents()
                     inspectOpen = true
                 }
+                TaskInventoryPanelHit.Copy -> {
+                    taskCopyArmed = !taskCopyArmed
+                    taskContentsStatus = if (taskCopyArmed) "TAP AN ITEM TO COPY" else ""
+                    taskContentsStatusError = false
+                }
                 is TaskInventoryPanelHit.Row -> {
                     val items = taskContentsObjectId?.let { taskContents.items[it] } ?: emptyList()
                     val item = taskContentsPageRows(items, taskContentsPage).getOrNull(hit.index)
                     if (item == null) {
                         // No row there — the tap landed on a row
                         // slot past the list's end; nothing to open.
+                    } else if (taskCopyArmed) {
+                        copyTaskContentsItem(item)
                     } else if (isTaskTextureItem(item)) {
                         openTexturePreview(taskItemToInventoryItem(item))
                     } else if (isTaskSoundItem(item)) {
@@ -17063,6 +17076,7 @@ class QuestVrActivity : Activity() {
         taskContentsPage = 0
         taskContentsStatus = ""
         taskContentsStatusError = false
+        taskCopyArmed = false
         inspectOpen = false
         if (taskFetchObjectId == objectId) {
             // Already in flight for this object — the view
@@ -17113,6 +17127,54 @@ class QuestVrActivity : Activity() {
         taskContentsObjectId = null
         taskContentsPage = 0
         taskContentsStatus = ""
+        taskContentsStatusError = false
+        taskCopyArmed = false
+    }
+
+    /**
+     * Copy one contents item to the wearer's inventory
+     * (step 199 — docs/M6-TASK-COPY.md) — loop thread.
+     * The copy-permission gate comes first: a no-copy
+     * item refuses "NO COPY PERM" and sends nothing,
+     * because MoveTaskInventory would move the original
+     * out of the object. The destination is the
+     * inventory root (the folder the skeleton names);
+     * no root refuses "NO INVENTORY". The object's local
+     * id resolves from the live snapshot at tap time —
+     * gone refuses "OBJECT GONE", the open's idiom. On a
+     * successful send the arm drops and the status names
+     * the request ("COPIED <name>") — the grid sends no
+     * acknowledgement, so it never claims an arrival.
+     */
+    private fun copyTaskContentsItem(item: app.linkpoint.core.model.TaskInventoryItem) {
+        if (!canCopyTaskItem(item)) {
+            taskContentsStatus = taskCopyStatus(item)
+            taskContentsStatusError = true
+            return
+        }
+        val folderId = inventory.rootId
+        if (folderId == null) {
+            taskContentsStatus = "NO INVENTORY"
+            taskContentsStatusError = true
+            return
+        }
+        val objectId = taskContentsObjectId
+        val localId = objectId?.let { id ->
+            viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == id }?.localId
+        }
+        if (localId == null) {
+            taskContentsStatus = "OBJECT GONE"
+            taskContentsStatusError = true
+            return
+        }
+        val sent = regionConnect?.copyTaskItem(folderId, localId, item.itemId) ?: false
+        if (!sent) {
+            taskContentsStatus = "NOT CONNECTED"
+            taskContentsStatusError = true
+            return
+        }
+        taskCopyArmed = false
+        taskContentsStatus = taskCopyStatus(item)
         taskContentsStatusError = false
     }
 

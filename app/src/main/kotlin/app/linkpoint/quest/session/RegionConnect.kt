@@ -5383,6 +5383,32 @@ class RegionConnect(
     }
 
     /**
+     * Copy one item out of an object's contents into the
+     * wearer's inventory folder [folderId] (M6 step 199 —
+     * docs/M6-TASK-COPY.md): a reliable
+     * `MoveTaskInventory` (Low 288) carrying the folder,
+     * the object's local id and the task item's id. The
+     * caller gates on the item's copy permission
+     * (`canCopyTaskItem`) — without it the same message
+     * would MOVE the original out of the object, which
+     * this path never does. The grid sends no
+     * acknowledgement; the copied item arrives through
+     * the ordinary inventory update path. Returns false
+     * — and sends nothing — when not CONNECTED or with
+     * no circuit.
+     */
+    fun copyTaskItem(folderId: UUID, localId: Long, itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.moveTaskInventory(
+                agentId(), sessionId(), folderId, localId, itemId,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Ask the simulator whether one script inside an object
      * is running (M6 step 190 — docs/M6-SCRIPT-RUNNING.md):
      * a reliable `GetScriptRunning` (Low 243) carrying our

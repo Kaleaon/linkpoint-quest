@@ -1790,6 +1790,28 @@ object Messages {
         true,
     )
 
+    /**
+     * MoveTaskInventory (Low 288): copy (or, without copy
+     * permission, move) one item out of an object's contents
+     * into the agent's inventory folder [folderId]. The
+     * template's AgentData carries the folder beside the
+     * agent + session ids; InventoryData carries the
+     * object's local id + the task item's id. The shell
+     * only sends this for copy-permitted items, so the
+     * original stays in the object (M6 step 199).
+     */
+    fun moveTaskInventory(
+        agentId: UUID,
+        sessionId: UUID,
+        folderId: UUID,
+        localId: Long,
+        itemId: UUID,
+    ): Outgoing = Outgoing(
+        Msg.MoveTaskInventory,
+        agentData(agentId, sessionId).uuid(folderId).u32(localId).uuid(itemId).toByteArray(),
+        true,
+    )
+
     fun getScriptRunning(agentId: UUID, sessionId: UUID, objectId: UUID, itemId: UUID): Outgoing = Outgoing(
         Msg.GetScriptRunning,
         agentData(agentId, sessionId).uuid(objectId).uuid(itemId).toByteArray(),

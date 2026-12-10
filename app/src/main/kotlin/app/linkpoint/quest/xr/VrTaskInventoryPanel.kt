@@ -96,6 +96,14 @@ data class TaskInventoryPanelState(
      * word, never the tap's.
      */
     val playingAnimationIds: Set<UUID> = emptySet(),
+    /**
+     * Whether the COPY arm is latched (step 199): while
+     * armed a row tap copies that item to the wearer's
+     * inventory instead of opening it, the COPY button
+     * draws lit, and a row draws bright exactly while it
+     * may be copied ([canCopyTaskItem]).
+     */
+    val copyArmed: Boolean = false,
 )
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
@@ -108,6 +116,8 @@ sealed interface TaskInventoryPanelHit {
     object Next : TaskInventoryPanelHit
     /** BACK — returns to the inspector. */
     object Back : TaskInventoryPanelHit
+    /** COPY — latches / drops the copy-to-inventory arm (step 199). */
+    object Copy : TaskInventoryPanelHit
 }
 
 /**
@@ -127,6 +137,8 @@ object TaskInventoryPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /** COPY — the free band between the rows and the footer, centred (step 199; the inventory band's y + height). */
+    val copyButton = PanelRect(0.3946f, 0.6600f, 0.2108f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -139,6 +151,7 @@ object TaskInventoryPanelLayout {
         if (backButton.contains(u, v)) return TaskInventoryPanelHit.Back
         if (prevButton.contains(u, v)) return TaskInventoryPanelHit.Prev
         if (nextButton.contains(u, v)) return TaskInventoryPanelHit.Next
+        if (copyButton.contains(u, v)) return TaskInventoryPanelHit.Copy
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TaskInventoryPanelHit.Row(row)
     }
@@ -240,7 +253,11 @@ fun renderTaskInventoryPanelPixels(
             drawText(
                 pixels, width, height, taskContentsRowLine(item, state.playingAnimationIds).take(maxChars),
                 lineScale, lx, y,
-                if (taskContentsRowOpens(item)) VALUE_TEXT else LABEL_TEXT,
+                if (if (state.copyArmed) canCopyTaskItem(item) else taskContentsRowOpens(item)) {
+                    VALUE_TEXT
+                } else {
+                    LABEL_TEXT
+                },
             )
         }
     }
@@ -272,6 +289,25 @@ fun renderTaskInventoryPanelPixels(
     drawFooterButton(TaskInventoryPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(TaskInventoryPanelLayout.backButton, "BACK", false)
     drawFooterButton(TaskInventoryPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // COPY: the band between the rows and the footer —
+    // latches the copy-to-inventory arm (step 199,
+    // docs/M6-TASK-COPY.md); lit while armed, so the
+    // wearer sees the arm is live before tapping a row.
+    val (cx, cy, cw, ch) = intArrayOf(
+        (TaskInventoryPanelLayout.copyButton.x * width).toInt(),
+        (TaskInventoryPanelLayout.copyButton.y * height).toInt(),
+        (TaskInventoryPanelLayout.copyButton.w * width).toInt(),
+        (TaskInventoryPanelLayout.copyButton.h * height).toInt(),
+    )
+    val copyHovered = state.hover?.let { TaskInventoryPanelLayout.copyButton.contains(it.u, it.v) } ?: false
+    val copyFill = if (state.copyArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, cx, cy, cw, ch, if (copyHovered) BUTTON_FILL_HOVER else copyFill)
+    if (copyHovered) {
+        drawRectOutline(pixels, width, height, cx, cy, cw, ch, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val copyY = cy + (ch - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "COPY", valueScale, cx + cw / 2, copyY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

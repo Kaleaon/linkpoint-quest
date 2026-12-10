@@ -103,6 +103,9 @@ never share state.
   list in step 205, the inventory view in step 206
   and the mute list in step 207. The same shape would
   fit the group lists if one runs long in practice.
+  (Step 209 took that call: the membership list
+  filters now, SEARCH staying the directory search —
+  docs/M6-MEMBERSHIP-FILTER.md.)
 - The Asset Blacklist, per-account and persisted, only
   if Joe wants it (step-150 doc).
 

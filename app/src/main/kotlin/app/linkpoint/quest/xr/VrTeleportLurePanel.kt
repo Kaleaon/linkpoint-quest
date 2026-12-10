@@ -53,6 +53,150 @@ import kotlin.math.max
 /** How many lures the list shows — the newest ones, latest first. */
 const val LURE_PANEL_VISIBLE_LURES: Int = 9
 
+/**
+ * The longest teleport-lure-filter query the keyboard
+ * takes (step 217 — docs/M6-TELEPORT-LURE-FILTER.md):
+ * the longest entry name, the group-invite filter's
+ * cap.
+ */
+const val LURE_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The teleport lures narrowed to [query] (step 217):
+ * the log caps at twenty ([LURE_MAX_ENTRIES]) but
+ * until this step only the first nine showed at all,
+ * so lure ten onward could not be opened from VR. A
+ * blank query is the identity — the whole list,
+ * [listedLures]' order untouched. Otherwise the query
+ * is trimmed and matched case-insensitively as a
+ * substring of the sender's display name
+ * ([TeleportLureEntry.fromName]) OR the lure message
+ * ([TeleportLureEntry.text], blank when the grid sent
+ * none — a blank message matches no non-blank query)
+ * OR the answer-state word (PENDING / ACCEPTED /
+ * DECLINED, the detail's STATUS word). Each haystack
+ * is checked alone, never concatenated, so a query
+ * cannot match across a boundary. The state words are
+ * safe as substrings — none of PENDING / ACCEPTED /
+ * DECLINED sits inside another, unlike the IM/group
+ * lists' read/unread pair (steps 210/211). Order
+ * preserved. Purely local: no wire, no re-fetch, and
+ * a lure arriving under a standing query is narrowed
+ * the same way.
+ */
+fun lureFilter(
+    lures: List<TeleportLureEntry>,
+    query: String,
+): List<TeleportLureEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lures
+    return lures.filter { lure ->
+        lure.fromName.contains(needle, ignoreCase = true) ||
+            lure.text.contains(needle, ignoreCase = true) ||
+            lure.answer.name.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 217). */
+sealed interface LureFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : LureFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : LureFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 217): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([lureFilterApply]).
+ */
+fun lureFilterTap(query: String): LureFilterTap =
+    if (query.isBlank()) LureFilterTap.OpenKeyboard else LureFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 217): the
+ * draft trimmed, capped at [LURE_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun lureFilterApply(draft: String): String =
+    draft.trim().take(LURE_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 217) —
+ * the query and the match count against the whole
+ * list; a blank query (the clear) reads empty.
+ */
+fun lureFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) lure list runs to
+ * (step 217) — nine rows a page, at least one page
+ * even when the list holds nobody, the group-invite
+ * list's shape.
+ */
+fun lurePageCount(lures: List<TeleportLureEntry>): Int {
+    val count = (lures.size + LURE_PANEL_VISIBLE_LURES - 1) / LURE_PANEL_VISIBLE_LURES
+    return maxOf(count, 1)
+}
+
+/**
+ * The lures on one page (step 217) — the page
+ * clamped into range, so a stale page (a filter that
+ * narrowed the list, an answer that dropped a row
+ * out of a "pending" match) never reads past the
+ * end.
+ */
+fun lurePageRows(lures: List<TeleportLureEntry>, page: Int): List<TeleportLureEntry> {
+    val count = lurePageCount(lures)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * LURE_PANEL_VISIBLE_LURES
+    val to = minOf(from + LURE_PANEL_VISIBLE_LURES, lures.size)
+    if (from >= lures.size) return emptyList()
+    return lures.subList(from, to)
+}
+
+/** One page back (step 217) — a no-op on the first page. */
+fun lurePageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 217) — a no-op on the last page. */
+fun lurePageDown(page: Int, lureCount: Int): Int {
+    val count = maxOf(
+        1,
+        (lureCount + LURE_PANEL_VISIBLE_LURES - 1) / LURE_PANEL_VISIBLE_LURES,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The lure list's title (step 217): "TELEPORT
+ * LURES", with the count and the page when there is
+ * more than one. Filtered, the count is matches
+ * against the whole list — "TELEPORT LURES (3/20)"
+ * — even at zero matches. The longest form,
+ * "TELEPORT LURES (20/20) (3/3)", is 28 chars,
+ * inside the 42-char title clip at 1024 wide.
+ */
+fun lureTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "TELEPORT LURES$count$paging"
+}
+
 /** Which lure view the panel shows — the lure list, or one lure. */
 enum class LurePanelMode {
     LIST,
@@ -76,6 +220,25 @@ data class LurePanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The teleport-lure filter query standing (step
+     * 217 — docs/M6-TELEPORT-LURE-FILTER.md): blank is
+     * no filter. Non-blank, [lures] / [listedCount]
+     * are the matches, FILTER draws lit, the title
+     * carries matches against [totalCount], and an
+     * empty match reads "NO MATCHES", never "NO
+     * LURES YET". List-only: the detail never passes
+     * it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 217) — [lures] is one page of them. */
+    val listedCount: Int = lures.size,
+    /** The whole list's count (step 217). */
+    val totalCount: Int = listedCount,
+    /** The list page shown (step 217). */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 217) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /** One hit of the lure list — a lure row (by visible index) or BACK. */
@@ -95,6 +258,23 @@ sealed interface LurePanelHit {
  * reads as lures, not threads.
  */
 object LurePanelLayout {
+    /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 217): the group-invite list's
+     * geometry (y 0.625, h 0.1016, x 0.0469 / 0.3594 /
+     * 0.6719, w 0.2812), clear of the rows above and of
+     * BACK below — the lure footer holds BACK centred
+     * and no SAVE, so the band is wholly free. The hit
+     * test does NOT cover them ([hitAt] rides the
+     * shared [ImPanelLayout.hitAt]) — the activity
+     * checks these rects first, before [hitAt], on the
+     * lure list only, the saveButton discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
@@ -312,9 +492,15 @@ fun renderTeleportLurePanelPixels(
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
     } else {
-        // Title, centred.
+        // Title, centred — count and page ride it
+        // (step 217), matches against total filtered.
         drawTextCentred(
-            pixels, width, height, "TELEPORT LURES", titleScale,
+            pixels, width, height,
+            lureTitle(
+                state.listedCount, state.listPage, state.listPageCount,
+                state.filterQuery, state.totalCount,
+            ),
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
@@ -329,7 +515,10 @@ fun renderTeleportLurePanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.lures.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO LURES YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO LURES YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -370,6 +559,40 @@ fun renderTeleportLurePanelPixels(
         }
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+        // FILTER / PREV / NEXT (step 217) — the free
+        // band's thirds, the group-invite list's
+        // geometry. FILTER lit while a query stands;
+        // PREV / NEXT dimmed past their end.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, tx, ty, tw, th, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+        }
+        drawBandButton(
+            LurePanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(), dimmed = false,
+        )
+        drawBandButton(LurePanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+        drawBandButton(
+            LurePanelLayout.nextButton, "NEXT",
+            lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

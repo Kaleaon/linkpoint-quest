@@ -939,7 +939,18 @@ import app.linkpoint.quest.xr.LurePanelHit
 import app.linkpoint.quest.xr.LurePanelLayout
 import app.linkpoint.quest.xr.LurePanelMode
 import app.linkpoint.quest.xr.LurePanelState
+import app.linkpoint.quest.xr.LURE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.LureFilterTap
+import app.linkpoint.quest.xr.lureFilter
+import app.linkpoint.quest.xr.lureFilterApply
+import app.linkpoint.quest.xr.lureFilterStatus
+import app.linkpoint.quest.xr.lureFilterTap
 import app.linkpoint.quest.xr.lureMessageToSend
+import app.linkpoint.quest.xr.lurePageCount
+import app.linkpoint.quest.xr.lurePageDown
+import app.linkpoint.quest.xr.lurePageRows
+import app.linkpoint.quest.xr.lurePageUp
+import app.linkpoint.quest.xr.lureTitle
 import app.linkpoint.quest.xr.LureSend
 import app.linkpoint.quest.xr.TeleportLureEntry
 import app.linkpoint.quest.xr.TELEPORT_REQUEST_MAX_ENTRIES
@@ -46983,6 +46994,137 @@ fun main(args: Array<String>) {
             row == second &&
             row?.form() == second.form() &&
             !filtered.contentEquals(whole)
+    }
+
+    // --- 271. M6, filter the teleport-lure list by
+    // sender, message or state, step 217
+    // (docs/M6-TELEPORT-LURE-FILTER.md): log keeps
+    // twenty but only first nine showed; FILTER narrows
+    // locally, list pages. State words safe substrings.
+    check("the lure filter matches sender, message or state word, order kept") {
+        fun entry(id: Long, from: String, text: String, answer: LureAnswerState) =
+            TeleportLureEntry(UUID(0, 2300L + id), UUID(0, 2400L + id), from, text, answer)
+        val pyn = entry(1, "Pyn", "join me", LureAnswerState.PENDING)
+        val sen = entry(2, "Sen", "hello cub", LureAnswerState.ACCEPTED)
+        val blank = entry(3, "Jorge", "", LureAnswerState.DECLINED)
+        val pyn2 = entry(4, "Pyn", "again please", LureAnswerState.PENDING)
+        val rows = listOf(pyn, sen, blank, pyn2)
+        lureFilter(rows, "") == rows &&
+            lureFilter(rows, "   ") == rows &&
+            lureFilter(rows, "pyn") == listOf(pyn, pyn2) &&
+            lureFilter(rows, " HELLO ") == listOf(sen) &&
+            lureFilter(rows, "jorge") == listOf(blank) &&
+            lureFilter(rows, "pending") == listOf(pyn, pyn2) &&
+            lureFilter(rows, "accepted") == listOf(sen) &&
+            lureFilter(rows, "accept") == listOf(sen) &&
+            lureFilter(rows, "declined") == listOf(blank) &&
+            lureFilter(rows, "pyn pending").isEmpty() &&
+            lureFilter(rows, "pyn join").isEmpty() &&
+            lureFilter(rows, "zzz").isEmpty()
+    }
+    check("the lure FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        lureFilterTap("") == LureFilterTap.OpenKeyboard &&
+            lureFilterTap("pyn") == LureFilterTap.Clear &&
+            lureFilterApply("  pyn ") == "pyn" &&
+            lureFilterApply("   ") == "" &&
+            lureFilterApply("x".repeat(80)).length == LURE_FILTER_MAX_LENGTH &&
+            lureFilterStatus("pyn", 3, 20) == "FILTER \"pyn\": 3 OF 20" &&
+            lureFilterStatus("", 20, 20) == ""
+    }
+    check("the lure band rects sit in the free thirds clear of BACK, and the shared hit test gains no arm") {
+        val filter = LurePanelLayout.filterButton
+        val prev = LurePanelLayout.prevButton
+        val next = LurePanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            LurePanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            LurePanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            LurePanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            LurePanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            LurePanelLayout.hitAt(0.5f, 0.8086f) == LurePanelHit.Back &&
+            LurePanelLayout.hitAt(0.5f, 0.12f) == LurePanelHit.LureRow(0) &&
+            LurePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.TELEPORT_LURE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TELEPORT_LURE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_LURE_FILTER) == "FILTER"
+    }
+    check("a filtered lure title carries matches of total, and NO MATCHES is not NO LURES YET") {
+        val noMatches = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LIST, lures = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val none = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LIST), 1024, 512,
+        )
+        val pyn = TeleportLureEntry(UUID(0, 2301), UUID(0, 2401), "Pyn", "hi")
+        val lit = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LIST, lures = listOf(pyn),
+                filterQuery = "pyn", listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LIST, lures = listOf(pyn),
+                listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        lureTitle(3, 0, 1, "pyn", 20) == "TELEPORT LURES (3/20)" &&
+            lureTitle(0, 0, 1, "zzz", 20) == "TELEPORT LURES (0/20)" &&
+            lureTitle(10, 1, 2, "pending", 20) == "TELEPORT LURES (10/20) (2/2)" &&
+            lureTitle(20, 2, 3) == "TELEPORT LURES (20) (3/3)" &&
+            lureTitle(0, 0, 1) == "TELEPORT LURES" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered lure paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            TeleportLureEntry(
+                UUID(0, 2500L + i), UUID(0, 2600L + i),
+                if (i % 2 == 0) "Pyn" else "Sen", "lure $i",
+            )
+        }
+        val filtered = lureFilter(rows, "pyn")
+        filtered.size == 10 &&
+            lurePageCount(filtered) == 2 &&
+            lurePageCount(rows) == 3 &&
+            lurePageCount(emptyList()) == 1 &&
+            lurePageRows(filtered, 0).first().text == "lure 2" &&
+            lurePageRows(filtered, 1).map { it.text } == listOf("lure 20") &&
+            lurePageRows(filtered, 0).getOrNull(1)?.text == "lure 4" &&
+            lurePageRows(rows, 2).map { it.text } == listOf("lure 19", "lure 20") &&
+            lurePageRows(filtered, 99).map { it.text } == listOf("lure 20") &&
+            lurePageRows(emptyList(), 0).isEmpty() &&
+            lurePageDown(0, filtered.size) == 1 &&
+            lurePageDown(1, filtered.size) == 1 &&
+            lurePageUp(1) == 0 &&
+            lurePageUp(0) == 0
+    }
+    check("a filtered lure row opens its own lure, and answering drops it from a pending match") {
+        val pyn = TeleportLureEntry(UUID(0, 2301), UUID(0, 2401), "Pyn", "hi there")
+        val sen = TeleportLureEntry(UUID(0, 2302), UUID(0, 2402), "Sen", "squeak hello")
+        val rows = lurePageRows(lureFilter(listOf(pyn, sen), "squeak"), 0)
+        val row = rows.single()
+        val detail = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LURE, lure = row), 1024, 512,
+        )
+        val list = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LIST, lures = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        val answered = row.copy(answer = LureAnswerState.ACCEPTED)
+        row.sessionId == sen.sessionId &&
+            lureFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
+            lureFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
+            !detail.contentEquals(list)
     }
 
     println()

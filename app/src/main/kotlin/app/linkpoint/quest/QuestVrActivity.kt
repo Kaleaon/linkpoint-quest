@@ -527,8 +527,17 @@ import app.linkpoint.quest.xr.renderObjectPayPanelPixels
 import app.linkpoint.quest.xr.validateObjectPay
 import app.linkpoint.quest.xr.LURE_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.LURE_OFFER_MESSAGE
-import app.linkpoint.quest.xr.LURE_PANEL_VISIBLE_LURES
+import app.linkpoint.quest.xr.LURE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.LureFilterTap
+import app.linkpoint.quest.xr.lureFilter
+import app.linkpoint.quest.xr.lureFilterApply
+import app.linkpoint.quest.xr.lureFilterStatus
+import app.linkpoint.quest.xr.lureFilterTap
 import app.linkpoint.quest.xr.lureMessageToSend
+import app.linkpoint.quest.xr.lurePageCount
+import app.linkpoint.quest.xr.lurePageDown
+import app.linkpoint.quest.xr.lurePageRows
+import app.linkpoint.quest.xr.lurePageUp
 import app.linkpoint.quest.xr.REQUEST_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS
 import app.linkpoint.quest.xr.requestMessageToSend
@@ -5007,6 +5016,22 @@ class QuestVrActivity : Activity() {
     private var lureStatusError: Boolean = false
 
     /**
+     * The teleport-lure filter query standing (step
+     * 217) — blank is no filter. Cleared on list open /
+     * BACK out of the list / panel close / fresh login;
+     * STANDS across a detail visit (the group-invite
+     * rule, step 214: answering happens in the detail,
+     * so a filtered queue is worked lure by lure, page
+     * clamped). Draft + cursor on TELEPORT_LURE_FILTER
+     * — not LURE_MESSAGE (the offer message, step 79).
+     * [lureFilterPage] pages nine rows at a time.
+     */
+    private var lureFilterQuery: String = ""
+    private var lureFilterDraft: String = ""
+    private var lureFilterCursor: Int = 0
+    private var lureFilterPage: Int = 0
+
+    /**
      * The last lure pixels rendered for the panel + the state
      * they were rendered from (M6, step 47) — loop-thread
      * only, the lure half of the teleport's cache above.
@@ -6883,6 +6908,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterDraft
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterDraft
                     LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterDraft
+                    LoginFormField.TELEPORT_LURE_FILTER -> lureFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6935,6 +6961,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterCursor
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterCursor
                     LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterCursor
+                    LoginFormField.TELEPORT_LURE_FILTER -> lureFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9273,12 +9300,24 @@ class QuestVrActivity : Activity() {
                     statusError = lureStatusError,
                 )
             } else {
+                // Filter narrows before paging (step 217),
+                // page clamped against the live log.
+                val allLures = lureLog.listedLures()
+                val filteredLures = lureFilter(allLures, lureFilterQuery)
+                lureFilterPage = lureFilterPage.coerceIn(
+                    0, lurePageCount(filteredLures) - 1,
+                )
                 LurePanelState(
                     mode = LurePanelMode.LIST,
-                    lures = lureLog.listedLures().take(LURE_PANEL_VISIBLE_LURES),
+                    lures = lurePageRows(filteredLures, lureFilterPage),
                     hover = hover,
                     status = lureStatus,
                     statusError = lureStatusError,
+                    filterQuery = lureFilterQuery,
+                    listedCount = filteredLures.size,
+                    totalCount = allLures.size,
+                    listPage = lureFilterPage,
+                    listPageCount = lurePageCount(filteredLures),
                 )
             }
             val cached = lastLurePixels
@@ -14297,9 +14336,9 @@ class QuestVrActivity : Activity() {
         }
         // The teleport-lure view (M6, step 47): the lure list,
         // or one lure's ACCEPT / DECLINE — the click goes to
-        // its hits instead, and never to the keyboard (the lure
-        // view has no composer, so no keyboard ever opens from
-        // it). A row opens that lure; BACK returns to the
+        // its hits instead, and to the keyboard only from the
+        // list's FILTER button (step 217). A row opens that
+        // lure; BACK returns to the
         // teleport view from the list or to the list from a
         // lure; an answer tap sends the answer and marks the
         // entry only after the send succeeds, so a failed send
@@ -14324,17 +14363,64 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 217) — list-only
+            // band thirds, checked before hitAt (shared
+            // ImPanelLayout test gains no arm).
+            if (LurePanelLayout.filterButton.contains(click.u, click.v)) {
+                when (lureFilterTap(lureFilterQuery)) {
+                    LureFilterTap.OpenKeyboard -> {
+                        lureFilterDraft = ""
+                        lureFilterCursor = 0
+                        this.keyboardField = LoginFormField.TELEPORT_LURE_FILTER
+                        keyboard.reset()
+                        lureStatus = "TYPE SENDER, MESSAGE OR STATE"
+                        lureStatusError = false
+                    }
+                    LureFilterTap.Clear -> {
+                        lureFilterQuery = ""
+                        lureFilterPage = 0
+                        lureStatus = ""
+                        lureStatusError = false
+                    }
+                }
+                return
+            }
+            if (LurePanelLayout.prevButton.contains(click.u, click.v)) {
+                lureFilterPage = lurePageUp(lureFilterPage)
+                return
+            }
+            if (LurePanelLayout.nextButton.contains(click.u, click.v)) {
+                val count = lureFilter(
+                    lureLog.listedLures(),
+                    lureFilterQuery,
+                ).size
+                lureFilterPage = lurePageDown(lureFilterPage, count)
+                return
+            }
             when (val hit = LurePanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 LurePanelHit.Back -> {
                     // BACK to the teleport view — the status
-                    // clears with the view.
+                    // and filter clear with the view (step 217).
                     lureOpen = false
                     lureSessionId = null
                     lureStatus = ""
+                    lureFilterQuery = ""
+                    lureFilterDraft = ""
+                    lureFilterCursor = 0
+                    lureFilterPage = 0
                 }
                 is LurePanelHit.LureRow -> {
-                    val lures = lureLog.listedLures().take(LURE_PANEL_VISIBLE_LURES)
+                    // Resolve against the FILTERED page
+                    // (step 217); query stands across the
+                    // detail visit.
+                    val lures = lurePageRows(
+                        lureFilter(
+                            lureLog.listedLures(),
+                            lureFilterQuery,
+                        ),
+                        lureFilterPage,
+                    )
                     val lure = lures.getOrNull(hit.index) ?: return
                     // Opening a lure marks nothing — only an
                     // answer clears the unanswered count, lure
@@ -14572,6 +14658,11 @@ class QuestVrActivity : Activity() {
                     lureSessionId = null
                     lureStatus = ""
                     lureStatusError = false
+                    // Fresh visit: whole list, first page (step 217).
+                    lureFilterQuery = ""
+                    lureFilterDraft = ""
+                    lureFilterCursor = 0
+                    lureFilterPage = 0
                 }
                 TeleportPanelItem.REQUESTS -> {
                     // The request view (M6, step 123) — the
@@ -15936,6 +16027,19 @@ class QuestVrActivity : Activity() {
                         )
                         historyStatusError = false
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_LURE_FILTER) {
+                        // DONE applies query (step 217): trimmed,
+                        // blank clears, page 0, status counts.
+                        lureFilterQuery = lureFilterApply(lureFilterDraft)
+                        lureFilterPage = 0
+                        val all = lureLog.listedLures()
+                        lureStatus = lureFilterStatus(
+                            lureFilterQuery,
+                            lureFilter(all, lureFilterQuery).size,
+                            all.size,
+                        )
+                        lureStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16638,6 +16742,12 @@ class QuestVrActivity : Activity() {
                         historyFilterCursor = result.cursor.coerceAtMost(historyFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_LURE_FILTER) {
+                        val result = applyKeyboardEdit(lureFilterDraft, lureFilterCursor, edit) ?: return
+                        lureFilterDraft = result.text.take(LURE_FILTER_MAX_LENGTH)
+                        lureFilterCursor = result.cursor.coerceAtMost(lureFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17063,6 +17173,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 216): keyboard opens from
                 // the history picker, never a form tap.
                 LoginFormField.TELEPORT_HISTORY_FILTER -> {}
+                // TELEPORT LURE FILTER unreachable here too
+                // (M6 step 217): keyboard opens from the
+                // lure-list view, never a form tap.
+                LoginFormField.TELEPORT_LURE_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25520,6 +25634,11 @@ class QuestVrActivity : Activity() {
         historyFilterQuery = ""
         historyFilterDraft = ""
         historyFilterCursor = 0
+        // Teleport-lure filter too (step 217).
+        lureFilterQuery = ""
+        lureFilterDraft = ""
+        lureFilterCursor = 0
+        lureFilterPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -28004,6 +28123,11 @@ class QuestVrActivity : Activity() {
                         lureSessionId = null
                         lureStatus = ""
                         lureStatusError = false
+                        // The lure filter too (step 217).
+                        lureFilterQuery = ""
+                        lureFilterDraft = ""
+                        lureFilterCursor = 0
+                        lureFilterPage = 0
                         // The request log goes with it (M6, step
                         // 123): same fresh-conversation rule — a
                         // request from the old region is not
@@ -28612,6 +28736,11 @@ class QuestVrActivity : Activity() {
                         groupInviteFilterDraft = ""
                         groupInviteFilterCursor = 0
                         groupInviteFilterPage = 0
+                        // Teleport-lure filter too (step 217).
+                        lureFilterQuery = ""
+                        lureFilterDraft = ""
+                        lureFilterCursor = 0
+                        lureFilterPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

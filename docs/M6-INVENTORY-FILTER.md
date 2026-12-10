@@ -82,10 +82,11 @@ views say SEARCH — no wire, no re-fetch.
   The toggle is the arms' idiom; prefill-and-edit is
   a later call if clearing to retype proves annoying
   on device.
-- No filter on other lists (friends, groups, mute
-  list) — this step is the inventory view only, after
-  the contents list in step 205. The same shape would
-  fit any of them if one runs long in practice.
+- No filter on other lists (friends, groups) — this
+  step is the inventory view only, after the contents
+  list in step 205. The mute list took the same shape
+  in step 207 (docs/M6-MUTE-FILTER.md); the same would
+  fit the rest if one runs long in practice.
 - The Asset Blacklist, per-account and persisted,
   only if Joe wants it (step-150 doc).
 
@@ -112,6 +113,6 @@ DELETE arm marking and confirming on a filtered row
 exactly as unfiltered.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: unlisted — the next genuinely workable M6 piece
-is the next run's call. Still owed: first run on a
+Next: the mute list took the same shape in step 207
+(docs/M6-MUTE-FILTER.md). Still owed: first run on a
 Quest.

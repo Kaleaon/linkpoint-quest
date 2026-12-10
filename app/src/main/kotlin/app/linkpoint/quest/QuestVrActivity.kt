@@ -252,13 +252,22 @@ import app.linkpoint.quest.xr.imThreadPageCount
 import app.linkpoint.quest.xr.imThreadPageDown
 import app.linkpoint.quest.xr.imThreadPageRows
 import app.linkpoint.quest.xr.imThreadPageUp
-import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
+import app.linkpoint.quest.xr.OFFER_LIST_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.OfferDetailHit
 import app.linkpoint.quest.xr.OfferDetailLayout
 import app.linkpoint.quest.xr.OfferPanelHit
 import app.linkpoint.quest.xr.OfferPanelLayout
 import app.linkpoint.quest.xr.OfferPanelMode
 import app.linkpoint.quest.xr.OfferPanelState
+import app.linkpoint.quest.xr.OfferFilterTap
+import app.linkpoint.quest.xr.offerFilter
+import app.linkpoint.quest.xr.offerFilterApply
+import app.linkpoint.quest.xr.offerFilterStatus
+import app.linkpoint.quest.xr.offerFilterTap
+import app.linkpoint.quest.xr.offerPageCount
+import app.linkpoint.quest.xr.offerPageDown
+import app.linkpoint.quest.xr.offerPageRows
+import app.linkpoint.quest.xr.offerPageUp
 import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
@@ -3763,6 +3772,31 @@ class QuestVrActivity : Activity() {
     private var offerStatusError: Boolean = false
 
     /**
+     * The offer-list filter query standing (step 212) —
+     * blank is no filter. Applied on the keyboard's
+     * DONE, cleared by a second FILTER tap or a blank
+     * DONE, and cleared on list open / BACK out of the
+     * list / panel close / fresh login, so a reopen
+     * starts on the whole list. It STANDS across a
+     * detail visit — the membership/mute rule (steps
+     * 207/209), not the IM/group one: answering happens
+     * in the detail, so the wearer works a filtered
+     * queue (every "pending" from one sender) offer by
+     * offer, BACK returning to the same narrowed list,
+     * its page clamped against the live log — an answer
+     * that drops its row out of a "pending" match never
+     * strands the page past the end. The draft + cursor
+     * are the keyboard's, on OFFER_LIST_FILTER, the
+     * group-list filter's shape. [offerListPage] is the
+     * page shown — the list pages nine rows at a time
+     * (step 212), filtered or not.
+     */
+    private var offerListFilterQuery: String = ""
+    private var offerListFilterDraft: String = ""
+    private var offerListFilterCursor: Int = 0
+    private var offerListPage: Int = 0
+
+    /**
      * The last object touch's send result (M6 step 23) —
      * "TOUCHED <localId> face <n>" or "NOT CONNECTED" — shown
      * on the status line's touch line; cleared on a fresh login.
@@ -6749,6 +6783,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterDraft
                     LoginFormField.IM_LIST_FILTER -> imListFilterDraft
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterDraft
+                    LoginFormField.OFFER_LIST_FILTER -> offerListFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6796,6 +6831,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterCursor
                     LoginFormField.IM_LIST_FILTER -> imListFilterCursor
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterCursor
+                    LoginFormField.OFFER_LIST_FILTER -> offerListFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -7105,12 +7141,28 @@ class QuestVrActivity : Activity() {
                     statusError = offerStatusError,
                 )
             } else {
+                // The filter (step 212) narrows the list
+                // before paging: rows, count and page
+                // count are the matches', the title
+                // carries matches against the whole, and
+                // an offer arriving (or answered) under a
+                // standing query is narrowed the same
+                // way, the page clamped against the live
+                // log.
+                val allOffers = offerLog.listedOffers()
+                val filteredOffers = offerFilter(allOffers, offerListFilterQuery)
+                offerListPage = offerListPage.coerceIn(0, offerPageCount(filteredOffers) - 1)
                 OfferPanelState(
                     mode = OfferPanelMode.LIST,
-                    offers = offerLog.listedOffers().take(OFFER_PANEL_VISIBLE_OFFERS),
+                    offers = offerPageRows(filteredOffers, offerListPage),
                     hover = hover,
                     status = offerStatus,
                     statusError = offerStatusError,
+                    filterQuery = offerListFilterQuery,
+                    listedCount = filteredOffers.size,
+                    totalCount = allOffers.size,
+                    listPage = offerListPage,
+                    listPageCount = offerPageCount(filteredOffers),
                 )
             }
             val cached = lastOfferPixels
@@ -9894,9 +9946,10 @@ class QuestVrActivity : Activity() {
         }
         // The offer view (M6 step 9): the offer list, or one
         // offer's ACCEPT / DECLINE — the click goes to its
-        // hits instead, and never to the keyboard (the offer
-        // view has no composer, so no keyboard ever opens from
-        // it). A row opens that offer; BACK returns to the chat
+        // hits instead, and to the keyboard only from the
+        // list's FILTER button (step 212; the detail has no
+        // composer, so no keyboard ever opens from it). A row
+        // opens that offer; BACK returns to the chat
         // view from the list or to the list from an offer; an
         // answer tap sends the answer and marks the entry only
         // after the send succeeds, so a failed send never reads
@@ -9919,6 +9972,54 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 212) — list-only:
+            // the free band's thirds, the group list's
+            // geometry, clear of SAVE / BACK in the footer
+            // below. The rects are checked before hitAt,
+            // which rides the shared ImPanelLayout hit
+            // test and must not gain new arms — the
+            // saveButton discipline.
+            if (OfferPanelLayout.filterButton.contains(click.u, click.v)) {
+                // FILTER (step 212): no query standing
+                // opens the keyboard on OFFER_LIST_FILTER
+                // (draft blank); a query standing clears
+                // on the tap, the arms' toggle — the
+                // whole list returns at page 0. DONE
+                // applies the typed query (blank clears
+                // the same way).
+                when (offerFilterTap(offerListFilterQuery)) {
+                    OfferFilterTap.OpenKeyboard -> {
+                        offerListFilterDraft = ""
+                        offerListFilterCursor = 0
+                        this.keyboardField = LoginFormField.OFFER_LIST_FILTER
+                        keyboard.reset()
+                        offerStatus = "TYPE NAME, ITEM OR STATE"
+                        offerStatusError = false
+                    }
+                    OfferFilterTap.Clear -> {
+                        offerListFilterQuery = ""
+                        offerListPage = 0
+                        offerStatus = ""
+                        offerStatusError = false
+                    }
+                }
+                return
+            }
+            if (OfferPanelLayout.prevButton.contains(click.u, click.v)) {
+                offerListPage = offerPageUp(offerListPage)
+                return
+            }
+            if (OfferPanelLayout.nextButton.contains(click.u, click.v)) {
+                // The filtered count (step 212): paging
+                // walks the matches, never the whole
+                // list behind the filter.
+                val count = offerFilter(
+                    offerLog.listedOffers(),
+                    offerListFilterQuery,
+                ).size
+                offerListPage = offerPageDown(offerListPage, count)
+                return
+            }
             // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
             // bottom-left of BACK — the activity checks the
             // rect first, before hitAt, on the list only (the
@@ -9926,6 +10027,9 @@ class QuestVrActivity : Activity() {
             // tap exports the whole offer log as a plain-text
             // file. The detail has no SAVE — the list is the
             // log's view, an entry having no lines beneath it.
+            // SAVE still exports the whole log while a filter
+            // stands (step 212) — the filter narrows the view,
+            // never the export.
             if (ImPanelLayout.saveButton.contains(click.u, click.v)) {
                 exportOfferLog()
                 return
@@ -9938,9 +10042,30 @@ class QuestVrActivity : Activity() {
                     offerOpen = false
                     offerSessionId = null
                     offerStatus = ""
+                    // The filter goes with the view (step
+                    // 212): a reopen starts on the whole
+                    // list.
+                    offerListFilterQuery = ""
+                    offerListFilterDraft = ""
+                    offerListFilterCursor = 0
+                    offerListPage = 0
                 }
                 is OfferPanelHit.OfferRow -> {
-                    val offers = offerLog.listedOffers().take(OFFER_PANEL_VISIBLE_OFFERS)
+                    // Resolve against the FILTERED page
+                    // (step 212): the row the wearer sees
+                    // is the offer that opens. The query
+                    // stands across the detail visit (the
+                    // membership/mute rule): BACK returns
+                    // to the same narrowed list, so a
+                    // filtered queue is worked offer by
+                    // offer without retyping.
+                    val offers = offerPageRows(
+                        offerFilter(
+                            offerLog.listedOffers(),
+                            offerListFilterQuery,
+                        ),
+                        offerListPage,
+                    )
                     val offer = offers.getOrNull(hit.index) ?: return
                     // Opening an offer marks nothing — only an
                     // answer clears the unanswered count, offer
@@ -14592,6 +14717,12 @@ class QuestVrActivity : Activity() {
                     offerOpen = true
                     offerSessionId = null
                     offerStatus = ""
+                    // A fresh visit starts on the whole
+                    // list, first page (step 212).
+                    offerListFilterQuery = ""
+                    offerListFilterDraft = ""
+                    offerListFilterCursor = 0
+                    offerListPage = 0
                 }
                 ChatPanelItem.FRIENDS -> {
                     // The friend-request list (M6 step 11) — the
@@ -15393,6 +15524,27 @@ class QuestVrActivity : Activity() {
                         )
                         groupStatusError = false
                     }
+                    if (keyboardField == LoginFormField.OFFER_LIST_FILTER) {
+                        // DONE on the offer-list-filter
+                        // keyboard returns to the offer
+                        // list with the query applied (step
+                        // 212): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole list — a narrowed list
+                        // never reads as the whole offer
+                        // log.
+                        offerListFilterQuery = offerFilterApply(offerListFilterDraft)
+                        offerListPage = 0
+                        val all = offerLog.listedOffers()
+                        offerStatus = offerFilterStatus(
+                            offerListFilterQuery,
+                            offerFilter(all, offerListFilterQuery).size,
+                            all.size,
+                        )
+                        offerStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16055,6 +16207,22 @@ class QuestVrActivity : Activity() {
                         groupListFilterCursor = result.cursor.coerceAtMost(groupListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.OFFER_LIST_FILTER) {
+                        // The offer-list-filter draft is the
+                        // same, on the OFFER_LIST_FILTER
+                        // field (step 212): the edit applies
+                        // here, on the loop thread, and the
+                        // next frame's pixels show it. DONE
+                        // returns to the offer list, not
+                        // the form. The draft is trimmed to
+                        // the longest entry name as it is
+                        // typed, so the query the wearer
+                        // sees is the query that filters.
+                        val result = applyKeyboardEdit(offerListFilterDraft, offerListFilterCursor, edit) ?: return
+                        offerListFilterDraft = result.text.take(OFFER_LIST_FILTER_MAX_LENGTH)
+                        offerListFilterCursor = result.cursor.coerceAtMost(offerListFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16458,6 +16626,12 @@ class QuestVrActivity : Activity() {
                 // from the session-list view, never from a
                 // form tap.
                 LoginFormField.GROUP_LIST_FILTER -> {}
+                // OFFER LIST FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT
+                // (M6 step 212): the keyboard opens on it
+                // from the offer-list view, never from a
+                // form tap.
+                LoginFormField.OFFER_LIST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24886,6 +25060,13 @@ class QuestVrActivity : Activity() {
         groupListFilterDraft = ""
         groupListFilterCursor = 0
         groupListPage = 0
+        // The offer-list filter goes with it too (step
+        // 212): a query never stands while the panel is
+        // down.
+        offerListFilterQuery = ""
+        offerListFilterDraft = ""
+        offerListFilterCursor = 0
+        offerListPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -27947,6 +28128,14 @@ class QuestVrActivity : Activity() {
                         groupListFilterDraft = ""
                         groupListFilterCursor = 0
                         groupListPage = 0
+                        // The offer-list filter goes with it
+                        // too (step 212): a query from the
+                        // old account's offers never
+                        // narrows the new one's.
+                        offerListFilterQuery = ""
+                        offerListFilterDraft = ""
+                        offerListFilterCursor = 0
+                        offerListPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

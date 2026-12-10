@@ -47,6 +47,163 @@ import kotlin.math.max
 /** How many offers the list shows — the newest ones, latest first. */
 const val OFFER_PANEL_VISIBLE_OFFERS: Int = 9
 
+/**
+ * The longest offer-list-filter query the keyboard takes
+ * (step 212 — docs/M6-OFFER-FILTER.md): the longest entry
+ * name, the group-list filter's cap — a query longer than
+ * any sender or item name could still match nothing the
+ * row shows, but the cap keeps the draft one name long
+ * like every other filter, so it is trimmed to it as it
+ * is typed.
+ */
+const val OFFER_LIST_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The offers narrowed to [query] (step 212): the log
+ * caps at twenty ([OFFER_MAX_ENTRIES]) but until this
+ * step only the first nine showed at all, so offer ten
+ * onward could not be opened from VR. A blank query is
+ * the identity — the whole list, [listedOffers]' order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the sender's
+ * display name OR the item's name (the row's own text —
+ * [InventoryOfferEntry.displayText], so a nameless offer
+ * matches the asset-type label the row shows in its
+ * place) OR the asset-type label ("Texture", "Object",
+ * ... — find every texture whoever sent it, named or
+ * not) OR the answer-state word (PENDING / ACCEPTED /
+ * DECLINED, the detail's STATUS word). Each haystack is
+ * checked alone, never concatenated, so a query cannot
+ * match across a boundary. The state words are safe as
+ * substrings — none of PENDING / ACCEPTED / DECLINED
+ * sits inside another, unlike the IM/group lists'
+ * read/unread pair (steps 210/211), so "pending" can
+ * never match an answered row nor "accepted" a declined
+ * one; a sender or item literally carrying one of those
+ * words matches on its own text, the same honesty every
+ * substring filter here carries. Order preserved.
+ * Purely local: no wire, no re-fetch, and an offer
+ * arriving under a standing query is narrowed the same
+ * way.
+ */
+fun offerFilter(offers: List<InventoryOfferEntry>, query: String): List<InventoryOfferEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return offers
+    return offers.filter { offer ->
+        offer.fromName.contains(needle, ignoreCase = true) ||
+            offer.displayText().contains(needle, ignoreCase = true) ||
+            offer.assetTypeLabel.contains(needle, ignoreCase = true) ||
+            offer.answer.name.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 212). */
+sealed interface OfferFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : OfferFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : OfferFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 212): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([offerFilterApply]).
+ */
+fun offerFilterTap(query: String): OfferFilterTap =
+    if (query.isBlank()) OfferFilterTap.OpenKeyboard else OfferFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 212): the
+ * draft trimmed, capped at [OFFER_LIST_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun offerFilterApply(draft: String): String =
+    draft.trim().take(OFFER_LIST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 212) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the whole
+ * offer log; a blank query (the clear) reads empty,
+ * the arms' disarm shape. The title carries the
+ * standing count pair while the query stands.
+ */
+fun offerFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) offer list runs to
+ * (step 212) — nine rows a page, at least one page
+ * even when the list holds nobody, the group list's
+ * shape. The list pages now, filtered or not: until
+ * this step only the first nine offers showed at all,
+ * though the log keeps twenty.
+ */
+fun offerPageCount(offers: List<InventoryOfferEntry>): Int {
+    val count = (offers.size + OFFER_PANEL_VISIBLE_OFFERS - 1) / OFFER_PANEL_VISIBLE_OFFERS
+    return maxOf(count, 1)
+}
+
+/**
+ * The offers on one page (step 212) — the page clamped
+ * into range, so a stale page (a filter that narrowed
+ * the list, an answer that dropped a row out of a
+ * "pending" match) never reads past the end. The order
+ * is [listedOffers]' own: latest first, then
+ * newest-created first.
+ */
+fun offerPageRows(offers: List<InventoryOfferEntry>, page: Int): List<InventoryOfferEntry> {
+    val count = offerPageCount(offers)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * OFFER_PANEL_VISIBLE_OFFERS
+    val to = minOf(from + OFFER_PANEL_VISIBLE_OFFERS, offers.size)
+    if (from >= offers.size) return emptyList()
+    return offers.subList(from, to)
+}
+
+/** One page back (step 212) — a no-op on the first page. */
+fun offerPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 212) — a no-op on the last page. */
+fun offerPageDown(page: Int, offerCount: Int): Int {
+    val count = maxOf(
+        1,
+        (offerCount + OFFER_PANEL_VISIBLE_OFFERS - 1) / OFFER_PANEL_VISIBLE_OFFERS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The offer list's title (step 212): "OFFERS", with
+ * the count and the page when there is more than one,
+ * so a long list never reads as one page. Filtered,
+ * the count is matches against the whole list —
+ * "OFFERS (3/20)" — even at zero matches, so the title
+ * never lets a narrowed list read as the whole set.
+ */
+fun offerTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "OFFERS$count$paging"
+}
+
 /** Which offer view the panel shows — the offer list, or one offer. */
 enum class OfferPanelMode {
     LIST,
@@ -70,6 +227,26 @@ data class OfferPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The offer-list filter query standing (step 212 —
+     * docs/M6-OFFER-FILTER.md): blank is no filter — the
+     * whole list, FILTER unlit. Non-blank, [offers] /
+     * [listedCount] are the matches, the FILTER button
+     * draws lit, the title carries matches against
+     * [totalCount], and an empty match reads "NO
+     * MATCHES", never "NO OFFERS YET" — the list is not
+     * empty, the query just found nothing. List-only:
+     * the detail never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 212) — [offers] is one page of them; the whole list's count unfiltered. */
+    val listedCount: Int = offers.size,
+    /** The whole offer list's count (step 212) — equal to [listedCount] unfiltered; SAVE dims on this, never on the page. */
+    val totalCount: Int = listedCount,
+    /** The list page shown (step 212) — the list pages nine rows at a time, filtered or not. */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 212) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /**
@@ -107,6 +284,27 @@ sealed interface OfferPanelHit {
  * reads as offers, not threads.
  */
 object OfferPanelLayout {
+    /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 212): the list's footer holds SAVE
+     * (step 174, bottom-left of BACK) and BACK, and its
+     * title row is free, but the band thirds keep the
+     * one geometry the group list's filter already uses
+     * (y 0.625, h 0.1016, x 0.0469 / 0.3594 / 0.6719, w
+     * 0.2812) — clear of the rows above and of SAVE /
+     * BACK below, and the title keeps its centre for
+     * its count and page. The hit test does NOT cover
+     * them ([hitAt] rides the shared [ImPanelLayout.
+     * hitAt], whose other panels would need new arms)
+     * — the activity checks these rects first, before
+     * [hitAt], on the offer list only, the saveButton
+     * discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
@@ -309,9 +507,16 @@ fun renderOfferPanelPixels(
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
     } else {
-        // Title, centred.
+        // Title, centred — the count and page ride it
+        // (step 212), matches against total while
+        // filtered.
         drawTextCentred(
-            pixels, width, height, "OFFERS", titleScale,
+            pixels, width, height,
+            offerTitle(
+                state.listedCount, state.listPage, state.listPageCount,
+                state.filterQuery, state.totalCount,
+            ),
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
@@ -325,8 +530,15 @@ fun renderOfferPanelPixels(
         )
         val linePitch = pxScale(14, height) * 2
         if (state.offers.isEmpty()) {
+            // An empty match is not an empty list (step
+            // 212): "NO MATCHES" while a query stands
+            // over a non-empty list, "NO OFFERS YET"
+            // only when the list holds nobody at all.
             drawTextCentred(
-                pixels, width, height, "NO OFFERS YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO OFFERS YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -372,6 +584,10 @@ fun renderOfferPanelPixels(
         // bottom-left of BACK, the chat view's SAVE fill rule —
         // dimmed (BUTTON_FILL_BUSY) while the log is empty, the
         // button's own guard, teal while there is a log to save.
+        // The guard reads the whole log's count (step 212),
+        // never the page: a filter with no matches still has a
+        // log to save, and SAVE exports the whole log, not the
+        // matches.
         val (sx, sy, sw, sh) = intArrayOf(
             (ImPanelLayout.saveButton.x * width).toInt(),
             (ImPanelLayout.saveButton.y * height).toInt(),
@@ -380,7 +596,7 @@ fun renderOfferPanelPixels(
         )
         val saveHovered = state.hover?.let { ImPanelLayout.saveButton.contains(it.u, it.v) } ?: false
         val saveFill = when {
-            state.offers.isEmpty() -> BUTTON_FILL_BUSY
+            state.totalCount == 0 -> BUTTON_FILL_BUSY
             saveHovered -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
@@ -390,6 +606,44 @@ fun renderOfferPanelPixels(
         }
         val saveY = sy + (sh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "SAVE", valueScale, sx + sw / 2, saveY, BUTTON_TEXT)
+
+        // FILTER / PREV / NEXT (step 212) — the free
+        // band's thirds, between the rows and the SAVE /
+        // BACK footer, the group list's geometry. FILTER
+        // draws lit while a query stands — the arms' lit
+        // shape, so the wearer sees the list is narrowed
+        // before paging it; a tap then clears the query.
+        // PREV / NEXT page the (filtered) rows and draw
+        // dimmed past their end, the group list's idiom.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, tx, ty, tw, th, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+        }
+        drawBandButton(
+            OfferPanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(), dimmed = false,
+        )
+        drawBandButton(OfferPanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+        drawBandButton(
+            OfferPanelLayout.nextButton, "NEXT",
+            lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

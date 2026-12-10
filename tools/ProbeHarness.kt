@@ -599,6 +599,17 @@ import app.linkpoint.quest.xr.OfferPanelMode
 import app.linkpoint.quest.xr.OfferPanelState
 import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.renderOfferPanelPixels
+import app.linkpoint.quest.xr.OFFER_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.OfferFilterTap
+import app.linkpoint.quest.xr.offerFilter
+import app.linkpoint.quest.xr.offerFilterApply
+import app.linkpoint.quest.xr.offerFilterStatus
+import app.linkpoint.quest.xr.offerFilterTap
+import app.linkpoint.quest.xr.offerPageCount
+import app.linkpoint.quest.xr.offerPageDown
+import app.linkpoint.quest.xr.offerPageRows
+import app.linkpoint.quest.xr.offerPageUp
+import app.linkpoint.quest.xr.offerTitle
 import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_XY
 import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_Z
 import app.linkpoint.quest.xr.TELEPORT_HISTORY_CAP
@@ -46249,6 +46260,159 @@ fun main(args: Array<String>) {
             row.unread == 0 &&
             titans.unread == 2 &&
             !session.contentEquals(list)
+    }
+
+    // --- 266. M6, filter the inventory-offer list by
+    // sender, item, type or state, step 212
+    // (docs/M6-OFFER-FILTER.md): the log keeps twenty
+    // offers but the list showed only its first nine at
+    // all; FILTER narrows it locally, no wire, and the
+    // list pages. Blank is the identity, a second FILTER
+    // tap (or a blank DONE) clears, the state words are
+    // safe substrings (none of PENDING / ACCEPTED /
+    // DECLINED sits inside another, unlike read/unread),
+    // and no match never reads as no offers yet.
+    check("the offer-list filter matches sender, item, type label or state word, order kept") {
+        fun entry(id: Long, from: String, text: String, assetType: Int, answer: OfferAnswerState) =
+            InventoryOfferEntry(
+                UUID(0, 400L + id), UUID(0, 500L + id), from, text,
+                assetType, UUID(0, 600L + id), false, ByteArray(0), answer,
+            )
+        val gift = entry(1, "Pyn", "a gift", 6, OfferAnswerState.PENDING)
+        val poster = entry(2, "Sen", "Door poster", 0, OfferAnswerState.ACCEPTED)
+        val nameless = entry(3, "Jorge", "", 0, OfferAnswerState.DECLINED)
+        val pack = entry(4, "Pyn", "texture pack", 8, OfferAnswerState.PENDING)
+        val rows = listOf(gift, poster, nameless, pack)
+        offerFilter(rows, "") == rows &&
+            offerFilter(rows, "   ") == rows &&
+            offerFilter(rows, "pyn") == listOf(gift, pack) &&
+            offerFilter(rows, " GIFT ") == listOf(gift) &&
+            offerFilter(rows, "door") == listOf(poster) &&
+            offerFilter(rows, "texture") == listOf(poster, nameless, pack) &&
+            offerFilter(rows, "object") == listOf(gift) &&
+            offerFilter(rows, "folder") == listOf(pack) &&
+            offerFilter(rows, "pending") == listOf(gift, pack) &&
+            offerFilter(rows, "accepted") == listOf(poster) &&
+            offerFilter(rows, "accept") == listOf(poster) &&
+            offerFilter(rows, "declined") == listOf(nameless) &&
+            offerFilter(rows, "pyn pending").isEmpty() &&
+            offerFilter(rows, "zzz").isEmpty()
+    }
+    check("the offer-list FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        offerFilterTap("") == OfferFilterTap.OpenKeyboard &&
+            offerFilterTap("pyn") == OfferFilterTap.Clear &&
+            offerFilterApply("  pyn ") == "pyn" &&
+            offerFilterApply("   ") == "" &&
+            offerFilterApply("x".repeat(80)).length == OFFER_LIST_FILTER_MAX_LENGTH &&
+            offerFilterStatus("pyn", 3, 20) == "FILTER \"pyn\": 3 OF 20" &&
+            offerFilterStatus("", 20, 20) == ""
+    }
+    check("the offer-list band rects sit in the free thirds clear of SAVE and BACK, and the shared hit test gains no arm") {
+        val filter = OfferPanelLayout.filterButton
+        val prev = OfferPanelLayout.prevButton
+        val next = OfferPanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            OfferPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            OfferPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            OfferPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            OfferPanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            ImPanelLayout.saveButton.contains(0.1641f, 0.8086f) &&
+            OfferPanelLayout.hitAt(0.5f, 0.8086f) == OfferPanelHit.Back &&
+            OfferPanelLayout.hitAt(0.5f, 0.12f) == OfferPanelHit.OfferRow(0) &&
+            OfferPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.OFFER_LIST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.OFFER_LIST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.OFFER_LIST_FILTER) == "FILTER"
+    }
+    check("a filtered offer-list title carries matches of total, and NO MATCHES is not NO OFFERS YET") {
+        val noMatches = renderOfferPanelPixels(
+            OfferPanelState(
+                mode = OfferPanelMode.LIST, offers = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val noOffers = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.LIST),
+            1024, 512,
+        )
+        val gift = InventoryOfferEntry(
+            UUID(0, 401), UUID(0, 501), "Pyn", "a gift",
+            6, UUID(0, 601), false, ByteArray(0),
+        )
+        val lit = renderOfferPanelPixels(
+            OfferPanelState(
+                mode = OfferPanelMode.LIST, offers = listOf(gift),
+                filterQuery = "pyn", listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderOfferPanelPixels(
+            OfferPanelState(
+                mode = OfferPanelMode.LIST, offers = listOf(gift),
+                listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        offerTitle(3, 0, 1, "pyn", 20) == "OFFERS (3/20)" &&
+            offerTitle(0, 0, 1, "zzz", 20) == "OFFERS (0/20)" &&
+            offerTitle(10, 1, 2, "pending", 20) == "OFFERS (10/20) (2/2)" &&
+            offerTitle(20, 2, 3) == "OFFERS (20) (3/3)" &&
+            offerTitle(0, 0, 1) == "OFFERS" &&
+            !noMatches.contentEquals(noOffers) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered offer-list paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            InventoryOfferEntry(
+                UUID(0, 700L + i), UUID(0, 800L + i),
+                if (i % 2 == 0) "Pyn" else "Sen", "gift $i",
+                6, UUID(0, 900L + i), false, ByteArray(0),
+            )
+        }
+        val filtered = offerFilter(rows, "pyn")
+        filtered.size == 10 &&
+            offerPageCount(filtered) == 2 &&
+            offerPageCount(rows) == 3 &&
+            offerPageCount(emptyList()) == 1 &&
+            offerPageRows(filtered, 0).first().text == "gift 2" &&
+            offerPageRows(filtered, 1).map { it.text } == listOf("gift 20") &&
+            offerPageRows(filtered, 0).getOrNull(1)?.text == "gift 4" &&
+            offerPageRows(rows, 2).map { it.text } == listOf("gift 19", "gift 20") &&
+            offerPageRows(filtered, 99).map { it.text } == listOf("gift 20") &&
+            offerPageRows(emptyList(), 0).isEmpty() &&
+            offerPageDown(0, filtered.size) == 1 &&
+            offerPageDown(1, filtered.size) == 1 &&
+            offerPageUp(1) == 0 &&
+            offerPageUp(0) == 0
+    }
+    check("a filtered offer row opens its own offer, and answering drops it from a pending match") {
+        val gift = InventoryOfferEntry(
+            UUID(0, 401), UUID(0, 501), "Pyn", "a gift",
+            6, UUID(0, 601), false, ByteArray(0),
+        )
+        val squeak = InventoryOfferEntry(
+            UUID(0, 402), UUID(0, 502), "Sen", "squeak toy",
+            6, UUID(0, 602), false, ByteArray(0),
+        )
+        val rows = offerPageRows(offerFilter(listOf(gift, squeak), "squeak"), 0)
+        val row = rows.single()
+        val detail = renderOfferPanelPixels(
+            OfferPanelState(mode = OfferPanelMode.OFFER, offer = row), 1024, 512,
+        )
+        val list = renderOfferPanelPixels(
+            OfferPanelState(
+                mode = OfferPanelMode.LIST, offers = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        val answered = row.copy(answer = OfferAnswerState.ACCEPTED)
+        row.sessionId == squeak.sessionId &&
+            offerFilter(listOf(gift, squeak), "pending") == listOf(gift, squeak) &&
+            offerFilter(listOf(gift, answered), "pending") == listOf(gift) &&
+            !detail.contentEquals(list)
     }
 
     println()

@@ -71,8 +71,7 @@ grep -c 'check("'.
   by design (step 199) — a move arm would need its own
   confirm shape.
 - A picked-row mark on the contents view after BACK from the
-  picker: the arm and pick stand, but the row does not read
-  "(COPY?)" the way the inventory row does; tapping any row
-  re-picks and reopens the picker, so nothing is stuck.
+  picker landed as step 201 (docs/M6-TASK-COPY-PICK-MARK.md):
+  the picked row reads "(COPY?)" the way the inventory row does.
 - The Asset Blacklist, per-account and persisted, only if Joe
   wants it (step-150 doc).

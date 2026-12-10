@@ -73,6 +73,7 @@ with all five section-258 checks passing; the third
 run was clean.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: unlisted — the next genuinely workable M6 piece
-is the next run's call. Still owed: first run on a
-Quest.
+Next: step 205, filter a contents list by name or
+type (docs/M6-TASK-FILTER.md) — paging was the only
+way to find an item in a long contents list. Still
+owed: first run on a Quest.

@@ -639,6 +639,19 @@ enum class LoginFormField {
      * narrows.
      */
     GROUP_ROLES_FILTER,
+    /**
+     * The group-titles-filter draft (M6 step 223)
+     * — the VR keyboard's field when it types the
+     * title-text/shown-mark query narrowing the
+     * group-titles picker. Same discipline as
+     * GROUP_ROLES_FILTER: no form rect, opened from
+     * the titles-picker view, never from a form
+     * tap. A separate field from ROLE_TITLE (step
+     * 75, the role's title edit) so the drafts
+     * never share state — filtering never retitles,
+     * and retitling never narrows.
+     */
+    GROUP_TITLES_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -789,6 +802,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_MEMBERS_FILTER -> "FILTER"
         LoginFormField.OBJECTS_FILTER -> "FILTER"
         LoginFormField.GROUP_ROLES_FILTER -> "FILTER"
+        LoginFormField.GROUP_TITLES_FILTER -> "FILTER"
     }
 
     /**
@@ -841,6 +855,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_MEMBERS_FILTER &&
                 it != LoginFormField.OBJECTS_FILTER &&
                 it != LoginFormField.GROUP_ROLES_FILTER &&
+                it != LoginFormField.GROUP_TITLES_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1085,6 +1100,11 @@ object LoginFormLayout {
         // opens on it from the roles-list view, M6
         // step 222).
         LoginFormField.GROUP_ROLES_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP TITLES FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard
+        // opens on it from the titles-picker view,
+        // M6 step 223).
+        LoginFormField.GROUP_TITLES_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

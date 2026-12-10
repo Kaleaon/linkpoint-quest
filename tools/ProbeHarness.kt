@@ -1549,6 +1549,12 @@ import app.linkpoint.quest.xr.groupTitlesTitle
 import app.linkpoint.quest.xr.renderGroupTitlePanelPixels
 import app.linkpoint.quest.xr.titlesPageCount
 import app.linkpoint.quest.xr.titlesPageRows
+import app.linkpoint.quest.xr.GROUP_TITLES_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupTitlesFilterTap
+import app.linkpoint.quest.xr.groupTitlesFilter
+import app.linkpoint.quest.xr.groupTitlesFilterApply
+import app.linkpoint.quest.xr.groupTitlesFilterStatus
+import app.linkpoint.quest.xr.groupTitlesFilterTap
 import app.linkpoint.quest.xr.renderImPanelPixels
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
@@ -36051,8 +36057,11 @@ fun main(args: Array<String>) {
         groupTitlesTitle("Furries of the Grid", 0, 1) == "TITLES FOR FURRIES OF THE GRID" &&
             groupTitlesTitle("Furries of the Grid", 1, 3) == "TITLES FOR FURRIES OF THE GRID (2/3)"
     }
-    check("GroupTitlePanelLayout hit-tests rows, footer buttons, and nothing else") {
-        GroupTitlePanelLayout.hitAt(0.5f, 0.12f) == GroupTitlePanelHit.Row(0) &&
+    check("GroupTitlePanelLayout hit-tests rows, footer buttons, FILTER, and nothing else") {
+        // Step 223 seated FILTER full width in the
+        // free band between the rows and the footer.
+        GroupTitlePanelLayout.hitAt(0.5f, 0.7071f) == GroupTitlePanelHit.Filter &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.12f) == GroupTitlePanelHit.Row(0) &&
             GroupTitlePanelLayout.hitAt(0.5f, 0.56f) == GroupTitlePanelHit.Row(8) &&
             GroupTitlePanelLayout.hitAt(0.5f, 0.8085f) == GroupTitlePanelHit.Back &&
             GroupTitlePanelLayout.hitAt(0.1641f, 0.8085f) == GroupTitlePanelHit.Prev &&
@@ -47853,6 +47862,144 @@ fun main(args: Array<String>) {
         )
         row.id == builders.id &&
             !detail.contentEquals(list)
+    }
+
+    // --- 277. M6, filter the group-titles picker by
+    // its displayed text, step 223
+    // (docs/M6-GROUP-TITLES-FILTER.md): the picker
+    // already paged nine a page but had no filter.
+    // The row shows the title or "(NO TITLE)" plus
+    // a " (TITLE)" mark while shown; each displayed
+    // piece is a haystack alone, the role id never
+    // is.
+    check("the group-titles filter matches title text, (NO TITLE) or the shown mark, order kept") {
+        val officer = GroupTitleRow("Officer", UUID(0, 3401), true)
+        val builder = GroupTitleRow("Builder", UUID(0, 3402))
+        val blank = GroupTitleRow("", UUID(0, 3403))
+        val rows = listOf(officer, builder, blank)
+        officer.rowLine() == "Officer (TITLE)" &&
+            blank.rowLine() == "(NO TITLE)" &&
+            groupTitlesFilter(rows, "") == rows &&
+            groupTitlesFilter(rows, "   ") == rows &&
+            groupTitlesFilter(rows, "officer") == listOf(officer) &&
+            groupTitlesFilter(rows, " BUILD ") == listOf(builder) &&
+            groupTitlesFilter(rows, "(NO TITLE)") == listOf(blank) &&
+            groupTitlesFilter(rows, "no title") == listOf(blank) &&
+            groupTitlesFilter(rows, "(TITLE)") == listOf(officer) &&
+            groupTitlesFilter(rows, "title") == listOf(officer, blank) &&
+            groupTitlesFilter(rows, "3401").isEmpty() &&
+            groupTitlesFilter(rows, "officer (title)").isEmpty() &&
+            groupTitlesFilter(rows, "zzz").isEmpty()
+    }
+    check("the group-titles FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        groupTitlesFilterTap("") == GroupTitlesFilterTap.OpenKeyboard &&
+            groupTitlesFilterTap("officer") == GroupTitlesFilterTap.Clear &&
+            groupTitlesFilterApply("  officer ") == "officer" &&
+            groupTitlesFilterApply("   ") == "" &&
+            groupTitlesFilterApply("x".repeat(80)).length ==
+                GROUP_TITLES_FILTER_MAX_LENGTH &&
+            groupTitlesFilterStatus("officer", 3, 20) == "FILTER \"officer\": 3 OF 20" &&
+            groupTitlesFilterStatus("", 20, 20) == ""
+    }
+    check("the group-titles FILTER holds the free band full width clear of rows and footer") {
+        val filter = GroupTitlePanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            GroupTitlePanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                GroupTitlePanelHit.Filter &&
+            GroupTitlePanelLayout.hitAt(0.1641f, 0.7071f) == GroupTitlePanelHit.Filter &&
+            GroupTitlePanelLayout.hitAt(0.836f, 0.7071f) == GroupTitlePanelHit.Filter &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.61f) == null &&
+            GroupTitlePanelLayout.hitAt(0.1641f, 0.8086f) == GroupTitlePanelHit.Prev &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.8086f) == GroupTitlePanelHit.Back &&
+            GroupTitlePanelLayout.hitAt(0.836f, 0.8086f) == GroupTitlePanelHit.Next &&
+            GroupTitlePanelLayout.hitAt(0.5f, 0.12f) == GroupTitlePanelHit.Row(0) &&
+            GroupTitlePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.GROUP_TITLES_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_TITLES_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_TITLES_FILTER) == "FILTER"
+    }
+    check("a filtered group-titles title carries matches of listed, and NO MATCHES is not NO TITLES YET") {
+        val noMatches = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", rows = emptyList(),
+                hasList = true, filterQuery = "zzz",
+                listedCount = 20, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = "Furries of the Grid", hasList = true), 1024, 512,
+        )
+        val loading = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", hasList = false,
+                filterQuery = "zzz", listedCount = 20, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val one = GroupTitleRow("Officer", UUID(0, 3401), true)
+        val lit = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", rows = listOf(one),
+                hasList = true, filterQuery = "officer",
+                listedCount = 20, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", rows = listOf(one),
+                hasList = true, listedCount = 20, matchedCount = 20,
+            ), 1024, 512,
+        )
+        groupTitlesTitle("Grid", 0, 1, "officer", 3, 12) == "TITLES FOR GRID (3/12)" &&
+            groupTitlesTitle("Grid", 0, 1, "zzz", 0, 12) == "TITLES FOR GRID (0/12)" &&
+            groupTitlesTitle("Grid", 28, 29, "officer", 255, 255) ==
+                "TITLES FOR GRID (255/255) (29/29)" &&
+            groupTitlesTitle("Grid", 28, 29, "officer", 255, 255).length <= 42 &&
+            groupTitlesTitle("Grid", 1, 3) == "TITLES FOR GRID (2/3)" &&
+            groupTitlesTitle("Grid", 0, 1) == "TITLES FOR GRID" &&
+            !noMatches.contentEquals(none) &&
+            !noMatches.contentEquals(loading) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered group-titles paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            GroupTitleRow(
+                if (i % 2 == 0) "Officers $i" else "Builders $i",
+                UUID(0, 3400L + i),
+            )
+        }
+        val filtered = groupTitlesFilter(rows, "officers")
+        filtered.size == 10 &&
+            titlesPageCount(filtered) == 2 &&
+            titlesPageCount(rows) == 3 &&
+            titlesPageCount(emptyList()) == 1 &&
+            titlesPageRows(filtered, 0).first().title == "Officers 2" &&
+            titlesPageRows(filtered, 1).map { it.title } == listOf("Officers 20") &&
+            titlesPageRows(filtered, 0).getOrNull(1)?.title == "Officers 4" &&
+            titlesPageRows(filtered, 99).map { it.title } == listOf("Officers 20") &&
+            titlesPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered group-titles row sets its own title") {
+        val officer = GroupTitleRow("Officer", UUID(0, 3401), true)
+        val builder = GroupTitleRow("Builder", UUID(0, 3402))
+        val rows = titlesPageRows(groupTitlesFilter(listOf(officer, builder), "builder"), 0)
+        val row = rows.single()
+        val list = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid", rows = rows,
+                hasList = true, filterQuery = "builder",
+                listedCount = 2, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(
+                groupName = "Furries of the Grid",
+                rows = listOf(officer, builder),
+                hasList = true, listedCount = 2, matchedCount = 2,
+            ), 1024, 512,
+        )
+        row.roleId == builder.roleId &&
+            !list.contentEquals(whole)
     }
 
     println()

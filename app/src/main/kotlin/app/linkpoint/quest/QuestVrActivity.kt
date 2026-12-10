@@ -968,6 +968,12 @@ import app.linkpoint.quest.xr.VrGroupTitles
 import app.linkpoint.quest.xr.renderGroupTitlePanelPixels
 import app.linkpoint.quest.xr.titlesPageCount
 import app.linkpoint.quest.xr.titlesPageRows
+import app.linkpoint.quest.xr.GROUP_TITLES_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupTitlesFilterTap
+import app.linkpoint.quest.xr.groupTitlesFilter
+import app.linkpoint.quest.xr.groupTitlesFilterApply
+import app.linkpoint.quest.xr.groupTitlesFilterStatus
+import app.linkpoint.quest.xr.groupTitlesFilterTap
 import app.linkpoint.quest.xr.GROUP_NOTICES_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GroupNoticesDetailHit
 import app.linkpoint.quest.xr.GroupNoticesDetailLayout
@@ -5659,6 +5665,24 @@ class QuestVrActivity : Activity() {
     private var titlesStatusError: Boolean = false
 
     /**
+     * The group-titles filter query standing (step
+     * 223) — blank is no filter. Cleared on picker
+     * open / BACK out of the picker / panel close /
+     * fresh login / the group leaving or leaving
+     * the membership under the view; STANDS across
+     * setting a title (the picker has no sub-visit —
+     * a row tap sets and stays), so a filtered
+     * picker is worked title by title, page
+     * clamped. Draft + cursor on
+     * GROUP_TITLES_FILTER — not ROLE_TITLE (the
+     * role's title edit, step 75). [titlesPage]
+     * pages the matches.
+     */
+    private var groupTitlesFilterQuery: String = ""
+    private var groupTitlesFilterDraft: String = ""
+    private var groupTitlesFilterCursor: Int = 0
+
+    /**
      * The role-delete arm (M6, step 73) — whether DELETE is
      * latched, and which group id + role id wait for their
      * confirming second tap. Loop-thread only, like the view
@@ -7037,6 +7061,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterDraft
                     LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
                     LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterDraft
+                    LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7095,6 +7120,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterCursor
                     LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
                     LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterCursor
+                    LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8091,19 +8117,30 @@ class QuestVrActivity : Activity() {
                 titlesGroupId = null
                 titlesPage = 0
                 titlesStatus = ""
+                groupTitlesFilterQuery = ""
+                groupTitlesFilterDraft = ""
+                groupTitlesFilterCursor = 0
             } else {
                 val listed = groupTitles.listedTitles(groupId)
-                val count = titlesPageCount(listed)
+                // Filter narrows before paging (step 223),
+                // page clamped against the live list and
+                // written back.
+                val filtered = groupTitlesFilter(listed, groupTitlesFilterQuery)
+                val count = titlesPageCount(filtered)
                 val page = titlesPage.coerceIn(0, count - 1)
+                titlesPage = page
                 val state = GroupTitlePanelState(
                     groupName = entry.displayName(),
-                    rows = titlesPageRows(listed, page),
+                    rows = titlesPageRows(filtered, page),
                     page = page,
                     pageCount = count,
                     hover = hover,
                     status = titlesStatus,
                     statusError = titlesStatusError,
                     hasList = groupTitles.hasList(groupId),
+                    filterQuery = groupTitlesFilterQuery,
+                    listedCount = listed.size,
+                    matchedCount = filtered.size,
                 )
                 val cached = lastGroupTitlesPixels
                 if (cached != null && lastGroupTitlesState == state) return cached
@@ -12790,8 +12827,31 @@ class QuestVrActivity : Activity() {
                 titlesGroupId = null
                 titlesPage = 0
                 titlesStatus = ""
+                groupTitlesFilterQuery = ""
+                groupTitlesFilterDraft = ""
+                groupTitlesFilterCursor = 0
             } else when (val hit = GroupTitlePanelLayout.hitAt(click.u, click.v)) {
                 null -> return
+                GroupTitlePanelHit.Filter -> {
+                    // FILTER (step 223): keyboard for a
+                    // query, or clear the standing one.
+                    when (groupTitlesFilterTap(groupTitlesFilterQuery)) {
+                        GroupTitlesFilterTap.OpenKeyboard -> {
+                            groupTitlesFilterDraft = ""
+                            groupTitlesFilterCursor = 0
+                            this.keyboardField = LoginFormField.GROUP_TITLES_FILTER
+                            keyboard.reset()
+                            titlesStatus = "TYPE TITLE OR (TITLE)"
+                            titlesStatusError = false
+                        }
+                        GroupTitlesFilterTap.Clear -> {
+                            groupTitlesFilterQuery = ""
+                            titlesPage = 0
+                            titlesStatus = ""
+                            titlesStatusError = false
+                        }
+                    }
+                }
                 GroupTitlePanelHit.Back -> {
                     // BACK to the membership detail — the page
                     // goes with it, so reopening starts at the
@@ -12802,17 +12862,32 @@ class QuestVrActivity : Activity() {
                     titlesGroupId = null
                     titlesPage = 0
                     titlesStatus = ""
+                    // The filter clears with the view too
+                    // (step 223).
+                    groupTitlesFilterQuery = ""
+                    groupTitlesFilterDraft = ""
+                    groupTitlesFilterCursor = 0
                 }
                 GroupTitlePanelHit.Prev -> {
                     if (titlesPage > 0) titlesPage--
                 }
                 GroupTitlePanelHit.Next -> {
-                    val listed = groupTitles.listedTitles(groupId)
+                    // NEXT walks the FILTERED pages (step 223).
+                    val listed = groupTitlesFilter(
+                        groupTitles.listedTitles(groupId),
+                        groupTitlesFilterQuery,
+                    )
                     val count = titlesPageCount(listed)
                     if (titlesPage < count - 1) titlesPage++
                 }
                 is GroupTitlePanelHit.Row -> {
-                    val listed = groupTitles.listedTitles(groupId)
+                    // Resolve against the FILTERED page
+                    // (step 223); query stands across
+                    // setting the title.
+                    val listed = groupTitlesFilter(
+                        groupTitles.listedTitles(groupId),
+                        groupTitlesFilterQuery,
+                    )
                     val rows = titlesPageRows(listed, titlesPage)
                     val row = rows.getOrNull(hit.index) ?: return
                     setGroupTitleFromPicker(groupId, row)
@@ -16547,6 +16622,22 @@ class QuestVrActivity : Activity() {
                         )
                         rolesStatusError = false
                     }
+                    if (keyboardField == LoginFormField.GROUP_TITLES_FILTER) {
+                        // DONE applies query (step 223): trimmed,
+                        // blank clears, page 0, status counts.
+                        groupTitlesFilterQuery =
+                            groupTitlesFilterApply(groupTitlesFilterDraft)
+                        titlesPage = 0
+                        val all = titlesGroupId?.let {
+                            groupTitles.listedTitles(it)
+                        } ?: emptyList()
+                        titlesStatus = groupTitlesFilterStatus(
+                            groupTitlesFilterQuery,
+                            groupTitlesFilter(all, groupTitlesFilterQuery).size,
+                            all.size,
+                        )
+                        titlesStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17305,6 +17396,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupRolesFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_TITLES_FILTER) {
+                        val result = applyKeyboardEdit(
+                            groupTitlesFilterDraft, groupTitlesFilterCursor, edit,
+                        ) ?: return
+                        groupTitlesFilterDraft =
+                            result.text.take(GROUP_TITLES_FILTER_MAX_LENGTH)
+                        groupTitlesFilterCursor =
+                            result.cursor.coerceAtMost(groupTitlesFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17754,6 +17855,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 222): keyboard opens from the
                 // roles-list view, never a form tap.
                 LoginFormField.GROUP_ROLES_FILTER -> {}
+                // GROUP TITLES FILTER unreachable here too
+                // (M6 step 223): keyboard opens from the
+                // titles-picker view, never a form tap.
+                LoginFormField.GROUP_TITLES_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -21437,6 +21542,10 @@ class QuestVrActivity : Activity() {
     private fun openGroupTitles(entry: MembershipEntry) {
         titlesGroupId = entry.id
         titlesPage = 0
+        // Fresh visit: whole list, first page (step 223).
+        groupTitlesFilterQuery = ""
+        groupTitlesFilterDraft = ""
+        groupTitlesFilterCursor = 0
         titlesStatus = ""
         titlesStatusError = false
         groupTitlesOpen = true
@@ -26615,6 +26724,10 @@ class QuestVrActivity : Activity() {
         groupTitlesOpen = false
         titlesGroupId = null
         titlesPage = 0
+        // The titles filter too (step 223).
+        groupTitlesFilterQuery = ""
+        groupTitlesFilterDraft = ""
+        groupTitlesFilterCursor = 0
         // The role's powers view goes with it too (M6, step
         // 71) — it opened over the role detail, and the panel
         // is down.
@@ -28925,6 +29038,9 @@ class QuestVrActivity : Activity() {
                         groupTitlesOpen = false
                         titlesGroupId = null
                         titlesPage = 0
+                        groupTitlesFilterQuery = ""
+                        groupTitlesFilterDraft = ""
+                        groupTitlesFilterCursor = 0
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -29394,6 +29510,10 @@ class QuestVrActivity : Activity() {
                         groupRolesFilterQuery = ""
                         groupRolesFilterDraft = ""
                         groupRolesFilterCursor = 0
+                        // Group-titles filter too (step 223).
+                        groupTitlesFilterQuery = ""
+                        groupTitlesFilterDraft = ""
+                        groupTitlesFilterCursor = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the
@@ -30664,6 +30784,9 @@ class QuestVrActivity : Activity() {
                                                 titlesGroupId = null
                                                 titlesPage = 0
                                                 titlesStatus = ""
+                                                groupTitlesFilterQuery = ""
+                                                groupTitlesFilterDraft = ""
+                                                groupTitlesFilterCursor = 0
                                             }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"

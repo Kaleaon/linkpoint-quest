@@ -29,6 +29,15 @@ import kotlin.math.max
  * the row is dim and the mark already says it is the
  * title, the offer detail's answered-button idiom.
  *
+ * FILTER (M6, step 223 — docs/M6-GROUP-TITLES-
+ * FILTER.md): the band between the rows and the
+ * footer was wholly free, so FILTER holds it full
+ * width, narrowing the picker by the displayed
+ * title text or the shown mark, lit while a query
+ * stands; the query stands across setting a
+ * title, so a filtered picker is worked title by
+ * title.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -54,6 +63,21 @@ data class GroupTitlePanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val hasList: Boolean = false,
+    /**
+     * The group-titles filter query standing (step
+     * 223 — docs/M6-GROUP-TITLES-FILTER.md): blank
+     * is no filter. Non-blank, [rows] is one page
+     * of the [matchedCount] matches against the
+     * [listedCount]-row listed list, FILTER draws
+     * lit, the title carries matches against the
+     * listed count, and an empty match reads "NO
+     * MATCHES", never "NO TITLES YET".
+     */
+    val filterQuery: String = "",
+    /** The listed list's count (step 223) — the whole picker list before filtering. */
+    val listedCount: Int = rows.size,
+    /** The matches' count (step 223) — [rows] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /** One hit of the title picker — a title row (by visible index) or a footer button. */
@@ -66,6 +90,8 @@ sealed interface GroupTitlePanelHit {
     object Next : GroupTitlePanelHit
     /** BACK — returns to the membership detail. */
     object Back : GroupTitlePanelHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 223). */
+    object Filter : GroupTitlePanelHit
 }
 
 /**
@@ -86,6 +112,17 @@ object GroupTitlePanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER — full width in the free band between the
+     * rows and the footer (M6, step 223): the rows end
+     * at y 0.586 and the footer sits at y 0.7656, so
+     * the band at y 0.6641..0.75 sits in the gap with
+     * room either side, wholly free before this step.
+     * This layout's hit test is the picker's own — no
+     * other panel or mode shares it — so the Filter
+     * arm changes nothing outside the picker.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The picker hit at a click's UV, or null when the click
@@ -98,6 +135,7 @@ object GroupTitlePanelLayout {
         if (backButton.contains(u, v)) return GroupTitlePanelHit.Back
         if (prevButton.contains(u, v)) return GroupTitlePanelHit.Prev
         if (nextButton.contains(u, v)) return GroupTitlePanelHit.Next
+        if (filterButton.contains(u, v)) return GroupTitlePanelHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupTitlePanelHit.Row(row)
     }
@@ -106,11 +144,27 @@ object GroupTitlePanelLayout {
 /**
  * The picker's title: whose titles these are, with the
  * page when there is more than one — so a long list never
- * reads as one page.
+ * reads as one page. Filtered (step 223), the count is
+ * matches against the listed list — "(3/12)", even at
+ * zero matches — before the page, so a filtered list
+ * never reads as the whole picker; the step-134 shape
+ * is kept unfiltered. The counts' longest realistic
+ * form, "(255/255) (29/29)", is 18 chars after the
+ * group name, inside the title's 42-character clip at
+ * 1024 wide for any group name that fit before.
  */
-fun groupTitlesTitle(groupName: String, page: Int, pageCount: Int): String {
+fun groupTitlesTitle(
+    groupName: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
     val base = "TITLES FOR ${groupName.uppercase()}"
-    return if (pageCount > 1) "$base (${page + 1}/$pageCount)" else base
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "$base$count$paging"
 }
 
 /**
@@ -150,7 +204,10 @@ fun renderGroupTitlePanelPixels(
 
     // Title, centred — with the page when there is more
     // than one, so a long list never reads as one page.
-    val title = groupTitlesTitle(state.groupName, state.page, state.pageCount)
+    val title = groupTitlesTitle(
+        state.groupName, state.page, state.pageCount,
+        state.filterQuery, state.matchedCount, state.listedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -174,7 +231,10 @@ fun renderGroupTitlePanelPixels(
         )
     } else if (state.rows.isEmpty()) {
         drawTextCentred(
-            pixels, width, height, "NO TITLES YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+            else "NO TITLES YET",
+            lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -216,6 +276,27 @@ fun renderGroupTitlePanelPixels(
     drawFooterButton(GroupTitlePanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(GroupTitlePanelLayout.backButton, "BACK", false)
     drawFooterButton(GroupTitlePanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // FILTER (M6, step 223): full width in the free
+    // band, lit while a query stands, so the wearer
+    // sees it without reading the status line; a
+    // hovered button wears the hover fill + outline.
+    val (fx, fy, fw, fh) = intArrayOf(
+        (GroupTitlePanelLayout.filterButton.x * width).toInt(),
+        (GroupTitlePanelLayout.filterButton.y * height).toInt(),
+        (GroupTitlePanelLayout.filterButton.w * width).toInt(),
+        (GroupTitlePanelLayout.filterButton.h * height).toInt(),
+    )
+    val filterHovered = state.hover?.let { GroupTitlePanelLayout.filterButton.contains(it.u, it.v) } ?: false
+    fillRect(
+        pixels, width, height, fx, fy, fw, fh,
+        if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+    )
+    if (filterHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val filterY = fy + (fh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

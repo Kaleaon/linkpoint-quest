@@ -52,6 +52,15 @@ import kotlin.math.max
  *   when the GroupTitleUpdate went out, and the grid's
  *   next reply confirms it.
  *
+ * FILTER (M6, step 223 — docs/M6-GROUP-TITLES-
+ * FILTER.md): the band y 0.6641 between the rows
+ * and the footer was wholly free, so FILTER holds
+ * it full width, narrowing the picker by the
+ * displayed title text or the shown mark, lit
+ * while a query stands; the query stands across
+ * setting a title, so a filtered picker is worked
+ * title by title.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -227,3 +236,79 @@ fun titlesPageRows(entries: List<GroupTitleRow>, page: Int): List<GroupTitleRow>
     if (from >= entries.size) return emptyList()
     return entries.subList(from, to)
 }
+
+/** The longest group-titles-filter query the keyboard takes (step 223 — docs/M6-GROUP-TITLES-FILTER.md): the longest entry name, the group-roles filter's cap. */
+const val GROUP_TITLES_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The group titles narrowed to [query] (step 223):
+ * the picker already pages nine rows a page (step
+ * 134) but had no filter, so finding one title in
+ * a 255-row list meant paging through all of it.
+ * A blank query is the identity — the whole list,
+ * the sorted order untouched. Otherwise the query
+ * is trimmed and matched case-insensitively as a
+ * substring of exactly what the row displays: the
+ * shown title text — the title itself, or
+ * "(NO TITLE)" for a blank one, the words the row
+ * prints in its place — OR the shown mark
+ * "(TITLE)", present only on the title currently
+ * shown, so "(TITLE)" narrows to that one row and
+ * "(NO TITLE)" to the blank choices. Each haystack
+ * is checked alone, never concatenated (the row
+ * line as a whole is not a haystack), so a query
+ * cannot match across the boundary between the
+ * title text and the mark. The role id is never a
+ * haystack. Order preserved. Purely local: no
+ * wire, no re-fetch, and a title arriving under a
+ * standing query is narrowed the same way.
+ */
+fun groupTitlesFilter(
+    titles: List<GroupTitleRow>,
+    query: String,
+): List<GroupTitleRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return titles
+    return titles.filter { row ->
+        row.title.ifBlank { "(NO TITLE)" }.contains(needle, ignoreCase = true) ||
+            (row.selected && "(TITLE)".contains(needle, ignoreCase = true))
+    }
+}
+
+/** What a tap on the FILTER button means (step 223). */
+sealed interface GroupTitlesFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupTitlesFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupTitlesFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 223): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([groupTitlesFilterApply]).
+ */
+fun groupTitlesFilterTap(query: String): GroupTitlesFilterTap =
+    if (query.isBlank()) GroupTitlesFilterTap.OpenKeyboard
+    else GroupTitlesFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 223): the
+ * draft trimmed, capped at
+ * [GROUP_TITLES_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun groupTitlesFilterApply(draft: String): String =
+    draft.trim().take(GROUP_TITLES_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 223)
+ * — the query and the match count against the whole
+ * listed list; a blank query (the clear) reads empty.
+ */
+fun groupTitlesFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

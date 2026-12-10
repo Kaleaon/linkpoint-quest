@@ -27,6 +27,7 @@ import app.linkpoint.core.model.MuteListCodec
 import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.model.PaymentValidationResult
 import app.linkpoint.core.model.PaymentValidator
+import app.linkpoint.core.model.PendingOffer
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -895,6 +896,9 @@ import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.isLandmarkItem
 import app.linkpoint.quest.xr.landmarkEntryOf
+import app.linkpoint.quest.xr.CALLING_CARD_ASSET_TYPE
+import app.linkpoint.quest.xr.callingCardPeerIdOf
+import app.linkpoint.quest.xr.isCallingCardItem
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TYPING_RESEND_INTERVAL_MS
 import app.linkpoint.quest.xr.TypingSendAction
@@ -42055,6 +42059,139 @@ fun main(args: Array<String>) {
             r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
             r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
             r?.uuid() == lmHome
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
+    // --- 233. M6, open a resident's profile from a calling
+    // card in the inventory view, step 179
+    // (docs/M6-CALLING-CARD.md): a tap on a calling-card
+    // row opens the step-46 profile for the resident the
+    // card names, instead of answering "NOT WEARABLE" —
+    // the one inventory kind the wear branches never
+    // claimed after the landmark. The card's asset id IS
+    // the resident: the item wraps the asset, and a
+    // calling card's asset is the avatar key (the SL
+    // wiki's open-from-card rule, Lumiya's profile flow
+    // reading the entry's assetUUID as the avatar id), so
+    // the tap needs no lookup — the profile request goes
+    // out for the asset id, and BACK returns to the
+    // inventory view underneath.
+    check("a calling-card row is a card and an object / notecard / script / landmark / texture / sound row is not") {
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", profilePeerId,
+        )
+        val chair = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            lmFolder, "Chair", 6, 6, "", null,
+        )
+        val note = InventoryItem(
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            lmFolder, "Card", 7, 7, "", null,
+        )
+        val script = InventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"),
+            lmFolder, "Greeter", 10, 0, "",
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+        )
+        val landmark = InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null)
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        val sound = InventoryItem(
+            UUID.fromString("88888888-8888-8888-8888-888888888888"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        CALLING_CARD_ASSET_TYPE == 2 && isCallingCardItem(card) &&
+            !isCallingCardItem(chair) && !isCallingCardItem(note) &&
+            !isCallingCardItem(script) && !isCallingCardItem(landmark) &&
+            !isCallingCardItem(texture) && !isCallingCardItem(sound)
+    }
+    check("the trunk's own label table agrees asset type 2 is a calling card") {
+        PendingOffer.assetTypeLabelFor(CALLING_CARD_ASSET_TYPE) == "Calling Card" &&
+            PendingOffer.assetTypeLabelFor(3) == "Landmark"
+    }
+    check("callingCardPeerIdOf carries the card's asset id, the resident") {
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", profilePeerId,
+        )
+        callingCardPeerIdOf(card) == profilePeerId
+    }
+    check("callingCardPeerIdOf carries the asset id, never the item id") {
+        val itemId = UUID.fromString("99999999-9999-9999-9999-999999999999")
+        val card = InventoryItem(itemId, lmFolder, "Pyn", 2, 2, "", profilePeerId)
+        val peer = callingCardPeerIdOf(card)
+        peer == profilePeerId && peer != itemId
+    }
+    check("a card with no asset id names nobody") {
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", null,
+        )
+        callingCardPeerIdOf(card) == null
+    }
+    check("a card with the zero asset id names nobody") {
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", UUID(0, 0),
+        )
+        callingCardPeerIdOf(card) == null
+    }
+    check("a non-card never yields a peer id, even with an asset id") {
+        val texture = InventoryItem(
+            lmTexture, lmFolder, "A texture", 0, 0, "",
+            UUID.fromString("77777777-7777-7777-7777-777777777777"),
+        )
+        callingCardPeerIdOf(texture) == null
+    }
+    check("two cards sharing a name keep their residents distinct") {
+        val first = callingCardPeerIdOf(
+            InventoryItem(
+                UUID.fromString("99999999-9999-9999-9999-999999999999"),
+                lmFolder, "Pyn", 2, 2, "", profilePeerId,
+            ),
+        )
+        val second = callingCardPeerIdOf(
+            InventoryItem(
+                UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+                lmFolder, "Pyn", 2, 2, "",
+                UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+            ),
+        )
+        first == profilePeerId && second != first && second != null
+    }
+    check("a card in a folder that is not the Calling Cards folder still opens its resident") {
+        val elsewhere = UUID.fromString("88888888-8888-8888-8888-888888888888")
+        val peer = callingCardPeerIdOf(
+            InventoryItem(
+                UUID.fromString("99999999-9999-9999-9999-999999999999"),
+                elsewhere, "Pyn", 2, 2, "", profilePeerId,
+            ),
+        )
+        peer == profilePeerId
+    }
+    check("a misfiled non-card in the Calling Cards folder never opens a profile") {
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        !isCallingCardItem(texture) && callingCardPeerIdOf(texture) == null
+    }
+    check("the peer id from a tapped card sends a reliable AvatarPropertiesRequest with that id") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", profilePeerId,
+        )
+        val peer = callingCardPeerIdOf(card)
+        val sent = peer?.let { rc.requestProfile(it) } ?: false
+        val msg = created[0].sent.firstOrNull { it.id == Msg.AvatarPropertiesRequest }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent &&
+            msg != null && msg.reliable && msg.body.size == 48 &&
+            r?.uuid() == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            r?.uuid() == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            r?.uuid() == profilePeerId && r?.remaining == 0
         rc.disconnect(); scope.cancel()
         ok
     }

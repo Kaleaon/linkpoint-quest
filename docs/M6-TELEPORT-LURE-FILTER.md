@@ -82,9 +82,10 @@ it from a pending match.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: the teleport-lure list now filters and
-pages. The teleport-request list is the same
+pages. The teleport-request list was the same
 first-nine shape (cap 20, nine visible, no
-paging) — the next genuinely workable M6 piece.
-Still owed: first run on a Quest; the Asset
+paging) — step 218 filtered it
+(docs/M6-TELEPORT-REQUEST-FILTER.md). Still
+owed: first run on a Quest; the Asset
 Blacklist, per-account and persisted, only if
 Joe wants it.

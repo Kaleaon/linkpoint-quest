@@ -422,6 +422,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
 import app.linkpoint.quest.xr.taskContentsPageCount
@@ -4166,14 +4167,60 @@ class QuestVrActivity : Activity() {
      * pixels provider's tick) and the main thread (the
      * backend's onFinished callback) share it without a
      * lock. The preview has no panel of its own: its
-     * status line rides the inventory view's
-     * [inventoryStatus], which stays loop-thread only —
+     * status line rides the view that started it — the
+     * inventory view's [inventoryStatus], or the contents
+     * view's [taskContentsStatus] when the tap came from
+     * an object's contents (M6 step 194) — through
+     * [soundPreviewStatus], which stays loop-thread only —
      * the callback flips only this state, and the tick
      * clears the line the next frame.
      */
     @Volatile
     var soundPreview: SoundPreviewState = SoundPreviewState.IDLE
         private set
+
+    /**
+     * Which view's status line the live sound preview
+     * writes to (M6 step 194 —
+     * docs/M6-TASK-SOUND-PREVIEW.md): true while the
+     * preview standing now was started from an object's
+     * contents view, false while it was started from the
+     * inventory view. [playSound] sets this before any
+     * status write, so it always names the view that
+     * started the preview standing now — or the last one,
+     * which is safe: the tick's finished-line clear after
+     * a stop is a no-op either way, because
+     * [stopSoundPreview] already cleared the sink's line.
+     * Loop-thread only, like the status lines themselves.
+     */
+    private var soundPreviewFromContents: Boolean = false
+
+    /**
+     * The status line the live sound preview writes to —
+     * the sink [soundPreviewFromContents] picks: the
+     * contents view's line while a contents-started
+     * preview stands, the inventory view's line
+     * otherwise. Every preview status write ([playSound],
+     * the pixels provider's fetch tick,
+     * [stopSoundPreview], the sound-off clear in
+     * [applyAudioSettings]) rides this pair, so a preview
+     * started from the contents never writes on the
+     * inventory view's line, and a preview started from
+     * the inventory never writes on the contents view's.
+     * The views themselves keep reading their own lines
+     * ([inventoryStatus] / [taskContentsStatus]) — this
+     * pair only routes the preview's writes.
+     */
+    private var soundPreviewStatus: String
+        get() = if (soundPreviewFromContents) taskContentsStatus else inventoryStatus
+        set(value) {
+            if (soundPreviewFromContents) taskContentsStatus = value else inventoryStatus = value
+        }
+    private var soundPreviewStatusError: Boolean
+        get() = if (soundPreviewFromContents) taskContentsStatusError else inventoryStatusError
+        set(value) {
+            if (soundPreviewFromContents) taskContentsStatusError = value else inventoryStatusError = value
+        }
 
     /**
      * Whether the panel shows the inventory view instead of
@@ -5372,9 +5419,9 @@ class QuestVrActivity : Activity() {
             // starts it at volume 0 while sound is off.
             soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
             soundPreview = soundPreview.withStopped()
-            if (inventoryStatus.startsWith("PLAYING ") || inventoryStatus == "LOADING...") {
-                inventoryStatus = ""
-                inventoryStatusError = false
+            if (soundPreviewStatus.startsWith("PLAYING ") || soundPreviewStatus == "LOADING...") {
+                soundPreviewStatus = ""
+                soundPreviewStatusError = false
             }
         }
     }
@@ -6252,8 +6299,8 @@ class QuestVrActivity : Activity() {
             val previewId = soundPreview.itemId
             if (previewId == null) {
                 soundPreview = soundPreview.withFailed()
-                inventoryStatus = soundPreview.statusLine()
-                inventoryStatusError = true
+                soundPreviewStatus = soundPreview.statusLine()
+                soundPreviewStatusError = true
             } else {
                 soundFetcher.request(previewId)
                 val sound = soundFetcher.peek(previewId)
@@ -6271,23 +6318,23 @@ class QuestVrActivity : Activity() {
                     val volume = audioSettings.previewVolume()
                     soundBackend().play(SOUND_PREVIEW_CHANNEL, previewId, false, volume, volume)
                     soundPreview = soundPreview.withReady()
-                    inventoryStatus = soundPreview.statusLine()
-                    inventoryStatusError = false
+                    soundPreviewStatus = soundPreview.statusLine()
+                    soundPreviewStatusError = false
                 } else if (soundFetcher.failure(previewId) != null) {
                     soundPreview = soundPreview.withFailed()
-                    inventoryStatus = soundPreview.statusLine()
-                    inventoryStatusError = true
+                    soundPreviewStatus = soundPreview.statusLine()
+                    soundPreviewStatusError = true
                 } else if (regionConnect == null) {
                     soundPreview = soundPreview.withFailed()
-                    inventoryStatus = "NOT CONNECTED"
-                    inventoryStatusError = true
+                    soundPreviewStatus = "NOT CONNECTED"
+                    soundPreviewStatusError = true
                 }
             }
         } else if (soundPreview.phase == SoundPreviewPhase.IDLE &&
-            inventoryStatus.startsWith("PLAYING ")
+            soundPreviewStatus.startsWith("PLAYING ")
         ) {
-            inventoryStatus = ""
-            inventoryStatusError = false
+            soundPreviewStatus = ""
+            soundPreviewStatusError = false
         }
         if (captureOpen) {
             val caps = session.captureCapabilities
@@ -10151,15 +10198,20 @@ class QuestVrActivity : Activity() {
             // so it opens exactly like an inventory item — a
             // texture row opens the step-180 preview the same
             // way (step 193: the preview draws over the
-            // contents and its BACK falls back to it), and an
-            // unreadable row says so on the status line
-            // instead of opening a reader that has nothing
-            // to read. The readers sit above this branch in
-            // the dispatch too, so BACK from a reader falls
-            // back to the contents. A tap on a row slot past
-            // the list's end is no hit, never a page turn:
-            // the panel's hit test claims only the rows +
-            // footer.
+            // contents and its BACK falls back to it), a sound
+            // row plays the step-181 preview the same way
+            // (step 194: the preview has no panel, so its
+            // status line rides the contents view's own sink
+            // — playSound's fromContents — and BACK to the
+            // inspector leaves it playing, the inventory's
+            // folder-navigation rule), and an unreadable row
+            // says so on the status line instead of opening a
+            // reader that has nothing to read. The readers sit
+            // above this branch in the dispatch too, so BACK
+            // from a reader falls back to the contents. A tap
+            // on a row slot past the list's end is no hit,
+            // never a page turn: the panel's hit test claims
+            // only the rows + footer.
             when (val hit = TaskInventoryPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 TaskInventoryPanelHit.Prev -> {
@@ -10181,6 +10233,8 @@ class QuestVrActivity : Activity() {
                         // slot past the list's end; nothing to open.
                     } else if (isTaskTextureItem(item)) {
                         openTexturePreview(taskItemToInventoryItem(item))
+                    } else if (isTaskSoundItem(item)) {
+                        playSound(taskItemToInventoryItem(item), fromContents = true)
                     } else if (!isTaskItemReadable(item)) {
                         taskContentsStatus = "NOT READABLE"
                         taskContentsStatusError = false
@@ -20768,30 +20822,43 @@ class QuestVrActivity : Activity() {
     }
 
     /**
-     * Plays one sound from the inventory view (M6 step
-     * 181 — docs/M6-SOUND-PREVIEW.md), loop thread: the
-     * tap's decision from the pure model — a tap on the
-     * sound already playing stops it (the toggle), a tap
-     * on another sound re-targets, and a re-tap after a
-     * failure retries the fetch. The fetch itself rides
-     * the pixels provider's tick (the texture preview's
-     * shape): the fetcher dedups the request, so asking
-     * every frame costs nothing, and the sound starts
-     * the frame its bytes decode. The refusals land at
-     * once, the texture's idiom: no asset id, no region
-     * connect, and no ViewerAsset capability each read
-     * on the inventory view's status line, and the state
+     * Plays one sound from the inventory view — or from an
+     * object's contents view (M6 step 181 —
+     * docs/M6-SOUND-PREVIEW.md; the contents half is M6
+     * step 194 — docs/M6-TASK-SOUND-PREVIEW.md), loop
+     * thread: the tap's decision from the pure model — a
+     * tap on the sound already playing stops it (the
+     * toggle), a tap on another sound re-targets, and a
+     * re-tap after a failure retries the fetch. The fetch
+     * itself rides the pixels provider's tick (the texture
+     * preview's shape): the fetcher dedups the request, so
+     * asking every frame costs nothing, and the sound
+     * starts the frame its bytes decode. The refusals land
+     * at once, the texture's idiom: no asset id, no region
+     * connect, and no ViewerAsset capability each read on
+     * the starting view's status line, and the state
      * carries the failure so a re-tap retries it.
+     * [fromContents] names that starting view: true when
+     * the tap came from the contents view, so the line
+     * rides [soundPreviewStatus] there instead of the
+     * inventory view's — the flag is set before any
+     * status write, and the tick + the stop + the
+     * sound-off clear all ride the same sink.
      */
-    private fun playSound(item: InventoryItem) {
+    private fun playSound(item: InventoryItem, fromContents: Boolean = false) {
+        // The sink first (M6 step 194): every status write
+        // below rides soundPreviewStatus, which reads this
+        // flag — a contents-started preview never writes on
+        // the inventory view's line.
+        soundPreviewFromContents = fromContents
         // Sound off refuses the tap at once (M6 step 183) —
         // the NO ASSET ID / NOT CONNECTED idiom: the state
         // carries the failure so a re-tap retries it, and the
-        // line reads on the inventory view.
+        // line reads on the starting view.
         if (!audioSettings.soundOn) {
             soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
-            inventoryStatus = "SOUND OFF"
-            inventoryStatusError = true
+            soundPreviewStatus = "SOUND OFF"
+            soundPreviewStatusError = true
             return
         }
         when (val tap = soundPreview.tap(item)) {
@@ -20803,28 +20870,28 @@ class QuestVrActivity : Activity() {
                 // nothing.
                 soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
                 soundPreview = soundPreview.withStopped()
-                inventoryStatus = ""
-                inventoryStatusError = false
+                soundPreviewStatus = ""
+                soundPreviewStatusError = false
                 return
             }
             is SoundPreviewTap.Start -> {
                 val assetId = item.assetId
                 if (assetId == null) {
                     soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
-                    inventoryStatus = "NO ASSET ID"
-                    inventoryStatusError = true
+                    soundPreviewStatus = "NO ASSET ID"
+                    soundPreviewStatusError = true
                     return
                 }
                 val rc = regionConnect ?: run {
                     soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
-                    inventoryStatus = "NOT CONNECTED"
-                    inventoryStatusError = true
+                    soundPreviewStatus = "NOT CONNECTED"
+                    soundPreviewStatusError = true
                     return
                 }
                 if (rc.viewerAssetCapability == null) {
                     soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
-                    inventoryStatus = "NO VIEWERASSET CAPABILITY"
-                    inventoryStatusError = true
+                    soundPreviewStatus = "NO VIEWERASSET CAPABILITY"
+                    soundPreviewStatusError = true
                     return
                 }
                 // A different sound while one plays stops it
@@ -20837,8 +20904,8 @@ class QuestVrActivity : Activity() {
                 // does — so the stop rides every start).
                 soundBackend().stop(SOUND_PREVIEW_CHANNEL)
                 soundPreview = soundPreview.withLoading(item)
-                inventoryStatus = soundPreview.statusLine()
-                inventoryStatusError = false
+                soundPreviewStatus = soundPreview.statusLine()
+                soundPreviewStatusError = false
                 soundFetcher.request(assetId)
             }
         }
@@ -20852,21 +20919,24 @@ class QuestVrActivity : Activity() {
      * gone. The status line clears only when it still
      * reads the preview's own line — another action may
      * have overwritten it while the sound played, and a
-     * stop must not wipe that.
+     * stop must not wipe that — and it clears on the
+     * sink the preview started from (M6 step 194): the
+     * contents view's line for a contents-started
+     * preview, the inventory view's otherwise.
      */
     private fun stopSoundPreview() {
         if (!soundPreview.isActive && soundPreview.phase != SoundPreviewPhase.FAILED) return
         soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
         soundPreview = soundPreview.withStopped()
-        if (inventoryStatus == "LOADING..." ||
-            inventoryStatus.startsWith("PLAYING ") ||
-            inventoryStatus == "COULD NOT LOAD" ||
-            inventoryStatus == "NO ASSET ID" ||
-            inventoryStatus == "NOT CONNECTED" ||
-            inventoryStatus == "NO VIEWERASSET CAPABILITY"
+        if (soundPreviewStatus == "LOADING..." ||
+            soundPreviewStatus.startsWith("PLAYING ") ||
+            soundPreviewStatus == "COULD NOT LOAD" ||
+            soundPreviewStatus == "NO ASSET ID" ||
+            soundPreviewStatus == "NOT CONNECTED" ||
+            soundPreviewStatus == "NO VIEWERASSET CAPABILITY"
         ) {
-            inventoryStatus = ""
-            inventoryStatusError = false
+            soundPreviewStatus = ""
+            soundPreviewStatusError = false
         }
     }
 

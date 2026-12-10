@@ -773,6 +773,7 @@ import app.linkpoint.quest.xr.TaskInventoryPanelLayout
 import app.linkpoint.quest.xr.TaskInventoryPanelState
 import app.linkpoint.quest.xr.contentsTitle
 import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
 import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
 import app.linkpoint.quest.xr.taskContentsPageCount
@@ -44156,20 +44157,25 @@ fun main(args: Array<String>) {
             UUID.fromString("11111111-1111-1111-1111-111111111111"), UUID(0, 0), null,
             "Greeter", "", 10, 10,
         )
-        val soundItem = TaskInventoryItem(
+        // The dim example is an object now, not a sound: a
+        // sound row draws bright since step 194
+        // (docs/M6-TASK-SOUND-PREVIEW.md) — it plays the
+        // step-181 preview — while an object still answers
+        // "NOT READABLE".
+        val objectItem = TaskInventoryItem(
             UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID(0, 0), null,
-            "Chime", "", 1, 1,
+            "Crate", "", 6, 6,
         )
         val scriptPixels = renderTaskInventoryPanelPixels(
             TaskInventoryPanelState(items = listOf(scriptItem), listedCount = 1, hasList = true), 1024, 512,
         )
-        val soundPixels = renderTaskInventoryPanelPixels(
-            TaskInventoryPanelState(items = listOf(soundItem), listedCount = 1, hasList = true), 1024, 512,
+        val objectPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(objectItem), listedCount = 1, hasList = true), 1024, 512,
         )
         val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
         formCount(scriptPixels, 1024, lx, ly, lw, lh, 235, 240, 245) >
-            formCount(soundPixels, 1024, lx, ly, lw, lh, 235, 240, 245) &&
-            formCount(soundPixels, 1024, lx, ly, lw, lh, 203, 213, 225) >
+            formCount(objectPixels, 1024, lx, ly, lw, lh, 235, 240, 245) &&
+            formCount(objectPixels, 1024, lx, ly, lw, lh, 203, 213, 225) >
                 formCount(scriptPixels, 1024, lx, ly, lw, lh, 203, 213, 225)
     }
     check("the inspector CONTENTS hit reads Contents at the new rect's centre, and null while no record stands") {
@@ -44456,12 +44462,14 @@ fun main(args: Array<String>) {
     // bytes the inventory row would have), and BACK from the
     // preview falls back to the contents, which stayed open
     // underneath. The row draws bright now — it opens
-    // something — and the sound preview stays the later
-    // chunk: a sound row still answers "NOT READABLE". No
-    // new wire, no trunk file changed, so no SEAM entry is
-    // owed. The activity wiring (the dispatch branch, the
-    // BACK fall-back) is covered by the Android compile, not
-    // the harness — the harness owns the kind rule, the
+    // something — and the sound row draws bright too since
+    // step 194 (docs/M6-TASK-SOUND-PREVIEW.md): it plays
+    // the step-181 preview from the contents, its status
+    // line riding the contents view's own sink. No new wire,
+    // no trunk file changed, so no SEAM entry is owed. The
+    // activity wiring (the dispatch branch, the BACK
+    // fall-back) is covered by the Android compile, not the
+    // harness — the harness owns the kind rule, the
     // reader/preview split, the bridge, and the pixels.
     check("only a texture opens the preview from the contents") {
         val kinds = listOf(0 to true, 10 to false, 7 to false, 1 to false, 15 to false, 6 to false, 3 to false, 56 to false)
@@ -44479,8 +44487,8 @@ fun main(args: Array<String>) {
         val notecard = TaskInventoryItem(UUID(0, 7), UUID(0, 0), null, "Card", "", 7, 7)
         !isTaskItemReadable(texture) && isTaskItemReadable(script) && isTaskItemReadable(notecard)
     }
-    check("a contents row opens exactly for a reader kind or a texture") {
-        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to false, 15 to false, 6 to false, 3 to false, 56 to false)
+    check("a contents row opens exactly for a reader kind, a texture or a sound") {
+        val kinds = listOf(10 to true, 7 to true, 0 to true, 1 to true, 15 to false, 6 to false, 3 to false, 56 to false)
         kinds.all { (type, opens) ->
             taskContentsRowOpens(
                 TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
@@ -44499,7 +44507,7 @@ fun main(args: Array<String>) {
             mapped.name == "Brick" && mapped.assetType == 0 && mapped.invType == 0 &&
             isTextureItem(mapped)
     }
-    check("the contents panel draws a texture row bright now, and a sound row dim") {
+    check("the contents panel draws a texture row and a sound row bright now") {
         val textureItem = TaskInventoryItem(
             UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID(0, 0), null,
             "Brick", "", 0, 0,
@@ -44517,8 +44525,57 @@ fun main(args: Array<String>) {
         val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
         formCount(texturePixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
             formCount(texturePixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0 &&
-            formCount(soundPixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
-            formCount(soundPixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+            formCount(soundPixels, 1024, lx, ly, lw, lh, 235, 240, 245) > 0 &&
+            formCount(soundPixels, 1024, lx, ly, lw, lh, 203, 213, 225) == 0
+    }
+
+    // --- 248. M6, play a sound from the object's
+    // contents view, step 194 (docs/M6-TASK-SOUND-PREVIEW.md):
+    // the step-193 doc's named later chunk — a sound row in
+    // an object's contents answered "NOT READABLE", while
+    // the same sound in the inventory played since step
+    // 181. The tap now plays the step-181 preview from the
+    // contents (the bridge carries the task item's id +
+    // asset id across, so the preview fetches the same bytes
+    // the inventory row would have), and the preview's
+    // status line rides the contents view's own sink — the
+    // activity's soundPreviewStatus pair — because the
+    // fetch tick and the playSound refusals wrote the
+    // inventory view's line, which the contents view never
+    // shows. No new wire, no trunk file changed, so no SEAM
+    // entry is owed. The activity wiring (the dispatch arm,
+    // the sink routing in playSound / the tick /
+    // stopSoundPreview / the sound-off clear) is covered by
+    // the Android compile, not the harness — the harness
+    // owns the kind rule, the reader/preview split, and
+    // the bridge.
+    check("only a sound plays the preview from the contents") {
+        val kinds = listOf(1 to true, 0 to false, 10 to false, 7 to false, 15 to false, 6 to false, 3 to false, 56 to false)
+        kinds.all { (type, plays) ->
+            isTaskSoundItem(
+                TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
+            ) == plays
+        } && isTaskSoundItem(
+            TaskInventoryItem(UUID(0, 0), UUID(0, 0), null, "", "", 1, 1),
+        )
+    }
+    check("a sound is not readable — the preview is not a reader") {
+        val sound = TaskInventoryItem(UUID(0, 1), UUID(0, 0), null, "Chime", "", 1, 1)
+        val script = TaskInventoryItem(UUID(0, 10), UUID(0, 0), null, "Greeter", "", 10, 10)
+        val notecard = TaskInventoryItem(UUID(0, 7), UUID(0, 0), null, "Card", "", 7, 7)
+        !isTaskItemReadable(sound) && isTaskItemReadable(script) && isTaskItemReadable(notecard)
+    }
+    check("the bridge carries a sound's asset id to the preview, and the tap starts it") {
+        val task = TaskInventoryItem(
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            UUID.fromString("77777777-7777-7777-7777-777777777777"),
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+            "Chime", "A chime sound", 1, 1,
+        )
+        val mapped = taskItemToInventoryItem(task)
+        mapped.id == task.itemId && mapped.assetId == task.assetId &&
+            mapped.name == "Chime" && mapped.assetType == 1 && mapped.invType == 1 &&
+            isSoundItem(mapped) && SoundPreviewState.IDLE.tap(mapped) is SoundPreviewTap.Start
     }
 
     println()

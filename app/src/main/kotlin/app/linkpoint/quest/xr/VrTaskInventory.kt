@@ -27,9 +27,11 @@ import kotlin.math.max
  * itself — a tap on a script row reads the script in the
  * step-177 reader, a tap on a notecard row reads the card
  * in the step-176 reader, a tap on a texture row previews
- * the picture in the step-180 preview (step 193), and
- * every other kind answers "NOT READABLE" on the view's
- * status line instead of opening a reader it cannot fill.
+ * the picture in the step-180 preview (step 193), a tap
+ * on a sound row plays the sound in the step-181 preview
+ * (step 194), and every other kind answers "NOT READABLE"
+ * on the view's status line instead of opening a reader
+ * it cannot fill.
  *
  * The flow, all of it the trunk's wire (vendored
  * `Messages` builders + decodes + parser):
@@ -373,10 +375,12 @@ fun taskContentsRowLine(item: TaskInventoryItem): String =
  * Whether a tap on [item] opens a reader: a script opens
  * the step-177 reader, a notecard the step-176 reader.
  * A texture does not open a reader — it opens the
- * step-180 preview instead ([isTaskTextureItem]) — and
+ * step-180 preview instead ([isTaskTextureItem]) — and a
+ * sound does not open a reader either — it plays the
+ * step-181 preview instead ([isTaskSoundItem]) — and
  * every other kind answers "NOT READABLE" on the view's
- * status line: the sound preview is the later chunk, and
- * an object, a landmark or a setting has no reader to open.
+ * status line: an object, a landmark or a setting has no
+ * reader to open.
  */
 fun isTaskItemReadable(item: TaskInventoryItem): Boolean =
     item.isScript || item.isNotecard
@@ -395,14 +399,29 @@ fun isTaskTextureItem(item: TaskInventoryItem): Boolean =
     item.assetType == TEXTURE_ASSET_TYPE
 
 /**
+ * Whether a tap on [item] plays the sound preview — a
+ * sound, asset type 1, keyed on the asset type alone,
+ * never the folder: the step-181 rule, the same shape as
+ * [app.linkpoint.quest.xr.isSoundItem] for inventory
+ * items, so a misfiled sound inside an object plays
+ * exactly like one in the inventory. The preview needs
+ * only the asset id, which [taskItemToInventoryItem]
+ * carries across — and the status sink is the contents
+ * view's own ([isTaskSoundItem] is the kind rule; the
+ * activity owns which line the preview writes to).
+ */
+fun isTaskSoundItem(item: TaskInventoryItem): Boolean =
+    item.assetType == SOUND_ASSET_TYPE
+
+/**
  * Whether a tap on [item] opens anything at all: a reader
- * for a script or a notecard, the preview for a texture.
- * Every other kind answers "NOT READABLE" — the row draws
- * bright exactly while this is true, so the wearer sees
- * what opens before tapping.
+ * for a script or a notecard, the preview for a texture,
+ * the preview for a sound. Every other kind answers "NOT
+ * READABLE" — the row draws bright exactly while this is
+ * true, so the wearer sees what opens before tapping.
  */
 fun taskContentsRowOpens(item: TaskInventoryItem): Boolean =
-    isTaskItemReadable(item) || isTaskTextureItem(item)
+    isTaskItemReadable(item) || isTaskTextureItem(item) || isTaskSoundItem(item)
 
 /**
  * The inventory item the readers take, built from one

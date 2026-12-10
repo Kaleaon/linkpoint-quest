@@ -16,6 +16,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
@@ -287,6 +288,11 @@ import app.linkpoint.quest.xr.scriptPageCount
 import app.linkpoint.quest.xr.scriptPageDown
 import app.linkpoint.quest.xr.scriptPageRows
 import app.linkpoint.quest.xr.scriptPageUp
+import app.linkpoint.quest.xr.TexturePreviewPanelHit
+import app.linkpoint.quest.xr.TexturePreviewPanelLayout
+import app.linkpoint.quest.xr.TexturePreviewPanelState
+import app.linkpoint.quest.xr.isTextureItem
+import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendListPanelHit
 import app.linkpoint.quest.xr.FriendListPanelLayout
@@ -3828,6 +3834,73 @@ class QuestVrActivity : Activity() {
      */
     private var lastScriptPixels: ByteArray? = null
     private var lastScriptState: ScriptPanelState? = null
+
+    /**
+     * Whether the panel shows the texture preview instead of
+     * the inventory view (M6 step 180 —
+     * docs/M6-TEXTURE-PREVIEW.md) — one texture's picture,
+     * fitted into the list area. A sub-view of the inventory
+     * view, the notecard reader's shape: the inventory stays
+     * open underneath (the pixels provider checks this flag,
+     * the click dispatch too), and BACK from the preview
+     * returns to it. The three readers are mutually exclusive
+     * — opening one closes the other two — so the provider
+     * never has to choose between them. Volatile: the frame
+     * loop thread reads it (the pixels provider) while the
+     * loop thread writes it (a panel click, the inventory
+     * view's row tap) and the pixels provider writes the
+     * fetch result (the picture, the failure) into it.
+     */
+    @Volatile
+    var texturePreviewOpen: Boolean = false
+        private set
+
+    /**
+     * The texture the preview shows, or null when it is
+     * closed (M6 step 180) — loop-thread only, like
+     * [texturePreviewOpen]. The fetch rides the item's asset
+     * id through the trunk's [TextureFetcher]; a texture
+     * whose asset id is null never fetches, it fails at once
+     * with "NO ASSET ID".
+     */
+    @Volatile
+    var texturePreviewItem: InventoryItem? = null
+        private set
+
+    /**
+     * The decoded picture once the GetTexture fetch lands,
+     * or null while it is in flight or failed (M6 step
+     * 180) — written by the pixels provider's tick (the
+     * profile picture's shape), read by the loop thread
+     * (the same provider), one volatile swap, like the
+     * region scope's own merges.
+     */
+    @Volatile
+    var texturePreviewTexture: TextureData? = null
+        private set
+
+    /** Whether the GetTexture fetch is in flight (M6 step 180) — written by the pixels provider's tick, read by the loop thread. */
+    @Volatile
+    var texturePreviewLoading: Boolean = false
+        private set
+
+    /** Whether the GetTexture fetch failed (M6 step 180) — written by the pixels provider's tick, read by the loop thread. */
+    @Volatile
+    var texturePreviewFailed: Boolean = false
+        private set
+
+    /** The preview view's status line (M6 step 180) — loop-thread only, like the view flags above. */
+    private var texturePreviewStatus: String = ""
+    private var texturePreviewStatusError: Boolean = false
+
+    /**
+     * The last texture-preview pixels rendered for the panel
+     * + the state they were rendered from (M6 step 180) —
+     * loop-thread only, the texture-preview half of the
+     * inventory's cache above.
+     */
+    private var lastTexturePreviewPixels: ByteArray? = null
+    private var lastTexturePreviewState: TexturePreviewPanelState? = null
 
     /**
      * Whether the panel shows the inventory view instead of
@@ -7586,6 +7659,54 @@ class QuestVrActivity : Activity() {
             lastScriptState = state
             return pixels
         }
+        if (texturePreviewOpen) {
+            // The texture preview (M6 step 180): one
+            // texture's picture, fitted into the list area
+            // — the inventory view stays open underneath;
+            // BACK from the preview returns to it. The
+            // fetch tick rides here, the profile picture's
+            // shape: request once (the fetcher dedups),
+            // peek each frame, so the picture lands on the
+            // panel the frame it decodes — and a failed
+            // fetch reads "COULD NOT LOAD" at once instead
+            // of retrying every frame. A blank name reads
+            // "TEXTURE", never a blank title.
+            val previewAssetId = texturePreviewItem?.assetId
+            if (previewAssetId != null &&
+                texturePreviewTexture == null &&
+                !texturePreviewFailed
+            ) {
+                val fetcher = regionConnect?.textureFetcher
+                fetcher?.request(previewAssetId)
+                val decoded = fetcher?.peek(previewAssetId)
+                if (decoded != null) {
+                    texturePreviewTexture = decoded
+                    texturePreviewLoading = false
+                } else if (fetcher?.failure(previewAssetId) != null) {
+                    texturePreviewFailed = true
+                    texturePreviewLoading = false
+                    texturePreviewStatus = "COULD NOT LOAD"
+                    texturePreviewStatusError = true
+                }
+            }
+            val state = TexturePreviewPanelState(
+                title = texturePreviewItem?.name?.ifBlank { "Texture" } ?: "TEXTURE",
+                texture = texturePreviewTexture,
+                loading = texturePreviewLoading,
+                failed = texturePreviewFailed,
+                hover = hover,
+                status = texturePreviewStatus,
+                statusError = texturePreviewStatusError,
+            )
+            val cached = lastTexturePreviewPixels
+            if (cached != null && lastTexturePreviewState == state) return cached
+            val pixels = renderTexturePreviewPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastTexturePreviewPixels = pixels
+            lastTexturePreviewState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -9217,6 +9338,25 @@ class QuestVrActivity : Activity() {
                     scriptPage = 0
                     scriptStatus = ""
                     scriptStatusError = false
+                }
+            }
+            return
+        }
+        if (texturePreviewOpen && keyboardField == null) {
+            // The texture preview (M6 step 180): BACK
+            // returns to the inventory view. A tap on the
+            // picture itself is no hit, never a close: the
+            // preview's hit test claims only the footer.
+            when (val hit = TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                TexturePreviewPanelHit.Back -> {
+                    texturePreviewOpen = false
+                    texturePreviewItem = null
+                    texturePreviewTexture = null
+                    texturePreviewLoading = false
+                    texturePreviewFailed = false
+                    texturePreviewStatus = ""
+                    texturePreviewStatusError = false
                 }
             }
             return
@@ -19188,6 +19328,87 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one texture's picture in the preview (M6, step
+     * 180 — docs/M6-TEXTURE-PREVIEW.md): the [openNotecard]
+     * shape for textures, with the fetch riding the profile
+     * picture's tick instead of a ViewerAsset GET — the
+     * picture fetches over the region's GetTexture
+     * capability through the trunk's [TextureFetcher]
+     * (request once, peek each frame in the pixels
+     * provider), so the picture lands on the panel the
+     * frame it decodes. Opening at once with LOADING..., a
+     * null asset id failing at once ("NO ASSET ID"), a null
+     * region connect failing at once ("NOT CONNECTED"), a
+     * region with no GetTexture capability failing at once
+     * ("NO GETTEXTURE CAPABILITY" — the caps map stands by
+     * the time the wearer browses inventory, so a missing
+     * capability never lands later), and a failed fetch
+     * retrying on reopen, the profile idiom — no RETRY
+     * button. Opening a texture closes the notecard and
+     * script readers: the three readers share the inventory
+     * view, and only one reads at a time — the same fields
+     * the reader's own BACK handler clears.
+     */
+    private fun openTexturePreview(item: InventoryItem) {
+        // The notecard reader closes with it (M6, step
+        // 180): the three readers share the inventory view,
+        // and only one reads at a time — the same fields
+        // the reader's own BACK handler clears.
+        notecardOpen = false
+        notecardItem = null
+        notecardText = null
+        notecardLoading = false
+        notecardFailed = false
+        notecardPage = 0
+        notecardStatus = ""
+        notecardStatusError = false
+        // The script reader closes with it too (M6, step
+        // 180): the same shape, the same reason.
+        scriptOpen = false
+        scriptItem = null
+        scriptText = null
+        scriptLoading = false
+        scriptFailed = false
+        scriptPage = 0
+        scriptStatus = ""
+        scriptStatusError = false
+        texturePreviewItem = item
+        texturePreviewOpen = true
+        texturePreviewTexture = null
+        texturePreviewLoading = true
+        texturePreviewFailed = false
+        texturePreviewStatus = ""
+        texturePreviewStatusError = false
+        val assetId = item.assetId
+        if (assetId == null) {
+            texturePreviewLoading = false
+            texturePreviewFailed = true
+            texturePreviewStatus = "NO ASSET ID"
+            texturePreviewStatusError = true
+            return
+        }
+        val rc = regionConnect ?: run {
+            texturePreviewLoading = false
+            texturePreviewFailed = true
+            texturePreviewStatus = "NOT CONNECTED"
+            texturePreviewStatusError = true
+            return
+        }
+        if (rc.textureCapability == null) {
+            texturePreviewLoading = false
+            texturePreviewFailed = true
+            texturePreviewStatus = "NO GETTEXTURE CAPABILITY"
+            texturePreviewStatusError = true
+            return
+        }
+        // The fetch itself rides the pixels provider's tick
+        // (M6 step 96): the fetcher dedups the request, so
+        // asking every frame costs nothing, and the picture
+        // lands the frame it decodes.
+        rc.textureFetcher?.request(assetId)
+    }
+
+    /**
      * Opens one folder in the notice-attachment picker (M6,
      * step 62) — `openInventoryFolder`'s shape for the
      * picker's own folder: the page resets, the picker's
@@ -20075,6 +20296,24 @@ class QuestVrActivity : Activity() {
         // profile.
         if (isCallingCardItem(item)) {
             openCallingCardProfile(item)
+            return
+        }
+        // A texture item opens the preview instead of
+        // wearing (M6 step 180 — docs/M6-TEXTURE-PREVIEW.md):
+        // the tap previews the texture through the region
+        // connect, and the row never answers "NOT
+        // WEARABLE" for a texture. Without this branch a
+        // texture would fall through to "NOT WEARABLE",
+        // because no wear kind claims it. The branch sits
+        // before the wear dispatch like the notecard's, the
+        // script's, the landmark's and the calling card's,
+        // and the arms still win over it — wearItem is only
+        // reached when DELETE, MOVE, COPY, GIVE, RENAME and
+        // NEW FOLDER are all disarmed — so a tap on a
+        // texture while an arm is latched does the arm's
+        // action and never opens a preview.
+        if (isTextureItem(item)) {
+            openTexturePreview(item)
             return
         }
         // An animation item plays or stops instead of
@@ -21519,6 +21758,18 @@ class QuestVrActivity : Activity() {
         scriptPage = 0
         scriptStatus = ""
         scriptStatusError = false
+        // The texture preview goes with it too (M6, step
+        // 180) — the notecard reader's rule, the same
+        // shape: a sub-view of the inventory view, closing
+        // with the chat panel, its picture re-fetched on
+        // reopen.
+        texturePreviewOpen = false
+        texturePreviewItem = null
+        texturePreviewTexture = null
+        texturePreviewLoading = false
+        texturePreviewFailed = false
+        texturePreviewStatus = ""
+        texturePreviewStatusError = false
         // The membership list goes with it too (M6, step 55) —
         // it is a sub-view of the group view, so it closes with
         // the chat panel; the membership stands, and the wearer
@@ -23938,6 +24189,19 @@ class QuestVrActivity : Activity() {
                         scriptPage = 0
                         scriptStatus = ""
                         scriptStatusError = false
+                        // The texture preview goes with it (M6,
+                        // step 180): the picture belongs to the old
+                        // login's inventory — a fresh login starts
+                        // with no preview open — and the view closes
+                        // with the panel, like the notecard reader
+                        // it mirrors.
+                        texturePreviewOpen = false
+                        texturePreviewItem = null
+                        texturePreviewTexture = null
+                        texturePreviewLoading = false
+                        texturePreviewFailed = false
+                        texturePreviewStatus = ""
+                        texturePreviewStatusError = false
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.

@@ -899,6 +899,13 @@ import app.linkpoint.quest.xr.landmarkEntryOf
 import app.linkpoint.quest.xr.CALLING_CARD_ASSET_TYPE
 import app.linkpoint.quest.xr.callingCardPeerIdOf
 import app.linkpoint.quest.xr.isCallingCardItem
+import app.linkpoint.quest.xr.TexturePreviewFit
+import app.linkpoint.quest.xr.TexturePreviewPanelHit
+import app.linkpoint.quest.xr.TexturePreviewPanelLayout
+import app.linkpoint.quest.xr.TexturePreviewPanelState
+import app.linkpoint.quest.xr.isTextureItem
+import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
+import app.linkpoint.quest.xr.texturePreviewFit
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TYPING_RESEND_INTERVAL_MS
 import app.linkpoint.quest.xr.TypingSendAction
@@ -42194,6 +42201,168 @@ fun main(args: Array<String>) {
             r?.uuid() == profilePeerId && r?.remaining == 0
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 234. M6, preview a texture from the inventory
+    // view, step 180 (docs/M6-TEXTURE-PREVIEW.md): a tap
+    // on a texture row opens the texture's picture on the
+    // same quad panel instead of answering "NOT WEARABLE"
+    // — the one inventory kind the wear branches never
+    // claimed after the calling card. The picture fetches
+    // over GetTexture through the trunk's TextureFetcher
+    // (the baked-texture / profile-picture path) and blits
+    // into the panel's RGBA8 buffer fitted into the list
+    // area, never stretched — a texture is a picture, and
+    // a stretched picture is a wrong picture.
+    check("a texture row is a texture and an object / notecard / script / landmark / card / sound row is not") {
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        val chair = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            lmFolder, "Chair", 6, 6, "", null,
+        )
+        val note = InventoryItem(
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            lmFolder, "Card", 7, 7, "", null,
+        )
+        val script = InventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"),
+            lmFolder, "Greeter", 10, 0, "",
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+        )
+        val landmark = InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null)
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", profilePeerId,
+        )
+        val sound = InventoryItem(
+            UUID.fromString("88888888-8888-8888-8888-888888888888"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        TEXTURE_ASSET_TYPE == 0 && isTextureItem(texture) &&
+            !isTextureItem(chair) && !isTextureItem(note) &&
+            !isTextureItem(script) && !isTextureItem(landmark) &&
+            !isTextureItem(card) && !isTextureItem(sound)
+    }
+    check("the trunk's own label table agrees asset type 0 is a texture") {
+        PendingOffer.assetTypeLabelFor(TEXTURE_ASSET_TYPE) == "Texture" &&
+            PendingOffer.assetTypeLabelFor(7) == "Notecard"
+    }
+    check("a texture in a folder that is not the Textures folder still previews") {
+        val elsewhere = UUID.fromString("88888888-8888-8888-8888-888888888888")
+        isTextureItem(
+            InventoryItem(lmTexture, elsewhere, "A texture", 0, 0, "", null),
+        )
+    }
+    check("a misfiled non-texture in the Textures folder never previews") {
+        val sound = InventoryItem(
+            UUID.fromString("88888888-8888-8888-8888-888888888888"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        !isTextureItem(sound)
+    }
+    check("a texture row with no asset id is still a texture row — the open refuses it, the row never wears") {
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        isTextureItem(texture)
+    }
+    check("a square texture fits height-bound and centred in the list area") {
+        // List area at the default panel: x 48, y 48, w 927,
+        // h 252. A 256-square scales to 252×252 and centres
+        // at x 385.
+        texturePreviewFit(48, 48, 927, 252, 256, 256) ==
+            TexturePreviewFit(385, 48, 252, 252)
+    }
+    check("a wide texture fits height-bound and centred in the list area") {
+        // A 1024×512 texture scales to 504×252 and centres
+        // at x 259.
+        texturePreviewFit(48, 48, 927, 252, 1024, 512) ==
+            TexturePreviewFit(259, 48, 504, 252)
+    }
+    check("a tall texture fits width-bound and centred in the list area") {
+        // A 512×1024 texture scales to 126×252 and centres
+        // at x 448.
+        texturePreviewFit(48, 48, 927, 252, 512, 1024) ==
+            TexturePreviewFit(448, 48, 126, 252)
+    }
+    check("a texture exactly the area's size fills it exactly") {
+        texturePreviewFit(48, 48, 927, 252, 927, 252) ==
+            TexturePreviewFit(48, 48, 927, 252)
+    }
+    check("the fit refuses a non-positive area or texture dimension") {
+        val noTexW = try {
+            texturePreviewFit(48, 48, 927, 252, 0, 256)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        val noTexH = try {
+            texturePreviewFit(48, 48, 927, 252, 256, 0)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        val noArea = try {
+            texturePreviewFit(48, 48, 0, 252, 256, 256)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        noTexW && noTexH && noArea
+    }
+    check("BACK hits at its centre, the picture is never a hit, and a non-finite UV is no hit") {
+        val back = TexturePreviewPanelLayout.backButton
+        val centreU = back.x + back.w / 2f
+        val centreV = back.y + back.h / 2f
+        TexturePreviewPanelLayout.hitAt(centreU, centreV) == TexturePreviewPanelHit.Back &&
+            TexturePreviewPanelLayout.hitAt(0.5f, 0.3f) == null &&
+            TexturePreviewPanelLayout.hitAt(Float.NaN, 0.8f) == null &&
+            TexturePreviewPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("the preview draws LOADING... dim while the fetch is in flight and COULD NOT LOAD dim when it failed") {
+        val loading = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A texture", loading = true), 1024, 512,
+        )
+        val failed = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A texture", failed = true), 1024, 512,
+        )
+        // The hint is centred in the list area: y 167..181.
+        formCount(loading, 1024, 48, 167, 927, 14, 203, 213, 225) > 0 &&
+            formCount(loading, 1024, 48, 167, 927, 14, 235, 240, 245) == 0 &&
+            formCount(failed, 1024, 48, 167, 927, 14, 203, 213, 225) > 0 &&
+            formCount(failed, 1024, 48, 167, 927, 14, 235, 240, 245) == 0
+    }
+    check("the preview draws the decoded texture fitted into the list area") {
+        // Level 0 is bottom-row-first: bottom row red /
+        // green / blue / white, top row cyan / magenta /
+        // yellow / black. A 4×2 texture fits to 504×252
+        // at x 259, y 48 — the box's corners read the
+        // texture's corners, and the area outside the box
+        // reads the background, never the picture.
+        val bytes = byteArrayOf(
+            255.toByte(), 0, 0, 255.toByte(), 0, 255.toByte(), 0, 255.toByte(),
+            0, 0, 255.toByte(), 255.toByte(),
+            255.toByte(), 255.toByte(), 255.toByte(), 255.toByte(),
+            0, 255.toByte(), 255.toByte(), 255.toByte(),
+            255.toByte(), 0, 255.toByte(), 255.toByte(),
+            255.toByte(), 255.toByte(), 0, 255.toByte(), 0, 0, 0, 255.toByte(),
+        )
+        val texture = TextureData(4, 2, false, listOf(bytes))
+        val pixels = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A texture", texture = texture), 1024, 512,
+        )
+        formIs(formPx(pixels, 1024, 259, 48), 0, 255, 255) &&
+            formIs(formPx(pixels, 1024, 762, 48), 0, 0, 0) &&
+            formIs(formPx(pixels, 1024, 259, 299), 255, 0, 0) &&
+            !formIs(formPx(pixels, 1024, 48, 48), 0, 255, 255)
+    }
+    check("BACK draws live teal — a single picture has no page to walk, so no dimmed PREV / NEXT rides this view") {
+        val pixels = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A texture", loading = true), 1024, 512,
+        )
+        val (x, y, w, h) = formRectPx(TexturePreviewPanelLayout.backButton, 1024, 512)
+        // Live = BUTTON_FILL teal (45, 212, 191); dimmed =
+        // BUTTON_FILL_BUSY (24, 90, 84).
+        formCount(pixels, 1024, x, y, w, h, 45, 212, 191) > 0 &&
+            formCount(pixels, 1024, x, y, w, h, 24, 90, 84) == 0
     }
 
     println()

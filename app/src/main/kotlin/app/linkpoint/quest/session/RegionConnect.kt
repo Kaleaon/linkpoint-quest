@@ -15,6 +15,7 @@ import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.net.SimEvent
+import app.linkpoint.core.audio.SoundEvent
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdMap
@@ -57,6 +58,7 @@ import app.linkpoint.quest.xr.MuteListFetchResult
 import app.linkpoint.quest.xr.MuteListSeed
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.noticeAttachmentBucket
+import app.linkpoint.quest.xr.soundEventOf
 import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.ObjectDragEvent
@@ -1136,6 +1138,18 @@ class RegionConnect(
      * activity posts to the UI thread itself.
      */
     private val onMuteListSeeded: ((MuteListSeed) -> Unit)? = null,
+    /**
+     * Called with each simulator sound event (M6 world sounds,
+     * step 182 — docs/M6-WORLD-SOUND.md): the decoded
+     * `Incoming.SoundTrigger` / `AttachedSound` /
+     * `AttachedSoundGainChange` / `PreloadSound`, as the circuit
+     * delivers it, mapped to the trunk's `SoundEvent` the flat
+     * viewer's way — the listener's scene plays them. Null means
+     * nobody listens: the event is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onSoundEvent: ((SoundEvent) -> Unit)? = null,
 ) {
     /** The connection state; CONNECTED only after movement completes. */
     var state: RegionConnectState = RegionConnectState.IDLE
@@ -2305,6 +2319,20 @@ class RegionConnect(
                 // drops the reply without affecting the
                 // connection.
                 onPayPrice?.invoke(m)
+            }
+            is Incoming.SoundTrigger,
+            is Incoming.AttachedSound,
+            is Incoming.AttachedSoundGainChange,
+            is Incoming.PreloadSound -> {
+                // World sounds (M6 step 182 —
+                // docs/M6-WORLD-SOUND.md): the simulator's
+                // sound events go to the listener (the
+                // activity's world-sound scene), mapped the
+                // flat viewer's way; the connect itself never
+                // plays a sound on its own, and a missing
+                // listener drops the event without affecting
+                // the connection.
+                soundEventOf(m)?.let { onSoundEvent?.invoke(it) }
             }
             is Incoming.GroupProfileReply -> {
                 // A group's profile (M6 group-profile lookup,

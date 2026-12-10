@@ -51,10 +51,12 @@ import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.MeshSkinner
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimParams
+import app.linkpoint.core.scene.ObjectSound
 import app.linkpoint.core.scene.PrimVolume
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.SculptInfo
 import app.linkpoint.core.scene.SimObject
+import app.linkpoint.core.scene.SoundFlags
 import app.linkpoint.core.scene.TextureEntry
 import app.linkpoint.core.scene.SceneStore
 import app.linkpoint.core.scene.Vec3
@@ -919,7 +921,12 @@ import app.linkpoint.quest.xr.SOUND_PREVIEW_CHANNEL
 import app.linkpoint.quest.xr.SoundPreviewPhase
 import app.linkpoint.quest.xr.SoundPreviewState
 import app.linkpoint.quest.xr.SoundPreviewTap
+import app.linkpoint.quest.xr.WORLD_SOUND_MAX_CHANNELS
+import app.linkpoint.quest.xr.WORLD_SOUND_TICK_MS
 import app.linkpoint.quest.xr.isSoundItem
+import app.linkpoint.quest.xr.listenerFromHead
+import app.linkpoint.quest.xr.soundEventOf
+import app.linkpoint.quest.xr.worldSoundTickDue
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TYPING_RESEND_INTERVAL_MS
 import app.linkpoint.quest.xr.TypingSendAction
@@ -42746,6 +42753,200 @@ fun main(args: Array<String>) {
         scene.onChannelFinished(1)
         val freed = scene.activeChannels == 0
         asked && playedOnce && freed
+    }
+
+    // --- 236. M6, world sounds from VR, step 182
+    // (docs/M6-WORLD-SOUND.md): the region's sounds play
+    // through the trunk's SoundScene to the same SoundPool
+    // backend the inventory preview rides — the simulator's
+    // SoundTrigger / AttachedSound / Preload events, mapped
+    // the flat viewer's way, placed against the wearer's
+    // head in region space, ticked about ten times a second
+    // while the frame loop runs. A silent region never opens
+    // a SoundPool for the world alone, and the scene stops on
+    // every region boundary.
+    check("a SoundTrigger maps to a Trigger with its position, its gain clamped to 0..1") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val ownerId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val loud = soundEventOf(
+            Incoming.SoundTrigger(
+                soundId, ownerId, objectId,
+                UUID.fromString("55555555-5555-5555-5555-555555555555"),
+                12345L, floatArrayOf(10f, 20f, 30f), 1.5f,
+            ),
+        )
+        val quiet = soundEventOf(
+            Incoming.SoundTrigger(
+                soundId, ownerId, objectId,
+                UUID.fromString("55555555-5555-5555-5555-555555555555"),
+                12345L, floatArrayOf(10f, 20f, 30f), -0.5f,
+            ),
+        )
+        loud == SoundEvent.Trigger(soundId, objectId, ownerId, Vec3(10f, 20f, 30f), 1f) &&
+            quiet == SoundEvent.Trigger(soundId, objectId, ownerId, Vec3(10f, 20f, 30f), 0f)
+    }
+    check("an AttachedSound maps to an Attached with its flags and its gain clamped") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val ownerId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        soundEventOf(
+            Incoming.AttachedSound(soundId, objectId, ownerId, 2f, SoundFlags.LOOP),
+        ) == SoundEvent.Attached(soundId, objectId, 1f, SoundFlags.LOOP)
+    }
+    check("a gain change maps to a GainChange, clamped") {
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        soundEventOf(
+            Incoming.AttachedSoundGainChange(objectId, 1.5f),
+        ) == SoundEvent.GainChange(objectId, 1f)
+    }
+    check("a preload maps to the distinct third UUIDs, never the object or owner ids") {
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val ownerId = UUID.fromString("44444444-4444-4444-4444-444444444444")
+        val first = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val second = UUID.fromString("23232323-2323-2323-2323-232323232323")
+        soundEventOf(
+            Incoming.PreloadSound(
+                listOf(
+                    Triple(objectId, ownerId, first),
+                    Triple(objectId, ownerId, first),
+                    Triple(objectId, ownerId, second),
+                ),
+            ),
+        ) == SoundEvent.Preload(listOf(first, second))
+    }
+    check("anything else maps to null, never a sound") {
+        soundEventOf(
+            Incoming.ChatFromSimulator(
+                "Pyn", UUID.fromString("33333333-3333-3333-3333-333333333333"),
+                UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                1, 0, 0, floatArrayOf(0f, 0f, 0f), "hello",
+            ),
+        ) == null
+    }
+    check("no listener before the first solved frame and none before login") {
+        val rig = RigPlacement(Vec3(128f, 128f, 20f), 0f)
+        val head = JointPose(Vec3(0f, 0f, 1.66f), Quat.IDENTITY, Provenance.TRACKED)
+        listenerFromHead(null, rig) == null && listenerFromHead(head, null) == null
+    }
+    check("the head at the feet with identity rotation listens from the feet facing +X") {
+        val listener = listenerFromHead(
+            JointPose(Vec3(0f, 0f, 1.66f), Quat.IDENTITY, Provenance.TRACKED),
+            RigPlacement(Vec3(128f, 128f, 20f), 0f),
+        )
+        listener != null && listener.position == Vec3(128f, 128f, 21.66f) &&
+            listener.forward == Vec3(1f, 0f, 0f) && listener.up == Vec3(0f, 0f, 1f)
+    }
+    check("the frame offset turns the facing with the head") {
+        val listener = listenerFromHead(
+            JointPose(Vec3(0f, 0f, 1.66f), Quat.IDENTITY, Provenance.TRACKED),
+            RigPlacement(Vec3(128f, 128f, 20f), (Math.PI / 2).toFloat()),
+        )
+        listener != null && listener.position == Vec3(128f, 128f, 21.66f) &&
+            approx(listener.forward.x.toDouble(), 0.0, 1e-6) &&
+            approx(listener.forward.y.toDouble(), 1.0, 1e-6) &&
+            approx(listener.forward.z.toDouble(), 0.0, 1e-6)
+    }
+    check("the head's offset rides the frame offset into the region") {
+        val listener = listenerFromHead(
+            JointPose(Vec3(0.1f, 0f, 1.66f), Quat.IDENTITY, Provenance.TRACKED),
+            RigPlacement(Vec3(128f, 128f, 20f), (Math.PI / 2).toFloat()),
+        )
+        listener != null && approx(listener.position.x.toDouble(), 128.0, 1e-4) &&
+            approx(listener.position.y.toDouble(), 128.1, 1e-4) &&
+            approx(listener.position.z.toDouble(), 21.66, 1e-4)
+    }
+    check("a non-finite head or placement never reaches the speakers") {
+        val rig = RigPlacement(Vec3(128f, 128f, 20f), 0f)
+        val badPosition = JointPose(Vec3(Float.NaN, 0f, 1.66f), Quat.IDENTITY, Provenance.TRACKED)
+        val badRotation = JointPose(
+            Vec3(0f, 0f, 1.66f),
+            Quat(Float.NaN, 0f, 0f, 1f), Provenance.TRACKED,
+        )
+        val badRig = RigPlacement(Vec3(128f, 128f, 20f), Float.NaN)
+        val head = JointPose(Vec3(0f, 0f, 1.66f), Quat.IDENTITY, Provenance.TRACKED)
+        listenerFromHead(badPosition, rig) == null &&
+            listenerFromHead(badRotation, rig) == null &&
+            listenerFromHead(head, badRig) == null
+    }
+    check("the tick is due at 100 ms and not before") {
+        WORLD_SOUND_TICK_MS == 100L &&
+            worldSoundTickDue(0L, 100L) && !worldSoundTickDue(0L, 99L) &&
+            !worldSoundTickDue(1000L, 1000L) && worldSoundTickDue(1000L, 1100L)
+    }
+    check("the scene takes 15 of the pool's 16 streams, the preview keeping channel 0") {
+        WORLD_SOUND_MAX_CHANNELS == 15 && SOUND_PREVIEW_CHANNEL == 0 &&
+            WORLD_SOUND_MAX_CHANNELS + 1 == 16
+    }
+    check("an attached loop plays on a scene channel, never channel 0, and a gain change retunes it") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val objectId = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val played = ArrayList<Triple<Int, UUID, Boolean>>()
+        val volumes = ArrayList<Triple<Int, Float, Float>>()
+        val stopped = ArrayList<Int>()
+        val backend = object : SoundBackend {
+            override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {
+                played += Triple(channel, soundId, loop)
+            }
+            override fun setVolume(channel: Int, left: Float, right: Float) {
+                volumes += Triple(channel, left, right)
+            }
+            override fun stop(channel: Int) { stopped += channel }
+        }
+        val assets = object : SoundAssets {
+            override fun request(soundId: UUID) {}
+            override fun isReady(soundId: UUID): Boolean = true
+        }
+        val scene = SoundScene(backend, assets, maxChannels = WORLD_SOUND_MAX_CHANNELS)
+        val store = SceneStore()
+        store.putForTest(
+            SimObject(
+                localId = 1, fullId = objectId, position = Vec3(0f, 0f, 0f),
+                sound = ObjectSound(soundId, 0.5f, SoundFlags.LOOP, 0f),
+            ),
+        )
+        val listener = Listener.atYaw(Vec3(0f, 0f, 0f), 0f)
+        scene.onEvent(SoundEvent.Attached(soundId, objectId, 0.5f, SoundFlags.LOOP))
+        scene.tick(listener, store)
+        val started = played.size == 1 && played[0] == Triple(1, soundId, true) &&
+            scene.activeChannels == 1
+        scene.onEvent(SoundEvent.GainChange(objectId, 0.25f))
+        scene.tick(listener, store)
+        val retuned = volumes.size == 1 && volumes[0].first == 1 &&
+            approx(volumes[0].second.toDouble(), 0.25, 1e-6) &&
+            approx(volumes[0].third.toDouble(), 0.25, 1e-6) &&
+            played.size == 1 && scene.activeChannels == 1
+        scene.stopAll()
+        val silenced = scene.activeChannels == 0 && stopped == listOf(1)
+        started && retuned && silenced
+    }
+    check("a mapped trigger plays through the scene on channel 1") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val played = ArrayList<Triple<Int, UUID, Boolean>>()
+        val backend = object : SoundBackend {
+            override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {
+                played += Triple(channel, soundId, loop)
+            }
+            override fun setVolume(channel: Int, left: Float, right: Float) {}
+            override fun stop(channel: Int) {}
+        }
+        val assets = object : SoundAssets {
+            override fun request(soundId: UUID) {}
+            override fun isReady(soundId: UUID): Boolean = true
+        }
+        val scene = SoundScene(backend, assets, maxChannels = WORLD_SOUND_MAX_CHANNELS)
+        val event = soundEventOf(
+            Incoming.SoundTrigger(
+                soundId, UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                UUID.fromString("33333333-3333-3333-3333-333333333333"),
+                UUID.fromString("55555555-5555-5555-5555-555555555555"),
+                12345L, floatArrayOf(0f, 0f, 0f), 1f,
+            ),
+        )
+        if (event != null) scene.onEvent(event)
+        scene.tick(Listener.atYaw(Vec3(0f, 0f, 0f), 0f), SceneStore())
+        played.size == 1 && played[0] == Triple(1, soundId, false) &&
+            scene.activeChannels == 1
     }
 
     println()

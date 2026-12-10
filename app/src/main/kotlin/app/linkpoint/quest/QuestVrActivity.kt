@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkpoint.core.audio.SoundFetcher
+import app.linkpoint.core.audio.SoundScene
 import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.DirEventResult
@@ -298,7 +299,10 @@ import app.linkpoint.quest.xr.SOUND_PREVIEW_CHANNEL
 import app.linkpoint.quest.xr.SoundPreviewPhase
 import app.linkpoint.quest.xr.SoundPreviewState
 import app.linkpoint.quest.xr.SoundPreviewTap
+import app.linkpoint.quest.xr.WORLD_SOUND_MAX_CHANNELS
 import app.linkpoint.quest.xr.isSoundItem
+import app.linkpoint.quest.xr.listenerFromHead
+import app.linkpoint.quest.xr.worldSoundTickDue
 import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendListPanelHit
@@ -5469,9 +5473,9 @@ class QuestVrActivity : Activity() {
      * on the first preview, so a wearer who never taps a
      * sound never opens a SoundPool — released in
      * onDestroy. Its onFinished flips only the volatile
-     * preview state: the callback fires on the main
-     * thread, and the inventory status line stays
-     * loop-thread only, cleared by the tick.
+     * preview state for channel 0; every other channel is
+     * the world-sound scene's (M6 step 182), and its finish
+     * frees the scene's channel.
      */
     private var soundBackend: AndroidSoundBackend? = null
 
@@ -5480,11 +5484,40 @@ class QuestVrActivity : Activity() {
         if (existing != null) return existing
         val created = AndroidSoundBackend(this, soundFetcher)
         created.onFinished = { channel ->
-            if (channel == SOUND_PREVIEW_CHANNEL && soundPreview.isPlaying) {
-                soundPreview = soundPreview.withFinished()
+            if (channel == SOUND_PREVIEW_CHANNEL) {
+                if (soundPreview.isPlaying) {
+                    soundPreview = soundPreview.withFinished()
+                }
+            } else {
+                worldSoundScene?.onChannelFinished(channel)
             }
         }
         soundBackend = created
+        return created
+    }
+
+    /**
+     * The world-sound scene (M6 step 182): the trunk's
+     * SoundScene over the same backend + fetcher the preview
+     * rides — created lazily on the first sound event, so a
+     * silent region never opens a SoundPool for the world
+     * alone. Its channels start at 1, above the preview's
+     * channel 0, and it takes at most
+     * WORLD_SOUND_MAX_CHANNELS of the pool's 16 streams, so
+     * the preview always has one left. No sound settings ride
+     * it yet: enabled at full volume, the step-181 doc's later
+     * chunk.
+     */
+    private var worldSoundScene: SoundScene? = null
+
+    private fun worldSoundScene(): SoundScene {
+        val existing = worldSoundScene
+        if (existing != null) return existing
+        val created = SoundScene(
+            soundBackend(), soundFetcher,
+            maxChannels = WORLD_SOUND_MAX_CHANNELS,
+        )
+        worldSoundScene = created
         return created
     }
 
@@ -5682,6 +5715,9 @@ class QuestVrActivity : Activity() {
         // requests die with the scope below.
         soundBackend?.release()
         soundBackend = null
+        // The world scene holds nothing beyond the backend, but
+        // a stale scene must never tick after the pool is gone.
+        worldSoundScene = null
         regionConnect?.disconnect()
         regionScope.cancel()
         super.onDestroy()
@@ -15626,6 +15662,44 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The world-sound tick (M6, step 182 —
+     * docs/M6-WORLD-SOUND.md) — loop thread, once per frame
+     * iteration through the frame loop's `onFrameTick` hook
+     * beside the typing re-send tick. About ten times a
+     * second the scene re-places its sounds against the
+     * wearer's head (the flat viewer's cadence); the listener
+     * is the head joint from the loop's latest solved frame,
+     * placed into region space by the rig placement, so a
+     * sound pans as the wearer turns their head. Silent while
+     * not connected — the scene stops with the disconnect, so
+     * no sound from a dead region keeps playing — and skipped
+     * while the head has no solved pose yet (before the first
+     * capture sample), never a guessed listener. The scene
+     * only ticks while the frame loop runs — in VR — so sounds
+     * that arrive before Enter VR wait in the scene (a one-shot
+     * ages out after 8 s, an attached sound starts when VR
+     * starts). The tick never creates the scene: a region with
+     * no sound event never opens a SoundPool for the world.
+     */
+    private var lastWorldSoundTickMs: Long = 0L
+
+    private fun onWorldSoundTick(nowMs: Long = System.currentTimeMillis()) {
+        val scene = worldSoundScene
+        val session = viewerSession
+        if (session == null || regionConnect == null) {
+            scene?.stopAll()
+            return
+        }
+        if (!worldSoundTickDue(lastWorldSoundTickMs, nowMs)) return
+        lastWorldSoundTickMs = nowMs
+        val listener = listenerFromHead(
+            frameLoop?.lastSolved?.pose?.joint(JointId.HEAD),
+            frameLoop?.lastRigPlacement,
+        ) ?: return
+        scene?.tick(listener, session.store)
+    }
+
+    /**
      * The follow autopilot's tick (M6, step 124 —
      * docs/M6-FOLLOW.md) — loop thread, once per frame
      * iteration through the frame loop's `onFrameTick` hook
@@ -23345,6 +23419,12 @@ class QuestVrActivity : Activity() {
                     frameLoopThread?.join(5000)
                     val loopStopped = frameLoopThread?.isAlive != true
                     frameLoop = null
+                    // The world sounds die with the VR session
+                    // (M6, step 182): no frame loop, no tick — a
+                    // sound left playing would have no listener
+                    // to place it against. Re-entering VR starts
+                    // the scene again from the region's events.
+                    worldSoundScene?.stopAll()
                     // The pose calibration dies with the VR session
                     // (docs/M3-CALIBRATION.md): the LOCAL origin is
                     // re-established each time VR starts, so an
@@ -23816,7 +23896,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -23959,6 +24039,12 @@ class QuestVrActivity : Activity() {
                         captureOpen = false
                         captureStatus = ""
                         regionConnect?.disconnect()
+                        // The world sounds go with it (M6, step
+                        // 182): the sounds belong to the old login's
+                        // region — a fresh login starts silent, and
+                        // the scene re-fills from the new region's
+                        // events.
+                        worldSoundScene?.stopAll()
                         wornMeshAttachments = null
                         bakedTextures = null
                         attachmentFaceTextures = null
@@ -25000,6 +25086,8 @@ class QuestVrActivity : Activity() {
                                     followControl = null
                                     followWaiting = false
                                     followRunning = false
+                                    // A region change stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
+                                    worldSoundScene?.stopAll()
                                     runOnUiThread {
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
@@ -26826,6 +26914,8 @@ class QuestVrActivity : Activity() {
                                     followControl = null
                                     followWaiting = false
                                     followRunning = false
+                                    // The arrival stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
+                                    worldSoundScene?.stopAll()
                                     // The arrival joins the teleport
                                     // history (M6 step 60): a
                                     // cross-region landing is a real
@@ -26884,6 +26974,18 @@ class QuestVrActivity : Activity() {
                                 // the region scope, so the rewrite
                                 // posts to the UI thread.
                                 onMuteListSeeded = { seed -> seedMutedObjects(seed) },
+                                // World sounds (M6 step 182 —
+                                // docs/M6-WORLD-SOUND.md): each
+                                // simulator sound event goes to the
+                                // scene, which plays it — the scene
+                                // is created lazily on the first
+                                // event, so a silent region never
+                                // opens a SoundPool for the world
+                                // alone. The callback fires on the
+                                // circuit's collection scope; the
+                                // scene is synchronized, so no UI
+                                // post is needed.
+                                onSoundEvent = { event -> worldSoundScene().onEvent(event) },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

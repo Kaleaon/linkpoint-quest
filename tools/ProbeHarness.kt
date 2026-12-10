@@ -1198,6 +1198,17 @@ import app.linkpoint.quest.xr.imThreadPageDown
 import app.linkpoint.quest.xr.imThreadPageRows
 import app.linkpoint.quest.xr.imThreadPageUp
 import app.linkpoint.quest.xr.imThreadTitle
+import app.linkpoint.quest.xr.GROUP_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupSessionFilterTap
+import app.linkpoint.quest.xr.groupSessionFilter
+import app.linkpoint.quest.xr.groupSessionFilterApply
+import app.linkpoint.quest.xr.groupSessionFilterStatus
+import app.linkpoint.quest.xr.groupSessionFilterTap
+import app.linkpoint.quest.xr.groupSessionPageCount
+import app.linkpoint.quest.xr.groupSessionPageDown
+import app.linkpoint.quest.xr.groupSessionPageRows
+import app.linkpoint.quest.xr.groupSessionPageUp
+import app.linkpoint.quest.xr.groupSessionTitle
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.GROUP_SEARCH_PANEL_VISIBLE_ROWS
@@ -46084,6 +46095,160 @@ fun main(args: Array<String>) {
             row.unread == 0 &&
             pyn.unread == 2 &&
             !thread.contentEquals(list)
+    }
+
+    // --- 265. M6, filter the group session list by name
+    // or latest line, step 211 (docs/M6-GROUP-FILTER.md):
+    // the list showed only its first nine sessions at
+    // all; FILTER narrows it locally, no wire, and the
+    // list pages. Blank is the identity, a second FILTER
+    // tap (or a blank DONE) clears, the preview matches
+    // beside the name (the unread state is no filter
+    // word — "read" sits inside "unread"), and no match
+    // never reads as no groups yet.
+    check("the group-list filter matches group name or latest line, empty session by name, order kept") {
+        val titans = GroupSession(
+            UUID(0, 91), UUID(0, 191), "Titans",
+            listOf(GroupLine("Pyn", "meet at the door", false)), unread = 1,
+        )
+        val door = GroupSession(
+            UUID(0, 92), UUID(0, 192), "Door Watch",
+            listOf(GroupLine("Me", "on my way", true)),
+        )
+        val quiet = GroupSession(UUID(0, 93), UUID(0, 193), "Quiet Corner")
+        val unnamed = GroupSession(UUID(0, 94), UUID(0, 194))
+        val rows = listOf(titans, door, quiet, unnamed)
+        groupSessionFilter(rows, "") == rows &&
+            groupSessionFilter(rows, "   ") == rows &&
+            groupSessionFilter(rows, "door") == listOf(titans, door) &&
+            groupSessionFilter(rows, " DOOR ") == listOf(titans, door) &&
+            groupSessionFilter(rows, "meet") == listOf(titans) &&
+            groupSessionFilter(rows, "on my") == listOf(door) &&
+            groupSessionFilter(rows, "quiet") == listOf(quiet) &&
+            groupSessionFilter(rows, "corner") == listOf(quiet) &&
+            groupSessionFilter(rows, "group chat") == listOf(unnamed) &&
+            groupSessionFilter(rows, "unread").isEmpty() &&
+            groupSessionFilter(rows, "read").isEmpty() &&
+            groupSessionFilter(rows, "zzz").isEmpty()
+    }
+    check("the group-list FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        groupSessionFilterTap("") == GroupSessionFilterTap.OpenKeyboard &&
+            groupSessionFilterTap("door") == GroupSessionFilterTap.Clear &&
+            groupSessionFilterApply("  door ") == "door" &&
+            groupSessionFilterApply("   ") == "" &&
+            groupSessionFilterApply("x".repeat(80)).length == GROUP_LIST_FILTER_MAX_LENGTH &&
+            groupSessionFilterStatus("door", 3, 40) == "FILTER \"door\": 3 OF 40" &&
+            groupSessionFilterStatus("", 40, 40) == ""
+    }
+    check("the group-list band rects sit in the free thirds, and the shared hit test gains no arm") {
+        val filter = GroupPanelLayout.filterButton
+        val prev = GroupPanelLayout.prevButton
+        val next = GroupPanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            GroupPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            GroupPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            GroupPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            GroupPanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            ImPanelLayout.invitesButton.contains(0.1641f, 0.8086f) &&
+            GroupPanelLayout.hitAt(0.836f, 0.8086f) == null &&
+            MembershipPanelLayout.membershipButton.contains(0.836f, 0.8086f) &&
+            GroupPanelLayout.hitAt(0.5f, 0.8086f) == GroupPanelHit.Back &&
+            GroupPanelLayout.hitAt(0.5f, 0.12f) == GroupPanelHit.SessionRow(0) &&
+            GroupPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.GROUP_LIST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_LIST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_LIST_FILTER) == "FILTER"
+    }
+    check("a filtered group-list title carries matches of total, and NO MATCHES is not NO GROUPS YET") {
+        val noMatches = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.LIST, sessions = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 40,
+            ), 1024, 512,
+        )
+        val noGroups = renderGroupPanelPixels(
+            GroupPanelState(mode = GroupPanelMode.LIST),
+            1024, 512,
+        )
+        val titans = GroupSession(
+            UUID(0, 91), UUID(0, 191), "Titans",
+            listOf(GroupLine("Pyn", "hello", false)), unread = 1,
+        )
+        val lit = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.LIST, sessions = listOf(titans),
+                filterQuery = "titans", listedCount = 1, totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.LIST, sessions = listOf(titans),
+                listedCount = 40, totalCount = 40,
+            ), 1024, 512,
+        )
+        groupSessionTitle(3, 0, 1, "door", 40) == "GROUPS (3/40)" &&
+            groupSessionTitle(0, 0, 1, "zzz", 40) == "GROUPS (0/40)" &&
+            groupSessionTitle(20, 1, 3, "door", 40) == "GROUPS (20/40) (2/3)" &&
+            groupSessionTitle(40, 1, 5) == "GROUPS (40) (2/5)" &&
+            groupSessionTitle(0, 0, 1) == "GROUPS" &&
+            !noMatches.contentEquals(noGroups) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered group-list paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            GroupSession(
+                UUID(0, 200L + i), UUID(0, 300L + i),
+                if (i % 2 == 0) "Door $i" else "Rock $i",
+                listOf(GroupLine("Peer $i", "line $i", false)),
+            )
+        }
+        val filtered = groupSessionFilter(rows, "door")
+        filtered.size == 10 &&
+            groupSessionPageCount(filtered) == 2 &&
+            groupSessionPageCount(rows) == 3 &&
+            groupSessionPageCount(emptyList()) == 1 &&
+            groupSessionPageRows(filtered, 0).first().displayName() == "Door 2" &&
+            groupSessionPageRows(filtered, 1).map { it.displayName() } == listOf("Door 20") &&
+            groupSessionPageRows(filtered, 0).getOrNull(1)?.displayName() == "Door 4" &&
+            groupSessionPageRows(filtered, 99).map { it.displayName() } == listOf("Door 20") &&
+            groupSessionPageRows(emptyList(), 0).isEmpty() &&
+            groupSessionPageDown(0, filtered.size) == 1 &&
+            groupSessionPageDown(1, filtered.size) == 1 &&
+            groupSessionPageUp(1) == 0 &&
+            groupSessionPageUp(0) == 0
+    }
+    check("a filtered group row opens its own session exactly as unfiltered") {
+        val titans = GroupSession(
+            UUID(0, 91), UUID(0, 191), "Titans",
+            listOf(GroupLine("Pyn", "meet at the door", false)), unread = 2,
+        )
+        val door = GroupSession(
+            UUID(0, 92), UUID(0, 192), "Door Watch",
+            listOf(GroupLine("Pyn", "squeak", false)),
+        )
+        val rows = groupSessionPageRows(groupSessionFilter(listOf(titans, door), "squeak"), 0)
+        val row = rows.single()
+        val session = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = row.displayName(),
+                lines = row.panelLines(),
+            ), 1024, 512,
+        )
+        val list = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.LIST, sessions = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        row.sessionId == door.sessionId &&
+            row.unread == 0 &&
+            titans.unread == 2 &&
+            !session.contentEquals(list)
     }
 
     println()

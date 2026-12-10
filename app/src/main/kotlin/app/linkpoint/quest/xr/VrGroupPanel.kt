@@ -54,6 +54,153 @@ const val GROUP_PANEL_VISIBLE_SESSIONS: Int = 9
 /** How many lines the session view shows — the newest ones, oldest first. */
 const val GROUP_PANEL_VISIBLE_LINES: Int = 9
 
+/**
+ * The longest group-list-filter query the keyboard takes
+ * (step 211 — docs/M6-GROUP-FILTER.md): the longest entry
+ * name, the IM-list filter's cap — a query longer than
+ * any group name could still match a long preview, but
+ * the cap keeps the draft one name long like every other
+ * filter, so it is trimmed to it as it is typed.
+ */
+const val GROUP_LIST_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The sessions narrowed to [query] (step 211): the list
+ * can run far past one page — until this step only the
+ * first nine sessions showed at all, so session ten
+ * onward could not be opened from VR. A blank query is
+ * the identity — the whole list, [listedSessions]' order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the group's
+ * display name OR the latest line's text (the row's
+ * preview — find a conversation by what was last said
+ * in it, ours or theirs; an empty session matches its
+ * name alone, and an unnamed session matches the
+ * "Group chat" label the row actually shows). The
+ * unread state is deliberately NOT a filter word, the
+ * IM list's rule (step 210): "read" is a substring of
+ * "unread", so any substring rule over those two words
+ * matches read rows for an "unread" query or the
+ * reverse — the name/preview pair has no such
+ * collision, and the unread count already draws bright
+ * on the row. Order preserved. Purely local: no wire,
+ * no re-fetch, and a line arriving under a standing
+ * query is narrowed the same way.
+ */
+fun groupSessionFilter(sessions: List<GroupSession>, query: String): List<GroupSession> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return sessions
+    return sessions.filter { session ->
+        session.displayName().contains(needle, ignoreCase = true) ||
+            (session.lastLine?.text?.contains(needle, ignoreCase = true) ?: false)
+    }
+}
+
+/** What a tap on the FILTER button means (step 211). */
+sealed interface GroupSessionFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupSessionFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupSessionFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 211): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([groupSessionFilterApply]).
+ */
+fun groupSessionFilterTap(query: String): GroupSessionFilterTap =
+    if (query.isBlank()) GroupSessionFilterTap.OpenKeyboard else GroupSessionFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 211): the
+ * draft trimmed, capped at [GROUP_LIST_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun groupSessionFilterApply(draft: String): String =
+    draft.trim().take(GROUP_LIST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 211) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the whole
+ * session list; a blank query (the clear) reads empty,
+ * the arms' disarm shape. The title carries the
+ * standing count pair while the query stands.
+ */
+fun groupSessionFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) session list runs to
+ * (step 211) — nine rows a page, at least one page
+ * even when the list holds nobody, the IM list's
+ * shape. The list pages now, filtered or not: until
+ * this step only the first nine sessions showed at all.
+ */
+fun groupSessionPageCount(sessions: List<GroupSession>): Int {
+    val count = (sessions.size + GROUP_PANEL_VISIBLE_SESSIONS - 1) / GROUP_PANEL_VISIBLE_SESSIONS
+    return maxOf(count, 1)
+}
+
+/**
+ * The sessions on one page (step 211) — the page
+ * clamped into range, so a stale page (a filter that
+ * narrowed the list) never reads past the end. The
+ * order is [listedSessions]' own: latest first, then
+ * newest-created first.
+ */
+fun groupSessionPageRows(sessions: List<GroupSession>, page: Int): List<GroupSession> {
+    val count = groupSessionPageCount(sessions)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * GROUP_PANEL_VISIBLE_SESSIONS
+    val to = minOf(from + GROUP_PANEL_VISIBLE_SESSIONS, sessions.size)
+    if (from >= sessions.size) return emptyList()
+    return sessions.subList(from, to)
+}
+
+/** One page back (step 211) — a no-op on the first page. */
+fun groupSessionPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 211) — a no-op on the last page. */
+fun groupSessionPageDown(page: Int, sessionCount: Int): Int {
+    val count = maxOf(
+        1,
+        (sessionCount + GROUP_PANEL_VISIBLE_SESSIONS - 1) / GROUP_PANEL_VISIBLE_SESSIONS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The session list's title (step 211): "GROUPS", with
+ * the count and the page when there is more than one,
+ * so a long list never reads as one page. Filtered,
+ * the count is matches against the whole list —
+ * "GROUPS (3/40)" — even at zero matches, so the title
+ * never lets a narrowed list read as the whole set.
+ */
+fun groupSessionTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "GROUPS$count$paging"
+}
+
 /** Which group view the panel shows — the session list, or one session. */
 enum class GroupPanelMode {
     LIST,
@@ -132,6 +279,32 @@ data class GroupPanelState(
      * list view never passes it: it draws no SAVE.
      */
     val saveDimmed: Boolean = false,
+    /**
+     * The group-list filter query standing (step 211 —
+     * docs/M6-GROUP-FILTER.md): blank is no filter — the
+     * whole list, FILTER unlit. Non-blank, [sessions] /
+     * [listedCount] are the matches, the FILTER button
+     * draws lit, the title carries matches against
+     * [totalCount], and an empty match reads "NO
+     * MATCHES", never "NO GROUPS YET" — the list is not
+     * empty, the query just found nothing. List-only:
+     * the session view never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 211) — [sessions] is one page of them; the whole list's count unfiltered. */
+    val listedCount: Int = sessions.size,
+    /** The whole session list's count (step 211) — equal to [listedCount] unfiltered. */
+    val totalCount: Int = listedCount,
+    /**
+     * The list page shown (step 211) — the list pages
+     * nine rows at a time, filtered or not. Named
+     * apart from [page], which is the session view's
+     * scrollback page (step 157): the two pages never
+     * share a value.
+     */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 211) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -170,6 +343,27 @@ sealed interface GroupPanelHit {
  * as groups, not threads.
  */
 object GroupPanelLayout {
+    /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 211): the session list's footer
+     * holds INVITES / BACK / MEMBERSHIP and its title
+     * row is free, but the band thirds keep the one
+     * geometry the IM list's filter already uses (y
+     * 0.625, h 0.1016, x 0.0469 / 0.3594 / 0.6719, w
+     * 0.2812) — clear of the rows above and the footer
+     * below, and the title keeps its centre for its
+     * count and page. The hit test does NOT cover them
+     * ([hitAt] rides the shared [ImPanelLayout.hitAt],
+     * whose other panels would need new arms) — the
+     * activity checks these rects first, before
+     * [hitAt], on the session list only, the
+     * invitesButton discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
@@ -272,9 +466,15 @@ fun renderGroupPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred.
+    // Title, centred — the count and page ride it (step
+    // 211), matches against total while filtered.
     drawTextCentred(
-        pixels, width, height, "GROUPS", titleScale,
+        pixels, width, height,
+        groupSessionTitle(
+            state.listedCount, state.listPage, state.listPageCount,
+            state.filterQuery, state.totalCount,
+        ),
+        titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -288,8 +488,15 @@ fun renderGroupPanelPixels(
     )
     val linePitch = pxScale(14, height) * 2
     if (state.sessions.isEmpty()) {
+        // An empty match is not an empty list (step
+        // 211): "NO MATCHES" while a query stands over a
+        // non-empty list, "NO GROUPS YET" only when the
+        // list holds nobody at all.
         drawTextCentred(
-            pixels, width, height, "NO GROUPS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO GROUPS YET",
+            lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -372,6 +579,44 @@ fun renderGroupPanelPixels(
         val membershipY = my + (mh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "MEMBERSHIP", valueScale, mx + mw / 2, membershipY, BUTTON_TEXT)
     }
+
+    // FILTER / PREV / NEXT (step 211) — the free band's
+    // thirds, between the rows and the footer, the IM
+    // list's geometry. FILTER draws lit while a query
+    // stands — the arms' lit shape, so the wearer sees
+    // the list is narrowed before paging it; a tap then
+    // clears the query. PREV / NEXT page the (filtered)
+    // rows and draw dimmed past their end, the IM list's
+    // idiom.
+    fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            lit || hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx, ty, tw, th, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+    }
+    drawBandButton(
+        GroupPanelLayout.filterButton, "FILTER",
+        lit = state.filterQuery.isNotBlank(), dimmed = false,
+    )
+    drawBandButton(GroupPanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+    drawBandButton(
+        GroupPanelLayout.nextButton, "NEXT",
+        lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+    )
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

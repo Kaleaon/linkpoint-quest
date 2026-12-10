@@ -222,12 +222,21 @@ import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.parseGroupInviteEntries
 import app.linkpoint.quest.xr.restoredGroupInviteLog
 import app.linkpoint.quest.xr.serializeGroupInviteLog
-import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_SESSIONS
+import app.linkpoint.quest.xr.GROUP_LIST_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.GroupPanelHit
 import app.linkpoint.quest.xr.GroupPanelLayout
 import app.linkpoint.quest.xr.GroupPanelMode
 import app.linkpoint.quest.xr.GroupPanelState
 import app.linkpoint.quest.xr.GroupSend
+import app.linkpoint.quest.xr.GroupSessionFilterTap
+import app.linkpoint.quest.xr.groupSessionFilter
+import app.linkpoint.quest.xr.groupSessionFilterApply
+import app.linkpoint.quest.xr.groupSessionFilterStatus
+import app.linkpoint.quest.xr.groupSessionFilterTap
+import app.linkpoint.quest.xr.groupSessionPageCount
+import app.linkpoint.quest.xr.groupSessionPageDown
+import app.linkpoint.quest.xr.groupSessionPageRows
+import app.linkpoint.quest.xr.groupSessionPageUp
 import app.linkpoint.quest.xr.ImPanelHit
 import app.linkpoint.quest.xr.ImPanelLayout
 import app.linkpoint.quest.xr.ImPanelMode
@@ -3612,6 +3621,31 @@ class QuestVrActivity : Activity() {
     private var groupStatusError: Boolean = false
 
     /**
+     * The group-list filter query standing (step 211) —
+     * blank is no filter. Applied on the keyboard's
+     * DONE, cleared by a second FILTER tap or a blank
+     * DONE, and cleared on list open / BACK / session
+     * open / panel close / fresh login, so a reopen
+     * starts on the whole list (the IM list's rule:
+     * opening a session closes the list with it, so BACK
+     * from the session returns to the whole list, never
+     * a narrowed one the wearer left behind). It stands
+     * across an INVITES or MEMBERSHIP visit — both are
+     * sub-views of this list, and the list the wearer
+     * returns to is narrowed the same way, its page
+     * clamped against the live log. The draft + cursor
+     * are the keyboard's, on GROUP_LIST_FILTER, the
+     * IM-list filter's shape. [groupListPage] is the
+     * page shown — the list pages nine rows at a time
+     * (step 211), filtered or not; named apart from
+     * [groupPage], the session view's scrollback page.
+     */
+    private var groupListFilterQuery: String = ""
+    private var groupListFilterDraft: String = ""
+    private var groupListFilterCursor: Int = 0
+    private var groupListPage: Int = 0
+
+    /**
      * The leave arm (M6 step 54 — docs/M6-GROUP-LEAVE.md):
      * whether LEAVE is latched on the open session, and
      * which group id waits for its confirming second tap —
@@ -6714,6 +6748,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterDraft
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterDraft
                     LoginFormField.IM_LIST_FILTER -> imListFilterDraft
+                    LoginFormField.GROUP_LIST_FILTER -> groupListFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6760,6 +6795,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterCursor
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterCursor
                     LoginFormField.IM_LIST_FILTER -> imListFilterCursor
+                    LoginFormField.GROUP_LIST_FILTER -> groupListFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8181,13 +8217,28 @@ class QuestVrActivity : Activity() {
                     saveDimmed = session.lines.isEmpty(),
                 )
             } else {
+                // The filter (step 211) narrows the list
+                // before paging: rows, count and page
+                // count are the matches', the title
+                // carries matches against the whole, and
+                // a line arriving under a standing query
+                // is narrowed the same way, the page
+                // clamped against the live log.
+                val allSessions = groupLog.listedSessions()
+                val filteredSessions = groupSessionFilter(allSessions, groupListFilterQuery)
+                groupListPage = groupListPage.coerceIn(0, groupSessionPageCount(filteredSessions) - 1)
                 GroupPanelState(
                     mode = GroupPanelMode.LIST,
-                    sessions = groupLog.listedSessions().take(GROUP_PANEL_VISIBLE_SESSIONS),
+                    sessions = groupSessionPageRows(filteredSessions, groupListPage),
                     hover = hover,
                     status = groupStatus,
                     statusError = groupStatusError,
                     inviteCount = groupInviteLog.totalUnanswered,
+                    filterQuery = groupListFilterQuery,
+                    listedCount = filteredSessions.size,
+                    totalCount = allSessions.size,
+                    listPage = groupListPage,
+                    listPageCount = groupSessionPageCount(filteredSessions),
                 )
             }
             val cached = lastGroupPixels
@@ -13020,6 +13071,53 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 211) — list-only:
+            // the free band's thirds, the IM list's
+            // geometry. The rects are checked before
+            // hitAt, which rides the shared ImPanelLayout
+            // hit test and must not gain new arms — the
+            // invitesButton discipline.
+            if (GroupPanelLayout.filterButton.contains(click.u, click.v)) {
+                // FILTER (step 211): no query standing
+                // opens the keyboard on GROUP_LIST_FILTER
+                // (draft blank); a query standing clears
+                // on the tap, the arms' toggle — the
+                // whole list returns at page 0. DONE
+                // applies the typed query (blank clears
+                // the same way).
+                when (groupSessionFilterTap(groupListFilterQuery)) {
+                    GroupSessionFilterTap.OpenKeyboard -> {
+                        groupListFilterDraft = ""
+                        groupListFilterCursor = 0
+                        this.keyboardField = LoginFormField.GROUP_LIST_FILTER
+                        keyboard.reset()
+                        groupStatus = "TYPE A NAME OR MESSAGE"
+                        groupStatusError = false
+                    }
+                    GroupSessionFilterTap.Clear -> {
+                        groupListFilterQuery = ""
+                        groupListPage = 0
+                        groupStatus = ""
+                        groupStatusError = false
+                    }
+                }
+                return
+            }
+            if (GroupPanelLayout.prevButton.contains(click.u, click.v)) {
+                groupListPage = groupSessionPageUp(groupListPage)
+                return
+            }
+            if (GroupPanelLayout.nextButton.contains(click.u, click.v)) {
+                // The filtered count (step 211): paging
+                // walks the matches, never the whole
+                // list behind the filter.
+                val count = groupSessionFilter(
+                    groupLog.listedSessions(),
+                    groupListFilterQuery,
+                ).size
+                groupListPage = groupSessionPageDown(groupListPage, count)
+                return
+            }
             // INVITES (M6 step 51): the invite list lives under
             // the rows, bottom-left of BACK — the group view is
             // the groups hub, and the chat view is full. The
@@ -13078,14 +13176,38 @@ class QuestVrActivity : Activity() {
                     groupSessionId = null
                     groupLeave = GroupLeave.EMPTY
                     groupStatus = ""
+                    // The filter goes with the view (step
+                    // 211): a reopen starts on the whole
+                    // list.
+                    groupListFilterQuery = ""
+                    groupListFilterDraft = ""
+                    groupListFilterCursor = 0
+                    groupListPage = 0
                 }
                 is GroupPanelHit.SessionRow -> {
-                    val sessions = groupLog.listedSessions().take(GROUP_PANEL_VISIBLE_SESSIONS)
+                    // Resolve against the FILTERED page
+                    // (step 211): the row the wearer sees
+                    // is the session that opens.
+                    val sessions = groupSessionPageRows(
+                        groupSessionFilter(
+                            groupLog.listedSessions(),
+                            groupListFilterQuery,
+                        ),
+                        groupListPage,
+                    )
                     val session = sessions.getOrNull(hit.index) ?: return
                     // Opening a session marks it read — the
                     // wearer is looking at it.
                     groupSessionId = session.sessionId
                     groupLog = groupLog.markRead(session.sessionId)
+                    // The filter closes with the list
+                    // (step 211, the IM rule): BACK from
+                    // the session returns to the whole
+                    // list, never a narrowed one.
+                    groupListFilterQuery = ""
+                    groupListFilterDraft = ""
+                    groupListFilterCursor = 0
+                    groupListPage = 0
                     // The scrollback page resets with the read
                     // mark (M6 step 157): opening a session
                     // shows its newest page, never the page the
@@ -14454,6 +14576,12 @@ class QuestVrActivity : Activity() {
                     groupOpen = true
                     groupSessionId = null
                     groupStatus = ""
+                    // A fresh visit starts on the whole
+                    // list, first page (step 211).
+                    groupListFilterQuery = ""
+                    groupListFilterDraft = ""
+                    groupListFilterCursor = 0
+                    groupListPage = 0
                 }
                 ChatPanelItem.OFFERS -> {
                     // The inventory-offer list (M6 step 9) — the
@@ -15244,6 +15372,27 @@ class QuestVrActivity : Activity() {
                         )
                         imStatusError = false
                     }
+                    if (keyboardField == LoginFormField.GROUP_LIST_FILTER) {
+                        // DONE on the group-list-filter
+                        // keyboard returns to the session
+                        // list with the query applied (step
+                        // 211): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole list — a narrowed list
+                        // never reads as the whole session
+                        // list.
+                        groupListFilterQuery = groupSessionFilterApply(groupListFilterDraft)
+                        groupListPage = 0
+                        val all = groupLog.listedSessions()
+                        groupStatus = groupSessionFilterStatus(
+                            groupListFilterQuery,
+                            groupSessionFilter(all, groupListFilterQuery).size,
+                            all.size,
+                        )
+                        groupStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -15890,6 +16039,22 @@ class QuestVrActivity : Activity() {
                         imListFilterCursor = result.cursor.coerceAtMost(imListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_LIST_FILTER) {
+                        // The group-list-filter draft is the
+                        // same, on the GROUP_LIST_FILTER
+                        // field (step 211): the edit applies
+                        // here, on the loop thread, and the
+                        // next frame's pixels show it. DONE
+                        // returns to the session list, not
+                        // the form. The draft is trimmed to
+                        // the longest entry name as it is
+                        // typed, so the query the wearer
+                        // sees is the query that filters.
+                        val result = applyKeyboardEdit(groupListFilterDraft, groupListFilterCursor, edit) ?: return
+                        groupListFilterDraft = result.text.take(GROUP_LIST_FILTER_MAX_LENGTH)
+                        groupListFilterCursor = result.cursor.coerceAtMost(groupListFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16287,6 +16452,12 @@ class QuestVrActivity : Activity() {
                 // from the IM-list view, never from a
                 // form tap.
                 LoginFormField.IM_LIST_FILTER -> {}
+                // GROUP LIST FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT
+                // (M6 step 211): the keyboard opens on it
+                // from the session-list view, never from a
+                // form tap.
+                LoginFormField.GROUP_LIST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24708,6 +24879,13 @@ class QuestVrActivity : Activity() {
         imListFilterDraft = ""
         imListFilterCursor = 0
         imListPage = 0
+        // The group-list filter goes with it too (step
+        // 211): a query never stands while the panel is
+        // down.
+        groupListFilterQuery = ""
+        groupListFilterDraft = ""
+        groupListFilterCursor = 0
+        groupListPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -27761,6 +27939,14 @@ class QuestVrActivity : Activity() {
                         imListFilterDraft = ""
                         imListFilterCursor = 0
                         imListPage = 0
+                        // The group-list filter goes with it
+                        // too (step 211): a query from the
+                        // old account's sessions never
+                        // narrows the new one's.
+                        groupListFilterQuery = ""
+                        groupListFilterDraft = ""
+                        groupListFilterCursor = 0
+                        groupListPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

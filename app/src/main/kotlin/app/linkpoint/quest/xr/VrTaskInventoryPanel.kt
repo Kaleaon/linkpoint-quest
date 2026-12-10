@@ -130,6 +130,24 @@ data class TaskInventoryPanelState(
      * marks nothing.
      */
     val pendingMoveId: UUID? = null,
+    /**
+     * Whether the DELETE arm is latched (step 203):
+     * while armed a row tap marks that item for
+     * deletion (a second tap on the marked row
+     * confirms) instead of opening it, the DELETE
+     * button draws lit, and every row draws bright —
+     * the grid, not an item mask, decides whether the
+     * wearer may empty this object. A radio with COPY
+     * and MOVE: arming one disarms the others.
+     */
+    val deleteArmed: Boolean = false,
+    /**
+     * The item id marked for deletion, if any (step
+     * 203): its row reads " (DELETE?)" until the
+     * confirming tap, a re-target, or disarming.
+     * Null marks nothing.
+     */
+    val pendingDeleteId: UUID? = null,
 )
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
@@ -146,6 +164,8 @@ sealed interface TaskInventoryPanelHit {
     object Copy : TaskInventoryPanelHit
     /** MOVE — latches / drops the move-out-of-object arm (step 202). */
     object Move : TaskInventoryPanelHit
+    /** DELETE — latches / drops the delete-from-object arm (step 203). */
+    object Delete : TaskInventoryPanelHit
 }
 
 /**
@@ -165,10 +185,12 @@ object TaskInventoryPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
-    /** COPY — the free band between the rows and the footer, left of MOVE (step 199, paired step 202; the inventory band's y + height). */
-    val copyButton = PanelRect(0.2792f, 0.6600f, 0.2108f, 0.0859f)
-    /** MOVE — the free band between the rows and the footer, right of COPY (step 202; the same width, a 0.02 gap). */
-    val moveButton = PanelRect(0.5100f, 0.6600f, 0.2108f, 0.0859f)
+    /** COPY — the free band between the rows and the footer, left third (step 199; thirds since DELETE joined at step 203, 0.02 gaps, the inventory band's y + height). */
+    val copyButton = PanelRect(0.0480f, 0.6600f, 0.2880f, 0.0859f)
+    /** MOVE — the band's middle third (step 202). */
+    val moveButton = PanelRect(0.3560f, 0.6600f, 0.2880f, 0.0859f)
+    /** DELETE — the band's right third (step 203). */
+    val deleteButton = PanelRect(0.6640f, 0.6600f, 0.2880f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -183,6 +205,7 @@ object TaskInventoryPanelLayout {
         if (nextButton.contains(u, v)) return TaskInventoryPanelHit.Next
         if (copyButton.contains(u, v)) return TaskInventoryPanelHit.Copy
         if (moveButton.contains(u, v)) return TaskInventoryPanelHit.Move
+        if (deleteButton.contains(u, v)) return TaskInventoryPanelHit.Delete
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TaskInventoryPanelHit.Row(row)
     }
@@ -283,9 +306,10 @@ fun renderTaskInventoryPanelPixels(
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
                 pixels, width, height,
-                taskContentsRowLine(item, state.playingAnimationIds, state.pendingCopyId, state.pendingMoveId).take(maxChars),
+                taskContentsRowLine(item, state.playingAnimationIds, state.pendingCopyId, state.pendingMoveId, state.pendingDeleteId).take(maxChars),
                 lineScale, lx, y,
                 if (when {
+                        state.deleteArmed -> true
                         state.moveArmed -> canMoveTaskItem(item)
                         state.copyArmed -> canCopyTaskItem(item)
                         else -> taskContentsRowOpens(item)
@@ -353,6 +377,7 @@ fun renderTaskInventoryPanelPixels(
     }
     drawArmButton(TaskInventoryPanelLayout.copyButton, "COPY", state.copyArmed)
     drawArmButton(TaskInventoryPanelLayout.moveButton, "MOVE", state.moveArmed)
+    drawArmButton(TaskInventoryPanelLayout.deleteButton, "DELETE", state.deleteArmed)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

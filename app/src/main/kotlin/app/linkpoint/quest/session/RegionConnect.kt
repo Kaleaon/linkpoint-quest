@@ -5436,6 +5436,31 @@ class RegionConnect(
     }
 
     /**
+     * Delete one item from an object's contents outright
+     * (M6 step 203 — docs/M6-TASK-DELETE.md): a reliable
+     * `RemoveTaskInventory` (Low 287) carrying the
+     * object's local id and the task item's id — the
+     * vendored trunk builder the flat viewer's contents
+     * delete already sends. The caller owns the confirm
+     * shape (the DELETE arm's two-tap mark); whether the
+     * wearer may empty this object is the grid's modify
+     * check, not an item mask. The grid sends no
+     * acknowledgement; the contents list refreshes on
+     * reopen. Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit.
+     */
+    fun deleteTaskItem(localId: Long, itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.removeTaskInventory(
+                agentId(), sessionId(), localId, itemId,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Ask the simulator whether one script inside an object
      * is running (M6 step 190 — docs/M6-SCRIPT-RUNNING.md):
      * a reliable `GetScriptRunning` (Low 243) carrying our

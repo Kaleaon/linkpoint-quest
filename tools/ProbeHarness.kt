@@ -795,6 +795,11 @@ import app.linkpoint.quest.xr.isTaskMovePending
 import app.linkpoint.quest.xr.taskMoveStatus
 import app.linkpoint.quest.xr.TaskMovePick
 import app.linkpoint.quest.xr.taskMovePick
+import app.linkpoint.quest.xr.isTaskDeletePending
+import app.linkpoint.quest.xr.TaskDeleteTap
+import app.linkpoint.quest.xr.taskDeleteTap
+import app.linkpoint.quest.xr.taskDeleteConfirmStatus
+import app.linkpoint.quest.xr.taskDeleteStatus
 import app.linkpoint.quest.xr.taskContentsRowLine
 import app.linkpoint.quest.xr.taskContentsRowOpens
 import app.linkpoint.quest.xr.taskItemToInventoryItem
@@ -45137,6 +45142,76 @@ fun main(args: Array<String>) {
         val r = msg?.let { WireReader(it.body) }
         val ok = result is RegionConnectResult.Connected && sent && r != null &&
             r.uuid() != null && r.uuid() != null && r.uuid() == chosen &&
+            r.u32() == 4242L && r.uuid() == item && r.remaining == 0
+        rc.disconnect(); scope.cancel()
+        ok
+    }
+
+    // --- 257. M6, delete a contents item outright, step
+    // 203 (docs/M6-TASK-DELETE.md): step 202's named
+    // "What is NOT here" — no arm removed an item from
+    // the object without taking it into inventory. The
+    // DELETE arm is the band's third button, a radio
+    // with COPY/MOVE; the confirm is the inventory
+    // delete's two-tap mark ("(DELETE?)", a different
+    // row re-targets); no item-perm gate (the grid's
+    // object-modify check decides, the flat viewer's
+    // shape); the send rides the vendored trunk's
+    // RemoveTaskInventory (Low 287) through
+    // deleteTaskItem. No new wire, no trunk change.
+    check("the delete tap marks first and confirms only on the marked row") {
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        val other = item.copy(itemId = UUID(0, 2), name = "Away")
+        taskDeleteTap(item, null) == TaskDeleteTap.Marked(item) &&
+            taskDeleteTap(item, item.itemId) == TaskDeleteTap.Confirmed(item) &&
+            taskDeleteTap(other, item.itemId) == TaskDeleteTap.Marked(other) &&
+            taskDeleteTap(item, other.itemId) == TaskDeleteTap.Marked(item)
+    }
+    check("only the marked contents item carries the delete-pending mark") {
+        val marked = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        val sameName = marked.copy(itemId = UUID(0, 2))
+        isTaskDeletePending(marked, marked.itemId) &&
+            !isTaskDeletePending(sameName, marked.itemId) &&
+            !isTaskDeletePending(marked, null) &&
+            taskContentsRowLine(marked, pendingDeleteId = marked.itemId) == "Home (Landmark) (DELETE?)" &&
+            taskContentsRowLine(marked.copy(name = ""), pendingDeleteId = marked.itemId) == "Landmark (DELETE?)" &&
+            taskContentsRowLine(marked) == "Home (Landmark)"
+    }
+    check("the delete status words name the confirm and the request") {
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        taskDeleteConfirmStatus(item) == "TAP AGAIN TO DELETE Home" &&
+            taskDeleteConfirmStatus(item.copy(name = "")) == "TAP AGAIN TO DELETE Landmark" &&
+            taskDeleteStatus(item) == "DELETED Home" &&
+            taskDeleteStatus(item.copy(name = "")) == "DELETED Landmark"
+    }
+    check("the contents panel hit-tests DELETE beside COPY and MOVE and renders the arm") {
+        val copy = TaskInventoryPanelLayout.copyButton
+        val move = TaskInventoryPanelLayout.moveButton
+        val delete = TaskInventoryPanelLayout.deleteButton
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        val armed = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true, deleteArmed = true, pendingDeleteId = item.itemId), 1024, 512,
+        )
+        val unarmed = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true), 1024, 512,
+        )
+        TaskInventoryPanelLayout.hitAt(copy.x + copy.w / 2, copy.y + copy.h / 2) == TaskInventoryPanelHit.Copy &&
+            TaskInventoryPanelLayout.hitAt(move.x + move.w / 2, move.y + move.h / 2) == TaskInventoryPanelHit.Move &&
+            TaskInventoryPanelLayout.hitAt(delete.x + delete.w / 2, delete.y + delete.h / 2) == TaskInventoryPanelHit.Delete &&
+            copy.x + copy.w <= move.x && move.x + move.w <= delete.x &&
+            !armed.contentEquals(unarmed)
+    }
+    check("deleteTaskItem sends the object local id and item id on RemoveTaskInventory") {
+        val created = mutableListOf<FakeRegionCircuit>()
+        val scope = connectScope()
+        val rc = RegionConnect(feedSession(), scope, connectFactory(created))
+        val item = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val result = runBlocking { rc.connect(connectFacts()) }
+        val sent = rc.deleteTaskItem(4242L, item)
+        val msg = created[0].sent.firstOrNull { it.id == Msg.RemoveTaskInventory }
+        val r = msg?.let { WireReader(it.body) }
+        val ok = result is RegionConnectResult.Connected && sent && r != null &&
+            r.uuid() != null && r.uuid() != null &&
             r.u32() == 4242L && r.uuid() == item && r.remaining == 0
         rc.disconnect(); scope.cancel()
         ok

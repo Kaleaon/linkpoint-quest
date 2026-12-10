@@ -384,11 +384,13 @@ fun taskContentsRowLine(
     playingAnimationIds: Set<UUID> = emptySet(),
     pendingCopyId: UUID? = null,
     pendingMoveId: UUID? = null,
+    pendingDeleteId: UUID? = null,
 ): String {
     val base = if (item.name.isBlank()) item.typeLabel else "${item.name} (${item.typeLabel})"
     val playing = if (isTaskAnimationPlaying(item, playingAnimationIds)) "$base (PLAYING)" else base
     val copying = if (isTaskCopyPending(item, pendingCopyId)) "$playing (COPY?)" else playing
-    return if (isTaskMovePending(item, pendingMoveId)) "$copying (MOVE?)" else copying
+    val moving = if (isTaskMovePending(item, pendingMoveId)) "$copying (MOVE?)" else copying
+    return if (isTaskDeletePending(item, pendingDeleteId)) "$moving (DELETE?)" else moving
 }
 
 /**
@@ -698,6 +700,59 @@ fun taskMovePick(item: TaskInventoryItem, inventoryRootId: UUID?): TaskMovePick 
         inventoryRootId == null -> TaskMovePick.NoInventory
         else -> TaskMovePick.Picked(item)
     }
+
+/**
+ * Whether [item] is the contents-delete mark standing
+ * (step 203 — docs/M6-TASK-DELETE.md): its item id is
+ * the marked one, [isTaskCopyPending]'s rule. Keyed on
+ * the item id alone; no mark (null) marks nothing. The
+ * mark is the confirm shape: only a second tap on this
+ * exact row sends the delete.
+ */
+fun isTaskDeletePending(item: TaskInventoryItem, pendingDeleteId: UUID?): Boolean =
+    pendingDeleteId != null && item.itemId == pendingDeleteId
+
+/** What a tap on a contents row means while the DELETE arm is latched (step 203). */
+sealed interface TaskDeleteTap {
+    /** First tap (or a tap on a different row): mark it, send nothing. */
+    data class Marked(val item: TaskInventoryItem) : TaskDeleteTap
+    /** Second tap on the marked row: the confirm — send the delete. */
+    data class Confirmed(val item: TaskInventoryItem) : TaskDeleteTap
+}
+
+/**
+ * One armed row tap, gated (step 203): the inventory
+ * delete's two-tap confirm (step 38) for contents —
+ * deleting is destructive and `RemoveTaskInventory`
+ * carries no undo, so one tap only marks the row
+ * "(DELETE?)" and a second tap on that same row
+ * confirms; a tap on a different row re-targets the
+ * mark instead of deleting either. There is no
+ * item-perm gate: whether the wearer may empty this
+ * object is the object's modify permission, which the
+ * grid enforces — the flat viewer's contents delete
+ * sends ungated the same way, and an item's own masks
+ * (copy / modify / transfer) govern what its next
+ * owner may do, not whether its owner may remove it.
+ */
+fun taskDeleteTap(item: TaskInventoryItem, pendingDeleteId: UUID?): TaskDeleteTap =
+    if (isTaskDeletePending(item, pendingDeleteId)) TaskDeleteTap.Confirmed(item)
+    else TaskDeleteTap.Marked(item)
+
+/** The status line while [item] stands marked: the confirm instruction, naming the item. */
+fun taskDeleteConfirmStatus(item: TaskInventoryItem): String =
+    "TAP AGAIN TO DELETE ${item.name.ifBlank { item.typeLabel }}"
+
+/**
+ * The status line once the delete send has gone out —
+ * "DELETED <name>" (the type label when the name is
+ * blank). The grid sends no acknowledgement for
+ * RemoveTaskInventory, so the line names the request,
+ * never a confirmed removal — [taskCopyStatus]'s
+ * honesty; the row stands until the reopen refresh.
+ */
+fun taskDeleteStatus(item: TaskInventoryItem): String =
+    "DELETED ${item.name.ifBlank { item.typeLabel }}"
 
 /**
  * The inventory item the readers take, built from one

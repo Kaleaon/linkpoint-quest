@@ -438,6 +438,10 @@ import app.linkpoint.quest.xr.taskCopyPick
 import app.linkpoint.quest.xr.taskMoveStatus
 import app.linkpoint.quest.xr.TaskMovePick
 import app.linkpoint.quest.xr.taskMovePick
+import app.linkpoint.quest.xr.TaskDeleteTap
+import app.linkpoint.quest.xr.taskDeleteTap
+import app.linkpoint.quest.xr.taskDeleteConfirmStatus
+import app.linkpoint.quest.xr.taskDeleteStatus
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
@@ -3370,6 +3374,20 @@ class QuestVrActivity : Activity() {
      * send; BACK from the picker keeps it.
      */
     private var taskMovePending: app.linkpoint.core.model.TaskInventoryItem? = null
+
+    /** The contents view's DELETE arm (step 203) — while latched a row tap marks that item "(DELETE?)" and a second tap on the marked row deletes it from the object; a radio with COPY and MOVE, cleared on open / close like them. */
+    private var taskDeleteArmed: Boolean = false
+
+    /**
+     * The contents item marked for deletion (step 203) —
+     * null when none is. [taskCopyPending]'s discipline:
+     * held by value from the marking tap, re-resolved
+     * against the live contents list by item id at send
+     * time, cleared with the arm on open / close / fresh
+     * login and on a successful send; a tap on a
+     * different row re-targets it.
+     */
+    private var taskDeletePending: app.linkpoint.core.model.TaskInventoryItem? = null
 
     /**
      * Whether the panel shows the contents-copy destination
@@ -8589,6 +8607,8 @@ class QuestVrActivity : Activity() {
                 pendingCopyId = taskCopyPending?.itemId,
                 moveArmed = taskMoveArmed,
                 pendingMoveId = taskMovePending?.itemId,
+                deleteArmed = taskDeleteArmed,
+                pendingDeleteId = taskDeletePending?.itemId,
             )
             val cached = lastTaskContentsPixels
             if (cached != null && lastTaskContentsState == state) return cached
@@ -10413,6 +10433,8 @@ class QuestVrActivity : Activity() {
                     if (taskCopyArmed) {
                         taskMoveArmed = false
                         taskMovePending = null
+                        taskDeleteArmed = false
+                        taskDeletePending = null
                     }
                     taskContentsStatus = if (taskCopyArmed) "TAP AN ITEM TO COPY" else ""
                     taskContentsStatusError = false
@@ -10431,8 +10453,32 @@ class QuestVrActivity : Activity() {
                     if (taskMoveArmed) {
                         taskCopyArmed = false
                         taskCopyPending = null
+                        taskDeleteArmed = false
+                        taskDeletePending = null
                     }
                     taskContentsStatus = if (taskMoveArmed) "TAP AN ITEM TO MOVE OUT" else ""
+                    taskContentsStatusError = false
+                }
+                TaskInventoryPanelHit.Delete -> {
+                    taskDeleteArmed = !taskDeleteArmed
+                    // Disarming drops any standing mark with
+                    // it (step 203): the "(DELETE?)" mark
+                    // must never outlive the arm, the COPY
+                    // rule. Arming DELETE disarms COPY and
+                    // MOVE and drops their picks: the three
+                    // arms are a radio. The armed status
+                    // names the consequence — the item is
+                    // removed from the object, not taken
+                    // into inventory — before any row is
+                    // tapped.
+                    if (!taskDeleteArmed) taskDeletePending = null
+                    if (taskDeleteArmed) {
+                        taskCopyArmed = false
+                        taskCopyPending = null
+                        taskMoveArmed = false
+                        taskMovePending = null
+                    }
+                    taskContentsStatus = if (taskDeleteArmed) "TAP AN ITEM TO DELETE IT" else ""
                     taskContentsStatusError = false
                 }
                 is TaskInventoryPanelHit.Row -> {
@@ -10441,6 +10487,8 @@ class QuestVrActivity : Activity() {
                     if (item == null) {
                         // No row there — the tap landed on a row
                         // slot past the list's end; nothing to open.
+                    } else if (taskDeleteArmed) {
+                        tapTaskContentsDelete(item)
                     } else if (taskMoveArmed) {
                         pickTaskContentsMove(item)
                     } else if (taskCopyArmed) {
@@ -17256,6 +17304,8 @@ class QuestVrActivity : Activity() {
         taskCopyPending = null
         taskMoveArmed = false
         taskMovePending = null
+        taskDeleteArmed = false
+        taskDeletePending = null
         taskCopyFolderOpen = false
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
@@ -17314,6 +17364,8 @@ class QuestVrActivity : Activity() {
         taskCopyPending = null
         taskMoveArmed = false
         taskMovePending = null
+        taskDeleteArmed = false
+        taskDeletePending = null
         taskCopyFolderOpen = false
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
@@ -17507,6 +17559,69 @@ class QuestVrActivity : Activity() {
         taskMoveArmed = false
         taskContentsStatus = taskMoveStatus(item)
         taskContentsStatusError = false
+    }
+
+    /**
+     * One armed row tap for deleting a contents item
+     * outright (step 203 — docs/M6-TASK-DELETE.md) —
+     * loop thread. The gate is [taskDeleteTap]: a first
+     * tap (or a tap on a different row) only marks the
+     * row "(DELETE?)" and names the confirm on the
+     * status line — nothing is sent, deleting has no
+     * undo — and a second tap on the marked row
+     * confirms. The confirm re-resolves the mark
+     * against the live contents list by item id first,
+     * the copy send's discipline: an item that left the
+     * list refuses "ITEM GONE" (mark dropped — there is
+     * nothing left to confirm), and the object's local
+     * id resolves from the live snapshot — gone refuses
+     * "OBJECT GONE" with arm and mark standing, so a
+     * retry is one more tap when the object returns. A
+     * send with nowhere to go refuses "NOT CONNECTED"
+     * the same way. On a successful send the mark
+     * clears, the arm drops, and the contents line
+     * names the request ("DELETED <name>") — the grid
+     * sends no acknowledgement, so it never claims a
+     * confirmed removal; the row stands until the
+     * reopen refresh, the move's shape.
+     */
+    private fun tapTaskContentsDelete(item: app.linkpoint.core.model.TaskInventoryItem) {
+        when (val tap = taskDeleteTap(item, taskDeletePending?.itemId)) {
+            is TaskDeleteTap.Marked -> {
+                taskDeletePending = tap.item
+                taskContentsStatus = taskDeleteConfirmStatus(tap.item)
+                taskContentsStatusError = false
+            }
+            is TaskDeleteTap.Confirmed -> {
+                val objectId = taskContentsObjectId
+                val live = objectId?.let { taskContents.items[it] }
+                    ?.firstOrNull { it.itemId == tap.item.itemId }
+                if (live == null) {
+                    taskDeletePending = null
+                    taskContentsStatus = "ITEM GONE"
+                    taskContentsStatusError = true
+                    return
+                }
+                val localId = objectId?.let { id ->
+                    viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == id }?.localId
+                }
+                if (localId == null) {
+                    taskContentsStatus = "OBJECT GONE"
+                    taskContentsStatusError = true
+                    return
+                }
+                val sent = regionConnect?.deleteTaskItem(localId, live.itemId) ?: false
+                if (!sent) {
+                    taskContentsStatus = "NOT CONNECTED"
+                    taskContentsStatusError = true
+                    return
+                }
+                taskDeletePending = null
+                taskDeleteArmed = false
+                taskContentsStatus = taskDeleteStatus(live)
+                taskContentsStatusError = false
+            }
+        }
     }
 
     /**
@@ -26625,6 +26740,8 @@ class QuestVrActivity : Activity() {
                         taskCopyPending = null
                         taskMoveArmed = false
                         taskMovePending = null
+                        taskDeleteArmed = false
+                        taskDeletePending = null
                         taskCopyFolderOpen = false
                         taskCopyFolderStatus = ""
                         taskCopyFolderStatusError = false

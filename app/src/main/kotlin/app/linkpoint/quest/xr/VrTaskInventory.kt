@@ -372,15 +372,36 @@ data class VrTaskContents(
  * as the type label alone — never as a blank row — the
  * inventory row's discipline. An animation the echo
  * reports active reads " (PLAYING)" after it (step 196,
- * [isTaskAnimationPlaying]).
+ * [isTaskAnimationPlaying]). The item picked for a
+ * contents copy reads " (COPY?)" after that (step 201,
+ * [isTaskCopyPending]) — the inventory row's step-44
+ * mark, so the pick standing behind the destination
+ * picker (or after BACK from it) is visible on the row
+ * itself, not only implied by the lit COPY arm.
  */
 fun taskContentsRowLine(
     item: TaskInventoryItem,
     playingAnimationIds: Set<UUID> = emptySet(),
+    pendingCopyId: UUID? = null,
 ): String {
     val base = if (item.name.isBlank()) item.typeLabel else "${item.name} (${item.typeLabel})"
-    return if (isTaskAnimationPlaying(item, playingAnimationIds)) "$base (PLAYING)" else base
+    val playing = if (isTaskAnimationPlaying(item, playingAnimationIds)) "$base (PLAYING)" else base
+    return if (isTaskCopyPending(item, pendingCopyId)) "$playing (COPY?)" else playing
 }
+
+/**
+ * Whether [item] is the contents-copy pick standing
+ * (step 201 — docs/M6-TASK-COPY-PICK-MARK.md): its item
+ * id is the picked one. Keyed on the item id alone, the
+ * inventory row's pendingCopyId rule — a different item
+ * sharing a name or an asset never marks, and no pick
+ * (null) marks nothing. The mark names the pick, never
+ * a completed copy: it clears with the pick (a
+ * successful send, disarming COPY, open / close, a
+ * fresh login).
+ */
+fun isTaskCopyPending(item: TaskInventoryItem, pendingCopyId: UUID?): Boolean =
+    pendingCopyId != null && item.itemId == pendingCopyId
 
 /**
  * Whether [item]'s row carries the " (PLAYING)" mark

@@ -789,6 +789,7 @@ import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
 import app.linkpoint.quest.xr.isTaskAnimationPlaying
+import app.linkpoint.quest.xr.isTaskCopyPending
 import app.linkpoint.quest.xr.taskContentsRowLine
 import app.linkpoint.quest.xr.taskContentsRowOpens
 import app.linkpoint.quest.xr.taskItemToInventoryItem
@@ -45007,6 +45008,52 @@ fun main(args: Array<String>) {
             r.u32() == 4242L && r.uuid() == item && r.remaining == 0
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 255. M6, the contents-copy picked-row mark, step
+    // 201 (docs/M6-TASK-COPY-PICK-MARK.md): step 200's
+    // named "What is NOT here" — after BACK from the
+    // destination picker the arm and pick stood, but no
+    // row said which item was picked. The picked row now
+    // reads " (COPY?)" (the inventory row's step-44 mark,
+    // keyed on the item id), after any " (PLAYING)"; the
+    // panel state carries pendingCopyId and the activity
+    // feeds it from the standing pick, clearing the pick
+    // when COPY is disarmed so the mark never outlives
+    // the arm. No new wire, no trunk change.
+    check("only the picked contents item carries the copy-pending mark") {
+        val picked = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.COPY)
+        val sameName = picked.copy(itemId = UUID(0, 2))
+        isTaskCopyPending(picked, picked.itemId) &&
+            !isTaskCopyPending(sameName, picked.itemId) &&
+            !isTaskCopyPending(picked, null) &&
+            !isTaskCopyPending(picked, UUID(0, 99))
+    }
+    check("the picked contents row reads COPY? after its type, blank name included") {
+        val picked = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.COPY)
+        taskContentsRowLine(picked, pendingCopyId = picked.itemId) == "Home (Landmark) (COPY?)" &&
+            taskContentsRowLine(picked.copy(name = ""), pendingCopyId = picked.itemId) == "Landmark (COPY?)" &&
+            taskContentsRowLine(picked) == "Home (Landmark)" &&
+            taskContentsRowLine(picked, pendingCopyId = UUID(0, 2)) == "Home (Landmark)"
+    }
+    check("a playing picked animation reads PLAYING then COPY?") {
+        val asset = UUID(0, 77)
+        val anim = TaskInventoryItem(UUID(0, 1), UUID(0, 0), asset, "Wave", "", 20, 20, ownerMask = ObjectPermBits.COPY)
+        taskContentsRowLine(anim, setOf(asset), anim.itemId) == "Wave (Animation) (PLAYING) (COPY?)" &&
+            taskContentsRowLine(anim, emptySet(), anim.itemId) == "Wave (Animation) (COPY?)"
+    }
+    check("the contents panel renders the picked row differently from an unpicked one") {
+        val picked = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3, ownerMask = ObjectPermBits.COPY)
+        val marked = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(picked), listedCount = 1, hasList = true, copyArmed = true, pendingCopyId = picked.itemId), 1024, 512,
+        )
+        val unmarked = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(picked), listedCount = 1, hasList = true, copyArmed = true), 1024, 512,
+        )
+        val otherPick = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(picked), listedCount = 1, hasList = true, copyArmed = true, pendingCopyId = UUID(0, 2)), 1024, 512,
+        )
+        !marked.contentEquals(unmarked) && otherPick.contentEquals(unmarked)
     }
 
     println()

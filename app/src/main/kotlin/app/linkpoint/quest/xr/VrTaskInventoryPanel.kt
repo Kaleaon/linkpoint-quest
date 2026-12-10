@@ -104,6 +104,14 @@ data class TaskInventoryPanelState(
      * may be copied ([canCopyTaskItem]).
      */
     val copyArmed: Boolean = false,
+    /**
+     * The item id picked for a contents copy, if any
+     * (step 201): its row reads " (COPY?)" while the
+     * destination picker stands over the contents and
+     * after BACK from it, the inventory panel's
+     * pendingCopyId shape. Null marks nothing.
+     */
+    val pendingCopyId: UUID? = null,
 )
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
@@ -251,7 +259,8 @@ fun renderTaskInventoryPanelPixels(
         shown.forEachIndexed { i, item ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
-                pixels, width, height, taskContentsRowLine(item, state.playingAnimationIds).take(maxChars),
+                pixels, width, height,
+                taskContentsRowLine(item, state.playingAnimationIds, state.pendingCopyId).take(maxChars),
                 lineScale, lx, y,
                 if (if (state.copyArmed) canCopyTaskItem(item) else taskContentsRowOpens(item)) {
                     VALUE_TEXT

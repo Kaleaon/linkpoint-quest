@@ -8563,6 +8563,7 @@ class QuestVrActivity : Activity() {
                 statusError = taskContentsStatusError,
                 playingAnimationIds = playingAnimationIds,
                 copyArmed = taskCopyArmed,
+                pendingCopyId = taskCopyPending?.itemId,
             )
             val cached = lastTaskContentsPixels
             if (cached != null && lastTaskContentsState == state) return cached
@@ -10370,6 +10371,12 @@ class QuestVrActivity : Activity() {
                 }
                 TaskInventoryPanelHit.Copy -> {
                     taskCopyArmed = !taskCopyArmed
+                    // Disarming drops any standing pick with
+                    // it (step 201): the "(COPY?)" mark must
+                    // never outlive the arm, or a re-arm
+                    // would resurrect a stale pick the
+                    // wearer already abandoned.
+                    if (!taskCopyArmed) taskCopyPending = null
                     taskContentsStatus = if (taskCopyArmed) "TAP AN ITEM TO COPY" else ""
                     taskContentsStatusError = false
                 }

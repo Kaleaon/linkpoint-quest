@@ -83,6 +83,6 @@ armed render differing from unarmed; and the wire
 on `RemoveTaskInventory`, nothing trailing).
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: unlisted — the next genuinely workable M6 piece
-is the next run's call. Still owed: first run on a
-Quest.
+Next: refreshing the list in place instead of BACK +
+reopen lands as step 204 (docs/M6-TASK-REFRESH.md);
+unlisted otherwise. Still owed: first run on a Quest.

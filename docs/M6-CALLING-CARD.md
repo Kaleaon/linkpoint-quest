@@ -1,6 +1,6 @@
 # M6 step 179 — open a resident's profile from a calling card in the inventory view
 
-Dec 9, 2026 (remote —). The one inventory kind no wear
+Dec 9, 2026 (remote aed57c24). The one inventory kind no wear
 branch claimed after the landmark (step 178): a tap on a
 calling-card row answered "NOT WEARABLE", while every
 other kind opened, wore, played, gestured, read or

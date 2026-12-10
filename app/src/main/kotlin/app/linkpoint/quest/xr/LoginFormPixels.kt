@@ -511,6 +511,18 @@ enum class LoginFormField {
      * starts blank, not prefilled with another view's.
      */
     OFFER_LIST_FILTER,
+    /**
+     * The friend-request-filter draft (M6 step 213) —
+     * the VR keyboard's field when it types the
+     * name/message/state query narrowing the
+     * friend-request list. Same discipline as
+     * OFFER_LIST_FILTER: no form rect, opened from the
+     * friend-request-list view, never from a form tap.
+     * A separate field from FRIEND_LIST_FILTER (step
+     * 208, the friends list) so the two never share
+     * state.
+     */
+    FRIEND_REQUEST_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -651,6 +663,7 @@ object LoginFormLayout {
         LoginFormField.IM_LIST_FILTER -> "FILTER"
         LoginFormField.GROUP_LIST_FILTER -> "FILTER"
         LoginFormField.OFFER_LIST_FILTER -> "FILTER"
+        LoginFormField.FRIEND_REQUEST_FILTER -> "FILTER"
     }
 
     /**
@@ -693,6 +706,7 @@ object LoginFormLayout {
                 it != LoginFormField.IM_LIST_FILTER &&
                 it != LoginFormField.GROUP_LIST_FILTER &&
                 it != LoginFormField.OFFER_LIST_FILTER &&
+                it != LoginFormField.FRIEND_REQUEST_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -891,6 +905,11 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the offer-list view, M6 step 212).
         LoginFormField.OFFER_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // FRIEND REQUEST FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard opens
+        // on it from the friend-request-list view, M6
+        // step 213).
+        LoginFormField.FRIEND_REQUEST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

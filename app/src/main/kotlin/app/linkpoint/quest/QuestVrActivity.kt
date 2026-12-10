@@ -268,7 +268,16 @@ import app.linkpoint.quest.xr.offerPageCount
 import app.linkpoint.quest.xr.offerPageDown
 import app.linkpoint.quest.xr.offerPageRows
 import app.linkpoint.quest.xr.offerPageUp
-import app.linkpoint.quest.xr.FRIEND_PANEL_VISIBLE_FRIENDS
+import app.linkpoint.quest.xr.FRIEND_REQUEST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.FriendFilterTap
+import app.linkpoint.quest.xr.friendFilter
+import app.linkpoint.quest.xr.friendFilterApply
+import app.linkpoint.quest.xr.friendFilterStatus
+import app.linkpoint.quest.xr.friendFilterTap
+import app.linkpoint.quest.xr.friendPageCount
+import app.linkpoint.quest.xr.friendPageDown
+import app.linkpoint.quest.xr.friendPageRows
+import app.linkpoint.quest.xr.friendPageUp
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
 import app.linkpoint.quest.xr.FriendPanelHit
@@ -3843,6 +3852,23 @@ class QuestVrActivity : Activity() {
     private var friendStatusError: Boolean = false
 
     /**
+     * The friend-request filter query standing (step
+     * 213) — blank is no filter. Cleared on list open /
+     * BACK out of the list / panel close / fresh login;
+     * STANDS across a detail visit (the offer rule,
+     * step 212: answering happens in the detail, so a
+     * filtered queue is worked request by request,
+     * page clamped). Draft + cursor on
+     * FRIEND_REQUEST_FILTER — not FRIEND_LIST_FILTER,
+     * which is the friends list's (step 208).
+     * [friendRequestPage] pages nine rows at a time.
+     */
+    private var friendRequestFilterQuery: String = ""
+    private var friendRequestFilterDraft: String = ""
+    private var friendRequestFilterCursor: Int = 0
+    private var friendRequestPage: Int = 0
+
+    /**
      * The last friend pixels rendered for the panel + the state
      * they were rendered from (M6 step 11) — loop-thread only,
      * the friend half of the chat's cache above.
@@ -6784,6 +6810,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM_LIST_FILTER -> imListFilterDraft
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterDraft
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterDraft
+                    LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6832,6 +6859,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM_LIST_FILTER -> imListFilterCursor
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterCursor
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterCursor
+                    LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -7193,12 +7221,22 @@ class QuestVrActivity : Activity() {
                     statusError = friendStatusError,
                 )
             } else {
+                // Filter narrows before paging (step 213),
+                // page clamped against the live log.
+                val allFriends = friendLog.listedFriends()
+                val filteredFriends = friendFilter(allFriends, friendRequestFilterQuery)
+                friendRequestPage = friendRequestPage.coerceIn(0, friendPageCount(filteredFriends) - 1)
                 FriendPanelState(
                     mode = FriendPanelMode.LIST,
-                    friends = friendLog.listedFriends().take(FRIEND_PANEL_VISIBLE_FRIENDS),
+                    friends = friendPageRows(filteredFriends, friendRequestPage),
                     hover = hover,
                     status = friendStatus,
                     statusError = friendStatusError,
+                    filterQuery = friendRequestFilterQuery,
+                    listedCount = filteredFriends.size,
+                    totalCount = allFriends.size,
+                    listPage = friendRequestPage,
+                    listPageCount = friendPageCount(filteredFriends),
                 )
             }
             val cached = lastFriendPixels
@@ -10078,9 +10116,9 @@ class QuestVrActivity : Activity() {
         }
         // The friend view (M6 step 11): the friend list, or one
         // request's ACCEPT / DECLINE — the click goes to its
-        // hits instead, and never to the keyboard (the friend
-        // view has no composer, so no keyboard ever opens from
-        // it). A row opens that request; BACK returns to the chat
+        // hits instead, and to the keyboard only from the
+        // list's FILTER button (step 213). A row opens that
+        // request; BACK returns to the chat
         // view from the list or to the list from a request; an
         // answer tap sends the answer and marks the entry only
         // after the send succeeds, so a failed send never reads
@@ -10103,13 +10141,48 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 213) — list-only
+            // band thirds, checked before hitAt (shared
+            // ImPanelLayout test gains no arm).
+            if (FriendPanelLayout.filterButton.contains(click.u, click.v)) {
+                when (friendFilterTap(friendRequestFilterQuery)) {
+                    FriendFilterTap.OpenKeyboard -> {
+                        friendRequestFilterDraft = ""
+                        friendRequestFilterCursor = 0
+                        this.keyboardField = LoginFormField.FRIEND_REQUEST_FILTER
+                        keyboard.reset()
+                        friendStatus = "TYPE NAME, MESSAGE OR STATE"
+                        friendStatusError = false
+                    }
+                    FriendFilterTap.Clear -> {
+                        friendRequestFilterQuery = ""
+                        friendRequestPage = 0
+                        friendStatus = ""
+                        friendStatusError = false
+                    }
+                }
+                return
+            }
+            if (FriendPanelLayout.prevButton.contains(click.u, click.v)) {
+                friendRequestPage = friendPageUp(friendRequestPage)
+                return
+            }
+            if (FriendPanelLayout.nextButton.contains(click.u, click.v)) {
+                val count = friendFilter(
+                    friendLog.listedFriends(),
+                    friendRequestFilterQuery,
+                ).size
+                friendRequestPage = friendPageDown(friendRequestPage, count)
+                return
+            }
             // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
             // bottom-left of BACK — the activity checks the
             // rect first, before hitAt, on the list only (the
             // FRIENDS / INVITES idiom, M6 steps 39 / 51): one
             // tap exports the whole friend-request log as a
             // plain-text file. The detail has no SAVE — the
-            // list is the log's view.
+            // list is the log's view. SAVE still exports
+            // the whole log while a filter stands (step 213).
             if (ImPanelLayout.saveButton.contains(click.u, click.v)) {
                 exportFriendLog()
                 return
@@ -10117,14 +10190,27 @@ class QuestVrActivity : Activity() {
             when (val hit = FriendPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 FriendPanelHit.Back -> {
-                    // BACK to the chat view — the status clears
-                    // with the view.
+                    // BACK to the chat view — the status and
+                    // filter clear with the view (step 213).
                     friendOpen = false
                     friendSessionId = null
                     friendStatus = ""
+                    friendRequestFilterQuery = ""
+                    friendRequestFilterDraft = ""
+                    friendRequestFilterCursor = 0
+                    friendRequestPage = 0
                 }
                 is FriendPanelHit.FriendRow -> {
-                    val friends = friendLog.listedFriends().take(FRIEND_PANEL_VISIBLE_FRIENDS)
+                    // Resolve against the FILTERED page
+                    // (step 213); query stands across the
+                    // detail visit.
+                    val friends = friendPageRows(
+                        friendFilter(
+                            friendLog.listedFriends(),
+                            friendRequestFilterQuery,
+                        ),
+                        friendRequestPage,
+                    )
                     val friend = friends.getOrNull(hit.index) ?: return
                     // Opening a request marks nothing — only an
                     // answer clears the unanswered count, request
@@ -14733,6 +14819,11 @@ class QuestVrActivity : Activity() {
                     friendOpen = true
                     friendSessionId = null
                     friendStatus = ""
+                    // Fresh visit: whole list, first page (step 213).
+                    friendRequestFilterQuery = ""
+                    friendRequestFilterDraft = ""
+                    friendRequestFilterCursor = 0
+                    friendRequestPage = 0
                 }
                 ChatPanelItem.INVENTORY -> {
                     // The inventory view (M6 step 14) — the panel
@@ -15545,6 +15636,19 @@ class QuestVrActivity : Activity() {
                         )
                         offerStatusError = false
                     }
+                    if (keyboardField == LoginFormField.FRIEND_REQUEST_FILTER) {
+                        // DONE applies query (step 213): trimmed,
+                        // blank clears, page 0, status counts.
+                        friendRequestFilterQuery = friendFilterApply(friendRequestFilterDraft)
+                        friendRequestPage = 0
+                        val all = friendLog.listedFriends()
+                        friendStatus = friendFilterStatus(
+                            friendRequestFilterQuery,
+                            friendFilter(all, friendRequestFilterQuery).size,
+                            all.size,
+                        )
+                        friendStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16223,6 +16327,12 @@ class QuestVrActivity : Activity() {
                         offerListFilterCursor = result.cursor.coerceAtMost(offerListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.FRIEND_REQUEST_FILTER) {
+                        val result = applyKeyboardEdit(friendRequestFilterDraft, friendRequestFilterCursor, edit) ?: return
+                        friendRequestFilterDraft = result.text.take(FRIEND_REQUEST_FILTER_MAX_LENGTH)
+                        friendRequestFilterCursor = result.cursor.coerceAtMost(friendRequestFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16632,6 +16742,10 @@ class QuestVrActivity : Activity() {
                 // from the offer-list view, never from a
                 // form tap.
                 LoginFormField.OFFER_LIST_FILTER -> {}
+                // FRIEND REQUEST FILTER unreachable here too
+                // (M6 step 213): keyboard opens from the
+                // friend-request-list view, never a form tap.
+                LoginFormField.FRIEND_REQUEST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25067,6 +25181,11 @@ class QuestVrActivity : Activity() {
         offerListFilterDraft = ""
         offerListFilterCursor = 0
         offerListPage = 0
+        // Friend-request filter too (step 213).
+        friendRequestFilterQuery = ""
+        friendRequestFilterDraft = ""
+        friendRequestFilterCursor = 0
+        friendRequestPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -28136,6 +28255,12 @@ class QuestVrActivity : Activity() {
                         offerListFilterDraft = ""
                         offerListFilterCursor = 0
                         offerListPage = 0
+                        // Friend-request filter too (step 213):
+                        // old account's query never narrows new.
+                        friendRequestFilterQuery = ""
+                        friendRequestFilterDraft = ""
+                        friendRequestFilterCursor = 0
+                        friendRequestPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

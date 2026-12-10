@@ -48,6 +48,144 @@ import kotlin.math.max
 /** How many friend requests the list shows — the newest ones, latest first. */
 const val FRIEND_PANEL_VISIBLE_FRIENDS: Int = 9
 
+/**
+ * The longest friend-request-filter query the keyboard
+ * takes (step 213 — docs/M6-FRIEND-FILTER.md): the
+ * longest entry name, the offer-list filter's cap.
+ */
+const val FRIEND_REQUEST_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The friend requests narrowed to [query] (step 213):
+ * the log caps at twenty ([FRIEND_MAX_ENTRIES]) but
+ * until this step only the first nine showed at all,
+ * so request ten onward could not be opened from VR.
+ * A blank query is the identity — the whole list,
+ * [listedFriends]' order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively as
+ * a substring of the sender's display name
+ * ([FriendshipOfferEntry.fromName]) OR the request
+ * message ([FriendshipOfferEntry.text], blank when
+ * the grid sent none — a blank message matches no
+ * non-blank query) OR the answer-state word
+ * (PENDING / ACCEPTED / DECLINED, the detail's STATUS
+ * word). Each haystack is checked alone, never
+ * concatenated, so a query cannot match across a
+ * boundary. The state words are safe as substrings —
+ * none of PENDING / ACCEPTED / DECLINED sits inside
+ * another, unlike the IM/group lists' read/unread
+ * pair (steps 210/211). Order preserved. Purely
+ * local: no wire, no re-fetch, and a request arriving
+ * under a standing query is narrowed the same way.
+ */
+fun friendFilter(friends: List<FriendshipOfferEntry>, query: String): List<FriendshipOfferEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return friends
+    return friends.filter { friend ->
+        friend.fromName.contains(needle, ignoreCase = true) ||
+            friend.text.contains(needle, ignoreCase = true) ||
+            friend.answer.name.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 213). */
+sealed interface FriendFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : FriendFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : FriendFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 213): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([friendFilterApply]).
+ */
+fun friendFilterTap(query: String): FriendFilterTap =
+    if (query.isBlank()) FriendFilterTap.OpenKeyboard else FriendFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 213): the
+ * draft trimmed, capped at
+ * [FRIEND_REQUEST_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun friendFilterApply(draft: String): String =
+    draft.trim().take(FRIEND_REQUEST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 213) —
+ * the query and the match count against the whole
+ * list; a blank query (the clear) reads empty.
+ */
+fun friendFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) friend-request list
+ * runs to (step 213) — nine rows a page, at least
+ * one page even when the list holds nobody, the
+ * offer list's shape.
+ */
+fun friendPageCount(friends: List<FriendshipOfferEntry>): Int {
+    val count = (friends.size + FRIEND_PANEL_VISIBLE_FRIENDS - 1) / FRIEND_PANEL_VISIBLE_FRIENDS
+    return maxOf(count, 1)
+}
+
+/**
+ * The requests on one page (step 213) — the page
+ * clamped into range, so a stale page (a filter that
+ * narrowed the list, an answer that dropped a row
+ * out of a "pending" match) never reads past the end.
+ */
+fun friendPageRows(friends: List<FriendshipOfferEntry>, page: Int): List<FriendshipOfferEntry> {
+    val count = friendPageCount(friends)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * FRIEND_PANEL_VISIBLE_FRIENDS
+    val to = minOf(from + FRIEND_PANEL_VISIBLE_FRIENDS, friends.size)
+    if (from >= friends.size) return emptyList()
+    return friends.subList(from, to)
+}
+
+/** One page back (step 213) — a no-op on the first page. */
+fun friendPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 213) — a no-op on the last page. */
+fun friendPageDown(page: Int, friendCount: Int): Int {
+    val count = maxOf(
+        1,
+        (friendCount + FRIEND_PANEL_VISIBLE_FRIENDS - 1) / FRIEND_PANEL_VISIBLE_FRIENDS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The friend-request list's title (step 213):
+ * "FRIENDS", with the count and the page when there
+ * is more than one. Filtered, the count is matches
+ * against the whole list — "FRIENDS (3/20)" — even
+ * at zero matches.
+ */
+fun friendTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "FRIENDS$count$paging"
+}
+
 /** Which friend view the panel shows — the friend list, or one request. */
 enum class FriendPanelMode {
     LIST,
@@ -71,6 +209,24 @@ data class FriendPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The friend-request filter query standing (step
+     * 213 — docs/M6-FRIEND-FILTER.md): blank is no
+     * filter. Non-blank, [friends] / [listedCount] are
+     * the matches, FILTER draws lit, the title carries
+     * matches against [totalCount], and an empty match
+     * reads "NO MATCHES", never "NO FRIEND REQUESTS
+     * YET". List-only: the detail never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 213) — [friends] is one page of them. */
+    val listedCount: Int = friends.size,
+    /** The whole list's count (step 213) — SAVE dims on this, never on the page. */
+    val totalCount: Int = listedCount,
+    /** The list page shown (step 213). */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 213) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /**
@@ -108,6 +264,22 @@ sealed interface FriendPanelHit {
  * reads as friends, not threads.
  */
 object FriendPanelLayout {
+    /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 213): the offer list's geometry
+     * (y 0.625, h 0.1016, x 0.0469 / 0.3594 / 0.6719, w
+     * 0.2812), clear of the rows above and of SAVE /
+     * BACK below. The hit test does NOT cover them
+     * ([hitAt] rides the shared [ImPanelLayout.hitAt])
+     * — the activity checks these rects first, before
+     * [hitAt], on the friend-request list only, the
+     * saveButton discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
@@ -314,9 +486,15 @@ fun renderFriendPanelPixels(
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
     } else {
-        // Title, centred.
+        // Title, centred — count and page ride it
+        // (step 213), matches against total filtered.
         drawTextCentred(
-            pixels, width, height, "FRIENDS", titleScale,
+            pixels, width, height,
+            friendTitle(
+                state.listedCount, state.listPage, state.listPageCount,
+                state.filterQuery, state.totalCount,
+            ),
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
@@ -331,7 +509,10 @@ fun renderFriendPanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.friends.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO FRIEND REQUESTS YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO FRIEND REQUESTS YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -385,7 +566,8 @@ fun renderFriendPanelPixels(
         )
         val saveHovered = state.hover?.let { ImPanelLayout.saveButton.contains(it.u, it.v) } ?: false
         val saveFill = when {
-            state.friends.isEmpty() -> BUTTON_FILL_BUSY
+            // Whole log's count (step 213), never the page.
+            state.totalCount == 0 -> BUTTON_FILL_BUSY
             saveHovered -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
@@ -395,6 +577,40 @@ fun renderFriendPanelPixels(
         }
         val saveY = sy + (sh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "SAVE", valueScale, sx + sw / 2, saveY, BUTTON_TEXT)
+
+        // FILTER / PREV / NEXT (step 213) — the free
+        // band's thirds, the offer list's geometry.
+        // FILTER lit while a query stands; PREV / NEXT
+        // dimmed past their end.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, tx, ty, tw, th, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+        }
+        drawBandButton(
+            FriendPanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(), dimmed = false,
+        )
+        drawBandButton(FriendPanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+        drawBandButton(
+            FriendPanelLayout.nextButton, "NEXT",
+            lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

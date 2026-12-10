@@ -1159,6 +1159,17 @@ import app.linkpoint.quest.xr.FriendPanelMode
 import app.linkpoint.quest.xr.FriendPanelState
 import app.linkpoint.quest.xr.listedFriends
 import app.linkpoint.quest.xr.renderFriendPanelPixels
+import app.linkpoint.quest.xr.FRIEND_REQUEST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.FriendFilterTap
+import app.linkpoint.quest.xr.friendFilter
+import app.linkpoint.quest.xr.friendFilterApply
+import app.linkpoint.quest.xr.friendFilterStatus
+import app.linkpoint.quest.xr.friendFilterTap
+import app.linkpoint.quest.xr.friendPageCount
+import app.linkpoint.quest.xr.friendPageDown
+import app.linkpoint.quest.xr.friendPageRows
+import app.linkpoint.quest.xr.friendPageUp
+import app.linkpoint.quest.xr.friendTitle
 import app.linkpoint.quest.xr.GROUP_FALLBACK_NAME
 import app.linkpoint.quest.xr.GROUP_MAX_LINES_PER_SESSION
 import app.linkpoint.quest.xr.GROUP_PANEL_VISIBLE_LINES
@@ -46412,6 +46423,138 @@ fun main(args: Array<String>) {
         row.sessionId == squeak.sessionId &&
             offerFilter(listOf(gift, squeak), "pending") == listOf(gift, squeak) &&
             offerFilter(listOf(gift, answered), "pending") == listOf(gift) &&
+            !detail.contentEquals(list)
+    }
+
+    // --- 267. M6, filter the friend-request list by
+    // sender, message or state, step 213
+    // (docs/M6-FRIEND-FILTER.md): log keeps twenty but
+    // only first nine showed; FILTER narrows locally,
+    // list pages. State words safe substrings.
+    check("the friend-request filter matches sender, message or state word, order kept") {
+        fun entry(id: Long, from: String, text: String, answer: FriendAnswerState) =
+            FriendshipOfferEntry(UUID(0, 1400L + id), UUID(0, 1500L + id), from, text, answer)
+        val pyn = entry(1, "Pyn", "be my friend", FriendAnswerState.PENDING)
+        val sen = entry(2, "Sen", "hello cub", FriendAnswerState.ACCEPTED)
+        val blank = entry(3, "Jorge", "", FriendAnswerState.DECLINED)
+        val pyn2 = entry(4, "Pyn", "again please", FriendAnswerState.PENDING)
+        val rows = listOf(pyn, sen, blank, pyn2)
+        friendFilter(rows, "") == rows &&
+            friendFilter(rows, "   ") == rows &&
+            friendFilter(rows, "pyn") == listOf(pyn, pyn2) &&
+            friendFilter(rows, " HELLO ") == listOf(sen) &&
+            friendFilter(rows, "friend") == listOf(pyn) &&
+            friendFilter(rows, "jorge") == listOf(blank) &&
+            friendFilter(rows, "pending") == listOf(pyn, pyn2) &&
+            friendFilter(rows, "accepted") == listOf(sen) &&
+            friendFilter(rows, "accept") == listOf(sen) &&
+            friendFilter(rows, "declined") == listOf(blank) &&
+            friendFilter(rows, "pyn pending").isEmpty() &&
+            friendFilter(rows, "zzz").isEmpty()
+    }
+    check("the friend-request FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        friendFilterTap("") == FriendFilterTap.OpenKeyboard &&
+            friendFilterTap("pyn") == FriendFilterTap.Clear &&
+            friendFilterApply("  pyn ") == "pyn" &&
+            friendFilterApply("   ") == "" &&
+            friendFilterApply("x".repeat(80)).length == FRIEND_REQUEST_FILTER_MAX_LENGTH &&
+            friendFilterStatus("pyn", 3, 20) == "FILTER \"pyn\": 3 OF 20" &&
+            friendFilterStatus("", 20, 20) == ""
+    }
+    check("the friend-request band rects sit in the free thirds clear of SAVE and BACK, and the shared hit test gains no arm") {
+        val filter = FriendPanelLayout.filterButton
+        val prev = FriendPanelLayout.prevButton
+        val next = FriendPanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            FriendPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            FriendPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            FriendPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            FriendPanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            ImPanelLayout.saveButton.contains(0.1641f, 0.8086f) &&
+            FriendPanelLayout.hitAt(0.5f, 0.8086f) == FriendPanelHit.Back &&
+            FriendPanelLayout.hitAt(0.5f, 0.12f) == FriendPanelHit.FriendRow(0) &&
+            FriendPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.FRIEND_REQUEST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.FRIEND_REQUEST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.FRIEND_REQUEST_FILTER) == "FILTER"
+    }
+    check("a filtered friend-request title carries matches of total, and NO MATCHES is not NO FRIEND REQUESTS YET") {
+        val noMatches = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.LIST, friends = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val none = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.LIST), 1024, 512,
+        )
+        val pyn = FriendshipOfferEntry(UUID(0, 1401), UUID(0, 1501), "Pyn", "hi")
+        val lit = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.LIST, friends = listOf(pyn),
+                filterQuery = "pyn", listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.LIST, friends = listOf(pyn),
+                listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        friendTitle(3, 0, 1, "pyn", 20) == "FRIENDS (3/20)" &&
+            friendTitle(0, 0, 1, "zzz", 20) == "FRIENDS (0/20)" &&
+            friendTitle(10, 1, 2, "pending", 20) == "FRIENDS (10/20) (2/2)" &&
+            friendTitle(20, 2, 3) == "FRIENDS (20) (3/3)" &&
+            friendTitle(0, 0, 1) == "FRIENDS" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered friend-request paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            FriendshipOfferEntry(
+                UUID(0, 1700L + i), UUID(0, 1800L + i),
+                if (i % 2 == 0) "Pyn" else "Sen", "request $i",
+            )
+        }
+        val filtered = friendFilter(rows, "pyn")
+        filtered.size == 10 &&
+            friendPageCount(filtered) == 2 &&
+            friendPageCount(rows) == 3 &&
+            friendPageCount(emptyList()) == 1 &&
+            friendPageRows(filtered, 0).first().text == "request 2" &&
+            friendPageRows(filtered, 1).map { it.text } == listOf("request 20") &&
+            friendPageRows(filtered, 0).getOrNull(1)?.text == "request 4" &&
+            friendPageRows(rows, 2).map { it.text } == listOf("request 19", "request 20") &&
+            friendPageRows(filtered, 99).map { it.text } == listOf("request 20") &&
+            friendPageRows(emptyList(), 0).isEmpty() &&
+            friendPageDown(0, filtered.size) == 1 &&
+            friendPageDown(1, filtered.size) == 1 &&
+            friendPageUp(1) == 0 &&
+            friendPageUp(0) == 0
+    }
+    check("a filtered friend-request row opens its own request, and answering drops it from a pending match") {
+        val pyn = FriendshipOfferEntry(UUID(0, 1401), UUID(0, 1501), "Pyn", "hi there")
+        val sen = FriendshipOfferEntry(UUID(0, 1402), UUID(0, 1502), "Sen", "squeak hello")
+        val rows = friendPageRows(friendFilter(listOf(pyn, sen), "squeak"), 0)
+        val row = rows.single()
+        val detail = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = row), 1024, 512,
+        )
+        val list = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.LIST, friends = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        val answered = row.copy(answer = FriendAnswerState.ACCEPTED)
+        row.sessionId == sen.sessionId &&
+            friendFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
+            friendFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
             !detail.contentEquals(list)
     }
 

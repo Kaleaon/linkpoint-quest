@@ -1,6 +1,6 @@
 # M6 step 181 — play a sound from the inventory view
 
-Dec 9, 2026. The one inventory kind no wear branch
+Dec 9, 2026 (remote e4d9f0da). The one inventory kind no wear branch
 claimed after the texture (step 180): a tap on a
 sound row answered "NOT WEARABLE", while every other
 kind opened, wore, played, gestured, read, teleported,

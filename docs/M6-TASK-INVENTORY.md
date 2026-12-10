@@ -128,6 +128,10 @@ in the saved output, plus the "M2 verify OK" tail.
   An animation row plays / stops now — landed as step 195
   (docs/M6-TASK-ANIMATION.md), the step-33 toggle through the
   bridge, since AgentAnimation carries the asset id alone.
+  A calling-card row opens its resident's profile now —
+  landed as step 197 (docs/M6-TASK-CALLING-CARD.md), the
+  step-179 open through the bridge, since the profile
+  request carries the card's asset id alone.
 - No timeout, no retry on the fetch: a simulator that never answers leaves the view
   on "LOADING..." until the wearer closes it, the mute seed's best-effort rule.
   Reopening re-asks.

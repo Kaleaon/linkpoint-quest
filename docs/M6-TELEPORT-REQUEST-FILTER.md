@@ -90,8 +90,8 @@ UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: the teleport-request list now filters and
 pages. The group-notices list pages already
-(nine rows a page) but has no filter — the
-next genuinely workable M6 piece. Still owed:
-first run on a Quest; the Asset Blacklist,
-per-account and persisted, only if Joe wants
-it.
+(nine rows a page) but has no filter — that
+landed as step 219 (docs/M6-GROUP-NOTICES-FILTER.md).
+Still owed: first run on a Quest; the Asset
+Blacklist, per-account and persisted, only if
+Joe wants it.

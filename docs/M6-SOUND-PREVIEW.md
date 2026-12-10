@@ -112,7 +112,7 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 ## What the wearer sees
 
 - A tap on a sound row in any folder plays it once,
-  flat, at full volume — with the inventory view's
+  flat, at the wearer's volume — with the inventory view's
   status line reading "PLAYING <name>" while it
   plays and clearing when it ends.
 - While the sound fetches, the status reads
@@ -180,7 +180,11 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   volume — the shell carries no soundOn / soundVolume
   yet, so there is no mute and no volume to turn
   down. The flat viewer's AudioSettings is the later
-  chunk.
+  chunk — landed as step 183 (docs/M6-AUDIO-SETTINGS.md):
+  the SOUND view on the login panel now carries sound
+  on/off + volume, and the preview plays flat at the
+  wearer's volume (a tap with sound off is refused
+  with "SOUND OFF").
 - No loop, no 3D placement, no stop button: the
   preview is one flat play per tap, and the tap
   itself is the stop. A looping world sound rides

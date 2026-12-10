@@ -106,7 +106,10 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 - No sound settings: the scene runs enabled at full volume —
   the shell carries no soundOn / soundVolume yet, so there is
   no mute and no volume to turn down. The flat viewer's
-  AudioSettings is the later chunk the step-181 doc named.
+  AudioSettings is the later chunk the step-181 doc named —
+  landed as step 183 (docs/M6-AUDIO-SETTINGS.md): the SOUND
+  view on the login panel now carries sound on/off + volume,
+  and the scene takes them.
 - No sound before Enter VR: the scene only ticks while the
   frame loop runs, in VR — sounds that arrive before Enter VR
   wait in the scene (a one-shot ages out after 8 s, an

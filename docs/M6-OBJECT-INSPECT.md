@@ -149,6 +149,15 @@ sale state answer it.
   (verified field-for-field against the official viewer's
   `llfloaterpay.cpp` in that step) on a two-tap arm and
   confirming it the pay flow's way on the MoneyBalanceReply.
+- Reading the object's contents from the inspector: LANDED as step 189
+  (docs/M6-TASK-INVENTORY.md) — a CONTENTS button top-left in the title row (the
+  friends list's SEARCH geometry mirrored left) opening the object's scripts and
+  notecards on the same quad panel, nine rows a page, scripts first then by name; a
+  readable row opens the step-177 / step-176 reader for it, an unreadable row answers
+  "NOT READABLE". BACK re-shows the inspector on the same object from its entry
+  cache, no re-request. The step also fixed the drawn-but-dead RETURN button (the
+  dispatch never passed returnVisible to hitAt, so the step-170 arm was
+  unreachable).
 
 ## Verification
 

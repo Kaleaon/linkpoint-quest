@@ -548,6 +548,8 @@ import app.linkpoint.quest.xr.scriptPageLabel
 import app.linkpoint.quest.xr.scriptPageRows
 import app.linkpoint.quest.xr.scriptPageUp
 import app.linkpoint.quest.xr.scriptRunBadge
+import app.linkpoint.quest.xr.scriptRunToggleLabel
+import app.linkpoint.quest.xr.scriptRunToggleTarget
 import app.linkpoint.quest.xr.scriptTitle
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
@@ -41979,12 +41981,12 @@ fun main(args: Array<String>) {
         val (pu, pv) = centre(prev)
         val (bu, bv) = centre(back)
         val (nu, nv) = centre(next)
-        ScriptPanelLayout.hitAt(pu, pv) == ScriptPanelHit.Prev &&
-            ScriptPanelLayout.hitAt(bu, bv) == ScriptPanelHit.Back &&
-            ScriptPanelLayout.hitAt(nu, nv) == ScriptPanelHit.Next &&
-            ScriptPanelLayout.hitAt(0.5f, 0.3f) == null &&
-            ScriptPanelLayout.hitAt(Float.NaN, 0.8f) == null &&
-            ScriptPanelLayout.hitAt(0.5f, Float.NaN) == null
+        ScriptPanelLayout.hitAt(pu, pv, null) == ScriptPanelHit.Prev &&
+            ScriptPanelLayout.hitAt(bu, bv, null) == ScriptPanelHit.Back &&
+            ScriptPanelLayout.hitAt(nu, nv, null) == ScriptPanelHit.Next &&
+            ScriptPanelLayout.hitAt(0.5f, 0.3f, null) == null &&
+            ScriptPanelLayout.hitAt(Float.NaN, 0.8f, null) == null &&
+            ScriptPanelLayout.hitAt(0.5f, Float.NaN, null) == null
     }
     check("the reader draws the first page's lines bright in the text area") {
         val state = ScriptPanelState(title = "Greeter", text = "default\n{\n    state_entry()")
@@ -44276,6 +44278,82 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) > 0
+    }
+
+    // --- 245. M6, start / stop a script from the reader,
+    // step 191 (docs/M6-SCRIPT-TOGGLE.md): the step-190
+    // doc's named editor chunk, first piece — the badge
+    // said whether the script runs, and now the wearer can
+    // flip it. The START / STOP button rides the same
+    // answer beside the badge (SetScriptRunning, Low 244,
+    // reliable); the simulator's ScriptRunningReply is the
+    // confirmation, never the send, so the badge flips on
+    // the reply. No answer, no button: a toggle with no
+    // known state would be a guess at which way to flip.
+    // The wire rides the vendored trunk seam (the builder
+    // was already there); the toggle, the send and the
+    // status are new shell work, so no SEAM entry is owed.
+    // The activity wiring (the toggle helper, the dispatch
+    // arm, the reply clearing the pending status) is
+    // covered by the Android compile, not the harness —
+    // the harness owns the wire, the label, the hit, and
+    // the pixels.
+    check("setScriptRunning sends a reliable SetScriptRunning with agent, session, object, item and the running flag") {
+        val msg = Messages.setScriptRunning(runAgent, runSession, runObject, runItem, true)
+        val r = WireReader(msg.body)
+        msg.id == Msg.SetScriptRunning && msg.reliable && msg.body.size == 65 &&
+            r.uuid() == runAgent && r.uuid() == runSession &&
+            r.uuid() == runObject && r.uuid() == runItem && r.bool()
+    }
+    check("the toggle label is STOP while running, START while stopped, and null with no answer") {
+        scriptRunToggleLabel(null) == null &&
+            scriptRunToggleLabel(ScriptRunStatus(runObject, runItem, true, false)) == "STOP" &&
+            scriptRunToggleLabel(ScriptRunStatus(runObject, runItem, true, true)) == "STOP" &&
+            scriptRunToggleLabel(ScriptRunStatus(runObject, runItem, false, false)) == "START" &&
+            scriptRunToggleLabel(ScriptRunStatus(runObject, runItem, false, true)) == "START"
+    }
+    check("the toggle target is the opposite of the answer, and null with no answer") {
+        scriptRunToggleTarget(null) == null &&
+            scriptRunToggleTarget(ScriptRunStatus(runObject, runItem, true, false)) == false &&
+            scriptRunToggleTarget(ScriptRunStatus(runObject, runItem, false, false)) == true
+    }
+    check("the run toggle hits at its centre while an answer stands, and never with no answer") {
+        val toggle = ScriptPanelLayout.runToggleButton
+        val tu = toggle.x + toggle.w / 2f
+        val tv = toggle.y + toggle.h / 2f
+        ScriptPanelLayout.hitAt(tu, tv, ScriptRunStatus(runObject, runItem, true, false)) == ScriptPanelHit.RunToggle &&
+            ScriptPanelLayout.hitAt(tu, tv, ScriptRunStatus(runObject, runItem, false, false)) == ScriptPanelHit.RunToggle &&
+            ScriptPanelLayout.hitAt(tu, tv, null) == null &&
+            ScriptPanelLayout.hitAt(Float.NaN, tv, ScriptRunStatus(runObject, runItem, true, false)) == null
+    }
+    check("the reader draws the teal toggle button beside the badge while the script runs") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, true, false),
+            ),
+            1024, 512,
+        )
+        // The toggle rect: x 736..976, y 327..359 at
+        // 1024x512; teal BUTTON_FILL (45, 212, 191).
+        formCount(pixels, 1024, 736, 327, 240, 32, 45, 212, 191) > 0
+    }
+    check("the reader draws the teal toggle button beside the badge while the script is stopped") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, false, false),
+            ),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 736, 327, 240, 32, 45, 212, 191) > 0
+    }
+    check("the reader draws no toggle button while no answer stands") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", text = "default"),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 736, 327, 240, 32, 45, 212, 191) == 0
     }
 
     println()

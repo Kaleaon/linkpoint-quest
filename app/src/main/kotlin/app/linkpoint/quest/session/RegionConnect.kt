@@ -5408,6 +5408,32 @@ class RegionConnect(
     }
 
     /**
+     * Start or stop one script inside an object (M6 step
+     * 191 — docs/M6-SCRIPT-TOGGLE.md): a reliable
+     * `SetScriptRunning` (Low 244) carrying our agent +
+     * session ids, the object's + the script's ids, and
+     * the running value to set. The simulator answers
+     * with `Incoming.ScriptRunningReply` on the
+     * [onScriptRunning] listener — the caller owns the
+     * match (the activity applies it only when it names
+     * the script the reader has open) and the badge flips
+     * on the reply, never on the send. Returns false —
+     * and sends nothing — when not CONNECTED or with no
+     * circuit. A failed send reads as no change, never as
+     * the toggle having taken.
+     */
+    fun setScriptRunning(objectId: UUID, itemId: UUID, running: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.setScriptRunning(
+                agentId(), sessionId(), objectId, itemId, running,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Deliver one [TaskInventoryFetchResult]: send its
      * outgoings on the circuit, and when it carries a
      * list, hand it to the listener keyed by the object

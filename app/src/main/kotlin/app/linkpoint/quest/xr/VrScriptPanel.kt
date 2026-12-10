@@ -44,8 +44,15 @@ import kotlin.math.max
  * the script runs, dim while it is stopped. A script from
  * our inventory carries no object, so no answer is ever
  * asked for and no badge draws: unknown is never shown as
- * stopped. The badge is read-only: tapping it does
- * nothing, the text's rule.
+ * stopped. The badge line itself is read-only: tapping it
+ * does nothing, the text's rule.
+ *
+ * Step 191 (docs/M6-SCRIPT-TOGGLE.md) adds the toggle:
+ * the START / STOP button beside the badge, in the same
+ * band, riding the same answer — the editor chunk's first
+ * piece. It draws only once the grid has answered; with
+ * no answer there is no button to tap, never a guess at
+ * which way to flip.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -79,7 +86,7 @@ data class ScriptPanelState(
     val runStatus: ScriptRunStatus? = null,
 )
 
-/** One hit of the script reader — PREV, NEXT, or BACK. The text itself is never a hit. */
+/** One hit of the script reader — PREV, NEXT, BACK, or the run toggle. The text itself is never a hit. */
 sealed interface ScriptPanelHit {
     /** PREV — one page back (a no-op on the first page). */
     object Prev : ScriptPanelHit
@@ -87,6 +94,12 @@ sealed interface ScriptPanelHit {
     object Next : ScriptPanelHit
     /** BACK — closes the reader back to the inventory view. */
     object Back : ScriptPanelHit
+    /**
+     * The run toggle — START / STOP (M6 step 191). Live
+     * only once the grid has answered whether the script
+     * runs; with no answer there is no toggle to hit.
+     */
+    object RunToggle : ScriptPanelHit
 }
 
 /**
@@ -96,7 +109,10 @@ sealed interface ScriptPanelHit {
  * the lists can never drift. PREV and NEXT flank BACK in
  * the same footer band. The hit type is the reader's own
  * ([ScriptPanelHit]) so the activity's `when` reads as
- * script, not history.
+ * script, not history. [runStatus] is the grid's running
+ * answer for the open script (M6 step 191): the run
+ * toggle is a hit only while an answer stands — with no
+ * answer the button is not drawn, so it cannot be hit.
  */
 object ScriptPanelLayout {
     /** PREV — left of BACK in the footer band, the form's button rect. */
@@ -105,6 +121,14 @@ object ScriptPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * The run toggle — START / STOP (M6 step 191): the
+     * NEXT rect's width, in the badge band at the right
+     * end (y 0.6406, 32 px at 512) — clear of the centred
+     * badge line beside it, of the last text row above it,
+     * and of the footer below it.
+     */
+    val runToggleButton = PanelRect(0.7188f, 0.6406f, 0.2344f, 0.0625f)
 
     /**
      * The reader hit at a click's UV, or null when the click
@@ -113,11 +137,12 @@ object ScriptPanelLayout {
      * overlap, so the order is only a guard. A non-finite
      * UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float): ScriptPanelHit? {
+    fun hitAt(u: Float, v: Float, runStatus: ScriptRunStatus? = null): ScriptPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return ScriptPanelHit.Back
         if (prevButton.contains(u, v)) return ScriptPanelHit.Prev
         if (nextButton.contains(u, v)) return ScriptPanelHit.Next
+        if (runStatus != null && runToggleButton.contains(u, v)) return ScriptPanelHit.RunToggle
         return null
     }
 }
@@ -228,8 +253,8 @@ fun renderScriptPanelPixels(
     // independent of the source, so a script that failed to
     // load still says whether it runs. No badge while no
     // answer stands — the line is simply absent, never a
-    // guess. The badge is never a hit: the hit test claims
-    // only the footer.
+    // guess. The badge line itself is never a hit — only
+    // the toggle button beside it is (M6 step 191).
     val badge = scriptRunBadge(state.runStatus)
     if (badge != null) {
         drawTextCentred(
@@ -266,6 +291,18 @@ fun renderScriptPanelPixels(
     drawFooterButton(ScriptPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(ScriptPanelLayout.backButton, "BACK", false)
     drawFooterButton(ScriptPanelLayout.nextButton, "NEXT", state.page >= pageCount - 1)
+
+    // The run toggle (M6 step 191): START / STOP beside
+    // the badge, in the same band — the footer's button
+    // shape, so it reads as a button, not as text. It
+    // draws only once the grid has answered; with no
+    // answer there is no button, never a guess at which way
+    // to flip. The label is the opposite of the answer, so
+    // it flips the frame the reply lands.
+    val toggleLabel = scriptRunToggleLabel(state.runStatus)
+    if (toggleLabel != null) {
+        drawFooterButton(ScriptPanelLayout.runToggleButton, toggleLabel, false)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

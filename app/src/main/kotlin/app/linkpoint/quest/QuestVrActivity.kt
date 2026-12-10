@@ -308,6 +308,7 @@ import app.linkpoint.quest.xr.scriptPageCount
 import app.linkpoint.quest.xr.scriptPageDown
 import app.linkpoint.quest.xr.scriptPageRows
 import app.linkpoint.quest.xr.scriptPageUp
+import app.linkpoint.quest.xr.scriptRunToggleTarget
 import app.linkpoint.quest.xr.TexturePreviewPanelHit
 import app.linkpoint.quest.xr.TexturePreviewPanelLayout
 import app.linkpoint.quest.xr.TexturePreviewPanelState
@@ -10055,8 +10056,8 @@ class QuestVrActivity : Activity() {
             // never counts lines the draw wraps differently.
             // A tap on the text itself is no hit, never a
             // page turn: the reader's hit test claims only
-            // the footer.
-            when (val hit = ScriptPanelLayout.hitAt(click.u, click.v)) {
+            // the footer and the run toggle (M6 step 191).
+            when (val hit = ScriptPanelLayout.hitAt(click.u, click.v, scriptRunStatus)) {
                 null -> return
                 ScriptPanelHit.Prev -> {
                     scriptPage = scriptPageUp(scriptPage)
@@ -10070,6 +10071,9 @@ class QuestVrActivity : Activity() {
                         ).size
                     } ?: 0
                     scriptPage = scriptPageDown(scriptPage, total)
+                }
+                ScriptPanelHit.RunToggle -> {
+                    toggleScriptRunning()
                 }
                 ScriptPanelHit.Back -> {
                     scriptOpen = false
@@ -16054,6 +16058,17 @@ class QuestVrActivity : Activity() {
             scriptRunStatus = ScriptRunStatus(
                 reply.objectId, reply.itemId, reply.running, reply.mono,
             )
+            // The reply confirms a toggle (M6 step 191):
+            // the "STARTING..." / "STOPPING..." line the
+            // send wrote clears when the answer lands. A
+            // fetch's own line ("COULD NOT LOAD" and the
+            // rest) is never cleared here — the running
+            // answer is independent of the source, so a
+            // late reply must not wipe the fetch's miss.
+            if (scriptStatus == "STARTING..." || scriptStatus == "STOPPING...") {
+                scriptStatus = ""
+                scriptStatusError = false
+            }
         }
     }
 
@@ -20470,6 +20485,46 @@ class QuestVrActivity : Activity() {
                 scriptStatusError = false
             }
         }
+    }
+
+    /**
+     * Start / stop the script the reader has open (M6 step
+     * 191 — docs/M6-SCRIPT-TOGGLE.md): the toggle sends the
+     * opposite of the grid's known answer for the open
+     * script in the open object, over the region connect's
+     * `setScriptRunning` — a reliable `SetScriptRunning`
+     * (Low 244). Nothing is sent with no script open, no
+     * object (an inventory script has nothing to start or
+     * stop), or no answer yet: the send needs a known
+     * current state to flip from, and the button is not
+     * drawn then either, so this guard is the dispatch's
+     * second line, not its first. A failed send reads
+     * "NOT CONNECTED" on the reader's status line. On a
+     * successful send the status reads "STARTING..." /
+     * "STOPPING..." until the simulator's
+     * `ScriptRunningReply` lands and the badge flips — the
+     * reply is the confirmation, never the send. A tap
+     * before the reply lands re-sends the same target (the
+     * known state has not moved yet), so a double-tap can
+     * never flip-flop the script.
+     */
+    private fun toggleScriptRunning() {
+        val item = scriptItem ?: return
+        val objectId = scriptObjectId ?: return
+        val status = scriptRunStatus ?: return
+        val target = scriptRunToggleTarget(status) ?: return
+        val rc = regionConnect ?: run {
+            scriptStatus = "NOT CONNECTED"
+            scriptStatusError = true
+            return
+        }
+        if (!rc.setScriptRunning(objectId, item.id, target)) {
+            scriptStatus = "NOT CONNECTED"
+            scriptStatusError = true
+            return
+        }
+        scriptStatus = if (target) "STARTING..." else "STOPPING..."
+        scriptStatusError = false
     }
 
     /**

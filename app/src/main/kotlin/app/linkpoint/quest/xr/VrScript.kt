@@ -32,6 +32,14 @@ import app.linkpoint.core.model.ScriptRunStatus
  * an inventory script (no object runs it) never reads as
  * stopped.
  *
+ * Step 191 (docs/M6-SCRIPT-TOGGLE.md) adds the toggle:
+ * [scriptRunToggleLabel] / [scriptRunToggleTarget] turn
+ * the same answer into the START / STOP button beside the
+ * badge — the editor chunk's first piece, riding the
+ * vendored `SetScriptRunning` (Low 244). No answer, no
+ * toggle: unknown is never guessed at, so the button
+ * draws only once the grid has answered.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -58,6 +66,37 @@ fun scriptRunBadge(status: ScriptRunStatus?): String? {
     if (status == null) return null
     val state = if (status.running) "RUNNING" else "STOPPED"
     return if (status.mono) "$state (MONO)" else state
+}
+
+/**
+ * The start / stop button's label for the script reader
+ * (M6 step 191 — docs/M6-SCRIPT-TOGGLE.md): the opposite
+ * of the grid's answer — "STOP" while the script runs,
+ * "START" while it is stopped. Null while no answer
+ * stands, so the panel draws no button at all: a toggle
+ * with no known state would be a guess at which way to
+ * flip, and the reader never guesses. The mono bit does
+ * not ride the label — the badge beside it already names
+ * it.
+ */
+fun scriptRunToggleLabel(status: ScriptRunStatus?): String? {
+    if (status == null) return null
+    return if (status.running) "STOP" else "START"
+}
+
+/**
+ * The running value the toggle sends (M6 step 191 —
+ * docs/M6-SCRIPT-TOGGLE.md): the opposite of the grid's
+ * answer — false while the script runs, true while it is
+ * stopped. Null while no answer stands, so the activity
+ * sends nothing: the send needs a known current state to
+ * flip from. A tap before the reply lands re-sends the
+ * same target — the state has not moved yet — so a
+ * double-tap can never flip-flop the script.
+ */
+fun scriptRunToggleTarget(status: ScriptRunStatus?): Boolean? {
+    if (status == null) return null
+    return !status.running
 }
 
 /** How many wrapped lines one script page holds — the list's nine rows. */

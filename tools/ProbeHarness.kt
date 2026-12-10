@@ -939,6 +939,8 @@ import app.linkpoint.quest.xr.TexturePreviewPanelState
 import app.linkpoint.quest.xr.isTextureItem
 import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
 import app.linkpoint.quest.xr.texturePreviewFit
+import app.linkpoint.quest.xr.SNAPSHOT_ASSET_TYPE
+import app.linkpoint.quest.xr.isSnapshotItem
 import app.linkpoint.quest.xr.SOUND_ASSET_TYPE
 import app.linkpoint.quest.xr.SOUND_PREVIEW_CHANNEL
 import app.linkpoint.quest.xr.SoundPreviewPhase
@@ -43541,6 +43543,141 @@ fun main(args: Array<String>) {
     check("sound render draws the media label on the row") {
         val pixels = renderAudioSettingsPanelPixels(AudioSettingsPanelState(), 1024, 512)
         formCount(pixels, 1024, 48, 350, 60, 14, 203, 213, 225) > 0
+    }
+
+    // --- 241. M6, preview a snapshot from the inventory
+    // view, step 187 (docs/M6-SNAPSHOT-PREVIEW.md): a tap
+    // on a snapshot row opens the snapshot itself on the
+    // same quad panel instead of answering "NOT WEARABLE"
+    // — the one inventory kind the wear branches never
+    // claimed after the sound, and the step-181 doc's
+    // named gap is now the texture's, not the snapshot's.
+    // A snapshot's asset is a JPEG2000 image in the asset
+    // system — the same format the trunk's TextureFetcher
+    // decodes — so the preview rides the texture preview's
+    // own fetch and view (GetTexture by asset id, the
+    // fitted blit, BACK alone) with only the kind rule new
+    // here. The activity wiring (the tap dispatch, the
+    // open / close sites, the fresh-login reset) is covered
+    // by the Android compile, not the harness — the harness
+    // owns the kind rule, the shared fit, and the pixels.
+    check("a snapshot row is a snapshot and a texture / object / notecard / script / landmark / card / sound row is not") {
+        val snapshot = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A snapshot", 15, 15, "",
+            UUID.fromString("13131313-1313-1313-1313-131313131313"),
+        )
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        val chair = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            lmFolder, "Chair", 6, 6, "", null,
+        )
+        val note = InventoryItem(
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            lmFolder, "Card", 7, 7, "", null,
+        )
+        val script = InventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"),
+            lmFolder, "Greeter", 10, 0, "",
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+        )
+        val landmark = InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null)
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", profilePeerId,
+        )
+        val sound = InventoryItem(
+            UUID.fromString("88888888-8888-8888-8888-888888888888"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        SNAPSHOT_ASSET_TYPE == 15 && isSnapshotItem(snapshot) &&
+            !isSnapshotItem(texture) && !isSnapshotItem(chair) &&
+            !isSnapshotItem(note) && !isSnapshotItem(script) &&
+            !isSnapshotItem(landmark) && !isSnapshotItem(card) &&
+            !isSnapshotItem(sound)
+    }
+    check("a snapshot is not a texture — the kinds stay disjoint while they share the view") {
+        val snapshot = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A snapshot", 15, 15, "",
+            UUID.fromString("13131313-1313-1313-1313-131313131313"),
+        )
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        !isTextureItem(snapshot) && !isSnapshotItem(texture)
+    }
+    check("a snapshot in a folder that is not the Snapshots folder still previews") {
+        val elsewhere = UUID.fromString("88888888-8888-8888-8888-888888888888")
+        isSnapshotItem(
+            InventoryItem(
+                UUID.fromString("12121212-1212-1212-1212-121212121212"),
+                elsewhere, "A snapshot", 15, 15, "",
+                UUID.fromString("13131313-1313-1313-1313-131313131313"),
+            ),
+        )
+    }
+    check("a misfiled non-snapshot in the Snapshots folder never previews") {
+        val snapshotsFolder = UUID.fromString("14141414-1414-1414-1414-141414141414")
+        val sound = InventoryItem(
+            UUID.fromString("88888888-8888-8888-8888-888888888888"),
+            snapshotsFolder, "A sound", 1, 1, "", null,
+        )
+        !isSnapshotItem(sound)
+    }
+    check("a snapshot row with no asset id is still a snapshot row — the open refuses it, the row never wears") {
+        val snapshot = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A snapshot", 15, 15, "", null,
+        )
+        isSnapshotItem(snapshot)
+    }
+    check("the trunk's label table carries no Snapshot label — the row reads (Item), the known imperfection") {
+        PendingOffer.assetTypeLabelFor(SNAPSHOT_ASSET_TYPE) == "Item"
+    }
+    check("a 4:3 snapshot fits height-bound and centred in the list area, the shared texture fit") {
+        // List area at the default panel: x 48, y 48, w 927,
+        // h 252. A 4×3 snapshot scales to 336×252 and
+        // centres at x 343.
+        texturePreviewFit(48, 48, 927, 252, 4, 3) ==
+            TexturePreviewFit(343, 48, 336, 252)
+    }
+    check("the snapshot preview draws LOADING... dim while the fetch is in flight and COULD NOT LOAD dim when it failed") {
+        val loading = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A snapshot", loading = true), 1024, 512,
+        )
+        val failed = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A snapshot", failed = true), 1024, 512,
+        )
+        // The hint is centred in the list area: y 167..181.
+        formCount(loading, 1024, 48, 167, 927, 14, 203, 213, 225) > 0 &&
+            formCount(loading, 1024, 48, 167, 927, 14, 235, 240, 245) == 0 &&
+            formCount(failed, 1024, 48, 167, 927, 14, 203, 213, 225) > 0 &&
+            formCount(failed, 1024, 48, 167, 927, 14, 235, 240, 245) == 0
+    }
+    check("the snapshot preview draws the decoded snapshot fitted into the list area") {
+        // Level 0 is bottom-row-first: bottom row red /
+        // green / blue / white, middle row grey, top row
+        // cyan / magenta / yellow / black. A 4×3 snapshot
+        // fits to 336×252 at x 343, y 48 — the box's
+        // corners read the snapshot's corners, and the area
+        // outside the box reads the background, never the
+        // picture.
+        val bytes = byteArrayOf(
+            255.toByte(), 0, 0, 255.toByte(), 0, 255.toByte(), 0, 255.toByte(),
+            0, 0, 255.toByte(), 255.toByte(),
+            255.toByte(), 255.toByte(), 255.toByte(), 255.toByte(),
+            64, 64, 64, 255.toByte(), 64, 64, 64, 255.toByte(),
+            64, 64, 64, 255.toByte(), 64, 64, 64, 255.toByte(),
+            0, 255.toByte(), 255.toByte(), 255.toByte(),
+            255.toByte(), 0, 255.toByte(), 255.toByte(),
+            255.toByte(), 255.toByte(), 0, 255.toByte(), 0, 0, 0, 255.toByte(),
+        )
+        val snapshot = TextureData(4, 3, false, listOf(bytes))
+        val pixels = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = "A snapshot", texture = snapshot), 1024, 512,
+        )
+        formIs(formPx(pixels, 1024, 343, 48), 0, 255, 255) &&
+            formIs(formPx(pixels, 1024, 343, 299), 255, 0, 0) &&
+            !formIs(formPx(pixels, 1024, 48, 48), 0, 255, 255)
     }
 
     println()

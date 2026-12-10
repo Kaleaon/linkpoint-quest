@@ -1,6 +1,6 @@
 # M6 step 193 — preview a texture from the object's contents view
 
-Dec 10, 2026 (remote TBD). The step-189 doc's named later
+Dec 10, 2026 (remote 55c4297449a325b6ba83f04ea1e82447230d09d5). The step-189 doc's named later
 chunk: a texture row in an object's contents answered "NOT
 READABLE", while the same texture in the inventory opened
 its picture since step 180 — and the stock viewer previews

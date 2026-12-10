@@ -9,7 +9,11 @@ so a wearer holding a texture had no way to see what
 it is from the inventory view at all. A texture is a
 picture in the inventory; a viewer that cannot show it
 makes the row a blind label. This step opens the
-picture from the tap.
+picture from the tap. Since step 193 the same preview opens
+from an object's contents view too
+(docs/M6-TASK-TEXTURE-PREVIEW.md) — a texture row there draws
+bright and taps to its picture, with BACK returning to the
+contents underneath.
 Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 
 ## What landed

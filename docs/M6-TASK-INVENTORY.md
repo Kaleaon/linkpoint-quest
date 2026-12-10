@@ -119,9 +119,12 @@ in the saved output, plus the "M2 verify OK" tail.
   reader asks `GetScriptRunning` on open.
 - The script editor: it needs `UpdateScriptTask` (Low 337, already in the seam) and
   a composer for LSL text; this step only opens scripts read-only.
-- Texture and sound previews from the contents view: a texture or a sound row
-  answers "NOT READABLE" for now — the previews are later chunks, the same shape as
-  the inventory's texture preview (step 180) and sound preview (step 181).
+- The texture preview from the contents view landed as step 193
+  (docs/M6-TASK-TEXTURE-PREVIEW.md): a texture row opens its picture
+  now, the same shape as the inventory's texture preview (step 180).
+  A sound row still answers "NOT READABLE" — the sound preview from
+  the contents is the later chunk, the same shape as the inventory's
+  sound preview (step 181), needing its own status sink.
 - No timeout, no retry on the fetch: a simulator that never answers leaves the view
   on "LOADING..." until the wearer closes it, the mute seed's best-effort rule.
   Reopening re-asks.

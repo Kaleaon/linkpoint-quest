@@ -1108,8 +1108,10 @@ import app.linkpoint.quest.xr.TypingSendAction
 import app.linkpoint.quest.xr.TypingTarget
 import app.linkpoint.quest.xr.VrTypingSend
 import app.linkpoint.quest.xr.renderLandmarkPanelPixels
+import app.linkpoint.quest.xr.OBJECTS_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.OBJECTS_LIST_ROWS
 import app.linkpoint.quest.xr.OBJECTS_MAX_ROWS
+import app.linkpoint.quest.xr.ObjectsFilterTap
 import app.linkpoint.quest.xr.ObjectRow
 import app.linkpoint.quest.xr.ObjectsCounts
 import app.linkpoint.quest.xr.ObjectsPanelHit
@@ -1119,11 +1121,16 @@ import app.linkpoint.quest.xr.objectKindLabel
 import app.linkpoint.quest.xr.objectRowText
 import app.linkpoint.quest.xr.objectRows
 import app.linkpoint.quest.xr.objectsCounts
+import app.linkpoint.quest.xr.objectsFilter
+import app.linkpoint.quest.xr.objectsFilterApply
+import app.linkpoint.quest.xr.objectsFilterStatus
+import app.linkpoint.quest.xr.objectsFilterTap
 import app.linkpoint.quest.xr.objectsHeaderLine
 import app.linkpoint.quest.xr.objectsPageCount
 import app.linkpoint.quest.xr.objectsPageDown
 import app.linkpoint.quest.xr.objectsPageRows
 import app.linkpoint.quest.xr.objectsPageUp
+import app.linkpoint.quest.xr.objectsTitle
 import app.linkpoint.quest.xr.renderObjectsPanelPixels
 import app.linkpoint.quest.xr.LEDGER_EXTERNAL_CAP
 import app.linkpoint.quest.xr.LedgerRow
@@ -47561,6 +47568,132 @@ fun main(args: Array<String>) {
         )
         row.id == sen.id &&
             !detail.contentEquals(list)
+    }
+
+    // --- 275. M6, filter the objects list by kind,
+    // hover text, distance or hidden, step 221
+    // (docs/M6-OBJECTS-FILTER.md): the list already
+    // paged nine a page (up to 300) but had no
+    // filter. The row shows kind, local id, hover
+    // text, distance and the (HIDDEN) mark; the ids
+    // are never haystacks, nor are name / owner /
+    // description (inspector / Area Search text, not
+    // row text).
+    check("the objects filter matches kind, hover text, distance or hidden, order kept") {
+        val mesh = ObjectRow(777, objectsMeshId, "Mesh", "Dance Floor", 12.6f)
+        val prim = ObjectRow(778, objectsMeshId, "Prim", null, 3.2f, hidden = true)
+        val sculpt = ObjectRow(779, objectsMeshId, "Sculpt", "Garden", 12.1f)
+        val rows = listOf(mesh, prim, sculpt)
+        val kinds = listOf("Mesh", "Sculpt", "Prim", "Object")
+        kinds.none { a -> kinds.any { b -> a != b && a.contains(b, ignoreCase = true) } } &&
+            objectsFilter(rows, "") == rows &&
+            objectsFilter(rows, "   ") == rows &&
+            objectsFilter(rows, "mesh") == listOf(mesh) &&
+            objectsFilter(rows, " PRIM ") == listOf(prim) &&
+            objectsFilter(rows, "DANCE") == listOf(mesh) &&
+            objectsFilter(rows, "garden") == listOf(sculpt) &&
+            objectsFilter(rows, "12 m") == listOf(mesh, sculpt) &&
+            objectsFilter(rows, "hidden") == listOf(prim) &&
+            objectsFilter(rows, "(hidden)") == listOf(prim) &&
+            objectsFilter(rows, "777").isEmpty() &&
+            objectsFilter(rows, "mesh dance").isEmpty() &&
+            objectsFilter(rows, "dance 12").isEmpty() &&
+            objectsFilter(rows, "zzz").isEmpty()
+    }
+    check("the objects FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        objectsFilterTap("") == ObjectsFilterTap.OpenKeyboard &&
+            objectsFilterTap("mesh") == ObjectsFilterTap.Clear &&
+            objectsFilterApply("  mesh ") == "mesh" &&
+            objectsFilterApply("   ") == "" &&
+            objectsFilterApply("x".repeat(80)).length ==
+                OBJECTS_FILTER_MAX_LENGTH &&
+            objectsFilterStatus("mesh", 3, 20) == "FILTER \"mesh\": 3 OF 20" &&
+            objectsFilterStatus("", 20, 20) == ""
+    }
+    check("the objects band seats FILTER in the left third beside the narrowed counts header") {
+        val filter = ObjectsPanelLayout.filterButton
+        val counts = ObjectsPanelLayout.countsBand
+        filter == PanelRect(0.0469f, 0.6641f, 0.2812f, 0.0859f) &&
+            counts == PanelRect(0.3438f, 0.6641f, 0.6093f, 0.0859f) &&
+            ObjectsPanelLayout.headerBand == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= counts.x &&
+            counts.x + counts.w <= 0.9532f &&
+            ObjectsPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2, 3) ==
+                ObjectsPanelHit.Filter &&
+            ObjectsPanelLayout.hitAt(0.65f, 0.707f, 3) == null &&
+            ObjectsPanelLayout.hitAt(0.86f, 0.06f, 3) == ObjectsPanelHit.Search &&
+            ObjectsPanelLayout.hitAt(0.1641f, 0.8086f, 3) == ObjectsPanelHit.Prev &&
+            ObjectsPanelLayout.hitAt(0.5f, 0.8086f, 3) == ObjectsPanelHit.Back &&
+            ObjectsPanelLayout.hitAt(0.836f, 0.8086f, 3) == ObjectsPanelHit.Next &&
+            ObjectsPanelLayout.hitAt(0.5f, 0.12f, 3) == ObjectsPanelHit.ObjectRow(0) &&
+            ObjectsPanelLayout.hitAt(Float.NaN, 0.5f, 3) == null &&
+            LoginFormLayout.rect(LoginFormField.OBJECTS_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.OBJECTS_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.OBJECTS_FILTER) == "FILTER"
+    }
+    check("a filtered objects title carries matches of listed, and NO MATCHES is not NO OBJECTS YET") {
+        val noMatches = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = emptyList(), listedCount = 20,
+                filterQuery = "zzz", matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderObjectsPanelPixels(ObjectsPanelState(), 1024, 512)
+        val one = ObjectRow(777, objectsMeshId, "Mesh", "Dance Floor", 12.6f)
+        val lit = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = listOf(one), listedCount = 20,
+                filterQuery = "mesh", matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderObjectsPanelPixels(
+            ObjectsPanelState(rows = listOf(one), listedCount = 20), 1024, 512,
+        )
+        objectsTitle(20, 0, 1, "mesh", 3) == "OBJECTS (3/20)" &&
+            objectsTitle(20, 0, 1, "zzz", 0) == "OBJECTS (0/20)" &&
+            objectsTitle(300, 33, 34, "mesh", 300) == "OBJECTS (300/300) (34/34)" &&
+            objectsTitle(300, 33, 34, "mesh", 300).length == 25 &&
+            objectsTitle(20, 1, 3) == "OBJECTS (2/3)" &&
+            objectsTitle(0, 0, 1) == "OBJECTS" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered objects paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            ObjectRow(
+                i.toLong(), objectsMeshId,
+                if (i % 2 == 0) "Mesh" else "Prim", null, i.toFloat(),
+            )
+        }
+        val filtered = objectsFilter(rows, "mesh")
+        filtered.size == 10 &&
+            objectsPageCount(filtered.size) == 2 &&
+            objectsPageCount(rows.size) == 3 &&
+            objectsPageCount(0) == 1 &&
+            objectsPageRows(filtered, 0).first().localId == 2L &&
+            objectsPageRows(filtered, 1).map { it.localId } == listOf(20L) &&
+            objectsPageRows(filtered, 0).getOrNull(1)?.localId == 4L &&
+            objectsPageRows(filtered, 99).map { it.localId } == listOf(20L) &&
+            objectsPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered objects row opens its own object") {
+        val mesh = ObjectRow(777, UUID(0, 3201), "Mesh", "Dance Floor", 12.6f)
+        val prim = ObjectRow(778, UUID(0, 3202), "Prim", null, 3.2f)
+        val rows = objectsPageRows(objectsFilter(listOf(mesh, prim), "prim"), 0)
+        val row = rows.single()
+        val list = renderObjectsPanelPixels(
+            ObjectsPanelState(
+                rows = rows, listedCount = 2,
+                filterQuery = "prim", matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderObjectsPanelPixels(
+            ObjectsPanelState(rows = listOf(mesh, prim), listedCount = 2), 1024, 512,
+        )
+        row.fullId == prim.fullId &&
+            row.localId == 778L &&
+            !list.contentEquals(whole)
     }
 
     println()

@@ -203,3 +203,88 @@ fun objectRowText(row: ObjectRow): String {
     if (row.hidden) sb.append(" (HIDDEN)")
     return sb.toString()
 }
+
+/** The longest objects-filter query the keyboard takes (step 221 — docs/M6-OBJECTS-FILTER.md): the longest entry name, the group-members filter's cap. */
+const val OBJECTS_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The objects narrowed to [query] (step 221): the
+ * list already pages nine rows a page (step 141)
+ * but had no filter, so finding one object in a
+ * 300-row list meant paging through all of it (the
+ * Area Search, step 143, is the name / owner /
+ * description search over the properties store —
+ * this is the quick narrow over what the row
+ * already shows). A blank query is the identity —
+ * the whole list, nearest-first order untouched.
+ * Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the kind
+ * ([ObjectRow.kind] — "Mesh", "Sculpt", "Prim",
+ * "Object (pcode N)") OR the hover text
+ * ([ObjectRow.hoverText]) OR the distance the row
+ * shows ("12 m") OR the "(HIDDEN)" mark a
+ * derendered row carries (step 150). Each haystack
+ * is checked alone, never concatenated, so a query
+ * cannot match across a boundary. The kind words
+ * are safe: no one of "Mesh" / "Sculpt" / "Prim" /
+ * "Object" is a substring of another, so "prim"
+ * never matches a mesh. The local id the row shows
+ * and the full id behind it are ids, never
+ * haystacks; the object's name, owner and
+ * description are not row text (they live in the
+ * inspector / Area Search), so none is a haystack
+ * either. Order preserved. Purely local: no wire,
+ * no re-fetch, and an object rezzing under a
+ * standing query is narrowed the same way.
+ */
+fun objectsFilter(
+    rows: List<ObjectRow>,
+    query: String,
+): List<ObjectRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row ->
+        row.kind.contains(needle, ignoreCase = true) ||
+            (row.hoverText?.contains(needle, ignoreCase = true) ?: false) ||
+            (row.distanceM?.let { "${it.toInt()} m".contains(needle, ignoreCase = true) } ?: false) ||
+            (row.hidden && "(HIDDEN)".contains(needle, ignoreCase = true))
+    }
+}
+
+/** What a tap on the FILTER button means (step 221). */
+sealed interface ObjectsFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ObjectsFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : ObjectsFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 221): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([objectsFilterApply]).
+ */
+fun objectsFilterTap(query: String): ObjectsFilterTap =
+    if (query.isBlank()) ObjectsFilterTap.OpenKeyboard
+    else ObjectsFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 221): the
+ * draft trimmed, capped at
+ * [OBJECTS_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun objectsFilterApply(draft: String): String =
+    draft.trim().take(OBJECTS_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 221)
+ * — the query and the match count against the whole
+ * listed list; a blank query (the clear) reads empty.
+ */
+fun objectsFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

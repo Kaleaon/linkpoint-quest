@@ -609,6 +609,20 @@ enum class LoginFormField {
      * inviting never narrows.
      */
     GROUP_MEMBERS_FILTER,
+    /**
+     * The objects-filter draft (M6 step 221) — the VR
+     * keyboard's field when it types the kind / hover
+     * text / distance / hidden query narrowing the
+     * objects list. Same discipline as
+     * GROUP_MEMBERS_FILTER: no form rect, opened from
+     * the objects-list view, never from a form tap. A
+     * separate field from AREA_SEARCH_NAME /
+     * AREA_SEARCH_OWNER / AREA_SEARCH_DESCRIPTION
+     * (step 143, the Area Search form) so the drafts
+     * never share state — filtering never searches,
+     * searching never narrows.
+     */
+    OBJECTS_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -757,6 +771,7 @@ object LoginFormLayout {
         LoginFormField.TELEPORT_REQUEST_FILTER -> "FILTER"
         LoginFormField.GROUP_NOTICES_FILTER -> "FILTER"
         LoginFormField.GROUP_MEMBERS_FILTER -> "FILTER"
+        LoginFormField.OBJECTS_FILTER -> "FILTER"
     }
 
     /**
@@ -807,6 +822,7 @@ object LoginFormLayout {
                 it != LoginFormField.TELEPORT_REQUEST_FILTER &&
                 it != LoginFormField.GROUP_NOTICES_FILTER &&
                 it != LoginFormField.GROUP_MEMBERS_FILTER &&
+                it != LoginFormField.OBJECTS_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1042,6 +1058,10 @@ object LoginFormLayout {
         // keyboard opens on it from the members-list
         // view, M6 step 220).
         LoginFormField.GROUP_MEMBERS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // OBJECTS FILTER has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it
+        // from the objects-list view, M6 step 221).
+        LoginFormField.OBJECTS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

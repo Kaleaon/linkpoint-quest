@@ -29,11 +29,23 @@ import kotlin.math.max
  * unresolved resident's idiom) and its tap refuses
  * "NO OBJECT ID" on the status line instead of opening
  * an inspector for an id the shell does not have.
- * The counts line rides the free band between the rows
+ * The counts line rides the band between the rows
  * and the footer (the landmark picker's NEW LANDMARK
  * band) — the flat screen's header, centred, so the
  * wearer reads how much world is around them without
  * opening a view for it.
+ *
+ * FILTER (M6, step 221 — docs/M6-OBJECTS-FILTER.md):
+ * the band was not free (the counts header held it
+ * full width, SEARCH holds the title row's right and
+ * PREV / BACK / NEXT hold the footer), so the band
+ * splits — FILTER the left third, the counts header
+ * narrowed into the right two-thirds — narrowing the
+ * list by kind, hover text, shown distance or the
+ * HIDDEN mark, lit while a query stands; the query
+ * stands across an inspector and an Area Search
+ * visit, so a filtered list is worked object by
+ * object.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -55,6 +67,21 @@ data class ObjectsPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The objects filter query standing (step 221 —
+     * docs/M6-OBJECTS-FILTER.md): blank is no filter.
+     * Non-blank, [rows] is one page of the
+     * [matchedCount] matches against the
+     * [listedCount]-row listed list, FILTER draws
+     * lit, the title carries matches against the
+     * listed count, and an empty match reads "NO
+     * MATCHES", never "NO OBJECTS YET".
+     */
+    val filterQuery: String = "",
+    /** The listed rows' count (step 221) — the whole list the filter narrows; [rows] is one page of the matches. */
+    val listedCount: Int = rows.size,
+    /** The matches' count (step 221) — [rows] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /** One hit of the objects view — an object row (by visible index), SEARCH, or a footer button. */
@@ -63,6 +90,8 @@ sealed interface ObjectsPanelHit {
     data class ObjectRow(val index: Int) : ObjectsPanelHit
     /** SEARCH — opens the Area Search form over the list (M6 step 143). */
     object Search : ObjectsPanelHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 221). */
+    object Filter : ObjectsPanelHit
     /** PREV — one page back (a no-op on the first page). */
     object Prev : ObjectsPanelHit
     /** NEXT — one page forward (a no-op on the last page). */
@@ -100,8 +129,24 @@ object ObjectsPanelLayout {
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
 
-    /** The counts line's band — the landmark picker's NEW LANDMARK band, between the rows and the footer. */
+    /** The counts line's band — the landmark picker's NEW LANDMARK band, between the rows and the footer. The Area Search results' query line shares it full width (step 143); the objects list's own counts line narrows into [countsBand] beside FILTER (step 221), so the search's line never moves. */
     val headerBand = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * FILTER — left third of the band between the rows
+     * and the footer (M6, step 221): the band was not
+     * free (the counts header held it full width since
+     * step 141, SEARCH holds the title row's right and
+     * PREV / BACK / NEXT hold the footer), so the band
+     * splits at its own y 340..384 — FILTER the left
+     * third (the friend list's FILTER width), the
+     * counts header narrowed into the right
+     * two-thirds ([countsBand]), neither broken: the
+     * header is long text and keeps the wider share.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.2812f, 0.0859f)
+    /** The counts header narrowed beside FILTER (step 221) — the right two-thirds of the band, centred text clipped to this width. */
+    val countsBand = PanelRect(0.3438f, 0.6641f, 0.6093f, 0.0859f)
 
     fun hitAt(u: Float, v: Float, rowCount: Int): ObjectsPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
@@ -109,10 +154,33 @@ object ObjectsPanelLayout {
         if (backButton.contains(u, v)) return ObjectsPanelHit.Back
         if (prevButton.contains(u, v)) return ObjectsPanelHit.Prev
         if (nextButton.contains(u, v)) return ObjectsPanelHit.Next
+        if (filterButton.contains(u, v)) return ObjectsPanelHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         if (row >= minOf(rowCount, OBJECTS_LIST_ROWS)) return null
         return ObjectsPanelHit.ObjectRow(row)
     }
+}
+
+/**
+ * The objects list's title (step 221): "OBJECTS",
+ * with the page when there is more than one — the
+ * step-141 shape unfiltered. Filtered, the count is
+ * matches against the listed list — "OBJECTS
+ * (3/20)", even at zero matches — with the page
+ * after it when there is more than one. The longest
+ * form, "OBJECTS (300/300) (34/34)", is 25 chars,
+ * inside the 42-char title clip at 1024 wide.
+ */
+fun objectsTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = listedCount,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "OBJECTS$count$pagePart"
 }
 
 /**
@@ -156,11 +224,10 @@ fun renderObjectsPanelPixels(
     // Title, centred — "OBJECTS", with the page when there
     // is more than one, clipped to the panel like the status
     // line, so a long title never draws off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "OBJECTS (${state.page + 1}/${state.pageCount})"
-    } else {
-        "OBJECTS"
-    }
+    val title = objectsTitle(
+        state.listedCount, state.page, state.pageCount,
+        state.filterQuery, state.matchedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -188,7 +255,10 @@ fun renderObjectsPanelPixels(
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
-            pixels, width, height, "NO OBJECTS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+            else "NO OBJECTS YET",
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -217,18 +287,20 @@ fun renderObjectsPanelPixels(
         }
     }
 
-    // The counts line: centred in the free band between the
-    // rows and the footer (the landmark picker's NEW
-    // LANDMARK band) — the flat screen's header, so the
-    // wearer reads how much world is around them.
+    // The counts line: centred in the right two-thirds
+    // of the band between the rows and the footer
+    // (narrowed beside FILTER, step 221; clipped to
+    // that width, so it never draws over the button) —
+    // the flat screen's header, so the wearer reads how
+    // much world is around them.
     if (state.header.isNotEmpty()) {
-        val maxHeaderChars = max(1, width / (6 * lineScale))
         val (hx, hy, hw, hh) = intArrayOf(
-            (ObjectsPanelLayout.headerBand.x * width).toInt(),
-            (ObjectsPanelLayout.headerBand.y * height).toInt(),
-            (ObjectsPanelLayout.headerBand.w * width).toInt(),
-            (ObjectsPanelLayout.headerBand.h * height).toInt(),
+            (ObjectsPanelLayout.countsBand.x * width).toInt(),
+            (ObjectsPanelLayout.countsBand.y * height).toInt(),
+            (ObjectsPanelLayout.countsBand.w * width).toInt(),
+            (ObjectsPanelLayout.countsBand.h * height).toInt(),
         )
+        val maxHeaderChars = max(1, hw / (6 * lineScale))
         drawTextCentred(
             pixels, width, height, state.header.uppercase().take(maxHeaderChars), lineScale,
             hx + hw / 2, hy + (hh - 7 * lineScale) / 2, LABEL_TEXT,
@@ -239,7 +311,7 @@ fun renderObjectsPanelPixels(
     // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
     // dimmed-button idiom); a hovered live button wears the
     // hover fill + outline.
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean, lit: Boolean = false) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -249,7 +321,7 @@ fun renderObjectsPanelPixels(
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
             dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            lit || hovered -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -266,6 +338,14 @@ fun renderObjectsPanelPixels(
     // friends-list SEARCH geometry (M6 step 143); the footer
     // helper draws it, the title row only places it.
     drawFooterButton(ObjectsPanelLayout.searchButton, "SEARCH", false)
+    // FILTER (M6, step 221): left third of the band
+    // beside the narrowed counts header, lit while a
+    // query stands, so the wearer sees the narrow
+    // without reading the status line.
+    drawFooterButton(
+        ObjectsPanelLayout.filterButton, "FILTER", false,
+        lit = state.filterQuery.isNotBlank(),
+    )
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

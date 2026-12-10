@@ -83,8 +83,14 @@ import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRequestAction
 import app.linkpoint.quest.xr.radarRowsFor
+import app.linkpoint.quest.xr.OBJECTS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ObjectsFilterTap
 import app.linkpoint.quest.xr.objectRows
 import app.linkpoint.quest.xr.objectsCounts
+import app.linkpoint.quest.xr.objectsFilter
+import app.linkpoint.quest.xr.objectsFilterApply
+import app.linkpoint.quest.xr.objectsFilterStatus
+import app.linkpoint.quest.xr.objectsFilterTap
 import app.linkpoint.quest.xr.objectsHeaderLine
 import app.linkpoint.quest.xr.objectsPageCount
 import app.linkpoint.quest.xr.objectsPageDown
@@ -3063,6 +3069,22 @@ class QuestVrActivity : Activity() {
     /** The objects list's status line (M6 step 141) — loop-thread only, like the view flag above. */
     private var objectsStatus: String = ""
     private var objectsStatusError: Boolean = false
+
+    /**
+     * The objects filter query standing (step 221) —
+     * blank is no filter. Cleared on list open / BACK
+     * out of the list / panel close / fresh login;
+     * STANDS across an inspector visit and an Area
+     * Search visit (the group-members rule, step 220:
+     * reading happens in the detail, so a filtered
+     * list is worked object by object, page clamped).
+     * Draft + cursor on OBJECTS_FILTER — not the
+     * AREA_SEARCH fields (the search form, step 143).
+     * [objectsPage] pages the matches.
+     */
+    private var objectsFilterQuery: String = ""
+    private var objectsFilterDraft: String = ""
+    private var objectsFilterCursor: Int = 0
 
     /**
      * Whether the panel shows the Transactions ledger
@@ -6986,6 +7008,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterDraft
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterDraft
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterDraft
+                    LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7042,6 +7065,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterCursor
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterCursor
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterCursor
+                    LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9748,16 +9772,23 @@ class QuestVrActivity : Activity() {
             // between-regions moment, not a broken view.
             val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
             val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition(), derendered.ids)
-            val pageCount = objectsPageCount(allRows.size)
-            if (objectsPage >= pageCount) objectsPage = pageCount - 1
+            // Filter narrows before paging (step 221),
+            // page clamped against the live list and
+            // written back.
+            val filtered = objectsFilter(allRows, objectsFilterQuery)
+            val pageCount = objectsPageCount(filtered.size)
+            objectsPage = objectsPage.coerceIn(0, pageCount - 1)
             val state = ObjectsPanelState(
-                rows = objectsPageRows(allRows, objectsPage),
+                rows = objectsPageRows(filtered, objectsPage),
                 page = objectsPage,
                 pageCount = pageCount,
                 header = objectsHeaderLine(objectsCounts(snapshotObjects)),
                 hover = hover,
                 status = objectsStatus,
                 statusError = objectsStatusError,
+                filterQuery = objectsFilterQuery,
+                listedCount = allRows.size,
+                matchedCount = filtered.size,
             )
             val cached = lastObjectsPixels
             if (cached != null && lastObjectsState == state) return cached
@@ -15121,7 +15152,13 @@ class QuestVrActivity : Activity() {
         // here to tap.
         if (objectsOpen && keyboardField == null) {
             val snapshotObjects = viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
-            val allRows = objectRows(snapshotObjects, regionConnect?.avatarPosition(), derendered.ids)
+            // Resolve against the FILTERED list (step
+            // 221); the query stands across an inspector
+            // and an Area Search visit.
+            val allRows = objectsFilter(
+                objectRows(snapshotObjects, regionConnect?.avatarPosition(), derendered.ids),
+                objectsFilterQuery,
+            )
             val pageRows = objectsPageRows(allRows, objectsPage)
             when (val hit = ObjectsPanelLayout.hitAt(click.u, click.v, pageRows.size)) {
                 null -> return
@@ -15146,11 +15183,36 @@ class QuestVrActivity : Activity() {
                     areaSearchStatus = ""
                     areaSearchStatusError = false
                 }
+                ObjectsPanelHit.Filter -> {
+                    // FILTER (step 221): keyboard for a
+                    // query, or clear the standing one.
+                    when (objectsFilterTap(objectsFilterQuery)) {
+                        ObjectsFilterTap.OpenKeyboard -> {
+                            objectsFilterDraft = ""
+                            objectsFilterCursor = 0
+                            this.keyboardField = LoginFormField.OBJECTS_FILTER
+                            keyboard.reset()
+                            objectsStatus = "TYPE KIND, HOVER TEXT, DISTANCE OR HIDDEN"
+                            objectsStatusError = false
+                        }
+                        ObjectsFilterTap.Clear -> {
+                            objectsFilterQuery = ""
+                            objectsPage = 0
+                            objectsStatus = ""
+                            objectsStatusError = false
+                        }
+                    }
+                }
                 ObjectsPanelHit.Back -> {
                     objectsOpen = false
                     objectsPage = 0
                     objectsStatus = ""
                     objectsStatusError = false
+                    // The filter clears with the view too
+                    // (step 221).
+                    objectsFilterQuery = ""
+                    objectsFilterDraft = ""
+                    objectsFilterCursor = 0
                 }
                 ObjectsPanelHit.Prev -> {
                     objectsPage = objectsPageUp(objectsPage)
@@ -15226,6 +15288,11 @@ class QuestVrActivity : Activity() {
                     objectsPage = 0
                     objectsStatus = ""
                     objectsStatusError = false
+                    // Fresh visit: whole list, first page
+                    // (step 221).
+                    objectsFilterQuery = ""
+                    objectsFilterDraft = ""
+                    objectsFilterCursor = 0
                 }
                 RadarPanelHit.Sound -> {
                     // The sound view (M6 step 184) — a sub-view
@@ -16351,6 +16418,24 @@ class QuestVrActivity : Activity() {
                         )
                         membersStatusError = false
                     }
+                    if (keyboardField == LoginFormField.OBJECTS_FILTER) {
+                        // DONE applies query (step 221): trimmed,
+                        // blank clears, page 0, status counts.
+                        objectsFilterQuery =
+                            objectsFilterApply(objectsFilterDraft)
+                        objectsPage = 0
+                        val snapshotObjects =
+                            viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+                        val all = objectRows(
+                            snapshotObjects, regionConnect?.avatarPosition(), derendered.ids,
+                        )
+                        objectsStatus = objectsFilterStatus(
+                            objectsFilterQuery,
+                            objectsFilter(all, objectsFilterQuery).size,
+                            all.size,
+                        )
+                        objectsStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17089,6 +17174,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupMembersFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.OBJECTS_FILTER) {
+                        val result = applyKeyboardEdit(
+                            objectsFilterDraft, objectsFilterCursor, edit,
+                        ) ?: return
+                        objectsFilterDraft =
+                            result.text.take(OBJECTS_FILTER_MAX_LENGTH)
+                        objectsFilterCursor =
+                            result.cursor.coerceAtMost(objectsFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17530,6 +17625,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
                 LoginFormField.GROUP_MEMBERS_FILTER -> {}
+                // OBJECTS FILTER unreachable here too (M6
+                // step 221): keyboard opens from the
+                // objects-list view, never a form tap.
+                LoginFormField.OBJECTS_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25902,6 +26001,10 @@ class QuestVrActivity : Activity() {
         // the teardown (M6 step 115, the send-names rule).
         objectsOpen = false
         objectsPage = 0
+        // The objects filter too (step 221).
+        objectsFilterQuery = ""
+        objectsFilterDraft = ""
+        objectsFilterCursor = 0
         // The chat view's scrollback page goes with it (M6
         // step 156): the page is a view's position in this
         // login's log, not the log, so it resets with the
@@ -26561,6 +26664,10 @@ class QuestVrActivity : Activity() {
         // names a tap that already happened).
         objectsOpen = false
         objectsPage = 0
+        // The objects filter too (step 221).
+        objectsFilterQuery = ""
+        objectsFilterDraft = ""
+        objectsFilterCursor = 0
         // The sound view goes with the radar view too (M6 step
         // 184) — it is a sub-view of the radar view, so it
         // closes with it; the settings stand (they are stored,
@@ -29054,6 +29161,10 @@ class QuestVrActivity : Activity() {
                         objectsPage = 0
                         objectsStatus = ""
                         objectsStatusError = false
+                        // The objects filter too (step 221).
+                        objectsFilterQuery = ""
+                        objectsFilterDraft = ""
+                        objectsFilterCursor = 0
                         // The Area Search goes with it too (M6
                         // step 143) — it is a view of the old
                         // region's objects, so it closes with the
@@ -29139,6 +29250,10 @@ class QuestVrActivity : Activity() {
                         groupMembersFilterQuery = ""
                         groupMembersFilterDraft = ""
                         groupMembersFilterCursor = 0
+                        // Objects filter too (step 221).
+                        objectsFilterQuery = ""
+                        objectsFilterDraft = ""
+                        objectsFilterCursor = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

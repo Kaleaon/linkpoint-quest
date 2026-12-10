@@ -487,6 +487,15 @@ import app.linkpoint.quest.xr.INVENTORY_PANEL_VISIBLE_ENTRIES
 import app.linkpoint.quest.xr.InventoryCopy
 import app.linkpoint.quest.xr.InventoryCopyTap
 import app.linkpoint.quest.xr.copyFolders
+import app.linkpoint.quest.xr.COPY_FOLDER_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.CopyFolderFilterHit
+import app.linkpoint.quest.xr.CopyFolderFilterPanelLayout
+import app.linkpoint.quest.xr.CopyFolderFilterTap
+import app.linkpoint.quest.xr.copyFolderFilter
+import app.linkpoint.quest.xr.copyFolderFilterApply
+import app.linkpoint.quest.xr.copyFolderFilterStatus
+import app.linkpoint.quest.xr.copyFolderFilterTap
+import app.linkpoint.quest.xr.copyFolderTitle
 import app.linkpoint.quest.xr.GiveRecipientPanelState
 import app.linkpoint.quest.xr.GiveRecipientRow
 import app.linkpoint.quest.xr.InventoryGive
@@ -48471,6 +48480,201 @@ fun main(args: Array<String>) {
         )
         row.folderId == objects.folderId &&
             row.folderId != clothing.folderId &&
+            !list.contentEquals(whole)
+    }
+
+    // --- 281. M6, filter the copy-folder picker
+    // by its displayed label, step 227
+    // (docs/M6-COPY-FOLDER-FILTER.md): the picker
+    // already paged nine a page (step 44) but had
+    // no filter. The row shows the folder label —
+    // the name, the parent riding a shared name,
+    // the root as INVENTORY; the folder id never
+    // is a haystack, and the item's own folder
+    // stays listed whenever its label matches (a
+    // same-folder duplicate is legitimate). Its
+    // state + renderer + hit test are shared with
+    // the move, task move/copy, notice-attachment
+    // and picture pickers, so FILTER rides the
+    // showFilter gate (default off, move + copy
+    // set it) behind the copy picker's own wrapper
+    // and the shared layout is untouched.
+    check("the copy-folder filter matches the displayed label, order kept, own folder kept") {
+        val clothing = MoveFolderRow(
+            UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "Clothing",
+        )
+        val clothes = MoveFolderRow(dialogId(2), "Clothes \u2014 in Outfits")
+        val objects = MoveFolderRow(dialogId(3), "Objects")
+        val root = MoveFolderRow(dialogId(4), "INVENTORY")
+        val archived = MoveFolderRow(dialogId(5), "Clothing \u2014 in Archive")
+        val rows = listOf(clothing, clothes, objects, root, archived)
+        copyFolderFilter(rows, "") == rows &&
+            copyFolderFilter(rows, "   ") == rows &&
+            copyFolderFilter(rows, "cloth") == listOf(clothing, clothes, archived) &&
+            copyFolderFilter(rows, " CLOTHING ") == listOf(clothing, archived) &&
+            copyFolderFilter(rows, "in outfits") == listOf(clothes) &&
+            copyFolderFilter(rows, "inventory") == listOf(root) &&
+            copyFolderFilter(rows, "aaaaaaaa").isEmpty() &&
+            copyFolderFilter(rows, "zzz").isEmpty()
+    }
+    check("the copy-folder FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        copyFolderFilterTap("") == CopyFolderFilterTap.OpenKeyboard &&
+            copyFolderFilterTap("cloth") == CopyFolderFilterTap.Clear &&
+            copyFolderFilterApply("  cloth ") == "cloth" &&
+            copyFolderFilterApply("   ") == "" &&
+            copyFolderFilterApply("x".repeat(80)).length ==
+                COPY_FOLDER_FILTER_MAX_LENGTH &&
+            copyFolderFilterStatus("cloth", 3, 40) == "FILTER \"cloth\": 3 OF 40" &&
+            copyFolderFilterStatus("", 40, 40) == ""
+    }
+    check("the copy-folder FILTER holds the free band full width and the shared hit test is untouched") {
+        val filter = CopyFolderFilterPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            CopyFolderFilterPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                CopyFolderFilterHit.Filter &&
+            CopyFolderFilterPanelLayout.hitAt(0.1641f, 0.7071f) == CopyFolderFilterHit.Filter &&
+            CopyFolderFilterPanelLayout.hitAt(0.836f, 0.7071f) == CopyFolderFilterHit.Filter &&
+            CopyFolderFilterPanelLayout.hitAt(0.5f, 0.61f) == null &&
+            CopyFolderFilterPanelLayout.hitAt(0.1641f, 0.8086f) == CopyFolderFilterHit.Prev &&
+            CopyFolderFilterPanelLayout.hitAt(0.5f, 0.8086f) == CopyFolderFilterHit.Back &&
+            CopyFolderFilterPanelLayout.hitAt(0.836f, 0.8086f) == CopyFolderFilterHit.Next &&
+            CopyFolderFilterPanelLayout.hitAt(0.5f, 0.1211f) == CopyFolderFilterHit.FolderRow(0) &&
+            CopyFolderFilterPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            // The shared-renderer trap, pinned: the
+            // shared task/notice/picture hit test
+            // still reads the band as no hit, footer
+            // and rows unchanged.
+            MoveFolderPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.1641f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.836f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.8086f) == MoveFolderHit.Back &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0) &&
+            LoginFormLayout.rect(LoginFormField.COPY_FOLDER_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.COPY_FOLDER_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.COPY_FOLDER_FILTER) == "FILTER"
+    }
+    check("a filtered copy-folder title carries matches of listed, and NO MATCHES is not NO FOLDERS YET") {
+        val noMatches = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = emptyList(), pageCount = 1, showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "COPY TO", showFilter = true), 1024, 512,
+        )
+        val one = listOf(MoveFolderRow(dialogId(1), "Clothing"))
+        val lit = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1, showFilter = true,
+                filterQuery = "cloth", listedCount = 40, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1, showFilter = true,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        copyFolderTitle("COPY TO", 0, 1, "cloth", 3, 40) == "COPY TO (3/40)" &&
+            copyFolderTitle("COPY TO", 0, 1, "zzz", 0, 40) == "COPY TO (0/40)" &&
+            copyFolderTitle("COPY TO", 28, 29, "a", 255, 255) == "COPY TO (255/255) (29/29)" &&
+            copyFolderTitle("COPY TO", 28, 29, "a", 255, 255).length <= 42 &&
+            copyFolderTitle("COPY TO", 1, 3) == "COPY TO (2/3)" &&
+            copyFolderTitle("COPY TO", 0, 1) == "COPY TO" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("the other shared modes draw exact pixels with the filter gated off") {
+        val one = listOf(MoveFolderRow(dialogId(1), "Clothing"))
+        // Task COPY TO shape: a standing query in
+        // the state changes nothing while showFilter
+        // is off — no FILTER, no title counts.
+        val taskPlain = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        val taskGated = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        // Notice-attachment / picture shape: the
+        // mode's own empty text stands, never
+        // NO MATCHES, while the gate is off.
+        val emptyPlain = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "ATTACH", rows = emptyList(), pageCount = 1,
+                emptyText = "EMPTY FOLDER",
+            ), 1024, 512,
+        )
+        val emptyGated = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "ATTACH", rows = emptyList(), pageCount = 1,
+                emptyText = "EMPTY FOLDER",
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        // And the gate is what draws it: the same
+        // state with showFilter on differs.
+        val copyShown = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1,
+                showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        taskPlain.contentEquals(taskGated) &&
+            emptyPlain.contentEquals(emptyGated) &&
+            !taskPlain.contentEquals(copyShown) &&
+            copyFolderTitle("COPY TO", 1, 3) == "COPY TO (2/3)"
+    }
+    check("filtered copy-folder paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { n ->
+            MoveFolderRow(dialogId(n), if (n <= 14) "Folder $n" else "Archive $n")
+        }
+        val filtered = copyFolderFilter(rows, "folder")
+        filtered.size == 14 &&
+            moveFolderPageCount(filtered) == 2 &&
+            moveFolderPageCount(rows) == 3 &&
+            moveFolderPageCount(emptyList()) == 1 &&
+            moveFolderPageRows(filtered, 0).first().label == "Folder 1" &&
+            moveFolderPageRows(filtered, 1).map { it.label } ==
+                (10..14).map { "Folder $it" } &&
+            moveFolderPageRows(filtered, 0).getOrNull(1)?.label == "Folder 2" &&
+            moveFolderPageRows(filtered, 99).map { it.label } ==
+                (10..14).map { "Folder $it" } &&
+            moveFolderPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered copy-folder row copies to its own folder, own folder included") {
+        val clothing = MoveFolderRow(dialogId(1), "Clothing")
+        val objects = MoveFolderRow(dialogId(2), "Objects")
+        val rows = moveFolderPageRows(copyFolderFilter(listOf(clothing, objects), "objects"), 0)
+        val row = rows.single()
+        // The item's own folder (here Clothing,
+        // where the picked item lives) is a match
+        // like any other: filtering never removes
+        // the same-folder duplicate.
+        val own = copyFolderFilter(listOf(clothing, objects), "clothing").single()
+        val list = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = rows, pageCount = 1, showFilter = true,
+                filterQuery = "objects", listedCount = 2, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = listOf(clothing, objects), pageCount = 1, showFilter = true,
+                listedCount = 2, matchedCount = 2,
+            ), 1024, 512,
+        )
+        row.folderId == objects.folderId &&
+            row.folderId != clothing.folderId &&
+            own.folderId == clothing.folderId &&
             !list.contentEquals(whole)
     }
 

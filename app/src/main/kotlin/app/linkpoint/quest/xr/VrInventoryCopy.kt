@@ -46,6 +46,28 @@ import java.util.UUID
  * folder is a legitimate duplicate, not a no-op — so
  * [copyFolders] excludes nothing.
  *
+ * FILTER (M6, step 227 — docs/M6-COPY-FOLDER-
+ * FILTER.md): the band between the rows and the
+ * footer was wholly free, so FILTER holds it full
+ * width, narrowing the copy picker by the
+ * displayed folder label, lit while a query
+ * stands — the move picker's step-226 shape. The
+ * shared state + renderer are gated by
+ * [MoveFolderPanelState.showFilter], now set by
+ * the move and copy pickers alone, and the copy
+ * picker wraps the shared hit test in its own
+ * [CopyFolderFilterPanelLayout] /
+ * [CopyFolderFilterHit], so the task move/copy,
+ * notice-attachment and picture pickers keep
+ * their exact pixels and hits. The picker has no
+ * sub-visit — a row tap copies and closes, a
+ * refused copy leaves it open on the narrowed
+ * list — so the query stands until BACK, the
+ * copy, the panel close or a fresh login. The
+ * filter never hides the item's own folder: a
+ * same-folder duplicate stays reachable whenever
+ * its label matches.
+ *
  * Honesty rules, all harness-checked:
  * - A tap while disarmed is not a copy tap at all — the
  *   activity routes it to the wear path, so the COPY
@@ -135,3 +157,155 @@ data class InventoryCopy(
  */
 fun copyFolders(inventory: VrInventory): List<MoveFolderRow> =
     folderPickerRows(inventory, null)
+
+/** The longest copy-folder-filter query the keyboard takes (step 227 — docs/M6-COPY-FOLDER-FILTER.md): the longest entry name, the move-folder filter's cap. */
+const val COPY_FOLDER_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The folder rows narrowed to [query] (step
+ * 227): the picker already pages nine rows a page
+ * (step 44) but had no filter, so finding one
+ * folder among many meant paging through all of
+ * it. A blank query is the identity — the whole
+ * list, the sorted order untouched, the item's
+ * own folder included exactly as [copyFolders]
+ * listed it. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * exactly what the row displays: the label — the
+ * name, with the parent riding a shared name
+ * ("NAME — in PARENT", so "in parent" narrows
+ * too) and the root reading "INVENTORY". The
+ * folder id is never a haystack. Order
+ * preserved. Purely local: no wire, no re-fetch.
+ */
+fun copyFolderFilter(
+    rows: List<MoveFolderRow>,
+    query: String,
+): List<MoveFolderRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 227). */
+sealed interface CopyFolderFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : CopyFolderFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : CopyFolderFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 227): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([copyFolderFilterApply]).
+ */
+fun copyFolderFilterTap(query: String): CopyFolderFilterTap =
+    if (query.isBlank()) CopyFolderFilterTap.OpenKeyboard
+    else CopyFolderFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 227):
+ * the draft trimmed, capped at
+ * [COPY_FOLDER_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun copyFolderFilterApply(draft: String): String =
+    draft.trim().take(COPY_FOLDER_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 227) — the query and the match count against
+ * the whole listed list; a blank query (the
+ * clear) reads empty.
+ */
+fun copyFolderFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The copy picker's title: [base] ("COPY TO"),
+ * with its page when there is more than one —
+ * the step-44 shape. Filtered (step 227), the
+ * count is matches against the listed list —
+ * "(3/40)", even at zero matches — before the
+ * page, so a filtered list never reads as the
+ * whole picker. The counts' longest realistic
+ * form, "(255/255) (29/29)", is 18 chars after
+ * "COPY TO", inside the title's 42-character
+ * clip at 1024 wide. The renderer calls the
+ * shared [moveFolderTitle] with a blank query
+ * for every mode but the move and copy pickers,
+ * so their titles stay exact.
+ */
+fun copyFolderTitle(
+    base: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String = moveFolderTitle(base, page, pageCount, filterQuery, matchedCount, listedCount)
+
+/** One hit of the copy-folder picker with its filter — a folder row (by visible index), FILTER, or a footer button (step 227). */
+sealed interface CopyFolderFilterHit {
+    /** A tap on the [index]-th visible folder row — copies the picked item there. */
+    data class FolderRow(val index: Int) : CopyFolderFilterHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : CopyFolderFilterHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : CopyFolderFilterHit
+    /** BACK — closes the picker back to the inventory view. */
+    object Back : CopyFolderFilterHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 227). */
+    object Filter : CopyFolderFilterHit
+}
+
+/**
+ * The copy picker's own hit test (step 227) —
+ * the shared-renderer trap avoided by
+ * construction: the rows and footer are shared
+ * with the move, task move/copy,
+ * notice-attachment and picture pickers, but
+ * FILTER is the copy picker's own here, so
+ * [MoveFolderPanelLayout.hitAt] and
+ * [MoveFolderHit] stay untouched and the task /
+ * notice-attachment / picture pickers keep
+ * their exact hits (the free band stays no-hit
+ * for them). Here the FILTER rect is checked
+ * first and every other hit maps from the shared
+ * test, so the lists still can never drift.
+ */
+object CopyFolderFilterPanelLayout {
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 227): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free before this step.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when
+     * the click lands on no hit (title, gaps,
+     * status line). A non-finite UV is no hit,
+     * never a crash — the shared test's rule,
+     * kept here before the FILTER check.
+     */
+    fun hitAt(u: Float, v: Float): CopyFolderFilterHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return CopyFolderFilterHit.Filter
+        return when (val hit = MoveFolderPanelLayout.hitAt(u, v)) {
+            null -> null
+            MoveFolderHit.Back -> CopyFolderFilterHit.Back
+            MoveFolderHit.Prev -> CopyFolderFilterHit.Prev
+            MoveFolderHit.Next -> CopyFolderFilterHit.Next
+            is MoveFolderHit.FolderRow -> CopyFolderFilterHit.FolderRow(hit.index)
+        }
+    }
+}

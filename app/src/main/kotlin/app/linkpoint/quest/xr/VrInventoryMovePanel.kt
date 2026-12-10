@@ -37,17 +37,18 @@ import kotlin.math.max
  * the same row instead of losing it.
  *
  * FILTER (M6, step 226 — docs/M6-MOVE-FOLDER-
- * FILTER.md): the band between the rows and the
- * footer was wholly free, so FILTER holds it full
- * width, narrowing the move picker by the
- * displayed folder label, lit while a query
- * stands. This state + renderer are SHARED with
- * the copy-folder, task move/copy, notice-
- * attachment and profile / first-life picture
- * pickers, so the filter is gated to the move
- * mode alone: [MoveFolderPanelState.showFilter]
- * defaults off and only the inventory move picker
- * sets it — every other mode's pixels stay exact
+ * FILTER.md; the copy picker joined at step 227 —
+ * docs/M6-COPY-FOLDER-FILTER.md): the band between
+ * the rows and the footer was wholly free, so
+ * FILTER holds it full width, narrowing the move
+ * picker by the displayed folder label, lit while
+ * a query stands. This state + renderer are
+ * SHARED with the copy-folder, task move/copy,
+ * notice-attachment and profile / first-life
+ * picture pickers, so the filter is gated:
+ * [MoveFolderPanelState.showFilter] defaults off
+ * and only the inventory move and copy pickers
+ * set it — every other mode's pixels stay exact
  * — and the move picker wraps the shared hit test
  * in its own [MoveFolderFilterPanelLayout] /
  * [MoveFolderFilterHit], checking its own FILTER
@@ -98,18 +99,19 @@ data class MoveFolderPanelState(
     val emptyText: String = "NO FOLDERS YET",
     /**
      * Whether FILTER draws at all (step 226 —
-     * docs/M6-MOVE-FOLDER-FILTER.md): default off,
-     * set only by the inventory move picker, so
-     * the copy / task / notice-attachment /
-     * picture modes sharing this state keep their
+     * docs/M6-MOVE-FOLDER-FILTER.md; copy picker
+     * step 227): default off, set only by the
+     * inventory move and copy pickers, so the
+     * task / notice-attachment / picture modes
+     * sharing this state keep their
      * exact pixels — no FILTER, no title counts,
      * [emptyText] unchanged — whatever the fields
      * below hold.
      */
     val showFilter: Boolean = false,
     /**
-     * The move-folder filter query standing (step
-     * 226): blank is no filter. Non-blank (and
+     * The folder filter query standing (step 226
+     * move, step 227 copy): blank is no filter. Non-blank (and
      * [showFilter] on), [rows] is one page of the
      * [matchedCount] matches against the
      * [listedCount]-row listed list, FILTER draws
@@ -360,8 +362,8 @@ fun renderMoveFolderPanelPixels(
 
     // Title, centred — the picker's title ("MOVE TO" or
     // "COPY TO", M6 step 44), with the matches against
-    // the listed list when a move filter stands (step
-    // 226, gated on showFilter so every other mode's
+    // the listed list when a folder filter stands (step
+    // 226/227, gated on showFilter so every other mode's
     // title stays exact) and the page when there is
     // more than one, clipped to the panel like the
     // status line, so a long title never draws off the
@@ -393,8 +395,8 @@ fun renderMoveFolderPanelPixels(
     val linePitch = pxScale(14, height) * 2
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
-        // No rows: an empty move-filter match reads
-        // "NO MATCHES" (step 226) — never the mode's
+        // No rows: an empty folder-filter match reads
+        // "NO MATCHES" (step 226/227) — never the mode's
         // [emptyText] ("NO FOLDERS YET" stays the
         // no-folders state; a query standing over an
         // emptied list, listedCount 0, still reads
@@ -449,13 +451,14 @@ fun renderMoveFolderPanelPixels(
     drawFooterButton(MoveFolderPanelLayout.backButton, "BACK", false)
     drawFooterButton(MoveFolderPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
 
-    // FILTER (M6, step 226): full width in the free
-    // band, lit while a query stands, so the wearer
-    // sees it without reading the status line; a
-    // hovered button wears the hover fill + outline.
-    // Gated on showFilter — the move picker's alone;
-    // the copy / task / notice-attachment / picture
-    // modes draw nothing here, pixels exact.
+    // FILTER (M6, step 226 move, step 227 copy): full
+    // width in the free band, lit while a query
+    // stands, so the wearer sees it without reading
+    // the status line; a hovered button wears the
+    // hover fill + outline. Gated on showFilter — the
+    // move and copy pickers' alone; the task /
+    // notice-attachment / picture modes draw nothing
+    // here, pixels exact.
     if (state.showFilter) {
         val (fx, fy, fw, fh) = intArrayOf(
             (MoveFolderFilterPanelLayout.filterButton.x * width).toInt(),

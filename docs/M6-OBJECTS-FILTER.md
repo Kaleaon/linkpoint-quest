@@ -106,10 +106,10 @@ check broke. UNVERIFIED-ON-DEVICE until a real
 Quest runs it.
 
 Next: the objects list now filters and pages.
-The group-roles list pages already (nine rows
-a page, CREATE full width in the band
-y 0.6641, PREV/BACK/NEXT footer — verified)
-but has no filter — the next genuinely
-workable M6 piece. Still owed: first run on a
-Quest; the Asset Blacklist, per-account and
-persisted, only if Joe wants it.
+The group-roles list was the next piece and
+landed as step 222
+(docs/M6-GROUP-ROLES-FILTER.md) — the CREATE
+ROLE band split into FILTER / CREATE ROLE
+halves. Still owed: first run on a Quest; the
+Asset Blacklist, per-account and persisted,
+only if Joe wants it.

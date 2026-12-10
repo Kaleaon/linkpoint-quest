@@ -694,6 +694,14 @@ import app.linkpoint.quest.xr.InventoryGiveTap
 import app.linkpoint.quest.xr.giveRecipientPageCount
 import app.linkpoint.quest.xr.giveRecipientPageRows
 import app.linkpoint.quest.xr.giveRecipients
+import app.linkpoint.quest.xr.GIVE_RECIPIENT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GiveRecipientFilterTap
+import app.linkpoint.quest.xr.GiveRecipientHit
+import app.linkpoint.quest.xr.GiveRecipientPanelLayout
+import app.linkpoint.quest.xr.giveRecipientFilter
+import app.linkpoint.quest.xr.giveRecipientFilterApply
+import app.linkpoint.quest.xr.giveRecipientFilterStatus
+import app.linkpoint.quest.xr.giveRecipientFilterTap
 import app.linkpoint.quest.xr.renderGiveRecipientPanelPixels
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
@@ -4842,6 +4850,25 @@ class QuestVrActivity : Activity() {
     private var giveRecipientStatusError: Boolean = false
 
     /**
+     * The give-recipient filter query standing
+     * (step 225) — blank is no filter. Cleared on
+     * picker open / BACK out of the picker / the
+     * give / panel close / fresh login (both
+     * blocks) / an inventory arm or BACK closing
+     * the picker, all through
+     * [clearGiveRecipientFilter]; STANDS across a
+     * refused give (the picker has no sub-visit —
+     * a row tap gives and closes, a send with
+     * nowhere to go leaves it open on the narrowed
+     * list), page clamped. Draft + cursor on
+     * GIVE_RECIPIENT_FILTER. [giveRecipientPage]
+     * pages the matches.
+     */
+    private var giveRecipientFilterQuery: String = ""
+    private var giveRecipientFilterDraft: String = ""
+    private var giveRecipientFilterCursor: Int = 0
+
+    /**
      * The last give-recipient pixels rendered for the panel +
      * the state they were rendered from (M6 step 45) —
      * loop-thread only, the give-recipient half of the
@@ -7090,6 +7117,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterDraft
                     LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterDraft
                     LoginFormField.ATTACHMENT_POINT_FILTER -> attachmentPointFilterDraft
+                    LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7150,6 +7178,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_ROLES_FILTER -> groupRolesFilterCursor
                     LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterCursor
                     LoginFormField.ATTACHMENT_POINT_FILTER -> attachmentPointFilterCursor
+                    LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9009,15 +9038,23 @@ class QuestVrActivity : Activity() {
             // folder pickers, the rows are residents, so the
             // picker carries its own state + renderer.
             val all = giveRecipients(lastPresence)
-            val count = giveRecipientPageCount(all)
+            // Filter narrows before paging (step 225),
+            // page clamped against the live list and
+            // written back.
+            val filtered = giveRecipientFilter(all, giveRecipientFilterQuery)
+            val count = giveRecipientPageCount(filtered)
             val page = giveRecipientPage.coerceIn(0, count - 1)
+            giveRecipientPage = page
             val state = GiveRecipientPanelState(
-                rows = giveRecipientPageRows(all, page),
+                rows = giveRecipientPageRows(filtered, page),
                 page = page,
                 pageCount = count,
                 hover = hover,
                 status = giveRecipientStatus,
                 statusError = giveRecipientStatusError,
+                filterQuery = giveRecipientFilterQuery,
+                listedCount = all.size,
+                matchedCount = filtered.size,
             )
             val cached = lastGiveRecipientPixels
             if (cached != null && lastGiveRecipientState == state) return cached
@@ -10803,35 +10840,69 @@ class QuestVrActivity : Activity() {
         }
         // The give-recipient picker (M6 step 45): the
         // nearby residents for the picked item — but only
-        // when the keyboard is not up from it (the view opens
-        // no keyboard, so this is the whole branch). A
+        // when the keyboard is not up from it (FILTER is
+        // the one keyboard it opens, step 225). A
         // resident row gives the picked item to them; PREV /
         // NEXT walk the pages; BACK returns to the inventory
         // view with the pick standing, so the wearer can pick
         // a different resident instead of starting over.
-        // The hit test is the move-folder picker's
-        // (`MoveFolderPanelLayout.hitAt`) — the same rows at
-        // the same pitch, the same footer — so a FolderRow
-        // index reads as a recipient row index here.
+        // The hit test is the picker's own wrapper
+        // (`GiveRecipientPanelLayout.hitAt`, step 225):
+        // FILTER is its own rect, everything else maps
+        // from the shared move-folder test untouched, so
+        // the move/copy pickers keep their exact hits.
         if (giveRecipientOpen && keyboardField == null) {
             val pendingId = inventoryGive.pendingId
-            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+            when (val hit = GiveRecipientPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
-                MoveFolderHit.Back -> {
+                GiveRecipientHit.Filter -> {
+                    // FILTER (step 225): keyboard for a
+                    // query, or clear the standing one.
+                    when (giveRecipientFilterTap(giveRecipientFilterQuery)) {
+                        GiveRecipientFilterTap.OpenKeyboard -> {
+                            giveRecipientFilterDraft = ""
+                            giveRecipientFilterCursor = 0
+                            this.keyboardField = LoginFormField.GIVE_RECIPIENT_FILTER
+                            keyboard.reset()
+                            giveRecipientStatus = "TYPE NAME OR DISTANCE"
+                            giveRecipientStatusError = false
+                        }
+                        GiveRecipientFilterTap.Clear -> {
+                            giveRecipientFilterQuery = ""
+                            giveRecipientPage = 0
+                            giveRecipientStatus = ""
+                            giveRecipientStatusError = false
+                        }
+                    }
+                }
+                GiveRecipientHit.Back -> {
                     giveRecipientOpen = false
+                    clearGiveRecipientFilter()
                     giveRecipientStatus = ""
                     giveRecipientStatusError = false
                 }
-                MoveFolderHit.Prev -> {
+                GiveRecipientHit.Prev -> {
                     giveRecipientPage = (giveRecipientPage - 1).coerceAtLeast(0)
                 }
-                MoveFolderHit.Next -> {
-                    val rows = giveRecipients(lastPresence)
+                GiveRecipientHit.Next -> {
+                    // NEXT walks the FILTERED pages (step 225).
+                    val rows = giveRecipientFilter(
+                        giveRecipients(lastPresence),
+                        giveRecipientFilterQuery,
+                    )
                     giveRecipientPage = (giveRecipientPage + 1)
                         .coerceAtMost(giveRecipientPageCount(rows) - 1)
                 }
-                is MoveFolderHit.FolderRow -> {
-                    val rows = giveRecipients(lastPresence)
+                is GiveRecipientHit.RecipientRow -> {
+                    // Resolve against the FILTERED page
+                    // (step 225); picking still gives to
+                    // the picked recipient id, and a
+                    // refused give leaves the query
+                    // standing.
+                    val rows = giveRecipientFilter(
+                        giveRecipients(lastPresence),
+                        giveRecipientFilterQuery,
+                    )
                     val count = giveRecipientPageCount(rows)
                     val page = giveRecipientPage.coerceIn(0, count - 1)
                     val row = giveRecipientPageRows(rows, page).getOrNull(hit.index) ?: return
@@ -11631,6 +11702,7 @@ class QuestVrActivity : Activity() {
                     moveFolderOpen = false
                     copyFolderOpen = false
                     giveRecipientOpen = false
+                    clearGiveRecipientFilter()
                     inventoryStatus =
                         if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
@@ -11659,6 +11731,7 @@ class QuestVrActivity : Activity() {
                     newFolderCursor = 0
                     copyFolderOpen = false
                     giveRecipientOpen = false
+                    clearGiveRecipientFilter()
                     inventoryStatus =
                         if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
@@ -11687,6 +11760,7 @@ class QuestVrActivity : Activity() {
                     newFolderCursor = 0
                     moveFolderOpen = false
                     giveRecipientOpen = false
+                    clearGiveRecipientFilter()
                     inventoryStatus =
                         if (inventoryCopy.armed) "COPY ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
@@ -11767,6 +11841,7 @@ class QuestVrActivity : Activity() {
                         moveFolderOpen = false
                         copyFolderOpen = false
                         giveRecipientOpen = false
+                        clearGiveRecipientFilter()
                         renameDraft = ""
                         renameCursor = 0
                         inventoryFolderCreate = inventoryFolderCreate.disarm()
@@ -11807,6 +11882,7 @@ class QuestVrActivity : Activity() {
                             moveFolderOpen = false
                             copyFolderOpen = false
                             giveRecipientOpen = false
+                            clearGiveRecipientFilter()
                         }
                         this.keyboardField = LoginFormField.NEW_FOLDER
                         keyboard.reset()
@@ -11904,6 +11980,7 @@ class QuestVrActivity : Activity() {
                         moveFolderOpen = false
                         copyFolderOpen = false
                         giveRecipientOpen = false
+                        clearGiveRecipientFilter()
                         inventoryStatus = ""
                     } else {
                         openInventoryFolder(parent)
@@ -12069,6 +12146,8 @@ class QuestVrActivity : Activity() {
                                     is InventoryGiveTap.Picked -> {
                                         giveRecipientOpen = true
                                         giveRecipientPage = 0
+                                        // Fresh visit: whole list, first page (step 225).
+                                        clearGiveRecipientFilter()
                                         giveRecipientStatus = "PICK WHO GETS IT"
                                         giveRecipientStatusError = false
                                     }
@@ -16726,6 +16805,20 @@ class QuestVrActivity : Activity() {
                         )
                         inventoryStatusError = false
                     }
+                    if (keyboardField == LoginFormField.GIVE_RECIPIENT_FILTER) {
+                        // DONE applies query (step 225): trimmed,
+                        // blank clears, page 0, status counts.
+                        giveRecipientFilterQuery =
+                            giveRecipientFilterApply(giveRecipientFilterDraft)
+                        giveRecipientPage = 0
+                        val all = giveRecipients(lastPresence)
+                        giveRecipientStatus = giveRecipientFilterStatus(
+                            giveRecipientFilterQuery,
+                            giveRecipientFilter(all, giveRecipientFilterQuery).size,
+                            all.size,
+                        )
+                        giveRecipientStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17504,6 +17597,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(attachmentPointFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GIVE_RECIPIENT_FILTER) {
+                        val result = applyKeyboardEdit(
+                            giveRecipientFilterDraft, giveRecipientFilterCursor, edit,
+                        ) ?: return
+                        giveRecipientFilterDraft =
+                            result.text.take(GIVE_RECIPIENT_FILTER_MAX_LENGTH)
+                        giveRecipientFilterCursor =
+                            result.cursor.coerceAtMost(giveRecipientFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17961,6 +18064,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 224): keyboard opens from
                 // the point-picker view, never a form tap.
                 LoginFormField.ATTACHMENT_POINT_FILTER -> {}
+                // GIVE RECIPIENT FILTER unreachable here
+                // too (M6 step 225): keyboard opens from
+                // the give-picker view, never a form tap.
+                LoginFormField.GIVE_RECIPIENT_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25918,6 +26025,21 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Clears the give-recipient filter (step 225):
+     * query, draft and cursor together, so a query
+     * never stands while the picker is closed and
+     * a stale draft never reopens. Called on open,
+     * BACK, the give, panel close, fresh login and
+     * every inventory path that closes the picker;
+     * a refused give does not call it.
+     */
+    private fun clearGiveRecipientFilter() {
+        giveRecipientFilterQuery = ""
+        giveRecipientFilterDraft = ""
+        giveRecipientFilterCursor = 0
+    }
+
+    /**
      * Gives one inventory item to one nearby resident (M6
      * step 45 — docs/M6-INVENTORY.md), through the region
      * connect's `giveInventoryItem`: a reliable
@@ -25946,6 +26068,7 @@ class QuestVrActivity : Activity() {
         val folderId = inventoryFolderId ?: inventory.rootId
         inventoryGive = inventoryGive.clearPending()
         giveRecipientOpen = false
+        clearGiveRecipientFilter()
         giveRecipientStatus = ""
         giveRecipientStatusError = false
         inventoryStatus = "GAVE $name TO $toLabel"
@@ -26930,6 +27053,7 @@ class QuestVrActivity : Activity() {
         // the folder pickers, so it closes with the chat
         // panel the same way.
         giveRecipientOpen = false
+        clearGiveRecipientFilter()
         giveRecipientStatus = ""
         panelController?.hide()
     }
@@ -29163,6 +29287,8 @@ class QuestVrActivity : Activity() {
                         attachmentPointFilterQuery = ""
                         attachmentPointFilterDraft = ""
                         attachmentPointFilterCursor = 0
+                        // Give-recipient filter too (step 225).
+                        clearGiveRecipientFilter()
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -29469,6 +29595,7 @@ class QuestVrActivity : Activity() {
                         // closes with it.
                         inventoryGive = InventoryGive.EMPTY
                         giveRecipientOpen = false
+                        clearGiveRecipientFilter()
                         giveRecipientStatus = ""
                         giveRecipientStatusError = false
                         // The rename arm goes with it too (M6,
@@ -29640,6 +29767,8 @@ class QuestVrActivity : Activity() {
                         attachmentPointFilterQuery = ""
                         attachmentPointFilterDraft = ""
                         attachmentPointFilterCursor = 0
+                        // Give-recipient filter too (step 225).
+                        clearGiveRecipientFilter()
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

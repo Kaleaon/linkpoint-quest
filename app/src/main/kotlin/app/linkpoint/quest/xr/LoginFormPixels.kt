@@ -662,6 +662,16 @@ enum class LoginFormField {
      * form tap.
      */
     ATTACHMENT_POINT_FILTER,
+    /**
+     * The give-recipient-filter draft (M6 step
+     * 225) — the VR keyboard's field when it types
+     * the recipient-label query narrowing the
+     * give-recipient picker. Same discipline as
+     * ATTACHMENT_POINT_FILTER: no form rect,
+     * opened from the give-picker view, never
+     * from a form tap.
+     */
+    GIVE_RECIPIENT_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -814,6 +824,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_ROLES_FILTER -> "FILTER"
         LoginFormField.GROUP_TITLES_FILTER -> "FILTER"
         LoginFormField.ATTACHMENT_POINT_FILTER -> "FILTER"
+        LoginFormField.GIVE_RECIPIENT_FILTER -> "FILTER"
     }
 
     /**
@@ -868,6 +879,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_ROLES_FILTER &&
                 it != LoginFormField.GROUP_TITLES_FILTER &&
                 it != LoginFormField.ATTACHMENT_POINT_FILTER &&
+                it != LoginFormField.GIVE_RECIPIENT_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1122,6 +1134,11 @@ object LoginFormLayout {
         // keyboard opens on it from the point-picker
         // view, M6 step 224).
         LoginFormField.ATTACHMENT_POINT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GIVE RECIPIENT FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the give-picker
+        // view, M6 step 225).
+        LoginFormField.GIVE_RECIPIENT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

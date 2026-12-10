@@ -496,6 +496,15 @@ import app.linkpoint.quest.xr.giveRecipientPageCount
 import app.linkpoint.quest.xr.giveRecipientPageRows
 import app.linkpoint.quest.xr.giveRecipients
 import app.linkpoint.quest.xr.renderGiveRecipientPanelPixels
+import app.linkpoint.quest.xr.GIVE_RECIPIENT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GiveRecipientFilterTap
+import app.linkpoint.quest.xr.GiveRecipientHit
+import app.linkpoint.quest.xr.GiveRecipientPanelLayout
+import app.linkpoint.quest.xr.giveRecipientFilter
+import app.linkpoint.quest.xr.giveRecipientFilterApply
+import app.linkpoint.quest.xr.giveRecipientFilterStatus
+import app.linkpoint.quest.xr.giveRecipientFilterTap
+import app.linkpoint.quest.xr.giveRecipientTitle
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
 import app.linkpoint.quest.xr.InventoryMove
@@ -48135,6 +48144,137 @@ fun main(args: Array<String>) {
         )
         row.pointId == 2 &&
             VrWear.EMPTY.withWorn(invItemZebra, row.pointId).pointFor(invItemZebra) == 2 &&
+            !list.contentEquals(whole)
+    }
+
+    // --- 279. M6, filter the give-recipient picker
+    // by its displayed label, step 225
+    // (docs/M6-GIVE-RECIPIENT-FILTER.md): the
+    // picker already paged nine a page (step 45)
+    // but had no filter. The row shows the name
+    // with the distance — "NAME (12 m)"; the agent
+    // id never is a haystack. Its layout was the
+    // shared MoveFolderPanelLayout, so FILTER sits
+    // in the picker's own wrapper and the shared
+    // hit test is untouched.
+    check("the give-recipient filter matches the displayed label, order kept") {
+        val alice = GiveRecipientRow(
+            UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "Alice (12 m)",
+        )
+        val bob = GiveRecipientRow(dialogId(2), "Bob (120 m)")
+        val carol = GiveRecipientRow(dialogId(3), "Carol (5 m)")
+        val alicia = GiveRecipientRow(dialogId(4), "Alicia (12 m)")
+        val rows = listOf(alice, bob, carol, alicia)
+        giveRecipientFilter(rows, "") == rows &&
+            giveRecipientFilter(rows, "   ") == rows &&
+            giveRecipientFilter(rows, "ali") == listOf(alice, alicia) &&
+            giveRecipientFilter(rows, " ALICE ") == listOf(alice) &&
+            giveRecipientFilter(rows, "(12 m)") == listOf(alice, alicia) &&
+            giveRecipientFilter(rows, "12") == listOf(alice, bob, alicia) &&
+            giveRecipientFilter(rows, "(5 m)") == listOf(carol) &&
+            giveRecipientFilter(rows, "aaaaaaaa").isEmpty() &&
+            giveRecipientFilter(rows, "zzz").isEmpty()
+    }
+    check("the give-recipient FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        giveRecipientFilterTap("") == GiveRecipientFilterTap.OpenKeyboard &&
+            giveRecipientFilterTap("ali") == GiveRecipientFilterTap.Clear &&
+            giveRecipientFilterApply("  ali ") == "ali" &&
+            giveRecipientFilterApply("   ") == "" &&
+            giveRecipientFilterApply("x".repeat(80)).length ==
+                GIVE_RECIPIENT_FILTER_MAX_LENGTH &&
+            giveRecipientFilterStatus("ali", 2, 40) == "FILTER \"ali\": 2 OF 40" &&
+            giveRecipientFilterStatus("", 40, 40) == ""
+    }
+    check("the give-recipient FILTER holds the free band full width and the shared hit test is untouched") {
+        val filter = GiveRecipientPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            GiveRecipientPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                GiveRecipientHit.Filter &&
+            GiveRecipientPanelLayout.hitAt(0.1641f, 0.7071f) == GiveRecipientHit.Filter &&
+            GiveRecipientPanelLayout.hitAt(0.836f, 0.7071f) == GiveRecipientHit.Filter &&
+            GiveRecipientPanelLayout.hitAt(0.5f, 0.61f) == null &&
+            GiveRecipientPanelLayout.hitAt(0.1641f, 0.8086f) == GiveRecipientHit.Prev &&
+            GiveRecipientPanelLayout.hitAt(0.5f, 0.8086f) == GiveRecipientHit.Back &&
+            GiveRecipientPanelLayout.hitAt(0.836f, 0.8086f) == GiveRecipientHit.Next &&
+            GiveRecipientPanelLayout.hitAt(0.5f, 0.1211f) == GiveRecipientHit.RecipientRow(0) &&
+            GiveRecipientPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            // The step-222 trap, pinned: the shared
+            // move/copy/notice hit test still reads
+            // the band as no hit, footer unchanged.
+            MoveFolderPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.1641f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.8086f) == MoveFolderHit.Back &&
+            LoginFormLayout.rect(LoginFormField.GIVE_RECIPIENT_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GIVE_RECIPIENT_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GIVE_RECIPIENT_FILTER) == "FILTER"
+    }
+    check("a filtered give-recipient title carries matches of listed, and NO MATCHES is not NO RESIDENTS NEARBY") {
+        val noMatches = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(
+                rows = emptyList(), pageCount = 1, filterQuery = "zzz",
+                listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderGiveRecipientPanelPixels(GiveRecipientPanelState(), 1024, 512)
+        val one = listOf(GiveRecipientRow(dialogId(1), "Alice (12 m)"))
+        val lit = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(
+                rows = one, pageCount = 1, filterQuery = "ali",
+                listedCount = 40, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(
+                rows = one, pageCount = 1, listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        giveRecipientTitle(0, 1, "ali", 2, 40) == "GIVE TO (2/40)" &&
+            giveRecipientTitle(0, 1, "zzz", 0, 40) == "GIVE TO (0/40)" &&
+            giveRecipientTitle(28, 29, "a", 255, 255) == "GIVE TO (255/255) (29/29)" &&
+            giveRecipientTitle(28, 29, "a", 255, 255).length <= 42 &&
+            giveRecipientTitle(1, 3) == "GIVE TO (2/3)" &&
+            giveRecipientTitle(0, 1) == "GIVE TO" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered give-recipient paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { n ->
+            GiveRecipientRow(dialogId(n), if (n <= 14) "Resident $n (3 m)" else "Visitor $n (9 m)")
+        }
+        val filtered = giveRecipientFilter(rows, "resident")
+        filtered.size == 14 &&
+            giveRecipientPageCount(filtered) == 2 &&
+            giveRecipientPageCount(rows) == 3 &&
+            giveRecipientPageCount(emptyList()) == 1 &&
+            giveRecipientPageRows(filtered, 0).first().label == "Resident 1 (3 m)" &&
+            giveRecipientPageRows(filtered, 1).map { it.label } ==
+                (10..14).map { "Resident $it (3 m)" } &&
+            giveRecipientPageRows(filtered, 0).getOrNull(1)?.label == "Resident 2 (3 m)" &&
+            giveRecipientPageRows(filtered, 99).map { it.label } ==
+                (10..14).map { "Resident $it (3 m)" } &&
+            giveRecipientPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered give-recipient row gives to its own resident") {
+        val alice = GiveRecipientRow(dialogId(1), "Alice (12 m)")
+        val bob = GiveRecipientRow(dialogId(2), "Bob (120 m)")
+        val rows = giveRecipientPageRows(giveRecipientFilter(listOf(alice, bob), "bob"), 0)
+        val row = rows.single()
+        val item = InventoryItem(invItemZebra, invRoot, "Zebra", 0, 0, "", invItemAsset)
+        val list = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(
+                rows = rows, pageCount = 1, filterQuery = "bob",
+                listedCount = 2, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderGiveRecipientPanelPixels(
+            GiveRecipientPanelState(
+                rows = listOf(alice, bob), pageCount = 1,
+                listedCount = 2, matchedCount = 2,
+            ), 1024, 512,
+        )
+        row.agentId == bob.agentId &&
+            InventoryGiveSend(item, row.agentId).toId == bob.agentId &&
             !list.contentEquals(whole)
     }
 

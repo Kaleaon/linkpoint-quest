@@ -35,15 +35,32 @@ import kotlin.math.max
  * picker open with the refusal on its status line, so the
  * wearer retries from the same row instead of losing it.
  *
- * The picker reuses the move-folder picker's layout and
- * hit test (`MoveFolderPanelLayout.hitAt` — the same
- * 1024×512 panel, the same nine rows at 28 px pitch, the
- * same BACK rect, so the lists can never drift; the
- * activity reads a `MoveFolderHit.FolderRow` index as a
- * recipient row index). Its rows are residents, not
+ * The picker reuses the move-folder picker's layout
+ * (the same 1024×512 panel, the same nine rows at
+ * 28 px pitch, the same footer rects, so the lists
+ * can never drift). Its rows are residents, not
  * folders, so it carries its own state + renderer: the
  * row label is the resident's name with the distance
  * ("NAME (12 m)"), bright — every row gives when tapped.
+ *
+ * FILTER (M6, step 225 — docs/M6-GIVE-RECIPIENT-
+ * FILTER.md): the band between the rows and the
+ * footer was wholly free, so FILTER holds it full
+ * width, narrowing the picker by the displayed
+ * recipient label (the distance rides the label,
+ * so "(12 m)" narrows too), lit while a query
+ * stands. The shared-layout trap is avoided by
+ * construction: `MoveFolderPanelLayout.hitAt` and
+ * `MoveFolderHit` are untouched — the move, copy
+ * and notice-attachment pickers keep their exact
+ * hits — and this picker wraps them in its own
+ * [GiveRecipientPanelLayout] / [GiveRecipientHit],
+ * checking its own FILTER rect first and mapping
+ * the shared hits for everything else. The picker
+ * has no sub-visit — a row tap gives and closes, a
+ * refused give leaves it open on the narrowed
+ * list — so the query stands until BACK, the give,
+ * the panel close or a fresh login.
  *
  * Honesty rules: the picker lists nearby residents and
  * nothing else — our own avatar never appears as a row,
@@ -74,6 +91,21 @@ data class GiveRecipientPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The give-recipient filter query standing
+     * (step 225 — docs/M6-GIVE-RECIPIENT-
+     * FILTER.md): blank is no filter. Non-blank,
+     * [rows] is one page of the [matchedCount]
+     * matches against the [listedCount]-row
+     * listed list, FILTER draws lit, the title
+     * carries matches against the listed count,
+     * and an empty match reads "NO MATCHES".
+     */
+    val filterQuery: String = "",
+    /** The listed list's count (step 225) — the whole recipient list before filtering. */
+    val listedCount: Int = rows.size,
+    /** The matches' count (step 225) — [rows] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /**
@@ -99,6 +131,155 @@ fun giveRecipientPageRows(rows: List<GiveRecipientRow>, page: Int): List<GiveRec
 fun giveRecipientPageCount(rows: List<GiveRecipientRow>): Int {
     val count = (rows.size + GIVE_RECIPIENT_PICKER_VISIBLE_ROWS - 1) / GIVE_RECIPIENT_PICKER_VISIBLE_ROWS
     return maxOf(count, 1)
+}
+
+/** The longest give-recipient-filter query the keyboard takes (step 225 — docs/M6-GIVE-RECIPIENT-FILTER.md): the longest entry name, the attachment-point filter's cap. */
+const val GIVE_RECIPIENT_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The recipient rows narrowed to [query] (step
+ * 225): the picker already pages nine rows a page
+ * (step 45) but had no filter, so finding one
+ * resident in a crowd meant paging through all of
+ * it. A blank query is the identity — the whole
+ * list, the nearest-first order untouched.
+ * Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of exactly
+ * what the row displays: the label — the name
+ * with the distance ("NAME (12 m)"), so "(12 m)"
+ * narrows to that distance and a bare "12" also
+ * catches "(120 m)". The agent id is never a
+ * haystack. Order preserved. Purely local: no
+ * wire, no re-fetch.
+ */
+fun giveRecipientFilter(
+    rows: List<GiveRecipientRow>,
+    query: String,
+): List<GiveRecipientRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 225). */
+sealed interface GiveRecipientFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GiveRecipientFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GiveRecipientFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 225): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([giveRecipientFilterApply]).
+ */
+fun giveRecipientFilterTap(query: String): GiveRecipientFilterTap =
+    if (query.isBlank()) GiveRecipientFilterTap.OpenKeyboard
+    else GiveRecipientFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 225):
+ * the draft trimmed, capped at
+ * [GIVE_RECIPIENT_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun giveRecipientFilterApply(draft: String): String =
+    draft.trim().take(GIVE_RECIPIENT_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 225) — the query and the match count against
+ * the whole listed list; a blank query (the
+ * clear) reads empty.
+ */
+fun giveRecipientFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The picker's title: "GIVE TO", with its page
+ * when there is more than one — the step-45
+ * shape. Filtered (step 225), the count is
+ * matches against the listed list — "(3/40)",
+ * even at zero matches — before the page, so a
+ * filtered list never reads as the whole picker.
+ * The counts' longest realistic form,
+ * "(255/255) (29/29)", is 18 chars after "GIVE
+ * TO", inside the title's 42-character clip at
+ * 1024 wide.
+ */
+fun giveRecipientTitle(
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "GIVE TO$count$paging"
+}
+
+/** One hit of the give-recipient picker — a recipient row (by visible index), FILTER, or a footer button. */
+sealed interface GiveRecipientHit {
+    /** A tap on the [index]-th visible recipient row — gives the picked item to them. */
+    data class RecipientRow(val index: Int) : GiveRecipientHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : GiveRecipientHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : GiveRecipientHit
+    /** BACK — closes the picker back to the inventory view. */
+    object Back : GiveRecipientHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 225). */
+    object Filter : GiveRecipientHit
+}
+
+/**
+ * The give picker's own hit test (step 225) —
+ * the shared-layout trap avoided by construction:
+ * the rows and footer are the move-folder
+ * picker's, shared by design, but FILTER is this
+ * picker's alone, so [MoveFolderPanelLayout.hitAt]
+ * and [MoveFolderHit] stay untouched and the
+ * move, copy and notice-attachment pickers keep
+ * their exact hits (the free band stays no-hit
+ * for them). Here the FILTER rect is checked
+ * first and every other hit maps from the shared
+ * test, so the lists still can never drift.
+ */
+object GiveRecipientPanelLayout {
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 225): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free before this step.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when
+     * the click lands on no hit (title, gaps,
+     * status line). A non-finite UV is no hit,
+     * never a crash — the shared test's rule,
+     * kept here before the FILTER check.
+     */
+    fun hitAt(u: Float, v: Float): GiveRecipientHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return GiveRecipientHit.Filter
+        return when (val hit = MoveFolderPanelLayout.hitAt(u, v)) {
+            null -> null
+            MoveFolderHit.Back -> GiveRecipientHit.Back
+            MoveFolderHit.Prev -> GiveRecipientHit.Prev
+            MoveFolderHit.Next -> GiveRecipientHit.Next
+            is MoveFolderHit.FolderRow -> GiveRecipientHit.RecipientRow(hit.index)
+        }
+    }
 }
 
 /**
@@ -138,14 +319,15 @@ fun renderGiveRecipientPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred — "GIVE TO", with the page when there
-    // is more than one, clipped to the panel like the status
+    // Title, centred — "GIVE TO", with the matches
+    // against the listed list when a filter stands
+    // (step 225) and the page when there is more
+    // than one, clipped to the panel like the status
     // line, so a long title never draws off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "GIVE TO (${state.page + 1}/${state.pageCount})"
-    } else {
-        "GIVE TO"
-    }
+    val title = giveRecipientTitle(
+        state.page, state.pageCount,
+        state.filterQuery, state.matchedCount, state.listedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -165,8 +347,17 @@ fun renderGiveRecipientPanelPixels(
     val linePitch = pxScale(14, height) * 2
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
+        // No rows: an empty match reads "NO MATCHES"
+        // (step 225) — never "NO RESIDENTS NEARBY",
+        // which stays the nobody-nearby state; a
+        // query standing over an emptied region
+        // (listedCount 0) still reads the latter,
+        // because nobody is there to match.
         drawText(
-            pixels, width, height, "NO RESIDENTS NEARBY", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+            else "NO RESIDENTS NEARBY",
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -206,6 +397,29 @@ fun renderGiveRecipientPanelPixels(
     drawFooterButton(MoveFolderPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(MoveFolderPanelLayout.backButton, "BACK", false)
     drawFooterButton(MoveFolderPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // FILTER (M6, step 225): full width in the free
+    // band, lit while a query stands, so the wearer
+    // sees it without reading the status line; a
+    // hovered button wears the hover fill + outline.
+    // This picker's own rect — the move/copy
+    // pickers draw nothing here.
+    val (fx, fy, fw, fh) = intArrayOf(
+        (GiveRecipientPanelLayout.filterButton.x * width).toInt(),
+        (GiveRecipientPanelLayout.filterButton.y * height).toInt(),
+        (GiveRecipientPanelLayout.filterButton.w * width).toInt(),
+        (GiveRecipientPanelLayout.filterButton.h * height).toInt(),
+    )
+    val filterHovered = state.hover?.let { GiveRecipientPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+    fillRect(
+        pixels, width, height, fx, fy, fw, fh,
+        if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+    )
+    if (filterHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val filterY = fy + (fh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

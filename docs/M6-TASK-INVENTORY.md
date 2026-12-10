@@ -138,7 +138,9 @@ in the saved output, plus the "M2 verify OK" tail.
   carries the asset id alone.
 - Copying an item out to inventory landed as step 199
   (docs/M6-TASK-COPY.md): the COPY arm, gated on the item's
-  copy permission so the original never moves.
+  copy permission so the original never moves; the
+  destination-folder picker landed as step 200
+  (docs/M6-TASK-COPY-DESTINATION.md).
 - No timeout, no retry on the fetch: a simulator that never answers leaves the view
   on "LOADING..." until the wearer closes it, the mute seed's best-effort rule.
   Reopening re-asks.

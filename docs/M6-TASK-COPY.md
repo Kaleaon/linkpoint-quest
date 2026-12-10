@@ -45,8 +45,9 @@ output; 3401 + 5 = 3406 by grep -c 'check("'.
 
 ## What is NOT here
 
-- A destination-folder picker: copies land in the inventory
-  root; the inventory view's MOVE arm files them from there.
+- A destination-folder picker landed as step 200
+  (docs/M6-TASK-COPY-DESTINATION.md): an armed tap picks the
+  item and opens the COPY TO picker, root included.
 - Moving a no-copy item out of your own object: refused by
   design above — a move arm would need its own confirm shape.
 - The Asset Blacklist, per-account and persisted, only if Joe

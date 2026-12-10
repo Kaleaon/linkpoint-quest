@@ -39,6 +39,7 @@ import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidationResult
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.model.PendingOffer
+import app.linkpoint.core.model.ScriptRunStatus
 import app.linkpoint.core.model.TaskInventoryItem
 import app.linkpoint.core.model.TaskInventoryParser
 import app.linkpoint.core.scene.AnimConstraints
@@ -546,6 +547,7 @@ import app.linkpoint.quest.xr.scriptPageDown
 import app.linkpoint.quest.xr.scriptPageLabel
 import app.linkpoint.quest.xr.scriptPageRows
 import app.linkpoint.quest.xr.scriptPageUp
+import app.linkpoint.quest.xr.scriptRunBadge
 import app.linkpoint.quest.xr.scriptTitle
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
@@ -44174,6 +44176,106 @@ fun main(args: Array<String>) {
             contentsTitle(3, 1, 3) == "CONTENTS (3) (2/3)" &&
             contentsTitle(0, 0, 1) == "CONTENTS" &&
             contentsTitle(10, 0, 2) == "CONTENTS (10) (1/2)"
+    }
+
+    // --- 244. M6, the running-state badge on the script
+    // reader, step 190 (docs/M6-SCRIPT-RUNNING.md): the
+    // step-177 doc's named gap — the reader showed the
+    // source only, never whether the script runs. Opening a
+    // script from an object's contents now asks the grid
+    // (GetScriptRunning, Low 243, reliable) and the reply
+    // (ScriptRunningReply, Low 245) lands on the reader as
+    // a badge — "RUNNING" / "STOPPED", with " (MONO)" for a
+    // mono-compiled script — drawn bright while running,
+    // dim while stopped, in the empty band between the text
+    // rows and the footer. A script from our inventory asks
+    // nothing and draws no badge: unknown is never shown as
+    // stopped. The wire rides the vendored trunk seam (the
+    // builder + decode were already there); the request, the
+    // listener and the badge are new shell work, so no SEAM
+    // entry is owed. The activity wiring (openScript's
+    // objectId, the listener's match, the close sites) is
+    // covered by the Android compile, not the harness — the
+    // harness owns the wire, the badge text, and the pixels.
+    val runAgent = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    val runSession = UUID.fromString("34343434-3434-3434-3434-343434343434")
+    val runObject = UUID.fromString("56565656-5656-5656-5656-565656565656")
+    val runItem = UUID.fromString("78787878-7878-7878-7878-787878787878")
+    fun runReplyBody(running: Boolean, mono: Boolean) =
+        WireWriter().uuid(runObject).uuid(runItem).bool(running).bool(mono).toByteArray()
+    check("GetScriptRunning is Low 243, SetScriptRunning 244, ScriptRunningReply 245") {
+        Msg.GetScriptRunning == (0xFFFF0000L or 243).toInt() &&
+            Msg.SetScriptRunning == (0xFFFF0000L or 244).toInt() &&
+            Msg.ScriptRunningReply == (0xFFFF0000L or 245).toInt()
+    }
+    check("getScriptRunning sends a reliable GetScriptRunning with agent, session, object and item") {
+        val msg = Messages.getScriptRunning(runAgent, runSession, runObject, runItem)
+        val r = WireReader(msg.body)
+        msg.id == Msg.GetScriptRunning && msg.reliable &&
+            r.uuid() == runAgent && r.uuid() == runSession &&
+            r.uuid() == runObject && r.uuid() == runItem
+    }
+    check("parse decodes a ScriptRunningReply body, object + item + running + mono") {
+        val running = Messages.parse(Msg.ScriptRunningReply, runReplyBody(true, true))
+        val stopped = Messages.parse(Msg.ScriptRunningReply, runReplyBody(false, false))
+        running is Incoming.ScriptRunningReply &&
+            running.objectId == runObject && running.itemId == runItem &&
+            running.running && running.mono &&
+            stopped is Incoming.ScriptRunningReply &&
+            stopped.objectId == runObject && stopped.itemId == runItem &&
+            !stopped.running && !stopped.mono
+    }
+    check("parse of a truncated ScriptRunningReply reads Unhandled, never throws") {
+        val parsed = Messages.parse(Msg.ScriptRunningReply, byteArrayOf(1, 2, 3))
+        parsed is Incoming.Unhandled && parsed.id == Msg.ScriptRunningReply
+    }
+    check("the badge is null with no answer, RUNNING / STOPPED, and names mono") {
+        scriptRunBadge(null) == null &&
+            scriptRunBadge(ScriptRunStatus(runObject, runItem, true, false)) == "RUNNING" &&
+            scriptRunBadge(ScriptRunStatus(runObject, runItem, true, true)) == "RUNNING (MONO)" &&
+            scriptRunBadge(ScriptRunStatus(runObject, runItem, false, false)) == "STOPPED" &&
+            scriptRunBadge(ScriptRunStatus(runObject, runItem, false, true)) == "STOPPED (MONO)"
+    }
+    check("the reader draws the badge bright while the script runs") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, true, false),
+            ),
+            1024, 512,
+        )
+        // The badge band: y 0.66 * 512 = 337, 7 * labelScale 14.
+        formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 337, 927, 14, 203, 213, 225) == 0
+    }
+    check("the reader draws the badge dim while the script is stopped") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, false, false),
+            ),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 48, 337, 927, 14, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) == 0
+    }
+    check("the reader draws no badge while no answer stands") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", text = "default"),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) == 0 &&
+            formCount(pixels, 1024, 48, 337, 927, 14, 203, 213, 225) == 0
+    }
+    check("the badge draws on a failed fetch too — the running answer is independent of the source") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", failed = true,
+                runStatus = ScriptRunStatus(runObject, runItem, true, true),
+            ),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) > 0
     }
 
     println()

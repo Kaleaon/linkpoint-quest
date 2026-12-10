@@ -33,6 +33,7 @@ import app.linkpoint.core.model.MuteType
 import app.linkpoint.core.model.TaskInventoryItem
 import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.model.PaymentValidator
+import app.linkpoint.core.model.ScriptRunStatus
 import app.linkpoint.core.net.ImDialog
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Messages
@@ -3943,6 +3944,37 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     var scriptItem: InventoryItem? = null
+        private set
+
+    /**
+     * The object the open script lives in, or null when the
+     * script came from our inventory (M6 step 190 —
+     * docs/M6-SCRIPT-RUNNING.md): only an object's script
+     * has a running state to ask for — an inventory script
+     * runs nowhere — so the badge is asked for exactly when
+     * this stands. Loop-thread only, like [scriptOpen];
+     * set by [openScript], cleared wherever the reader
+     * closes.
+     */
+    @Volatile
+    var scriptObjectId: UUID? = null
+        private set
+
+    /**
+     * The running state the grid reported for the open
+     * script, or null while no answer stands (M6 step 190):
+     * the reader's badge reads from this, and the panel
+     * draws nothing for a null — unknown is never shown as
+     * stopped. Written by the region scope's listener (the
+     * `onScriptRunning` reply, applied only when it names
+     * this script in this object), read by the loop thread
+     * (the pixels provider), one volatile swap, like the
+     * region scope's own merges. Cleared wherever the
+     * reader closes, and on open, so a reopened script
+     * never wears the last one's badge.
+     */
+    @Volatile
+    var scriptRunStatus: ScriptRunStatus? = null
         private set
 
     /**
@@ -8237,6 +8269,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = scriptStatus,
                 statusError = scriptStatusError,
+                runStatus = scriptRunStatus,
             )
             val cached = lastScriptPixels
             if (cached != null && lastScriptState == state) return cached
@@ -10041,6 +10074,8 @@ class QuestVrActivity : Activity() {
                 ScriptPanelHit.Back -> {
                     scriptOpen = false
                     scriptItem = null
+                    scriptObjectId = null
+                    scriptRunStatus = null
                     scriptText = null
                     scriptLoading = false
                     scriptFailed = false
@@ -10130,7 +10165,7 @@ class QuestVrActivity : Activity() {
                         taskContentsStatus = "NOT READABLE"
                         taskContentsStatusError = false
                     } else if (item.isScript) {
-                        openScript(taskItemToInventoryItem(item))
+                        openScript(taskItemToInventoryItem(item), taskContentsObjectId)
                     } else {
                         openNotecard(taskItemToInventoryItem(item))
                     }
@@ -16002,6 +16037,27 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies one script's running answer to the reader's
+     * badge (M6 step 190 — docs/M6-SCRIPT-RUNNING.md): the
+     * reply lands only when it names the script the reader
+     * has open, in the object it was opened from — a late
+     * reply for a closed reader, or for another script,
+     * changes nothing, so the badge can never wear the
+     * wrong script's state. The write is one volatile swap,
+     * the region scope's discipline; the pixels provider
+     * reads it the next frame, so no UI-thread post is
+     * owed. A reply never arrives for an inventory script:
+     * none was ever asked for.
+     */
+    private fun onScriptRunningReply(reply: Incoming.ScriptRunningReply) {
+        if (scriptItem?.id == reply.itemId && scriptObjectId == reply.objectId) {
+            scriptRunStatus = ScriptRunStatus(
+                reply.objectId, reply.itemId, reply.running, reply.mono,
+            )
+        }
+    }
+
+    /**
      * Closes the question view when the queue is empty (M6
      * step 30 — loop thread): the view falls back to
      * whatever was open before the request arrived, and the
@@ -20322,8 +20378,20 @@ class QuestVrActivity : Activity() {
      * closes the notecard reader: the two readers are
      * mutually exclusive, so the provider never has to
      * choose between them.
+     *
+     * Step 190 (docs/M6-SCRIPT-RUNNING.md) adds the badge:
+     * [objectId] is the object the script lives in, or null
+     * when the script came from our inventory — only an
+     * object's script has a running state to ask for, so
+     * the open asks `GetScriptRunning` exactly when an
+     * object id stands, and the reply lands on the
+     * `onScriptRunning` listener, which applies it only
+     * when it names this script in this object. A failed
+     * send reads as no badge, never as a stopped script,
+     * and the badge clears on every open, so a reopened
+     * script never wears the last one's.
      */
-    private fun openScript(item: InventoryItem) {
+    private fun openScript(item: InventoryItem, objectId: UUID? = null) {
         // The notecard reader closes with it (M6, step
         // 177): the two readers share the inventory view,
         // and only one reads at a time — the same fields
@@ -20337,6 +20405,8 @@ class QuestVrActivity : Activity() {
         notecardStatus = ""
         notecardStatusError = false
         scriptItem = item
+        scriptObjectId = objectId
+        scriptRunStatus = null
         scriptOpen = true
         scriptText = null
         scriptLoading = true
@@ -20358,6 +20428,16 @@ class QuestVrActivity : Activity() {
             scriptStatus = "NOT CONNECTED"
             scriptStatusError = true
             return
+        }
+        // The running-state ask (M6 step 190): an object's
+        // script asks the grid whether it runs, at once —
+        // the reply lands on the listener, which applies it
+        // only when it names this script in this object.
+        // An inventory script asks nothing: no object runs
+        // it, so no badge is ever owed for it. A failed send
+        // is silent — the badge simply never appears.
+        if (objectId != null) {
+            rc.requestScriptRunning(objectId, item.id)
         }
         regionScope.launch {
             val text = try {
@@ -20431,6 +20511,8 @@ class QuestVrActivity : Activity() {
         // 180): the same shape, the same reason.
         scriptOpen = false
         scriptItem = null
+        scriptObjectId = null
+        scriptRunStatus = null
         scriptText = null
         scriptLoading = false
         scriptFailed = false
@@ -20514,6 +20596,8 @@ class QuestVrActivity : Activity() {
         // 187): the same shape, the same reason.
         scriptOpen = false
         scriptItem = null
+        scriptObjectId = null
+        scriptRunStatus = null
         scriptText = null
         scriptLoading = false
         scriptFailed = false
@@ -23057,6 +23141,8 @@ class QuestVrActivity : Activity() {
         // reopen, its page reset.
         scriptOpen = false
         scriptItem = null
+        scriptObjectId = null
+        scriptRunStatus = null
         scriptText = null
         scriptLoading = false
         scriptFailed = false
@@ -25556,6 +25642,8 @@ class QuestVrActivity : Activity() {
                         // notecard reader it mirrors.
                         scriptOpen = false
                         scriptItem = null
+                        scriptObjectId = null
+                        scriptRunStatus = null
                         scriptText = null
                         scriptLoading = false
                         scriptFailed = false
@@ -28066,6 +28154,17 @@ class QuestVrActivity : Activity() {
                                 // so the rewrites post to the UI thread.
                                 onTaskInventory = { objectId, items -> onTaskContentsArrived(objectId, items) },
                                 onTaskInventoryFailed = { objectId, reason -> onTaskContentsFailed(objectId, reason) },
+                                // The script reader's running answer
+                                // (M6 step 190 —
+                                // docs/M6-SCRIPT-RUNNING.md): the reply
+                                // lands on the region scope, and the
+                                // handler applies it only when it names
+                                // the script the reader has open — a
+                                // late reply for a closed reader changes
+                                // nothing, and the badge is read by the
+                                // frame loop's pixels provider the next
+                                // frame, so no UI-thread post is owed.
+                                onScriptRunning = { reply -> onScriptRunningReply(reply) },
                                 // World sounds (M6 step 182 —
                                 // docs/M6-WORLD-SOUND.md): each
                                 // simulator sound event goes to the

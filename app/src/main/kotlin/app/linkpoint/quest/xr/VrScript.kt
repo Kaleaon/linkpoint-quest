@@ -1,6 +1,7 @@
 package app.linkpoint.quest.xr
 
 import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.ScriptRunStatus
 
 /**
  * M6 parity, step 177 — read an LSL script from the
@@ -24,6 +25,13 @@ import app.linkpoint.core.model.InventoryItem
  * notecard's — each reader stays self-contained, the
  * codebase's per-feature idiom.
  *
+ * Step 190 (docs/M6-SCRIPT-RUNNING.md) adds the badge:
+ * [scriptRunBadge] turns the grid's `ScriptRunningReply`
+ * for the open script into the "RUNNING" / "STOPPED"
+ * line the panel draws — null while no answer stands, so
+ * an inventory script (no object runs it) never reads as
+ * stopped.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -32,6 +40,25 @@ const val SCRIPT_ASSET_TYPE: Int = 10
 
 /** Whether [item] is an LSL script — the tap that opens the reader instead of the wear dispatch. */
 fun isScriptItem(item: InventoryItem): Boolean = item.assetType == SCRIPT_ASSET_TYPE
+
+/**
+ * The running-state badge for the script reader (M6 step
+ * 190 — docs/M6-SCRIPT-RUNNING.md): the grid's answer to
+ * the `GetScriptRunning` this open asked for, as the panel
+ * draws it. Null while no answer stands — the script came
+ * from our inventory, where no object runs it, or the reply
+ * has not landed yet — so the reader draws no badge at all:
+ * unknown is never shown as stopped. A running script reads
+ * "RUNNING", a stopped one "STOPPED", and a mono-compiled
+ * one carries " (MONO)" — the reply's own bit, which is why
+ * the badge names it: a scripter deciding whether to reset
+ * a script wants to know which runtime it runs under.
+ */
+fun scriptRunBadge(status: ScriptRunStatus?): String? {
+    if (status == null) return null
+    val state = if (status.running) "RUNNING" else "STOPPED"
+    return if (status.mono) "$state (MONO)" else state
+}
 
 /** How many wrapped lines one script page holds — the list's nine rows. */
 const val SCRIPT_PAGE_LINES: Int = 9

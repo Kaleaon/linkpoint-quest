@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.model.ScriptRunStatus
 import kotlin.math.max
 
 /**
@@ -35,6 +36,17 @@ import kotlin.math.max
  * retry-on-reopen rule — so no RETRY button rides this
  * view.
  *
+ * Step 190 (docs/M6-SCRIPT-RUNNING.md) adds the badge: a
+ * script opened from an object's contents carries the
+ * grid's running answer for it, and the panel draws it as
+ * one centred line in the empty band between the text rows
+ * and the footer — the sit view's hint band — bright while
+ * the script runs, dim while it is stopped. A script from
+ * our inventory carries no object, so no answer is ever
+ * asked for and no badge draws: unknown is never shown as
+ * stopped. The badge is read-only: tapping it does
+ * nothing, the text's rule.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -50,6 +62,10 @@ import kotlin.math.max
  * ViewerAsset GET is in flight; [failed] says it failed;
  * [hover] is the loop thread's live hover; [status] is the
  * one-line confirmation / refusal shown at the bottom.
+ * [runStatus] is the grid's running answer for the open
+ * script (M6 step 190), or null while no answer stands —
+ * the script came from our inventory, or the reply has
+ * not landed yet — and the panel draws no badge for it.
  */
 data class ScriptPanelState(
     val title: String = "SCRIPT",
@@ -60,6 +76,7 @@ data class ScriptPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    val runStatus: ScriptRunStatus? = null,
 )
 
 /** One hit of the script reader — PREV, NEXT, or BACK. The text itself is never a hit. */
@@ -135,6 +152,7 @@ fun renderScriptPanelPixels(
     val pixels = ByteArray(width * height * 4)
     val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
+    val labelScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
 
@@ -199,6 +217,26 @@ fun renderScriptPanelPixels(
                 )
             }
         }
+    }
+
+    // The running-state badge (M6 step 190): one centred
+    // line in the empty band between the text rows and the
+    // footer — the sit view's hint band, clear of the last
+    // row above it and the footer below it — bright while
+    // the script runs, dim while it is stopped. It draws
+    // whatever the fetch state is: the running answer is
+    // independent of the source, so a script that failed to
+    // load still says whether it runs. No badge while no
+    // answer stands — the line is simply absent, never a
+    // guess. The badge is never a hit: the hit test claims
+    // only the footer.
+    val badge = scriptRunBadge(state.runStatus)
+    if (badge != null) {
+        drawTextCentred(
+            pixels, width, height, badge, labelScale,
+            width / 2, (0.66f * height).toInt(),
+            if (state.runStatus?.running == true) VALUE_TEXT else LABEL_TEXT,
+        )
     }
 
     // The footer: PREV / BACK / NEXT. A button past its end

@@ -1173,6 +1173,21 @@ class RegionConnect(
      */
     private val onTaskInventoryFailed: ((UUID, String) -> Unit)? = null,
     /**
+     * Called with a script's running answer (M6 script
+     * reader badge, step 190 — docs/M6-SCRIPT-RUNNING.md):
+     * the decoded `Incoming.ScriptRunningReply`
+     * (ScriptRunningReply, Low 245), as the circuit
+     * delivers it. The simulator sends it in answer to
+     * the [requestScriptRunning] this connect makes — the
+     * listener's activity applies it only when it names
+     * the script the reader has open, so a late reply for
+     * a closed reader changes nothing. Null means nobody
+     * listens: the reply is dropped, the connect itself
+     * is unaffected. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onScriptRunning: ((Incoming.ScriptRunningReply) -> Unit)? = null,
+    /**
      * Called with each simulator sound event (M6 world sounds,
      * step 182 — docs/M6-WORLD-SOUND.md): the decoded
      * `Incoming.SoundTrigger` / `AttachedSound` /
@@ -2380,6 +2395,17 @@ class RegionConnect(
                 // request we never sent is ignored by the
                 // fetch.
                 deliverTaskFetch(taskInventoryFetch.onReplyTaskInventory(m))
+            }
+            is Incoming.ScriptRunningReply -> {
+                // A script's running answer (M6 step 190 —
+                // docs/M6-SCRIPT-RUNNING.md): the reply goes
+                // to the listener (the activity's script
+                // reader, which applies it only when it names
+                // the open script); the connect itself never
+                // answers a running state on its own, and a
+                // missing listener drops the reply without
+                // affecting the connection.
+                onScriptRunning?.invoke(m)
             }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file
@@ -5353,6 +5379,31 @@ class RegionConnect(
         if (result.sends.isEmpty()) return false
         taskInventoryObjectId = objectId
         deliverTaskFetch(result)
+        return true
+    }
+
+    /**
+     * Ask the simulator whether one script inside an object
+     * is running (M6 step 190 — docs/M6-SCRIPT-RUNNING.md):
+     * a reliable `GetScriptRunning` (Low 243) carrying our
+     * agent + session ids and the object's + the script's
+     * ids. The reply arrives as `Incoming.ScriptRunningReply`
+     * on the [onScriptRunning] listener — the caller owns the
+     * match (the activity applies it only when it names the
+     * script the reader has open). Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit: a
+     * request before the movement completes, or after a
+     * disconnect, has nowhere to go. A failed send reads as
+     * no badge, never as a stopped script.
+     */
+    fun requestScriptRunning(objectId: UUID, itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.getScriptRunning(
+                agentId(), sessionId(), objectId, itemId,
+            ),
+        )
         return true
     }
 

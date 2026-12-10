@@ -154,9 +154,10 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
 
 ## What is NOT here
 
-- No user play for parcel media yet: the plan's `userMediaPlay` is false — the
-  simulator's commands drive the media, the wearer cannot press play on it
-  from VR. A media play button is the named later chunk.
+- User play for parcel media — LANDED Dec 9, 2026 as M6 step 186
+  (docs/M6-MEDIA-PLAY.md): the MEDIA row on the sound view, the wearer's local
+  play override (FOLLOW / PLAY / PAUSE) — the simulator's commands no longer
+  decide alone.
 - No video or web media through the speakers: a video-type media URL is
   offered nothing and plays nothing — the flat viewer opens it in another app.
 - No SoundWAV in the world, the preview, or the parcel player either: the

@@ -114,6 +114,9 @@ Still UNVERIFIED-ON-DEVICE: first run on a Quest.
   (docs/M6-PARCEL-MUSIC.md): the MUSIC row is live, the parcel's MusicURL stream plays
   while connected and music is on, the audio-only parcel media plays on the simulator's
   command.
+- User play for parcel media — LANDED Dec 9, 2026 as M6 step 186
+  (docs/M6-MEDIA-PLAY.md): the MEDIA row on the sound view, the wearer's local
+  play override for the parcel media (FOLLOW / PLAY / PAUSE).
 - No SoundWAV in the world or the preview either: the fetcher is Ogg-only by the flat
   viewer's own design, so a WAV the grid triggers fails the Ogg check and never plays
   — the WAV path is a flat-viewer gap, not a Quest one.

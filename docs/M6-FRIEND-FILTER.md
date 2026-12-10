@@ -99,3 +99,8 @@ it.
 Next: the group-invite list is the same first-nine
 shape — filter + paging for it is the named
 remainder. Still owed: first run on a Quest.
+
+Update (step 214, docs/M6-GROUP-INVITE-FILTER.md):
+the group-invite half landed — filter + paging, the
+same shape. Every first-nine list now filters and
+pages.

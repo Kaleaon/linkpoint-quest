@@ -125,6 +125,9 @@ in the saved output, plus the "M2 verify OK" tail.
   A sound row plays now — the sound preview from the contents landed
   as step 194 (docs/M6-TASK-SOUND-PREVIEW.md), the same shape as the
   inventory's sound preview (step 181), through its own status sink.
+  An animation row plays / stops now — landed as step 195
+  (docs/M6-TASK-ANIMATION.md), the step-33 toggle through the
+  bridge, since AgentAnimation carries the asset id alone.
 - No timeout, no retry on the fetch: a simulator that never answers leaves the view
   on "LOADING..." until the wearer closes it, the mute seed's best-effort rule.
   Reopening re-asks.

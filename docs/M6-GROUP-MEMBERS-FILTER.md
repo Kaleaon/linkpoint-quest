@@ -105,11 +105,10 @@ geometry check was updated to the halved band.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: the group-members list now filters and
-pages. The objects list pages already (nine
-rows a page, up to 300 rows, counts header in
-the band, SEARCH in the title row,
-PREV / BACK / NEXT footer) but has no filter —
-the next genuinely workable M6 piece. Still
-owed: first run on a Quest; the Asset
-Blacklist, per-account and persisted, only if
-Joe wants it.
+pages. The objects list was the next piece and
+landed as step 221 (docs/M6-OBJECTS-FILTER.md)
+— FILTER in the left third of the counts band,
+the header narrowed beside it. Still owed:
+first run on a Quest; the Asset Blacklist,
+per-account and persisted, only if Joe wants
+it.

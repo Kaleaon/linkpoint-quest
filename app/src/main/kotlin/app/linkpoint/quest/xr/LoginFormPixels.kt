@@ -463,6 +463,19 @@ enum class LoginFormField {
      * blank, not prefilled with another view's.
      */
     FRIEND_LIST_FILTER,
+    /**
+     * The membership-filter draft (M6 step 209) — the
+     * VR keyboard's field when it types the name/mark
+     * query narrowing the membership list. Same
+     * discipline as FRIEND_LIST_FILTER: no form rect,
+     * opened from the membership-list view, never from a
+     * form tap. A separate field from the friends-list
+     * filter and from GROUP_SEARCH_NAME (the directory
+     * search) so none of them share state — a query
+     * typed here starts blank, not prefilled with
+     * another view's.
+     */
+    MEMBERSHIP_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -599,6 +612,7 @@ object LoginFormLayout {
         LoginFormField.INVENTORY_FILTER -> "FILTER"
         LoginFormField.MUTE_LIST_FILTER -> "FILTER"
         LoginFormField.FRIEND_LIST_FILTER -> "FILTER"
+        LoginFormField.MEMBERSHIP_FILTER -> "FILTER"
     }
 
     /**
@@ -637,6 +651,7 @@ object LoginFormLayout {
                 it != LoginFormField.INVENTORY_FILTER &&
                 it != LoginFormField.MUTE_LIST_FILTER &&
                 it != LoginFormField.FRIEND_LIST_FILTER &&
+                it != LoginFormField.MEMBERSHIP_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -819,6 +834,10 @@ object LoginFormLayout {
         // same discipline as CHAT (the keyboard opens on
         // it from the friends-list view, M6 step 208).
         LoginFormField.FRIEND_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // MEMBERSHIP FILTER has no form rect either —
+        // same discipline as CHAT (the keyboard opens on
+        // it from the membership-list view, M6 step 209).
+        LoginFormField.MEMBERSHIP_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

@@ -105,6 +105,140 @@ data class MembershipRow(
     val acceptNotices: Boolean = true,
 )
 
+/**
+ * The longest membership-filter query the keyboard
+ * takes (step 209 — docs/M6-MEMBERSHIP-FILTER.md): the
+ * longest entry name, the friends-list filter's cap — a
+ * query longer than any name or mark word could never
+ * match, so the draft is trimmed to it as it is typed.
+ */
+const val MEMBERSHIP_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The memberships narrowed to [query] (step 209): the
+ * grid allows up to 70 groups, so the list pages eight
+ * deep and finding one group meant paging by name.
+ * A blank query is the identity — the whole list, the
+ * by-name order untouched. Otherwise the query is
+ * trimmed and matched case-insensitively as a substring
+ * of the row's display name OR its mark words — "CHAT"
+ * only while the session log holds a session for the
+ * group, "ACTIVE" only while it is the wearer's tag,
+ * the words the row itself draws (" (CHAT)",
+ * " (ACTIVE)"). Each mark is checked alone, the
+ * friends-list state word's shape: "chat" never matches
+ * a group with no session, "active" never matches a
+ * group that is not the tag, and a group wearing both
+ * marks matches either word. Order preserved. Purely
+ * local: no wire, no re-fetch, and NOT the SEARCH flow
+ * — that is a group-directory search; this narrows the
+ * memberships already held, and a group gaining a
+ * session (or the tag) under a standing query is
+ * narrowed the same way.
+ */
+fun membershipFilter(rows: List<MembershipRow>, query: String): List<MembershipRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row ->
+        row.displayName.contains(needle, ignoreCase = true) ||
+            (row.hasSession && "CHAT".contains(needle, ignoreCase = true)) ||
+            (row.isActive && "ACTIVE".contains(needle, ignoreCase = true))
+    }
+}
+
+/** What a tap on the FILTER button means (step 209). */
+sealed interface MembershipFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : MembershipFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : MembershipFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 209): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([membershipFilterApply]).
+ */
+fun membershipFilterTap(query: String): MembershipFilterTap =
+    if (query.isBlank()) MembershipFilterTap.OpenKeyboard else MembershipFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 209): the
+ * draft trimmed, capped at [MEMBERSHIP_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun membershipFilterApply(draft: String): String =
+    draft.trim().take(MEMBERSHIP_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 209) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the whole
+ * membership; a blank query (the clear) reads empty,
+ * the arms' disarm shape. The title carries the
+ * standing count pair while the query stands.
+ */
+fun membershipFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) membership row list runs
+ * to (step 209) — nine rows a page, at least one page
+ * even when the list holds no group, the friends
+ * list's shape. The row-shaped twin of
+ * [membershipPageCount], which pages the entries
+ * before their session / tag marks are read — the
+ * filter matches on those marks, so it pages rows.
+ */
+fun membershipRowPageCount(rows: List<MembershipRow>): Int {
+    val count = (rows.size + MEMBERSHIP_PANEL_VISIBLE_ROWS - 1) / MEMBERSHIP_PANEL_VISIBLE_ROWS
+    return maxOf(count, 1)
+}
+
+/**
+ * The rows on one page (step 209) — the page clamped
+ * into range, so a stale page (a leave that shrank the
+ * list, a filter that narrowed it) never reads past
+ * the end. The order is [VrMembership
+ * .listedMemberships]' own: by name.
+ */
+fun membershipRowPageRows(rows: List<MembershipRow>, page: Int): List<MembershipRow> {
+    val count = membershipRowPageCount(rows)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * MEMBERSHIP_PANEL_VISIBLE_ROWS
+    val to = minOf(from + MEMBERSHIP_PANEL_VISIBLE_ROWS, rows.size)
+    if (from >= rows.size) return emptyList()
+    return rows.subList(from, to)
+}
+
+/**
+ * The membership list's title (step 209): "MEMBERSHIP",
+ * with the page when there is more than one — the
+ * strings the list has always drawn, unfiltered.
+ * Filtered, the count is matches against the whole
+ * list — "MEMBERSHIP (3/40)", with the page after it
+ * when the matches run past one — even at zero
+ * matches, so the title never lets a narrowed list
+ * read as the whole set.
+ */
+fun membershipTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($listedCount/$totalCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "MEMBERSHIP$count$paging"
+}
+
 /** Which membership view the panel shows — the membership list, or one group's detail. */
 enum class MembershipPanelMode {
     LIST,
@@ -152,6 +286,14 @@ enum class MembershipPanelMode {
  * 134 — docs/M6-GROUP-TITLE.md) — "TITLE: <title>" naming
  * the title currently shown in this group, "TITLE: —"
  * while no titles list ever landed; null draws nothing.
+ * [filterQuery] is the membership-filter query standing
+ * (step 209 — docs/M6-MEMBERSHIP-FILTER.md): blank is no
+ * filter — the whole list, FILTER unlit. Non-blank, [rows]
+ * / [listedCount] are the matches, the FILTER button draws
+ * lit, the title carries matches against [totalCount], and
+ * an empty match reads "NO MATCHES", never "NO GROUPS
+ * YET" — the list is not empty, the query just found
+ * nothing.
  */
 data class MembershipPanelState(
     val mode: MembershipPanelMode,
@@ -175,9 +317,14 @@ data class MembershipPanelState(
     val payDraft: String = "",
     val searchArmed: Boolean = false,
     val titleLabel: String? = null,
+    val filterQuery: String = "",
+    /** The matches' count (step 209) — [rows] is one page of them; the whole list's count unfiltered. */
+    val listedCount: Int = rows.size,
+    /** The whole membership list's count (step 209) — equal to [listedCount] unfiltered. */
+    val totalCount: Int = listedCount,
 )
 
-/** One hit of the membership list — a membership row (by visible index) or a footer button. */
+/** One hit of the membership list — a membership row (by visible index), FILTER, SEARCH, or a footer button. */
 sealed interface MembershipPanelHit {
     /** A tap on the [index]-th visible row — opens that group's detail. */
     data class Row(val index: Int) : MembershipPanelHit
@@ -189,6 +336,8 @@ sealed interface MembershipPanelHit {
     object Back : MembershipPanelHit
     /** SEARCH — arms the group search and opens the VR keyboard for the name (M6 step 117). */
     object Search : MembershipPanelHit
+    /** FILTER — opens the keyboard for a name/mark query, or clears the standing one (step 209). */
+    object Filter : MembershipPanelHit
 }
 
 /**
@@ -232,6 +381,19 @@ object MembershipPanelLayout {
      * the title row.
      */
     val searchButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
+    /**
+     * FILTER — top-left in the title row, the SEARCH
+     * button's geometry mirrored (step 209: 192×32 px at
+     * x 48..240, y 16..48): the footer is full (PREV /
+     * BACK / NEXT) and SEARCH holds the title row's
+     * right, so the filter lives on its left — beside
+     * the centred title, never over it (the longest
+     * filtered title, "MEMBERSHIP (70/70) (8/8)", still
+     * centres clear of both) — and the hit test checks
+     * it before the rows, which start below the title
+     * row, the SEARCH button's rule.
+     */
+    val filterButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -242,6 +404,7 @@ object MembershipPanelLayout {
     fun hitAt(u: Float, v: Float): MembershipPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (searchButton.contains(u, v)) return MembershipPanelHit.Search
+        if (filterButton.contains(u, v)) return MembershipPanelHit.Filter
         if (backButton.contains(u, v)) return MembershipPanelHit.Back
         if (prevButton.contains(u, v)) return MembershipPanelHit.Prev
         if (nextButton.contains(u, v)) return MembershipPanelHit.Next
@@ -687,12 +850,12 @@ fun renderMembershipPanelPixels(
     } else {
         // Title, centred — with the page when there is more
         // than one, because the status line belongs to the
-        // leave result, not the paging.
-        val title = if (state.pageCount > 1) {
-            "MEMBERSHIP (${state.page + 1}/${state.pageCount})"
-        } else {
-            "MEMBERSHIP"
-        }
+        // leave result, not the paging; matches against
+        // total while filtered (step 209).
+        val title = membershipTitle(
+            state.listedCount, state.page, state.pageCount,
+            state.filterQuery, state.totalCount,
+        )
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
             pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -721,6 +884,28 @@ fun renderMembershipPanelPixels(
         val searchY = sy + (sh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "SEARCH", valueScale, sx + sw / 2, searchY, BUTTON_TEXT)
 
+        // FILTER: teal, top-left in the title row — the
+        // SEARCH button's geometry mirrored (step 209).
+        // Lit while a query stands — the arms' lit shape,
+        // so the wearer sees the list is narrowed before
+        // paging it; a tap then clears the query. SEARCH
+        // stays the group-directory search, distinct from
+        // this local filter.
+        val (fx, fy, fw, fh) = intArrayOf(
+            (MembershipPanelLayout.filterButton.x * width).toInt(),
+            (MembershipPanelLayout.filterButton.y * height).toInt(),
+            (MembershipPanelLayout.filterButton.w * width).toInt(),
+            (MembershipPanelLayout.filterButton.h * height).toInt(),
+        )
+        val filterHovered = state.hover?.let { MembershipPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+        val filterFill = if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, fx, fy, fw, fh, filterFill)
+        if (filterHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val filterY = fy + (fh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
+
         // The memberships: one row each, by name — or the
         // empty hint when the wearer is in no group yet.
         val (lx, ly, lw, lh) = intArrayOf(
@@ -731,8 +916,15 @@ fun renderMembershipPanelPixels(
         )
         val linePitch = pxScale(14, height) * 2
         if (state.rows.isEmpty()) {
+            // An empty match is not an empty list (step
+            // 209): "NO MATCHES" while a query stands over
+            // a non-empty list, "NO GROUPS YET" only when
+            // the wearer is in no group at all.
             drawTextCentred(
-                pixels, width, height, "NO GROUPS YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO GROUPS YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {

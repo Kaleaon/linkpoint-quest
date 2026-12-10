@@ -1177,6 +1177,15 @@ import app.linkpoint.quest.xr.VrMembership
 import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.membershipPageCount
 import app.linkpoint.quest.xr.membershipPageRows
+import app.linkpoint.quest.xr.MEMBERSHIP_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MembershipFilterTap
+import app.linkpoint.quest.xr.membershipFilter
+import app.linkpoint.quest.xr.membershipFilterApply
+import app.linkpoint.quest.xr.membershipFilterStatus
+import app.linkpoint.quest.xr.membershipFilterTap
+import app.linkpoint.quest.xr.membershipRowPageCount
+import app.linkpoint.quest.xr.membershipRowPageRows
+import app.linkpoint.quest.xr.membershipTitle
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
@@ -45789,6 +45798,128 @@ fun main(args: Array<String>) {
             first is FriendRemoveTap.FirstTap &&
             marked.pendingId == door.id &&
             second is FriendRemoveTap.Confirm
+    }
+
+    // --- 263. M6, filter the membership list by
+    // name/mark, step 209 (docs/M6-MEMBERSHIP-FILTER.md):
+    // up to 70 groups page eight deep; FILTER narrows
+    // the list locally (SEARCH stays the directory
+    // search), no wire. Blank is the identity, a second
+    // FILTER tap (or a blank DONE) clears, each mark
+    // matches alone ("chat" never matches a group with
+    // no session, "active" never a group that is not
+    // the tag), and no match never reads as no groups
+    // yet.
+    check("the membership filter matches name or mark word, each mark alone, order kept") {
+        val titan = MembershipRow(UUID(0, 91), "Titan Family", hasSession = true, isActive = true)
+        val door = MembershipRow(UUID(0, 92), "Door Mouse Society", hasSession = true)
+        val rock = MembershipRow(UUID(0, 93), "Rock Collectors", isActive = false)
+        val rows = listOf(titan, door, rock)
+        membershipFilter(rows, "") == rows &&
+            membershipFilter(rows, "   ") == rows &&
+            membershipFilter(rows, "door") == listOf(door) &&
+            membershipFilter(rows, " DOOR ") == listOf(door) &&
+            membershipFilter(rows, "chat") == listOf(titan, door) &&
+            membershipFilter(rows, "cha") == listOf(titan, door) &&
+            membershipFilter(rows, "active") == listOf(titan) &&
+            membershipFilter(rows, "act") == listOf(titan) &&
+            membershipFilter(rows, "collectors") == listOf(rock) &&
+            membershipFilter(rows, "zzz").isEmpty()
+    }
+    check("the membership FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        membershipFilterTap("") == MembershipFilterTap.OpenKeyboard &&
+            membershipFilterTap("door") == MembershipFilterTap.Clear &&
+            membershipFilterApply("  door ") == "door" &&
+            membershipFilterApply("   ") == "" &&
+            membershipFilterApply("x".repeat(80)).length == MEMBERSHIP_FILTER_MAX_LENGTH &&
+            membershipFilterStatus("door", 3, 40) == "FILTER \"door\": 3 OF 40" &&
+            membershipFilterStatus("", 40, 40) == ""
+    }
+    check("the membership panel hit-tests FILTER top-left, SEARCH and the footer unmoved") {
+        val filter = MembershipPanelLayout.filterButton
+        val search = MembershipPanelLayout.searchButton
+        MembershipPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+            MembershipPanelHit.Filter &&
+            filter == PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f) &&
+            filter.y == search.y && filter.h == search.h && filter.w == search.w &&
+            filter.x + filter.w <= search.x &&
+            MembershipPanelLayout.hitAt(0.85f, 0.06f) == MembershipPanelHit.Search &&
+            MembershipPanelLayout.hitAt(0.1641f, 0.8085f) == MembershipPanelHit.Prev &&
+            MembershipPanelLayout.hitAt(0.5f, 0.8085f) == MembershipPanelHit.Back &&
+            MembershipPanelLayout.hitAt(0.836f, 0.8085f) == MembershipPanelHit.Next &&
+            MembershipPanelLayout.hitAt(0.5f, 0.12f) == MembershipPanelHit.Row(0) &&
+            MembershipPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.MEMBERSHIP_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.MEMBERSHIP_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.MEMBERSHIP_FILTER) == "FILTER"
+    }
+    check("a filtered membership title carries matches of total, and NO MATCHES is not NO GROUPS YET") {
+        val noMatches = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.LIST, rows = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 40,
+            ), 1024, 512,
+        )
+        val noGroups = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST, rows = emptyList()),
+            1024, 512,
+        )
+        val titan = MembershipRow(UUID(0, 91), "Titan Family", hasSession = true, isActive = true)
+        val lit = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.LIST, rows = listOf(titan),
+                filterQuery = "titan", listedCount = 1, totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.LIST, rows = listOf(titan)),
+            1024, 512,
+        )
+        membershipTitle(3, 0, 1, "door", 40) == "MEMBERSHIP (3/40)" &&
+            membershipTitle(0, 0, 1, "zzz", 40) == "MEMBERSHIP (0/40)" &&
+            membershipTitle(20, 1, 3, "door", 40) == "MEMBERSHIP (20/40) (2/3)" &&
+            membershipTitle(40, 1, 5) == "MEMBERSHIP (2/5)" &&
+            membershipTitle(0, 0, 1) == "MEMBERSHIP" &&
+            !noMatches.contentEquals(noGroups) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered membership paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            MembershipRow(
+                UUID(0, 200L + i),
+                if (i % 2 == 0) "Door $i" else "Rock $i",
+                hasSession = i % 2 == 0,
+            )
+        }
+        val filtered = membershipFilter(rows, "door")
+        filtered.size == 10 &&
+            membershipFilter(rows, "chat") == filtered &&
+            membershipRowPageCount(filtered) == 2 &&
+            membershipRowPageCount(rows) == 3 &&
+            membershipRowPageCount(emptyList()) == 1 &&
+            membershipRowPageRows(filtered, 0).first().displayName == "Door 2" &&
+            membershipRowPageRows(filtered, 1).map { it.displayName } == listOf("Door 20") &&
+            membershipRowPageRows(filtered, 0).getOrNull(1)?.displayName == "Door 4" &&
+            membershipRowPageRows(filtered, 99).map { it.displayName } == listOf("Door 20") &&
+            membershipRowPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered membership row opens its own detail exactly as unfiltered") {
+        val titan = MembershipRow(UUID(0, 91), "Titan Family", hasSession = true, isActive = true)
+        val door = MembershipRow(UUID(0, 92), "Door Mouse Society", hasSession = true)
+        val rock = MembershipRow(UUID(0, 93), "Rock Collectors")
+        val rows = membershipRowPageRows(membershipFilter(listOf(titan, door, rock), "active"), 0)
+        val row = rows.single()
+        val detail = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row),
+            1024, 512,
+        )
+        val otherDetail = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = door),
+            1024, 512,
+        )
+        row.id == titan.id &&
+            row.hasSession && row.isActive &&
+            !detail.contentEquals(otherDetail)
     }
 
     println()

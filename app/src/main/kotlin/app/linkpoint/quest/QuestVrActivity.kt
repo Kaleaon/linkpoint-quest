@@ -723,8 +723,14 @@ import app.linkpoint.quest.xr.MembershipPanelLayout
 import app.linkpoint.quest.xr.MembershipPanelMode
 import app.linkpoint.quest.xr.MembershipPanelState
 import app.linkpoint.quest.xr.MembershipRow
-import app.linkpoint.quest.xr.membershipPageCount
-import app.linkpoint.quest.xr.membershipPageRows
+import app.linkpoint.quest.xr.MEMBERSHIP_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MembershipFilterTap
+import app.linkpoint.quest.xr.membershipFilter
+import app.linkpoint.quest.xr.membershipFilterApply
+import app.linkpoint.quest.xr.membershipFilterStatus
+import app.linkpoint.quest.xr.membershipFilterTap
+import app.linkpoint.quest.xr.membershipRowPageCount
+import app.linkpoint.quest.xr.membershipRowPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
 import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_NO_ANSWER
@@ -4954,6 +4960,24 @@ class QuestVrActivity : Activity() {
     /** The membership list's page (M6, step 55) — loop-thread only, like the view flags above. */
     private var membershipPage: Int = 0
 
+    /**
+     * The membership-filter query standing (step
+     * 209) — blank is no filter. Applied on the
+     * keyboard's DONE, cleared by a second FILTER tap
+     * or a blank DONE, and cleared on open / BACK /
+     * panel close / fresh login, so a reopen starts on
+     * the whole list. It stands across a detail visit:
+     * the list the wearer returns to is narrowed the
+     * same way, its page clamped against the live list
+     * (a leave landing under a standing query shrinks
+     * the matches, never strands the page). The draft +
+     * cursor are the keyboard's, on MEMBERSHIP_FILTER,
+     * the friends-list filter's shape.
+     */
+    private var membershipFilterQuery: String = ""
+    private var membershipFilterDraft: String = ""
+    private var membershipFilterCursor: Int = 0
+
     /** The membership view's status line (M6, step 55) — loop-thread only, like the view flags above. */
     private var membershipStatus: String = ""
     private var membershipStatusError: Boolean = false
@@ -6656,6 +6680,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterDraft
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterDraft
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterDraft
+                    LoginFormField.MEMBERSHIP_FILTER -> membershipFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6700,6 +6725,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterCursor
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterCursor
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterCursor
+                    LoginFormField.MEMBERSHIP_FILTER -> membershipFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8020,19 +8046,30 @@ class QuestVrActivity : Activity() {
                     payDraft = groupPayDraft,
                 )
             } else {
-                val listed = groupMembership.listedMemberships()
-                val count = membershipPageCount(listed)
-                val page = membershipPage.coerceIn(0, count - 1)
+                // The filter (step 209) narrows the list
+                // before paging: rows, count and page count
+                // are the matches', the title carries matches
+                // against the whole, and a group gaining a
+                // session or the tag (or a leave landing)
+                // under a standing query is narrowed the
+                // same way, the page clamped against the
+                // live list. The rows are built whole first
+                // — the filter matches on the session / tag
+                // marks, so it reads rows, not entries.
+                val allRows = groupMembership.listedMemberships().map {
+                    MembershipRow(
+                        it.id, it.displayName(),
+                        groupLog.sessionForGroup(it.id) != null,
+                        isActive = activeGroup.isActive(it.id),
+                    )
+                }
+                val filteredRows = membershipFilter(allRows, membershipFilterQuery)
+                val count = membershipRowPageCount(filteredRows)
+                membershipPage = membershipPage.coerceIn(0, count - 1)
                 MembershipPanelState(
                     mode = MembershipPanelMode.LIST,
-                    rows = membershipPageRows(listed, page).map {
-                        MembershipRow(
-                            it.id, it.displayName(),
-                            groupLog.sessionForGroup(it.id) != null,
-                            isActive = activeGroup.isActive(it.id),
-                        )
-                    },
-                    page = page,
+                    rows = membershipRowPageRows(filteredRows, membershipPage),
+                    page = membershipPage,
                     pageCount = count,
                     hover = hover,
                     status = membershipStatus,
@@ -8041,6 +8078,9 @@ class QuestVrActivity : Activity() {
                     // arm is live, so the membership list says the
                     // search flow's state without the status line.
                     searchArmed = groupSearchArmed,
+                    filterQuery = membershipFilterQuery,
+                    listedCount = filteredRows.size,
+                    totalCount = allRows.size,
                 )
             }
             val cached = lastMembershipPixels
@@ -12693,6 +12733,32 @@ class QuestVrActivity : Activity() {
                         searchGroupsByName()
                     }
                 }
+                MembershipPanelHit.Filter -> {
+                    // FILTER (step 209): no query standing
+                    // opens the keyboard on
+                    // MEMBERSHIP_FILTER (draft blank); a
+                    // query standing clears on the tap,
+                    // the arms' toggle — the whole list
+                    // returns at page 0. DONE applies the
+                    // typed query (blank clears the same
+                    // way).
+                    when (membershipFilterTap(membershipFilterQuery)) {
+                        MembershipFilterTap.OpenKeyboard -> {
+                            membershipFilterDraft = ""
+                            membershipFilterCursor = 0
+                            this.keyboardField = LoginFormField.MEMBERSHIP_FILTER
+                            keyboard.reset()
+                            membershipStatus = "TYPE A NAME OR MARK"
+                            membershipStatusError = false
+                        }
+                        MembershipFilterTap.Clear -> {
+                            membershipFilterQuery = ""
+                            membershipPage = 0
+                            membershipStatus = ""
+                            membershipStatusError = false
+                        }
+                    }
+                }
                 MembershipPanelHit.Back -> {
                     // BACK to the group list — the leave arm's
                     // pending mark goes with the view, and the
@@ -12701,6 +12767,13 @@ class QuestVrActivity : Activity() {
                     // surprise.
                     groupMembershipOpen = false
                     membershipGroupId = null
+                    // The filter goes with the view (step
+                    // 209): a reopen starts on the whole
+                    // list.
+                    membershipFilterQuery = ""
+                    membershipFilterDraft = ""
+                    membershipFilterCursor = 0
+                    membershipPage = 0
                     groupLeave = groupLeave.clearPending()
                     groupPayArmed = false
                     groupPayDraft = ""
@@ -12717,12 +12790,39 @@ class QuestVrActivity : Activity() {
                     if (membershipPage > 0) membershipPage--
                 }
                 MembershipPanelHit.Next -> {
-                    val count = membershipPageCount(groupMembership.listedMemberships())
+                    // The filtered count (step 209):
+                    // paging walks the matches, never
+                    // the whole list behind the filter.
+                    val allRows = groupMembership.listedMemberships().map {
+                        MembershipRow(
+                            it.id, it.displayName(),
+                            groupLog.sessionForGroup(it.id) != null,
+                            isActive = activeGroup.isActive(it.id),
+                        )
+                    }
+                    val count = membershipRowPageCount(
+                        membershipFilter(allRows, membershipFilterQuery),
+                    )
                     if (membershipPage < count - 1) membershipPage++
                 }
                 is MembershipPanelHit.Row -> {
-                    val listed = groupMembership.listedMemberships()
-                    val rows = membershipPageRows(listed, membershipPage)
+                    // Resolve against the FILTERED page
+                    // (step 209): the row the wearer sees
+                    // is the group whose detail opens.
+                    // The query stands across the detail
+                    // visit — BACK returns to the list
+                    // narrowed the same way.
+                    val allRows = groupMembership.listedMemberships().map {
+                        MembershipRow(
+                            it.id, it.displayName(),
+                            groupLog.sessionForGroup(it.id) != null,
+                            isActive = activeGroup.isActive(it.id),
+                        )
+                    }
+                    val rows = membershipRowPageRows(
+                        membershipFilter(allRows, membershipFilterQuery),
+                        membershipPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     membershipGroupId = row.id
                     membershipStatus = ""
@@ -12908,6 +13008,11 @@ class QuestVrActivity : Activity() {
                 membershipGroupId = null
                 membershipPage = 0
                 membershipStatus = ""
+                // A fresh visit starts on the whole
+                // list, first page (step 209).
+                membershipFilterQuery = ""
+                membershipFilterDraft = ""
+                membershipFilterCursor = 0
                 return
             }
             when (val hit = GroupPanelLayout.hitAt(click.u, click.v)) {
@@ -14948,6 +15053,33 @@ class QuestVrActivity : Activity() {
                         )
                         friendListStatusError = false
                     }
+                    if (keyboardField == LoginFormField.MEMBERSHIP_FILTER) {
+                        // DONE on the membership-filter
+                        // keyboard returns to the membership
+                        // list with the query applied (step
+                        // 209): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole list — a narrowed list
+                        // never reads as the whole
+                        // membership.
+                        membershipFilterQuery = membershipFilterApply(membershipFilterDraft)
+                        membershipPage = 0
+                        val all = groupMembership.listedMemberships().map {
+                            MembershipRow(
+                                it.id, it.displayName(),
+                                groupLog.sessionForGroup(it.id) != null,
+                                isActive = activeGroup.isActive(it.id),
+                            )
+                        }
+                        membershipStatus = membershipFilterStatus(
+                            membershipFilterQuery,
+                            membershipFilter(all, membershipFilterQuery).size,
+                            all.size,
+                        )
+                        membershipStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -15560,6 +15692,24 @@ class QuestVrActivity : Activity() {
                         friendListFilterCursor = result.cursor.coerceAtMost(friendListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.MEMBERSHIP_FILTER) {
+                        // The membership-filter draft is
+                        // the same, on the
+                        // MEMBERSHIP_FILTER field (step
+                        // 209): the edit applies here, on
+                        // the loop thread, and the next
+                        // frame's pixels show it. DONE
+                        // returns to the membership list,
+                        // not the form. The draft is
+                        // trimmed to the longest entry name
+                        // as it is typed, so the query the
+                        // wearer sees is the query that
+                        // filters.
+                        val result = applyKeyboardEdit(membershipFilterDraft, membershipFilterCursor, edit) ?: return
+                        membershipFilterDraft = result.text.take(MEMBERSHIP_FILTER_MAX_LENGTH)
+                        membershipFilterCursor = result.cursor.coerceAtMost(membershipFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -15945,6 +16095,12 @@ class QuestVrActivity : Activity() {
                 // the friends-list view, never from a form
                 // tap.
                 LoginFormField.FRIEND_LIST_FILTER -> {}
+                // MEMBERSHIP FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6
+                // step 209): the keyboard opens on it from
+                // the membership-list view, never from a
+                // form tap.
+                LoginFormField.MEMBERSHIP_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24630,6 +24786,12 @@ class QuestVrActivity : Activity() {
         groupMembershipOpen = false
         membershipGroupId = null
         membershipPage = 0
+        // The membership filter goes with it too (step
+        // 209): a query never stands while the panel is
+        // down.
+        membershipFilterQuery = ""
+        membershipFilterDraft = ""
+        membershipFilterCursor = 0
         // The leave arm goes with it too (M6, step 54) — a
         // live confirm never stands while the panel is down
         // (the FriendRemove arm's rule, M6 step 50: BACK
@@ -26753,6 +26915,13 @@ class QuestVrActivity : Activity() {
                         membershipPage = 0
                         membershipStatus = ""
                         membershipStatusError = false
+                        // The membership filter goes with
+                        // it too (step 209): a query from
+                        // the old account's list never
+                        // narrows the new one's.
+                        membershipFilterQuery = ""
+                        membershipFilterDraft = ""
+                        membershipFilterCursor = 0
                         // The group-pay arm goes with the view
                         // (M6 step 59): a standing draft can
                         // never fire later by surprise.

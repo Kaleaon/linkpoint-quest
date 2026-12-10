@@ -476,6 +476,18 @@ enum class LoginFormField {
      * another view's.
      */
     MEMBERSHIP_FILTER,
+    /**
+     * The IM-list-filter draft (M6 step 210) — the VR
+     * keyboard's field when it types the name/message
+     * query narrowing the IM thread list. Same
+     * discipline as MEMBERSHIP_FILTER: no form rect,
+     * opened from the IM-list view, never from a form
+     * tap. A separate field from the membership filter
+     * and from IM (the reply composer) so none of them
+     * share state — a query typed here starts blank,
+     * not prefilled with another view's.
+     */
+    IM_LIST_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -613,6 +625,7 @@ object LoginFormLayout {
         LoginFormField.MUTE_LIST_FILTER -> "FILTER"
         LoginFormField.FRIEND_LIST_FILTER -> "FILTER"
         LoginFormField.MEMBERSHIP_FILTER -> "FILTER"
+        LoginFormField.IM_LIST_FILTER -> "FILTER"
     }
 
     /**
@@ -652,6 +665,7 @@ object LoginFormLayout {
                 it != LoginFormField.MUTE_LIST_FILTER &&
                 it != LoginFormField.FRIEND_LIST_FILTER &&
                 it != LoginFormField.MEMBERSHIP_FILTER &&
+                it != LoginFormField.IM_LIST_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -838,6 +852,10 @@ object LoginFormLayout {
         // same discipline as CHAT (the keyboard opens on
         // it from the membership-list view, M6 step 209).
         LoginFormField.MEMBERSHIP_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // IM LIST FILTER has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it
+        // from the IM-list view, M6 step 210).
+        LoginFormField.IM_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

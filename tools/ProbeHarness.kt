@@ -1187,6 +1187,17 @@ import app.linkpoint.quest.xr.membershipRowPageCount
 import app.linkpoint.quest.xr.membershipRowPageRows
 import app.linkpoint.quest.xr.membershipTitle
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
+import app.linkpoint.quest.xr.IM_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ImThreadFilterTap
+import app.linkpoint.quest.xr.imThreadFilter
+import app.linkpoint.quest.xr.imThreadFilterApply
+import app.linkpoint.quest.xr.imThreadFilterStatus
+import app.linkpoint.quest.xr.imThreadFilterTap
+import app.linkpoint.quest.xr.imThreadPageCount
+import app.linkpoint.quest.xr.imThreadPageDown
+import app.linkpoint.quest.xr.imThreadPageRows
+import app.linkpoint.quest.xr.imThreadPageUp
+import app.linkpoint.quest.xr.imThreadTitle
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.GROUP_SEARCH_PANEL_VISIBLE_ROWS
@@ -45920,6 +45931,159 @@ fun main(args: Array<String>) {
         row.id == titan.id &&
             row.hasSession && row.isActive &&
             !detail.contentEquals(otherDetail)
+    }
+
+    // --- 264. M6, filter the IM thread list by name or
+    // latest line, step 210 (docs/M6-IM-FILTER.md): the
+    // list showed only its first nine threads at all;
+    // FILTER narrows it locally, no wire, and the list
+    // pages. Blank is the identity, a second FILTER tap
+    // (or a blank DONE) clears, the preview matches
+    // beside the name (the unread state is no filter
+    // word — "read" sits inside "unread"), and no match
+    // never reads as no IMs yet.
+    check("the IM-list filter matches peer name or latest line, empty thread by name, order kept") {
+        val pyn = ImThread(
+            UUID(0, 81), "Pyn",
+            listOf(ImLine("Pyn", "meet at the door", false)), unread = 1,
+        )
+        val door = ImThread(
+            UUID(0, 82), "Door Mouse",
+            listOf(ImLine("Me", "on my way", true)),
+        )
+        val quiet = ImThread(UUID(0, 83), "Quiet Resident")
+        val rows = listOf(pyn, door, quiet)
+        imThreadFilter(rows, "") == rows &&
+            imThreadFilter(rows, "   ") == rows &&
+            imThreadFilter(rows, "door") == listOf(pyn, door) &&
+            imThreadFilter(rows, " DOOR ") == listOf(pyn, door) &&
+            imThreadFilter(rows, "meet") == listOf(pyn) &&
+            imThreadFilter(rows, "on my") == listOf(door) &&
+            imThreadFilter(rows, "quiet") == listOf(quiet) &&
+            imThreadFilter(rows, "resident") == listOf(quiet) &&
+            imThreadFilter(rows, "unread").isEmpty() &&
+            imThreadFilter(rows, "read").isEmpty() &&
+            imThreadFilter(rows, "zzz").isEmpty()
+    }
+    check("the IM-list FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        imThreadFilterTap("") == ImThreadFilterTap.OpenKeyboard &&
+            imThreadFilterTap("door") == ImThreadFilterTap.Clear &&
+            imThreadFilterApply("  door ") == "door" &&
+            imThreadFilterApply("   ") == "" &&
+            imThreadFilterApply("x".repeat(80)).length == IM_LIST_FILTER_MAX_LENGTH &&
+            imThreadFilterStatus("door", 3, 40) == "FILTER \"door\": 3 OF 40" &&
+            imThreadFilterStatus("", 40, 40) == ""
+    }
+    check("the IM-list band rects sit in the free thirds, and the shared hit test gains no arm") {
+        val filter = ImPanelLayout.filterButton
+        val prev = ImPanelLayout.prevButton
+        val next = ImPanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            ImPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            ImPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            ImPanelLayout.friendsButton.contains(0.1641f, 0.8086f) &&
+            ImPanelLayout.hitAt(0.5f, 0.8086f) == ImPanelHit.Back &&
+            ImPanelLayout.hitAt(0.5f, 0.12f) == ImPanelHit.ThreadRow(0) &&
+            ImPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.IM_LIST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.IM_LIST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.IM_LIST_FILTER) == "FILTER"
+    }
+    check("a filtered IM-list title carries matches of total, and NO MATCHES is not NO IMS YET") {
+        val noMatches = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.LIST, threads = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 40,
+                showFriendsButton = true,
+            ), 1024, 512,
+        )
+        val noIms = renderImPanelPixels(
+            ImPanelState(mode = ImPanelMode.LIST, showFriendsButton = true),
+            1024, 512,
+        )
+        val pyn = ImThread(
+            UUID(0, 81), "Pyn",
+            listOf(ImLine("Pyn", "hello", false)), unread = 1,
+        )
+        val lit = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.LIST, threads = listOf(pyn),
+                filterQuery = "pyn", listedCount = 1, totalCount = 40,
+                showFriendsButton = true,
+            ), 1024, 512,
+        )
+        val unlit = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.LIST, threads = listOf(pyn),
+                listedCount = 40, totalCount = 40,
+                showFriendsButton = true,
+            ), 1024, 512,
+        )
+        imThreadTitle(3, 0, 1, "door", 40) == "IMS (3/40)" &&
+            imThreadTitle(0, 0, 1, "zzz", 40) == "IMS (0/40)" &&
+            imThreadTitle(20, 1, 3, "door", 40) == "IMS (20/40) (2/3)" &&
+            imThreadTitle(40, 1, 5) == "IMS (40) (2/5)" &&
+            imThreadTitle(0, 0, 1) == "IMS" &&
+            !noMatches.contentEquals(noIms) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered IM-list paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            ImThread(
+                UUID(0, 100L + i),
+                if (i % 2 == 0) "Door $i" else "Rock $i",
+                listOf(ImLine("Peer $i", "line $i", false)),
+            )
+        }
+        val filtered = imThreadFilter(rows, "door")
+        filtered.size == 10 &&
+            imThreadPageCount(filtered) == 2 &&
+            imThreadPageCount(rows) == 3 &&
+            imThreadPageCount(emptyList()) == 1 &&
+            imThreadPageRows(filtered, 0).first().peerName == "Door 2" &&
+            imThreadPageRows(filtered, 1).map { it.peerName } == listOf("Door 20") &&
+            imThreadPageRows(filtered, 0).getOrNull(1)?.peerName == "Door 4" &&
+            imThreadPageRows(filtered, 99).map { it.peerName } == listOf("Door 20") &&
+            imThreadPageRows(emptyList(), 0).isEmpty() &&
+            imThreadPageDown(0, filtered.size) == 1 &&
+            imThreadPageDown(1, filtered.size) == 1 &&
+            imThreadPageUp(1) == 0 &&
+            imThreadPageUp(0) == 0
+    }
+    check("a filtered IM row opens its own thread exactly as unfiltered") {
+        val pyn = ImThread(
+            UUID(0, 81), "Pyn",
+            listOf(ImLine("Pyn", "meet at the door", false)), unread = 2,
+        )
+        val door = ImThread(
+            UUID(0, 82), "Door Mouse",
+            listOf(ImLine("Door Mouse", "squeak", false)),
+        )
+        val rows = imThreadPageRows(imThreadFilter(listOf(pyn, door), "squeak"), 0)
+        val row = rows.single()
+        val thread = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = row.peerName,
+                lines = row.panelLines(),
+            ), 1024, 512,
+        )
+        val list = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.LIST, threads = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+                showFriendsButton = true,
+            ), 1024, 512,
+        )
+        row.peerId == door.peerId &&
+            row.unread == 0 &&
+            pyn.unread == 2 &&
+            !thread.contentEquals(list)
     }
 
     println()

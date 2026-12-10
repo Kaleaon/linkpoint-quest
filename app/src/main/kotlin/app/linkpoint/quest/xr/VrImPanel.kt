@@ -44,6 +44,150 @@ const val IM_PANEL_VISIBLE_THREADS: Int = 9
 /** How many lines the thread view shows — the newest ones, oldest first. */
 const val IM_PANEL_VISIBLE_LINES: Int = 9
 
+/**
+ * The longest IM-list-filter query the keyboard takes
+ * (step 210 — docs/M6-IM-FILTER.md): the longest entry
+ * name, the friends-list filter's cap — a query longer
+ * than any peer name could still match a long preview,
+ * but the cap keeps the draft one name long like every
+ * other filter, so it is trimmed to it as it is typed.
+ */
+const val IM_LIST_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The threads narrowed to [query] (step 210): the list
+ * can run far past one page — until this step only the
+ * first nine threads showed at all, so thread ten
+ * onward could not be opened from VR. A blank query is
+ * the identity — the whole list, [listedThreads]' order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the peer's name
+ * OR the latest line's text (the row's preview — find a
+ * conversation by what was last said in it, ours or
+ * theirs; an empty thread matches its name alone). The
+ * unread state is deliberately NOT a filter word:
+ * "read" is a substring of "unread", so any substring
+ * rule over those two words matches read rows for an
+ * "unread" query or the reverse — the name/preview pair
+ * has no such collision, and the unread count already
+ * draws bright on the row. Order preserved. Purely
+ * local: no wire, no re-fetch, and a line arriving
+ * under a standing query is narrowed the same way.
+ */
+fun imThreadFilter(threads: List<ImThread>, query: String): List<ImThread> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return threads
+    return threads.filter { thread ->
+        thread.peerName.contains(needle, ignoreCase = true) ||
+            (thread.lastLine?.text?.contains(needle, ignoreCase = true) ?: false)
+    }
+}
+
+/** What a tap on the FILTER button means (step 210). */
+sealed interface ImThreadFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ImThreadFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : ImThreadFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 210): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([imThreadFilterApply]).
+ */
+fun imThreadFilterTap(query: String): ImThreadFilterTap =
+    if (query.isBlank()) ImThreadFilterTap.OpenKeyboard else ImThreadFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 210): the
+ * draft trimmed, capped at [IM_LIST_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun imThreadFilterApply(draft: String): String =
+    draft.trim().take(IM_LIST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 210) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the whole
+ * thread list; a blank query (the clear) reads empty,
+ * the arms' disarm shape. The title carries the
+ * standing count pair while the query stands.
+ */
+fun imThreadFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) thread list runs to
+ * (step 210) — nine rows a page, at least one page
+ * even when the list holds nobody, the friends list's
+ * shape. The list pages now, filtered or not: until
+ * this step only the first nine threads showed at all.
+ */
+fun imThreadPageCount(threads: List<ImThread>): Int {
+    val count = (threads.size + IM_PANEL_VISIBLE_THREADS - 1) / IM_PANEL_VISIBLE_THREADS
+    return maxOf(count, 1)
+}
+
+/**
+ * The threads on one page (step 210) — the page
+ * clamped into range, so a stale page (a filter that
+ * narrowed the list) never reads past the end. The
+ * order is [listedThreads]' own: latest first, then
+ * newest-created first.
+ */
+fun imThreadPageRows(threads: List<ImThread>, page: Int): List<ImThread> {
+    val count = imThreadPageCount(threads)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * IM_PANEL_VISIBLE_THREADS
+    val to = minOf(from + IM_PANEL_VISIBLE_THREADS, threads.size)
+    if (from >= threads.size) return emptyList()
+    return threads.subList(from, to)
+}
+
+/** One page back (step 210) — a no-op on the first page. */
+fun imThreadPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 210) — a no-op on the last page. */
+fun imThreadPageDown(page: Int, threadCount: Int): Int {
+    val count = maxOf(
+        1,
+        (threadCount + IM_PANEL_VISIBLE_THREADS - 1) / IM_PANEL_VISIBLE_THREADS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The thread list's title (step 210): "IMS", with the
+ * count and the page when there is more than one, so
+ * a long list never reads as one page. Filtered, the
+ * count is matches against the whole list —
+ * "IMS (3/40)" — even at zero matches, so the title
+ * never lets a narrowed list read as the whole set.
+ */
+fun imThreadTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "IMS$count$paging"
+}
+
 /** Which IM view the panel shows — the thread list, or one thread. */
 enum class ImPanelMode {
     LIST,
@@ -125,6 +269,32 @@ data class ImPanelState(
      * list view never passes it: it draws no SAVE.
      */
     val saveDimmed: Boolean = false,
+    /**
+     * The IM-list filter query standing (step 210 —
+     * docs/M6-IM-FILTER.md): blank is no filter — the
+     * whole list, FILTER unlit. Non-blank, [threads] /
+     * [listedCount] are the matches, the FILTER button
+     * draws lit, the title carries matches against
+     * [totalCount], and an empty match reads "NO
+     * MATCHES", never "NO IMS YET" — the list is not
+     * empty, the query just found nothing. List-only:
+     * the thread view never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 210) — [threads] is one page of them; the whole list's count unfiltered. */
+    val listedCount: Int = threads.size,
+    /** The whole thread list's count (step 210) — equal to [listedCount] unfiltered. */
+    val totalCount: Int = listedCount,
+    /**
+     * The list page shown (step 210) — the list pages
+     * nine rows at a time, filtered or not. Named
+     * apart from [page], which is the thread view's
+     * scrollback page (step 157): the two pages never
+     * share a value.
+     */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 210) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -207,6 +377,29 @@ object ImPanelLayout {
      * view draws two of them.
      */
     val saveButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 210): the IM list's footer holds
+     * FRIENDS / BACK with the bottom-right free and the
+     * title row is free, but the band thirds keep the
+     * one geometry the friends list's filter already
+     * uses (y 0.625, h 0.1016, x 0.0469 / 0.3594 /
+     * 0.6719, w 0.2812 — the group-members view's
+     * profile / roles / eject thirds) — clear of the
+     * rows above and the footer below, and the title
+     * keeps its centre for its count and page. The hit
+     * test does NOT cover them ([hitAt] is shared by
+     * the group, offer, friend, inventory and mute-list
+     * panels, whose `when` would need new arms) — the
+     * activity checks these rects first, before
+     * [hitAt], on the IM list only, the [friendsButton]
+     * discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
 
     /**
      * The visible row index at a click's UV, or null when the
@@ -328,9 +521,15 @@ fun renderImPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred.
+    // Title, centred — the count and page ride it (step
+    // 210), matches against total while filtered.
     drawTextCentred(
-        pixels, width, height, "IMS", titleScale,
+        pixels, width, height,
+        imThreadTitle(
+            state.listedCount, state.listPage, state.listPageCount,
+            state.filterQuery, state.totalCount,
+        ),
+        titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -344,8 +543,15 @@ fun renderImPanelPixels(
     )
     val linePitch = pxScale(14, height) * 2
     if (state.threads.isEmpty()) {
+        // An empty match is not an empty list (step
+        // 210): "NO MATCHES" while a query stands over a
+        // non-empty list, "NO IMS YET" only when the
+        // list holds nobody at all.
         drawTextCentred(
-            pixels, width, height, "NO IMS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO IMS YET",
+            lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -411,6 +617,44 @@ fun renderImPanelPixels(
         val friendsY = fy + (fh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, friendsLabel, valueScale, fx + fw / 2, friendsY, BUTTON_TEXT)
     }
+
+    // FILTER / PREV / NEXT (step 210) — the free band's
+    // thirds, between the rows and the footer, the
+    // friends list's geometry. FILTER draws lit while a
+    // query stands — the arms' lit shape, so the wearer
+    // sees the list is narrowed before paging it; a tap
+    // then clears the query. PREV / NEXT page the
+    // (filtered) rows and draw dimmed past their end,
+    // the friends list's idiom.
+    fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            lit || hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx, ty, tw, th, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+    }
+    drawBandButton(
+        ImPanelLayout.filterButton, "FILTER",
+        lit = state.filterQuery.isNotBlank(), dimmed = false,
+    )
+    drawBandButton(ImPanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+    drawBandButton(
+        ImPanelLayout.nextButton, "NEXT",
+        lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+    )
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

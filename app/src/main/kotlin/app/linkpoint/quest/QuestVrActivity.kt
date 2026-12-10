@@ -228,12 +228,21 @@ import app.linkpoint.quest.xr.GroupPanelLayout
 import app.linkpoint.quest.xr.GroupPanelMode
 import app.linkpoint.quest.xr.GroupPanelState
 import app.linkpoint.quest.xr.GroupSend
-import app.linkpoint.quest.xr.IM_PANEL_VISIBLE_THREADS
 import app.linkpoint.quest.xr.ImPanelHit
 import app.linkpoint.quest.xr.ImPanelLayout
 import app.linkpoint.quest.xr.ImPanelMode
 import app.linkpoint.quest.xr.ImPanelState
 import app.linkpoint.quest.xr.ImSend
+import app.linkpoint.quest.xr.IM_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ImThreadFilterTap
+import app.linkpoint.quest.xr.imThreadFilter
+import app.linkpoint.quest.xr.imThreadFilterApply
+import app.linkpoint.quest.xr.imThreadFilterStatus
+import app.linkpoint.quest.xr.imThreadFilterTap
+import app.linkpoint.quest.xr.imThreadPageCount
+import app.linkpoint.quest.xr.imThreadPageDown
+import app.linkpoint.quest.xr.imThreadPageRows
+import app.linkpoint.quest.xr.imThreadPageUp
 import app.linkpoint.quest.xr.OFFER_PANEL_VISIBLE_OFFERS
 import app.linkpoint.quest.xr.OfferDetailHit
 import app.linkpoint.quest.xr.OfferDetailLayout
@@ -3144,6 +3153,29 @@ class QuestVrActivity : Activity() {
     /** The IM view's status line (M6 step 4) — loop-thread only, like the view flags above. */
     private var imStatus: String = ""
     private var imStatusError: Boolean = false
+
+    /**
+     * The IM-list filter query standing (step 210) —
+     * blank is no filter. Applied on the keyboard's
+     * DONE, cleared by a second FILTER tap or a blank
+     * DONE, and cleared on list open / BACK / thread
+     * open / panel close / fresh login, so a reopen
+     * starts on the whole list (the friends list's
+     * rule: opening a thread closes the list with it,
+     * so BACK from the thread returns to the whole
+     * list, never a narrowed one the wearer left
+     * behind). It stands across a friends-list visit:
+     * the list the wearer returns to is narrowed the
+     * same way, its page clamped against the live log.
+     * The draft + cursor are the keyboard's, on
+     * IM_LIST_FILTER, the friends-list filter's shape.
+     * [imListPage] is the page shown — the list pages
+     * nine rows at a time (step 210), filtered or not.
+     */
+    private var imListFilterQuery: String = ""
+    private var imListFilterDraft: String = ""
+    private var imListFilterCursor: Int = 0
+    private var imListPage: Int = 0
 
     /**
      * The last IM pixels rendered for the panel + the state
@@ -6681,6 +6713,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterDraft
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterDraft
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterDraft
+                    LoginFormField.IM_LIST_FILTER -> imListFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6726,6 +6759,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterCursor
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterCursor
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterCursor
+                    LoginFormField.IM_LIST_FILTER -> imListFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8339,13 +8373,28 @@ class QuestVrActivity : Activity() {
                     saveDimmed = thread.lines.isEmpty(),
                 )
             } else {
+                // The filter (step 210) narrows the list
+                // before paging: rows, count and page
+                // count are the matches', the title
+                // carries matches against the whole, and
+                // a line arriving under a standing query
+                // is narrowed the same way, the page
+                // clamped against the live log.
+                val allThreads = imLog.listedThreads()
+                val filteredThreads = imThreadFilter(allThreads, imListFilterQuery)
+                imListPage = imListPage.coerceIn(0, imThreadPageCount(filteredThreads) - 1)
                 ImPanelState(
                     mode = ImPanelMode.LIST,
-                    threads = imLog.listedThreads().take(IM_PANEL_VISIBLE_THREADS),
+                    threads = imThreadPageRows(filteredThreads, imListPage),
                     hover = hover,
                     status = imStatus,
                     statusError = imStatusError,
                     typingPeers = liveTyping.entries.keys,
+                    filterQuery = imListFilterQuery,
+                    listedCount = filteredThreads.size,
+                    totalCount = allThreads.size,
+                    listPage = imListPage,
+                    listPageCount = imThreadPageCount(filteredThreads),
                     // The FRIENDS button (M6 step 39) — list-only:
                     // it opens the friends list, badged with the
                     // online count while any friend is online.
@@ -13309,6 +13358,14 @@ class QuestVrActivity : Activity() {
                             friendListFilterDraft = ""
                             friendListFilterCursor = 0
                             friendListPage = 0
+                            // The IM-list filter closes with
+                            // the thread open too (step
+                            // 210): BACK from the thread
+                            // returns to the whole list.
+                            imListFilterQuery = ""
+                            imListFilterDraft = ""
+                            imListFilterCursor = 0
+                            imListPage = 0
                             imStatus = ""
                         }
                         is FriendRemoveTap.FirstTap -> {
@@ -13434,6 +13491,54 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 210) — list-only:
+            // the free band's thirds, the friends list's
+            // geometry. The rects are checked before
+            // hitAt, which the group, offer, friend,
+            // inventory and mute-list panels share and
+            // must not gain new arms — the friendsButton
+            // discipline.
+            if (ImPanelLayout.filterButton.contains(click.u, click.v)) {
+                // FILTER (step 210): no query standing
+                // opens the keyboard on IM_LIST_FILTER
+                // (draft blank); a query standing clears
+                // on the tap, the arms' toggle — the
+                // whole list returns at page 0. DONE
+                // applies the typed query (blank clears
+                // the same way).
+                when (imThreadFilterTap(imListFilterQuery)) {
+                    ImThreadFilterTap.OpenKeyboard -> {
+                        imListFilterDraft = ""
+                        imListFilterCursor = 0
+                        this.keyboardField = LoginFormField.IM_LIST_FILTER
+                        keyboard.reset()
+                        imStatus = "TYPE A NAME OR MESSAGE"
+                        imStatusError = false
+                    }
+                    ImThreadFilterTap.Clear -> {
+                        imListFilterQuery = ""
+                        imListPage = 0
+                        imStatus = ""
+                        imStatusError = false
+                    }
+                }
+                return
+            }
+            if (ImPanelLayout.prevButton.contains(click.u, click.v)) {
+                imListPage = imThreadPageUp(imListPage)
+                return
+            }
+            if (ImPanelLayout.nextButton.contains(click.u, click.v)) {
+                // The filtered count (step 210): paging
+                // walks the matches, never the whole
+                // list behind the filter.
+                val count = imThreadFilter(
+                    imLog.listedThreads(),
+                    imListFilterQuery,
+                ).size
+                imListPage = imThreadPageDown(imListPage, count)
+                return
+            }
             // The FRIENDS button (M6 step 39) — list-only: it
             // opens the friends list. The rect is checked
             // before hitAt, which the group, offer, friend,
@@ -13468,14 +13573,38 @@ class QuestVrActivity : Activity() {
                     imOpen = false
                     imPeer = null
                     imStatus = ""
+                    // The filter goes with the view (step
+                    // 210): a reopen starts on the whole
+                    // list.
+                    imListFilterQuery = ""
+                    imListFilterDraft = ""
+                    imListFilterCursor = 0
+                    imListPage = 0
                 }
                 is ImPanelHit.ThreadRow -> {
-                    val threads = imLog.listedThreads().take(IM_PANEL_VISIBLE_THREADS)
+                    // Resolve against the FILTERED page
+                    // (step 210): the row the wearer sees
+                    // is the thread that opens.
+                    val threads = imThreadPageRows(
+                        imThreadFilter(
+                            imLog.listedThreads(),
+                            imListFilterQuery,
+                        ),
+                        imListPage,
+                    )
                     val thread = threads.getOrNull(hit.index) ?: return
                     // Opening a thread marks it read — the
                     // wearer is looking at it.
                     imPeer = thread.peerId
                     imLog = imLog.markRead(thread.peerId)
+                    // The filter closes with the list
+                    // (step 210, the friends rule): BACK
+                    // from the thread returns to the whole
+                    // list, never a narrowed one.
+                    imListFilterQuery = ""
+                    imListFilterDraft = ""
+                    imListFilterCursor = 0
+                    imListPage = 0
                     // The scrollback page resets with the read
                     // mark (M6 step 157): opening a thread
                     // shows its newest page, never the page the
@@ -14206,6 +14335,14 @@ class QuestVrActivity : Activity() {
                     imPeer = row.agentId
                     imLog = imLog.markRead(row.agentId)
                     radarOpen = false
+                    // The IM-list filter closes with the
+                    // thread open too (step 210): BACK
+                    // from the thread returns to the
+                    // whole list.
+                    imListFilterQuery = ""
+                    imListFilterDraft = ""
+                    imListFilterCursor = 0
+                    imListPage = 0
                     imStatus = ""
                 }
             }
@@ -14301,6 +14438,12 @@ class QuestVrActivity : Activity() {
                     imOpen = true
                     imPeer = null
                     imStatus = ""
+                    // A fresh visit starts on the whole
+                    // list, first page (step 210).
+                    imListFilterQuery = ""
+                    imListFilterDraft = ""
+                    imListFilterCursor = 0
+                    imListPage = 0
                 }
                 ChatPanelItem.GROUPS -> {
                     // The group session list (M6 step 6) — the
@@ -15080,6 +15223,27 @@ class QuestVrActivity : Activity() {
                         )
                         membershipStatusError = false
                     }
+                    if (keyboardField == LoginFormField.IM_LIST_FILTER) {
+                        // DONE on the IM-list-filter
+                        // keyboard returns to the thread
+                        // list with the query applied (step
+                        // 210): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole list — a narrowed list
+                        // never reads as the whole thread
+                        // list.
+                        imListFilterQuery = imThreadFilterApply(imListFilterDraft)
+                        imListPage = 0
+                        val all = imLog.listedThreads()
+                        imStatus = imThreadFilterStatus(
+                            imListFilterQuery,
+                            imThreadFilter(all, imListFilterQuery).size,
+                            all.size,
+                        )
+                        imStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -15710,6 +15874,22 @@ class QuestVrActivity : Activity() {
                         membershipFilterCursor = result.cursor.coerceAtMost(membershipFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.IM_LIST_FILTER) {
+                        // The IM-list-filter draft is the
+                        // same, on the IM_LIST_FILTER
+                        // field (step 210): the edit applies
+                        // here, on the loop thread, and the
+                        // next frame's pixels show it. DONE
+                        // returns to the thread list, not
+                        // the form. The draft is trimmed to
+                        // the longest entry name as it is
+                        // typed, so the query the wearer
+                        // sees is the query that filters.
+                        val result = applyKeyboardEdit(imListFilterDraft, imListFilterCursor, edit) ?: return
+                        imListFilterDraft = result.text.take(IM_LIST_FILTER_MAX_LENGTH)
+                        imListFilterCursor = result.cursor.coerceAtMost(imListFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16101,6 +16281,12 @@ class QuestVrActivity : Activity() {
                 // the membership-list view, never from a
                 // form tap.
                 LoginFormField.MEMBERSHIP_FILTER -> {}
+                // IM LIST FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT
+                // (M6 step 210): the keyboard opens on it
+                // from the IM-list view, never from a
+                // form tap.
+                LoginFormField.IM_LIST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24515,6 +24701,13 @@ class QuestVrActivity : Activity() {
         friendListFilterDraft = ""
         friendListFilterCursor = 0
         friendListPage = 0
+        // The IM-list filter goes with it too (step
+        // 210): a query never stands while the panel is
+        // down.
+        imListFilterQuery = ""
+        imListFilterDraft = ""
+        imListFilterCursor = 0
+        imListPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -27560,6 +27753,14 @@ class QuestVrActivity : Activity() {
                         friendListFilterDraft = ""
                         friendListFilterCursor = 0
                         friendListPage = 0
+                        // The IM-list filter goes with it
+                        // too (step 210): a query from the
+                        // old account's threads never
+                        // narrows the new one's.
+                        imListFilterQuery = ""
+                        imListFilterDraft = ""
+                        imListFilterCursor = 0
+                        imListPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

@@ -539,8 +539,17 @@ import app.linkpoint.quest.xr.lurePageDown
 import app.linkpoint.quest.xr.lurePageRows
 import app.linkpoint.quest.xr.lurePageUp
 import app.linkpoint.quest.xr.REQUEST_MESSAGE_MAX_LENGTH
-import app.linkpoint.quest.xr.TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS
+import app.linkpoint.quest.xr.TELEPORT_REQUEST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TeleportRequestFilterTap
+import app.linkpoint.quest.xr.teleportRequestFilter
+import app.linkpoint.quest.xr.teleportRequestFilterApply
+import app.linkpoint.quest.xr.teleportRequestFilterStatus
+import app.linkpoint.quest.xr.teleportRequestFilterTap
 import app.linkpoint.quest.xr.requestMessageToSend
+import app.linkpoint.quest.xr.teleportRequestPageCount
+import app.linkpoint.quest.xr.teleportRequestPageDown
+import app.linkpoint.quest.xr.teleportRequestPageRows
+import app.linkpoint.quest.xr.teleportRequestPageUp
 import app.linkpoint.quest.xr.TeleportRequestDetailHit
 import app.linkpoint.quest.xr.TeleportRequestDetailLayout
 import app.linkpoint.quest.xr.TeleportRequestEntry
@@ -5067,6 +5076,25 @@ class QuestVrActivity : Activity() {
     private var requestStatusError: Boolean = false
 
     /**
+     * The teleport-request filter query standing
+     * (step 218) — blank is no filter. Cleared on
+     * list open / BACK out of the list / panel
+     * close / fresh login; STANDS across a detail
+     * visit (the teleport-lure rule, step 217:
+     * answering happens in the detail, so a
+     * filtered queue is worked request by request,
+     * page clamped). Draft + cursor on
+     * TELEPORT_REQUEST_FILTER — not REQUEST_MESSAGE
+     * (the ask message, step 123).
+     * [teleportRequestFilterPage] pages nine rows
+     * at a time.
+     */
+    private var teleportRequestFilterQuery: String = ""
+    private var teleportRequestFilterDraft: String = ""
+    private var teleportRequestFilterCursor: Int = 0
+    private var teleportRequestFilterPage: Int = 0
+
+    /**
      * The last request pixels rendered for the panel + the
      * state they were rendered from (M6, step 123) —
      * loop-thread only, the request half of the teleport's
@@ -6909,6 +6937,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterDraft
                     LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterDraft
                     LoginFormField.TELEPORT_LURE_FILTER -> lureFilterDraft
+                    LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6962,6 +6991,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterCursor
                     LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterCursor
                     LoginFormField.TELEPORT_LURE_FILTER -> lureFilterCursor
+                    LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9264,12 +9294,28 @@ class QuestVrActivity : Activity() {
                     statusError = requestStatusError,
                 )
             } else {
+                // Filter narrows before paging (step 218),
+                // page clamped against the live log.
+                val allRequests = teleportRequestLog.listedRequests()
+                val filteredRequests = teleportRequestFilter(
+                    allRequests, teleportRequestFilterQuery,
+                )
+                teleportRequestFilterPage = teleportRequestFilterPage.coerceIn(
+                    0, teleportRequestPageCount(filteredRequests) - 1,
+                )
                 TeleportRequestPanelState(
                     mode = TeleportRequestPanelMode.LIST,
-                    requests = teleportRequestLog.listedRequests().take(TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS),
+                    requests = teleportRequestPageRows(
+                        filteredRequests, teleportRequestFilterPage,
+                    ),
                     hover = hover,
                     status = requestStatus,
                     statusError = requestStatusError,
+                    filterQuery = teleportRequestFilterQuery,
+                    listedCount = filteredRequests.size,
+                    totalCount = allRequests.size,
+                    listPage = teleportRequestFilterPage,
+                    listPageCount = teleportRequestPageCount(filteredRequests),
                 )
             }
             val cached = lastRequestPixels
@@ -14286,9 +14332,9 @@ class QuestVrActivity : Activity() {
         }
         // The teleport-request view (M6, step 123): the
         // request list, or one request's YES / NO — the click
-        // goes to its hits instead, and never to the keyboard
-        // (the request view has no composer, so no keyboard
-        // ever opens from it). A row opens that request; BACK
+        // goes to its hits instead, and to the keyboard only
+        // from the list's FILTER button (step 218). A row
+        // opens that request; BACK
         // returns to the teleport view from the list or to the
         // list from a request; an answer tap sends the answer
         // and marks the entry only after the send succeeds, so
@@ -14313,17 +14359,66 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 218) — list-only
+            // band thirds, checked before hitAt (shared
+            // ImPanelLayout test gains no arm).
+            if (TeleportRequestPanelLayout.filterButton.contains(click.u, click.v)) {
+                when (teleportRequestFilterTap(teleportRequestFilterQuery)) {
+                    TeleportRequestFilterTap.OpenKeyboard -> {
+                        teleportRequestFilterDraft = ""
+                        teleportRequestFilterCursor = 0
+                        this.keyboardField = LoginFormField.TELEPORT_REQUEST_FILTER
+                        keyboard.reset()
+                        requestStatus = "TYPE SENDER, MESSAGE OR STATE"
+                        requestStatusError = false
+                    }
+                    TeleportRequestFilterTap.Clear -> {
+                        teleportRequestFilterQuery = ""
+                        teleportRequestFilterPage = 0
+                        requestStatus = ""
+                        requestStatusError = false
+                    }
+                }
+                return
+            }
+            if (TeleportRequestPanelLayout.prevButton.contains(click.u, click.v)) {
+                teleportRequestFilterPage =
+                    teleportRequestPageUp(teleportRequestFilterPage)
+                return
+            }
+            if (TeleportRequestPanelLayout.nextButton.contains(click.u, click.v)) {
+                val count = teleportRequestFilter(
+                    teleportRequestLog.listedRequests(),
+                    teleportRequestFilterQuery,
+                ).size
+                teleportRequestFilterPage =
+                    teleportRequestPageDown(teleportRequestFilterPage, count)
+                return
+            }
             when (val hit = TeleportRequestPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 TeleportRequestPanelHit.Back -> {
                     // BACK to the teleport view — the status
-                    // clears with the view.
+                    // and filter clear with the view (step 218).
                     requestOpen = false
                     requestFromId = null
                     requestStatus = ""
+                    teleportRequestFilterQuery = ""
+                    teleportRequestFilterDraft = ""
+                    teleportRequestFilterCursor = 0
+                    teleportRequestFilterPage = 0
                 }
                 is TeleportRequestPanelHit.RequestRow -> {
-                    val requests = teleportRequestLog.listedRequests().take(TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS)
+                    // Resolve against the FILTERED page
+                    // (step 218); query stands across the
+                    // detail visit.
+                    val requests = teleportRequestPageRows(
+                        teleportRequestFilter(
+                            teleportRequestLog.listedRequests(),
+                            teleportRequestFilterQuery,
+                        ),
+                        teleportRequestFilterPage,
+                    )
                     val request = requests.getOrNull(hit.index) ?: return
                     // Opening a request marks nothing — only an
                     // answer clears the unanswered count,
@@ -14674,6 +14769,11 @@ class QuestVrActivity : Activity() {
                     requestFromId = null
                     requestStatus = ""
                     requestStatusError = false
+                    // Fresh visit: whole list, first page (step 218).
+                    teleportRequestFilterQuery = ""
+                    teleportRequestFilterDraft = ""
+                    teleportRequestFilterCursor = 0
+                    teleportRequestFilterPage = 0
                 }
                 TeleportPanelItem.HISTORY -> {
                     // The history picker (M6, step 60) — the
@@ -16040,6 +16140,20 @@ class QuestVrActivity : Activity() {
                         )
                         lureStatusError = false
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_REQUEST_FILTER) {
+                        // DONE applies query (step 218): trimmed,
+                        // blank clears, page 0, status counts.
+                        teleportRequestFilterQuery =
+                            teleportRequestFilterApply(teleportRequestFilterDraft)
+                        teleportRequestFilterPage = 0
+                        val all = teleportRequestLog.listedRequests()
+                        requestStatus = teleportRequestFilterStatus(
+                            teleportRequestFilterQuery,
+                            teleportRequestFilter(all, teleportRequestFilterQuery).size,
+                            all.size,
+                        )
+                        requestStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16748,6 +16862,16 @@ class QuestVrActivity : Activity() {
                         lureFilterCursor = result.cursor.coerceAtMost(lureFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_REQUEST_FILTER) {
+                        val result = applyKeyboardEdit(
+                            teleportRequestFilterDraft, teleportRequestFilterCursor, edit,
+                        ) ?: return
+                        teleportRequestFilterDraft =
+                            result.text.take(TELEPORT_REQUEST_FILTER_MAX_LENGTH)
+                        teleportRequestFilterCursor =
+                            result.cursor.coerceAtMost(teleportRequestFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -17177,6 +17301,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 217): keyboard opens from the
                 // lure-list view, never a form tap.
                 LoginFormField.TELEPORT_LURE_FILTER -> {}
+                // TELEPORT REQUEST FILTER unreachable here
+                // too (M6 step 218): keyboard opens from
+                // the request-list view, never a form tap.
+                LoginFormField.TELEPORT_REQUEST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25639,6 +25767,11 @@ class QuestVrActivity : Activity() {
         lureFilterDraft = ""
         lureFilterCursor = 0
         lureFilterPage = 0
+        // Teleport-request filter too (step 218).
+        teleportRequestFilterQuery = ""
+        teleportRequestFilterDraft = ""
+        teleportRequestFilterCursor = 0
+        teleportRequestFilterPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -28138,6 +28271,11 @@ class QuestVrActivity : Activity() {
                         requestFromId = null
                         requestStatus = ""
                         requestStatusError = false
+                        // The request filter too (step 218).
+                        teleportRequestFilterQuery = ""
+                        teleportRequestFilterDraft = ""
+                        teleportRequestFilterCursor = 0
+                        teleportRequestFilterPage = 0
                         // The follow goes with it (M6, step 124):
                         // same fresh-conversation rule — a follow
                         // after a resident in the old region is not
@@ -28741,6 +28879,11 @@ class QuestVrActivity : Activity() {
                         lureFilterDraft = ""
                         lureFilterCursor = 0
                         lureFilterPage = 0
+                        // Teleport-request filter too (step 218).
+                        teleportRequestFilterQuery = ""
+                        teleportRequestFilterDraft = ""
+                        teleportRequestFilterCursor = 0
+                        teleportRequestFilterPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

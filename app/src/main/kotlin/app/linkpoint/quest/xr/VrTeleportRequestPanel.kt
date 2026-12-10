@@ -58,6 +58,161 @@ import kotlin.math.max
 /** How many requests the list shows — the newest ones, latest first. */
 const val TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS: Int = 9
 
+/**
+ * The longest teleport-request-filter query the
+ * keyboard takes (step 218 —
+ * docs/M6-TELEPORT-REQUEST-FILTER.md): the longest
+ * entry name, the teleport-lure filter's cap.
+ */
+const val TELEPORT_REQUEST_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The teleport requests narrowed to [query] (step
+ * 218): the log caps at twenty
+ * ([TELEPORT_REQUEST_MAX_ENTRIES]) but until this
+ * step only the first nine showed at all, so
+ * request ten onward could not be opened from VR.
+ * A blank query is the identity — the whole list,
+ * [listedRequests]' order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively
+ * as a substring of the sender's display name
+ * ([TeleportRequestEntry.fromName]) OR the request
+ * message ([TeleportRequestEntry.text], blank when
+ * the grid sent none — a blank message matches no
+ * non-blank query) OR the answer-state word
+ * (PENDING / OFFERED / DECLINED, the detail's
+ * STATUS word). Each haystack is checked alone,
+ * never concatenated, so a query cannot match
+ * across a boundary. The state words are safe as
+ * substrings — none of PENDING / OFFERED /
+ * DECLINED sits inside another, unlike the
+ * IM/group lists' read/unread pair (steps
+ * 210/211). Order preserved. Purely local: no
+ * wire, no re-fetch, and a request arriving under
+ * a standing query is narrowed the same way.
+ */
+fun teleportRequestFilter(
+    requests: List<TeleportRequestEntry>,
+    query: String,
+): List<TeleportRequestEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return requests
+    return requests.filter { request ->
+        request.fromName.contains(needle, ignoreCase = true) ||
+            request.text.contains(needle, ignoreCase = true) ||
+            request.answer.name.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 218). */
+sealed interface TeleportRequestFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : TeleportRequestFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : TeleportRequestFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 218): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([teleportRequestFilterApply]).
+ */
+fun teleportRequestFilterTap(query: String): TeleportRequestFilterTap =
+    if (query.isBlank()) TeleportRequestFilterTap.OpenKeyboard
+    else TeleportRequestFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 218):
+ * the draft trimmed, capped at
+ * [TELEPORT_REQUEST_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun teleportRequestFilterApply(draft: String): String =
+    draft.trim().take(TELEPORT_REQUEST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 218) — the query and the match count against
+ * the whole list; a blank query (the clear) reads
+ * empty.
+ */
+fun teleportRequestFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) request list runs
+ * to (step 218) — nine rows a page, at least one
+ * page even when the list holds nobody, the
+ * teleport-lure list's shape.
+ */
+fun teleportRequestPageCount(requests: List<TeleportRequestEntry>): Int {
+    val count = (requests.size + TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS - 1) /
+        TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS
+    return maxOf(count, 1)
+}
+
+/**
+ * The requests on one page (step 218) — the page
+ * clamped into range, so a stale page (a filter
+ * that narrowed the list, an answer that dropped
+ * a row out of a "pending" match) never reads
+ * past the end.
+ */
+fun teleportRequestPageRows(
+    requests: List<TeleportRequestEntry>,
+    page: Int,
+): List<TeleportRequestEntry> {
+    val count = teleportRequestPageCount(requests)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS
+    val to = minOf(from + TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS, requests.size)
+    if (from >= requests.size) return emptyList()
+    return requests.subList(from, to)
+}
+
+/** One page back (step 218) — a no-op on the first page. */
+fun teleportRequestPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 218) — a no-op on the last page. */
+fun teleportRequestPageDown(page: Int, requestCount: Int): Int {
+    val count = maxOf(
+        1,
+        (requestCount + TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS - 1) /
+            TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The request list's title (step 218): "TELEPORT
+ * REQUESTS", with the count and the page when
+ * there is more than one. Filtered, the count is
+ * matches against the whole list — "TELEPORT
+ * REQUESTS (3/20)" — even at zero matches. The
+ * longest form, "TELEPORT REQUESTS (20/20)
+ * (3/3)", is 31 chars, inside the 42-char title
+ * clip at 1024 wide.
+ */
+fun teleportRequestTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "TELEPORT REQUESTS$count$paging"
+}
+
 /** Which request view the panel shows — the request list, or one request. */
 enum class TeleportRequestPanelMode {
     LIST,
@@ -82,6 +237,25 @@ data class TeleportRequestPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The teleport-request filter query standing
+     * (step 218 — docs/M6-TELEPORT-REQUEST-FILTER.md):
+     * blank is no filter. Non-blank, [requests] /
+     * [listedCount] are the matches, FILTER draws
+     * lit, the title carries matches against
+     * [totalCount], and an empty match reads "NO
+     * MATCHES", never "NO REQUESTS YET". List-only:
+     * the detail never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 218) — [requests] is one page of them. */
+    val listedCount: Int = requests.size,
+    /** The whole list's count (step 218). */
+    val totalCount: Int = listedCount,
+    /** The list page shown (step 218). */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 218) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /** One hit of the request list — a request row (by visible index) or BACK. */
@@ -101,6 +275,25 @@ sealed interface TeleportRequestPanelHit {
  * the activity's `when` reads as requests, not threads.
  */
 object TeleportRequestPanelLayout {
+    /**
+     * FILTER / PREV / NEXT — the free band between
+     * the rows (ending y 0.586) and the footer
+     * (y 0.7656), in thirds (step 218): the
+     * teleport-lure list's geometry (y 0.625,
+     * h 0.1016, x 0.0469 / 0.3594 / 0.6719,
+     * w 0.2812), clear of the rows above and of
+     * BACK below — the request footer holds BACK
+     * centred and no SAVE, so the band is wholly
+     * free. The hit test does NOT cover them
+     * ([hitAt] rides the shared
+     * [ImPanelLayout.hitAt]) — the activity checks
+     * these rects first, before [hitAt], on the
+     * request list only, the saveButton discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
@@ -319,9 +512,15 @@ fun renderTeleportRequestPanelPixels(
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
     } else {
-        // Title, centred.
+        // Title, centred — count and page ride it
+        // (step 218), matches against total filtered.
         drawTextCentred(
-            pixels, width, height, "TELEPORT REQUESTS", titleScale,
+            pixels, width, height,
+            teleportRequestTitle(
+                state.listedCount, state.listPage, state.listPageCount,
+                state.filterQuery, state.totalCount,
+            ),
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
@@ -336,7 +535,10 @@ fun renderTeleportRequestPanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.requests.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO REQUESTS YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO REQUESTS YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -377,6 +579,40 @@ fun renderTeleportRequestPanelPixels(
         }
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+        // FILTER / PREV / NEXT (step 218) — the free
+        // band's thirds, the teleport-lure list's
+        // geometry. FILTER lit while a query stands;
+        // PREV / NEXT dimmed past their end.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, tx, ty, tw, th, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+        }
+        drawBandButton(
+            TeleportRequestPanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(), dimmed = false,
+        )
+        drawBandButton(TeleportRequestPanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+        drawBandButton(
+            TeleportRequestPanelLayout.nextButton, "NEXT",
+            lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

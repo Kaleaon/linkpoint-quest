@@ -570,6 +570,19 @@ enum class LoginFormField {
      * narrows.
      */
     TELEPORT_LURE_FILTER,
+    /**
+     * The teleport-request-filter draft (M6 step
+     * 218) — the VR keyboard's field when it types
+     * the sender/message/state query narrowing the
+     * teleport-request list. Same discipline as
+     * TELEPORT_LURE_FILTER: no form rect, opened
+     * from the request-list view, never from a form
+     * tap. A separate field from REQUEST_MESSAGE
+     * (step 123, the ask message) so the two never
+     * share state — filtering never sends, sending
+     * never narrows.
+     */
+    TELEPORT_REQUEST_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -715,6 +728,7 @@ object LoginFormLayout {
         LoginFormField.LANDMARK_LIST_FILTER -> "FILTER"
         LoginFormField.TELEPORT_HISTORY_FILTER -> "FILTER"
         LoginFormField.TELEPORT_LURE_FILTER -> "FILTER"
+        LoginFormField.TELEPORT_REQUEST_FILTER -> "FILTER"
     }
 
     /**
@@ -762,6 +776,7 @@ object LoginFormLayout {
                 it != LoginFormField.LANDMARK_LIST_FILTER &&
                 it != LoginFormField.TELEPORT_HISTORY_FILTER &&
                 it != LoginFormField.TELEPORT_LURE_FILTER &&
+                it != LoginFormField.TELEPORT_REQUEST_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -982,6 +997,11 @@ object LoginFormLayout {
         // — same discipline as CHAT (the keyboard opens
         // on it from the lure-list view, M6 step 217).
         LoginFormField.TELEPORT_LURE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // TELEPORT REQUEST FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the request-list
+        // view, M6 step 218).
+        LoginFormField.TELEPORT_REQUEST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

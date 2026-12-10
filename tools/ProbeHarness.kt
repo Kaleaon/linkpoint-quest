@@ -965,6 +965,17 @@ import app.linkpoint.quest.xr.TeleportRequestPanelLayout
 import app.linkpoint.quest.xr.TeleportRequestPanelMode
 import app.linkpoint.quest.xr.TeleportRequestPanelState
 import app.linkpoint.quest.xr.TeleportRequestSend
+import app.linkpoint.quest.xr.TELEPORT_REQUEST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TeleportRequestFilterTap
+import app.linkpoint.quest.xr.teleportRequestFilter
+import app.linkpoint.quest.xr.teleportRequestFilterApply
+import app.linkpoint.quest.xr.teleportRequestFilterStatus
+import app.linkpoint.quest.xr.teleportRequestFilterTap
+import app.linkpoint.quest.xr.teleportRequestPageCount
+import app.linkpoint.quest.xr.teleportRequestPageDown
+import app.linkpoint.quest.xr.teleportRequestPageRows
+import app.linkpoint.quest.xr.teleportRequestPageUp
+import app.linkpoint.quest.xr.teleportRequestTitle
 import app.linkpoint.quest.xr.VrTeleportRequestLog
 import app.linkpoint.quest.xr.FOLLOW_ARRIVE_M
 import app.linkpoint.quest.xr.FOLLOW_CONTROL_FLAGS
@@ -47124,6 +47135,144 @@ fun main(args: Array<String>) {
         row.sessionId == sen.sessionId &&
             lureFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
             lureFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
+            !detail.contentEquals(list)
+    }
+
+    // --- 272. M6, filter the teleport-request list by
+    // sender, message or state, step 218
+    // (docs/M6-TELEPORT-REQUEST-FILTER.md): log keeps
+    // twenty but only first nine showed; FILTER narrows
+    // locally, list pages. State words PENDING /
+    // OFFERED / DECLINED are safe substrings — none
+    // sits inside another.
+    check("the teleport-request filter matches sender, message or state word, order kept") {
+        fun entry(id: Long, from: String, text: String, answer: TeleportRequestAnswerState) =
+            TeleportRequestEntry(UUID(0, 2700L + id), from, text, answer)
+        val pyn = entry(1, "Pyn", "let me come", TeleportRequestAnswerState.PENDING)
+        val sen = entry(2, "Sen", "hello cub", TeleportRequestAnswerState.OFFERED)
+        val blank = entry(3, "Jorge", "", TeleportRequestAnswerState.DECLINED)
+        val pyn2 = entry(4, "Pyn", "again please", TeleportRequestAnswerState.PENDING)
+        val rows = listOf(pyn, sen, blank, pyn2)
+        teleportRequestFilter(rows, "") == rows &&
+            teleportRequestFilter(rows, "   ") == rows &&
+            teleportRequestFilter(rows, "pyn") == listOf(pyn, pyn2) &&
+            teleportRequestFilter(rows, " HELLO ") == listOf(sen) &&
+            teleportRequestFilter(rows, "jorge") == listOf(blank) &&
+            teleportRequestFilter(rows, "pending") == listOf(pyn, pyn2) &&
+            teleportRequestFilter(rows, "offered") == listOf(sen) &&
+            teleportRequestFilter(rows, "offer") == listOf(sen) &&
+            teleportRequestFilter(rows, "declined") == listOf(blank) &&
+            teleportRequestFilter(rows, "pyn pending").isEmpty() &&
+            teleportRequestFilter(rows, "pyn let").isEmpty() &&
+            teleportRequestFilter(rows, "zzz").isEmpty()
+    }
+    check("the teleport-request FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        teleportRequestFilterTap("") == TeleportRequestFilterTap.OpenKeyboard &&
+            teleportRequestFilterTap("pyn") == TeleportRequestFilterTap.Clear &&
+            teleportRequestFilterApply("  pyn ") == "pyn" &&
+            teleportRequestFilterApply("   ") == "" &&
+            teleportRequestFilterApply("x".repeat(80)).length ==
+                TELEPORT_REQUEST_FILTER_MAX_LENGTH &&
+            teleportRequestFilterStatus("pyn", 3, 20) == "FILTER \"pyn\": 3 OF 20" &&
+            teleportRequestFilterStatus("", 20, 20) == ""
+    }
+    check("the teleport-request band rects sit in the free thirds clear of BACK, and the shared hit test gains no arm") {
+        val filter = TeleportRequestPanelLayout.filterButton
+        val prev = TeleportRequestPanelLayout.prevButton
+        val next = TeleportRequestPanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            TeleportRequestPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            TeleportRequestPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            TeleportRequestPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            TeleportRequestPanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            TeleportRequestPanelLayout.hitAt(0.5f, 0.8086f) == TeleportRequestPanelHit.Back &&
+            TeleportRequestPanelLayout.hitAt(0.5f, 0.12f) == TeleportRequestPanelHit.RequestRow(0) &&
+            TeleportRequestPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.TELEPORT_REQUEST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TELEPORT_REQUEST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_REQUEST_FILTER) == "FILTER"
+    }
+    check("a filtered teleport-request title carries matches of total, and NO MATCHES is not NO REQUESTS YET") {
+        val noMatches = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.LIST, requests = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val none = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(mode = TeleportRequestPanelMode.LIST), 1024, 512,
+        )
+        val pyn = TeleportRequestEntry(UUID(0, 2701), "Pyn", "hi")
+        val lit = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.LIST, requests = listOf(pyn),
+                filterQuery = "pyn", listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.LIST, requests = listOf(pyn),
+                listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        teleportRequestTitle(3, 0, 1, "pyn", 20) == "TELEPORT REQUESTS (3/20)" &&
+            teleportRequestTitle(0, 0, 1, "zzz", 20) == "TELEPORT REQUESTS (0/20)" &&
+            teleportRequestTitle(10, 1, 2, "pending", 20) == "TELEPORT REQUESTS (10/20) (2/2)" &&
+            teleportRequestTitle(20, 2, 3) == "TELEPORT REQUESTS (20) (3/3)" &&
+            teleportRequestTitle(0, 0, 1) == "TELEPORT REQUESTS" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered teleport-request paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            TeleportRequestEntry(
+                UUID(0, 2800L + i),
+                if (i % 2 == 0) "Pyn" else "Sen", "request $i",
+            )
+        }
+        val filtered = teleportRequestFilter(rows, "pyn")
+        filtered.size == 10 &&
+            teleportRequestPageCount(filtered) == 2 &&
+            teleportRequestPageCount(rows) == 3 &&
+            teleportRequestPageCount(emptyList()) == 1 &&
+            teleportRequestPageRows(filtered, 0).first().text == "request 2" &&
+            teleportRequestPageRows(filtered, 1).map { it.text } == listOf("request 20") &&
+            teleportRequestPageRows(filtered, 0).getOrNull(1)?.text == "request 4" &&
+            teleportRequestPageRows(rows, 2).map { it.text } == listOf("request 19", "request 20") &&
+            teleportRequestPageRows(filtered, 99).map { it.text } == listOf("request 20") &&
+            teleportRequestPageRows(emptyList(), 0).isEmpty() &&
+            teleportRequestPageDown(0, filtered.size) == 1 &&
+            teleportRequestPageDown(1, filtered.size) == 1 &&
+            teleportRequestPageUp(1) == 0 &&
+            teleportRequestPageUp(0) == 0
+    }
+    check("a filtered teleport-request row opens its own request, and answering drops it from a pending match") {
+        val pyn = TeleportRequestEntry(UUID(0, 2701), "Pyn", "hi there")
+        val sen = TeleportRequestEntry(UUID(0, 2702), "Sen", "squeak hello")
+        val rows = teleportRequestPageRows(
+            teleportRequestFilter(listOf(pyn, sen), "squeak"), 0,
+        )
+        val row = rows.single()
+        val detail = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.REQUEST, request = row,
+            ), 1024, 512,
+        )
+        val list = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.LIST, requests = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        val answered = row.copy(answer = TeleportRequestAnswerState.OFFERED)
+        row.fromId == sen.fromId &&
+            teleportRequestFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
+            teleportRequestFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
             !detail.contentEquals(list)
     }
 

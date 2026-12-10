@@ -54,6 +54,13 @@ import kotlin.math.max
  * no answer there is no button to tap, never a guess at
  * which way to flip.
  *
+ * Step 192 (docs/M6-SCRIPT-RESET.md) adds the reset:
+ * the RESET button at the left end of the same band,
+ * mirroring the toggle at the right — the editor chunk's
+ * second piece. It draws as soon as the script's object
+ * stands, before the running answer lands: a reset needs
+ * no known state, so there is nothing to guess at.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -73,6 +80,10 @@ import kotlin.math.max
  * script (M6 step 190), or null while no answer stands —
  * the script came from our inventory, or the reply has
  * not landed yet — and the panel draws no badge for it.
+ * [hasObject] is whether the script lives in an object
+ * (M6 step 192), or false for a script from our inventory
+ * — the panel draws the RESET button only while it stands,
+ * since no object runs an inventory script.
  */
 data class ScriptPanelState(
     val title: String = "SCRIPT",
@@ -84,9 +95,10 @@ data class ScriptPanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val runStatus: ScriptRunStatus? = null,
+    val hasObject: Boolean = false,
 )
 
-/** One hit of the script reader — PREV, NEXT, BACK, or the run toggle. The text itself is never a hit. */
+/** One hit of the script reader — PREV, NEXT, BACK, the run toggle, or the reset. The text itself is never a hit. */
 sealed interface ScriptPanelHit {
     /** PREV — one page back (a no-op on the first page). */
     object Prev : ScriptPanelHit
@@ -100,6 +112,16 @@ sealed interface ScriptPanelHit {
      * runs; with no answer there is no toggle to hit.
      */
     object RunToggle : ScriptPanelHit
+    /**
+     * The reset — RESET (M6 step 192). Live exactly
+     * while the script lives in an object; an inventory
+     * script has nothing to reset, so there is no button
+     * to hit. Unlike the toggle it needs no running
+     * answer: a reset restarts the script whatever state
+     * it is in, so the button is live before the answer
+     * lands too.
+     */
+    object RunReset : ScriptPanelHit
 }
 
 /**
@@ -113,6 +135,11 @@ sealed interface ScriptPanelHit {
  * answer for the open script (M6 step 191): the run
  * toggle is a hit only while an answer stands — with no
  * answer the button is not drawn, so it cannot be hit.
+ * [hasObject] is whether the script lives in an object
+ * (M6 step 192): the reset is a hit only while it stands
+ * — an inventory script has no RESET button to hit, and
+ * unlike the toggle it needs no answer, so it is a hit
+ * before the answer lands too.
  */
 object ScriptPanelLayout {
     /** PREV — left of BACK in the footer band, the form's button rect. */
@@ -129,6 +156,16 @@ object ScriptPanelLayout {
      * and of the footer below it.
      */
     val runToggleButton = PanelRect(0.7188f, 0.6406f, 0.2344f, 0.0625f)
+    /**
+     * The reset — RESET (M6 step 192): the PREV rect's
+     * width, in the badge band at the left end (y 0.6406,
+     * 32 px at 512), mirroring the toggle at the right —
+     * clear of the centred badge line beside it (the
+     * longest badge, "STOPPED (MONO)", spans u 0.418..
+     * 0.582 at 1024 wide), of the last text row above it,
+     * and of the footer below it.
+     */
+    val runResetButton = PanelRect(0.0469f, 0.6406f, 0.2344f, 0.0625f)
 
     /**
      * The reader hit at a click's UV, or null when the click
@@ -137,12 +174,18 @@ object ScriptPanelLayout {
      * overlap, so the order is only a guard. A non-finite
      * UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, runStatus: ScriptRunStatus? = null): ScriptPanelHit? {
+    fun hitAt(
+        u: Float,
+        v: Float,
+        runStatus: ScriptRunStatus? = null,
+        hasObject: Boolean = false,
+    ): ScriptPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return ScriptPanelHit.Back
         if (prevButton.contains(u, v)) return ScriptPanelHit.Prev
         if (nextButton.contains(u, v)) return ScriptPanelHit.Next
         if (runStatus != null && runToggleButton.contains(u, v)) return ScriptPanelHit.RunToggle
+        if (hasObject && runResetButton.contains(u, v)) return ScriptPanelHit.RunReset
         return null
     }
 }
@@ -302,6 +345,18 @@ fun renderScriptPanelPixels(
     val toggleLabel = scriptRunToggleLabel(state.runStatus)
     if (toggleLabel != null) {
         drawFooterButton(ScriptPanelLayout.runToggleButton, toggleLabel, false)
+    }
+
+    // The reset (M6 step 192): RESET at the left end of
+    // the same band, mirroring the toggle at the right —
+    // the footer's button shape, so it reads as a button.
+    // It draws as soon as the script's object stands,
+    // before the running answer lands: a reset needs no
+    // known state, so there is nothing to guess at. An
+    // inventory script draws no button at all — no object
+    // runs it, so there is nothing to reset.
+    if (state.hasObject) {
+        drawFooterButton(ScriptPanelLayout.runResetButton, "RESET", false)
     }
 
     // The status line, centred at the bottom — red when it is an error.

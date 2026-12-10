@@ -548,6 +548,7 @@ import app.linkpoint.quest.xr.scriptPageLabel
 import app.linkpoint.quest.xr.scriptPageRows
 import app.linkpoint.quest.xr.scriptPageUp
 import app.linkpoint.quest.xr.scriptRunBadge
+import app.linkpoint.quest.xr.scriptResetAvailable
 import app.linkpoint.quest.xr.scriptRunToggleLabel
 import app.linkpoint.quest.xr.scriptRunToggleTarget
 import app.linkpoint.quest.xr.scriptTitle
@@ -44354,6 +44355,92 @@ fun main(args: Array<String>) {
             1024, 512,
         )
         formCount(pixels, 1024, 736, 327, 240, 32, 45, 212, 191) == 0
+    }
+
+    // --- 246. M6, reset a script from the reader,
+    // step 192 (docs/M6-SCRIPT-RESET.md): the step-191
+    // doc's named editor chunk, second piece — the badge
+    // said whether the script runs and the toggle flipped
+    // it, and now the wearer can restart it: a RESET button
+    // at the left end of the badge band, mirroring the
+    // toggle at the right (ScriptReset, Low 246, reliable).
+    // A reset needs no known running state, so the button
+    // draws as soon as the script's object stands, before
+    // the running answer lands — and an inventory script
+    // draws none at all, since no object runs it. There is
+    // no reply to a reset: the re-asked running answer is
+    // the confirmation, never the send. The wire rides the
+    // vendored trunk seam (the builder was already there);
+    // the button, the send and the status are new shell
+    // work, so no SEAM entry is owed. The activity wiring
+    // (the reset helper, the dispatch arm, the reply
+    // clearing the pending status) is covered by the
+    // Android compile, not the harness — the harness owns
+    // the wire, the availability, the hit, and the pixels.
+    check("scriptReset sends a reliable ScriptReset with agent, session, object and item") {
+        val msg = Messages.scriptReset(runAgent, runSession, runObject, runItem)
+        val r = WireReader(msg.body)
+        msg.id == Msg.ScriptReset && msg.reliable && msg.body.size == 64 &&
+            r.uuid() == runAgent && r.uuid() == runSession &&
+            r.uuid() == runObject && r.uuid() == runItem
+    }
+    check("ScriptReset is Low 246") {
+        Msg.ScriptReset == (0xFFFF0000L or 246).toInt()
+    }
+    check("a reset is available exactly while the script lives in an object") {
+        !scriptResetAvailable(null) && scriptResetAvailable(runObject)
+    }
+    check("the reset hits at its centre while an object stands, with or without an answer, and never without one") {
+        val reset = ScriptPanelLayout.runResetButton
+        val ru = reset.x + reset.w / 2f
+        val rv = reset.y + reset.h / 2f
+        ScriptPanelLayout.hitAt(ru, rv, ScriptRunStatus(runObject, runItem, true, false), true) == ScriptPanelHit.RunReset &&
+            ScriptPanelLayout.hitAt(ru, rv, null, true) == ScriptPanelHit.RunReset &&
+            ScriptPanelLayout.hitAt(ru, rv, ScriptRunStatus(runObject, runItem, true, false), false) == null &&
+            ScriptPanelLayout.hitAt(ru, rv, null, false) == null &&
+            ScriptPanelLayout.hitAt(Float.NaN, rv, null, true) == null
+    }
+    check("the reader draws the teal reset button at the left end of the badge band while an object stands and an answer stands") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, true, false),
+                hasObject = true,
+            ),
+            1024, 512,
+        )
+        // The reset rect: x 48..288, y 327..359 at
+        // 1024x512; teal BUTTON_FILL (45, 212, 191).
+        formCount(pixels, 1024, 48, 327, 240, 32, 45, 212, 191) > 0
+    }
+    check("the reader draws the reset button while an object stands even before the running answer lands") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(title = "Greeter", text = "default", hasObject = true),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 48, 327, 240, 32, 45, 212, 191) > 0
+    }
+    check("the reader draws no reset button for an inventory script") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, true, false),
+            ),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 48, 327, 240, 32, 45, 212, 191) == 0
+    }
+    check("the reader draws the reset and the toggle together while an object stands and an answer stands") {
+        val pixels = renderScriptPanelPixels(
+            ScriptPanelState(
+                title = "Greeter", text = "default",
+                runStatus = ScriptRunStatus(runObject, runItem, false, false),
+                hasObject = true,
+            ),
+            1024, 512,
+        )
+        formCount(pixels, 1024, 48, 327, 240, 32, 45, 212, 191) > 0 &&
+            formCount(pixels, 1024, 736, 327, 240, 32, 45, 212, 191) > 0
     }
 
     println()

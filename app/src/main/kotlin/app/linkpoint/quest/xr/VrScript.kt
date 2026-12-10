@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.ScriptRunStatus
+import java.util.UUID
 
 /**
  * M6 parity, step 177 — read an LSL script from the
@@ -39,6 +40,16 @@ import app.linkpoint.core.model.ScriptRunStatus
  * vendored `SetScriptRunning` (Low 244). No answer, no
  * toggle: unknown is never guessed at, so the button
  * draws only once the grid has answered.
+ *
+ * Step 192 (docs/M6-SCRIPT-RESET.md) adds the reset:
+ * [scriptResetAvailable] says whether the open script
+ * lives in an object — the only scripts that can be
+ * reset, since no object runs an inventory script — and
+ * the RESET button rides the vendored `ScriptReset`
+ * (Low 246). A reset needs no known running state, so
+ * the button draws as soon as the object stands, before
+ * the running answer lands; the re-asked running answer
+ * is the confirmation, never the send.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -98,6 +109,19 @@ fun scriptRunToggleTarget(status: ScriptRunStatus?): Boolean? {
     if (status == null) return null
     return !status.running
 }
+
+/**
+ * Whether the open script can be reset (M6 step 192 —
+ * docs/M6-SCRIPT-RESET.md): true exactly when the script
+ * lives in an object — [objectId] stands. An inventory
+ * script has no object running it, so there is nothing to
+ * reset, and the reader draws no RESET button for it. A
+ * reset needs no known running state — unlike the toggle,
+ * which must know which way to flip — so the button draws
+ * as soon as the object stands, before the running answer
+ * lands.
+ */
+fun scriptResetAvailable(objectId: UUID?): Boolean = objectId != null
 
 /** How many wrapped lines one script page holds — the list's nine rows. */
 const val SCRIPT_PAGE_LINES: Int = 9

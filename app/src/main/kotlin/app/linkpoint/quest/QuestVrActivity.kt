@@ -308,6 +308,7 @@ import app.linkpoint.quest.xr.scriptPageCount
 import app.linkpoint.quest.xr.scriptPageDown
 import app.linkpoint.quest.xr.scriptPageRows
 import app.linkpoint.quest.xr.scriptPageUp
+import app.linkpoint.quest.xr.scriptResetAvailable
 import app.linkpoint.quest.xr.scriptRunToggleTarget
 import app.linkpoint.quest.xr.TexturePreviewPanelHit
 import app.linkpoint.quest.xr.TexturePreviewPanelLayout
@@ -8271,6 +8272,7 @@ class QuestVrActivity : Activity() {
                 status = scriptStatus,
                 statusError = scriptStatusError,
                 runStatus = scriptRunStatus,
+                hasObject = scriptResetAvailable(scriptObjectId),
             )
             val cached = lastScriptPixels
             if (cached != null && lastScriptState == state) return cached
@@ -10056,8 +10058,9 @@ class QuestVrActivity : Activity() {
             // never counts lines the draw wraps differently.
             // A tap on the text itself is no hit, never a
             // page turn: the reader's hit test claims only
-            // the footer and the run toggle (M6 step 191).
-            when (val hit = ScriptPanelLayout.hitAt(click.u, click.v, scriptRunStatus)) {
+            // the footer and the run toggle (M6 step 191)
+            // and the reset (M6 step 192).
+            when (val hit = ScriptPanelLayout.hitAt(click.u, click.v, scriptRunStatus, scriptResetAvailable(scriptObjectId))) {
                 null -> return
                 ScriptPanelHit.Prev -> {
                     scriptPage = scriptPageUp(scriptPage)
@@ -10074,6 +10077,9 @@ class QuestVrActivity : Activity() {
                 }
                 ScriptPanelHit.RunToggle -> {
                     toggleScriptRunning()
+                }
+                ScriptPanelHit.RunReset -> {
+                    resetScript()
                 }
                 ScriptPanelHit.Back -> {
                     scriptOpen = false
@@ -16058,14 +16064,15 @@ class QuestVrActivity : Activity() {
             scriptRunStatus = ScriptRunStatus(
                 reply.objectId, reply.itemId, reply.running, reply.mono,
             )
-            // The reply confirms a toggle (M6 step 191):
-            // the "STARTING..." / "STOPPING..." line the
-            // send wrote clears when the answer lands. A
+            // The reply confirms a toggle (M6 step 191) or
+            // a reset (M6 step 192): the "STARTING..." /
+            // "STOPPING..." / "RESETTING..." line the send
+            // wrote clears when the answer lands. A
             // fetch's own line ("COULD NOT LOAD" and the
             // rest) is never cleared here — the running
             // answer is independent of the source, so a
             // late reply must not wipe the fetch's miss.
-            if (scriptStatus == "STARTING..." || scriptStatus == "STOPPING...") {
+            if (scriptStatus == "STARTING..." || scriptStatus == "STOPPING..." || scriptStatus == "RESETTING...") {
                 scriptStatus = ""
                 scriptStatusError = false
             }
@@ -20525,6 +20532,50 @@ class QuestVrActivity : Activity() {
         }
         scriptStatus = if (target) "STARTING..." else "STOPPING..."
         scriptStatusError = false
+    }
+
+    /**
+     * Reset the script the reader has open (M6 step 192 —
+     * docs/M6-SCRIPT-RESET.md): the reset restarts the
+     * script from its beginning, over the region connect's
+     * `resetScript` — a reliable `ScriptReset` (Low 246).
+     * Nothing is sent with no script open or no object (an
+     * inventory script has nothing to reset), and unlike
+     * the toggle no running answer is needed: a reset
+     * restarts the script whatever state it is in, so the
+     * button is live before the answer lands too. A failed
+     * send reads "NOT CONNECTED" on the reader's status
+     * line. On a successful send the status reads
+     * "RESETTING..." until the re-asked running answer
+     * lands on the `onScriptRunning` listener and clears
+     * it — the reply is the confirmation, never the send,
+     * and the badge follows the grid's fresh answer. A tap
+     * before the reply lands re-sends the reset — the
+     * script is already restarting, so a double-tap can
+     * never flip-flop it.
+     */
+    private fun resetScript() {
+        val item = scriptItem ?: return
+        val objectId = scriptObjectId ?: return
+        val rc = regionConnect ?: run {
+            scriptStatus = "NOT CONNECTED"
+            scriptStatusError = true
+            return
+        }
+        if (!rc.resetScript(objectId, item.id)) {
+            scriptStatus = "NOT CONNECTED"
+            scriptStatusError = true
+            return
+        }
+        scriptStatus = "RESETTING..."
+        scriptStatusError = false
+        // The re-ask (M6 step 190): a reset carries no
+        // reply of its own, so the fresh running answer is
+        // the confirmation — best-effort, the mute seed's
+        // rule; a failed re-ask leaves the status reading
+        // "RESETTING..." until the wearer reopens the
+        // script, which re-asks.
+        rc.requestScriptRunning(objectId, item.id)
     }
 
     /**

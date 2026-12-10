@@ -5434,6 +5434,29 @@ class RegionConnect(
     }
 
     /**
+     * Reset one script inside an object (M6 step 192 —
+     * docs/M6-SCRIPT-RESET.md): a reliable `ScriptReset`
+     * (Low 246) carrying our agent + session ids and the
+     * object's + the script's ids. There is no reply to a
+     * reset — the simulator restarts the script and the
+     * caller re-asks `GetScriptRunning` for the fresh
+     * answer, which lands on the [onScriptRunning]
+     * listener. Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit. A failed send
+     * reads as no change, never as the reset having taken.
+     */
+    fun resetScript(objectId: UUID, itemId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.scriptReset(
+                agentId(), sessionId(), objectId, itemId,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Deliver one [TaskInventoryFetchResult]: send its
      * outgoings on the circuit, and when it carries a
      * list, hand it to the listener keyed by the object

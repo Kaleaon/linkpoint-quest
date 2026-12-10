@@ -115,16 +115,12 @@ UNVERIFIED-ON-DEVICE until a real Quest runs
 it.
 
 Next: the move-folder picker now filters and
-pages. The remaining unfiltered paging pickers
-all share the move-folder shape: the
-copy-folder picker (step 44) is next — nine
-rows a page, PREV / BACK / NEXT footer, band
-y 0.6641 wholly free — narrowing by the
-displayed folder label; it can ride the same
-`showFilter` gate (its own query, draft and hit
-wrapper, or a generalised one) with the task
+pages. (Step 227 took the copy-folder picker
+named here — docs/M6-COPY-FOLDER-FILTER.md —
+riding the same `showFilter` gate with its own
+query, draft and hit wrapper, the task
 move/copy, notice-attachment and picture modes
-staying exact. The notice-attachment and
+staying exact.) The notice-attachment and
 picture pickers navigate into folders (a
 sub-visit), so their query-stands reasoning
 differs and wants surveying first. Still owed:

@@ -66,8 +66,8 @@ owed: `Messages.moveTaskInventory` landed at step 199.
 
 ## What is NOT here
 
-- Deleting a contents item outright: no arm removes an item
-  from the object without taking it into inventory.
+- Deleting a contents item outright landed as step 203
+  (docs/M6-TASK-DELETE.md).
 - The contents list does not drop the moved row on send:
   the grid sends no acknowledgement, so the row stands
   until the reopen refresh — removing it locally would
@@ -91,5 +91,7 @@ the armed render differing from unarmed; and the wire
 `MoveTaskInventory`). UNVERIFIED-ON-DEVICE until a real
 Quest runs it.
 
-Next: unlisted — the next genuinely workable M6 piece is
-the next run's call. Still owed: first run on a Quest.
+Next: deleting a contents item outright landed as step
+203 (docs/M6-TASK-DELETE.md); unlisted otherwise — the
+next genuinely workable M6 piece is the next run's call.
+Still owed: first run on a Quest.

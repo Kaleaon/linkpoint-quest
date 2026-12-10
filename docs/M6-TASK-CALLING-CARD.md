@@ -89,5 +89,6 @@ OK", all four section-251 PASS lines in the output.
 
 ## Next
 
-Unlisted — the next genuinely workable M6 piece is the
-next run's call.
+A snapshot in the contents previews as step 198
+(docs/M6-TASK-SNAPSHOT-PREVIEW.md); the next genuinely
+workable M6 piece is the next run's call.

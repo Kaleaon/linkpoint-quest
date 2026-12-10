@@ -1,5 +1,12 @@
 package app.linkpoint.quest.tools
 
+import app.linkpoint.core.audio.Listener
+import app.linkpoint.core.audio.OggInfo
+import app.linkpoint.core.audio.SoundAssets
+import app.linkpoint.core.audio.SoundBackend
+import app.linkpoint.core.audio.SoundEvent
+import app.linkpoint.core.audio.SoundFetcher
+import app.linkpoint.core.audio.SoundScene
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.RegionEnvironment
 import app.linkpoint.core.image.TextureData
@@ -49,6 +56,7 @@ import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.SculptInfo
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.scene.TextureEntry
+import app.linkpoint.core.scene.SceneStore
 import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.ArmIkSolver
 import app.linkpoint.core.tracking.AvatarKinematics
@@ -906,6 +914,12 @@ import app.linkpoint.quest.xr.TexturePreviewPanelState
 import app.linkpoint.quest.xr.isTextureItem
 import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
 import app.linkpoint.quest.xr.texturePreviewFit
+import app.linkpoint.quest.xr.SOUND_ASSET_TYPE
+import app.linkpoint.quest.xr.SOUND_PREVIEW_CHANNEL
+import app.linkpoint.quest.xr.SoundPreviewPhase
+import app.linkpoint.quest.xr.SoundPreviewState
+import app.linkpoint.quest.xr.SoundPreviewTap
+import app.linkpoint.quest.xr.isSoundItem
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
 import app.linkpoint.quest.xr.TYPING_RESEND_INTERVAL_MS
 import app.linkpoint.quest.xr.TypingSendAction
@@ -42365,6 +42379,375 @@ fun main(args: Array<String>) {
             formCount(pixels, 1024, x, y, w, h, 24, 90, 84) == 0
     }
 
+    // A minimal valid Ogg Vorbis file (M6 step 181): one
+    // page, one 30-byte segment carrying the Vorbis
+    // identification header — channels / sample rate /
+    // nominal bitrate at their spec offsets, the granule
+    // position on the page giving the length. OggInfo
+    // parses it without decoding anything.
+    fun oggFixture(
+        channels: Int = 1,
+        rate: Int = 44100,
+        granule: Long = 44100L,
+        nominal: Int = 128000,
+    ): ByteArray {
+        val b = ByteArray(58)
+        b[0] = 'O'.code.toByte()
+        b[1] = 'g'.code.toByte()
+        b[2] = 'g'.code.toByte()
+        b[3] = 'S'.code.toByte()
+        b[4] = 0
+        b[5] = 2
+        for (i in 0 until 8) b[6 + i] = ((granule ushr (8 * i)) and 0xFFL).toByte()
+        b[14] = 1
+        b[26] = 1
+        b[27] = 30
+        val at = 28
+        b[at] = 1
+        "vorbis".toByteArray(Charsets.ISO_8859_1).copyInto(b, at + 1)
+        b[at + 11] = channels.toByte()
+        for (i in 0 until 4) b[at + 12 + i] = ((rate ushr (8 * i)) and 0xFF).toByte()
+        for (i in 0 until 4) b[at + 20 + i] = ((nominal ushr (8 * i)) and 0xFF).toByte()
+        b[at + 29] = 1
+        return b
+    }
+
+    // --- 235. M6, play a sound from the inventory view,
+    // step 181 (docs/M6-SOUND-PREVIEW.md): a tap on a
+    // sound row plays the sound once, flat, instead of
+    // answering "NOT WEARABLE" — the one inventory kind
+    // the wear branches never claimed after the texture,
+    // and the step-180 doc's named gap. The bytes arrive
+    // over the region's ViewerAsset capability through the
+    // trunk's SoundFetcher (Ogg Vorbis, checked) and play
+    // through the flat viewer's SoundPool backend, ported
+    // field-for-field apart from its package. A tap on the
+    // sound already playing stops it; a tap on another
+    // sound re-targets; the world sounds are not here —
+    // the trunk's SoundScene is vendored with this step,
+    // blob-pinned, but nothing drives it yet.
+    check("seam SoundFetcher blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/SoundFetcher.kt").readBytes()
+        gitBlobSha(bytes) == "b99d6e73f6f66d9c666e70826e690c5b01b0cc68"
+    }
+    check("seam OggInfo blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/OggInfo.kt").readBytes()
+        gitBlobSha(bytes) == "5fa1abbd6deceeda1d09b656afe308f9ffeddf85"
+    }
+    check("seam SoundScene blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/SoundScene.kt").readBytes()
+        gitBlobSha(bytes) == "f988f4cf615a2d240b5c9833ea8024efc2c313cc"
+    }
+    check("seam SpatialAudio blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/SpatialAudio.kt").readBytes()
+        gitBlobSha(bytes) == "4159106ade819ef0a3a3f6e3a4f2cc3ee4492464"
+    }
+    check("seam SoundEvents blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/SoundEvents.kt").readBytes()
+        gitBlobSha(bytes) == "4da02a8e830c047263b1f91813675122a06a5bfb"
+    }
+    check("sound backend port blob sha") {
+        val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/AndroidSoundBackend.kt").readBytes()
+        gitBlobSha(bytes) == "fe6280bf4afd7880660f15b43f70d4e6bfcd0682"
+    }
+    check("a sound row is a sound and a texture / notecard / script / landmark / card row is not") {
+        val sound = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        val texture = InventoryItem(lmTexture, lmFolder, "A texture", 0, 0, "", null)
+        val note = InventoryItem(
+            UUID.fromString("44444444-4444-4444-4444-444444444444"),
+            lmFolder, "Card", 7, 7, "", null,
+        )
+        val script = InventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"),
+            lmFolder, "Greeter", 10, 0, "",
+            UUID.fromString("66666666-6666-6666-6666-666666666666"),
+        )
+        val landmark = InventoryItem(lmHome, lmFolder, "Home", 3, 3, "", null)
+        val card = InventoryItem(
+            UUID.fromString("99999999-9999-9999-9999-999999999999"),
+            lmFolder, "Pyn", 2, 2, "", profilePeerId,
+        )
+        SOUND_ASSET_TYPE == 1 && isSoundItem(sound) &&
+            !isSoundItem(texture) && !isSoundItem(note) &&
+            !isSoundItem(script) && !isSoundItem(landmark) &&
+            !isSoundItem(card)
+    }
+    check("the trunk's own label table agrees asset type 1 is a sound") {
+        PendingOffer.assetTypeLabelFor(SOUND_ASSET_TYPE) == "Sound" &&
+            PendingOffer.assetTypeLabelFor(0) == "Texture"
+    }
+    check("the folder never decides: a misfiled sound plays, a misfiled non-sound never does") {
+        val elsewhere = UUID.fromString("88888888-8888-8888-8888-888888888888")
+        val misfiled = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            elsewhere, "A sound", 1, 1, "", null,
+        )
+        val wrongKind = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            elsewhere, "Chair", 6, 6, "", null,
+        )
+        isSoundItem(misfiled) && !isSoundItem(wrongKind)
+    }
+    check("a tap on a sound starts it from idle, and a tap on a non-sound is ignored") {
+        val sound = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        val chair = InventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"),
+            lmFolder, "Chair", 6, 6, "", null,
+        )
+        SoundPreviewState.IDLE.tap(sound) == SoundPreviewTap.Start(sound) &&
+            SoundPreviewState.IDLE.tap(chair) == SoundPreviewTap.Ignore
+    }
+    check("a tap on the sound already playing stops it") {
+        val sound = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        val playing = SoundPreviewState(sound.id, sound.name, SoundPreviewPhase.PLAYING)
+        playing.tap(sound) == SoundPreviewTap.Stop
+    }
+    check("a tap on a different sound while one plays or loads starts the new one") {
+        val first = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "First", 1, 1, "", null,
+        )
+        val second = InventoryItem(
+            UUID.fromString("23232323-2323-2323-2323-232323232323"),
+            lmFolder, "Second", 1, 1, "", null,
+        )
+        val playing = SoundPreviewState(first.id, first.name, SoundPreviewPhase.PLAYING)
+        val loading = SoundPreviewState(first.id, first.name, SoundPreviewPhase.LOADING)
+        playing.tap(second) == SoundPreviewTap.Start(second) &&
+            loading.tap(second) == SoundPreviewTap.Start(second)
+    }
+    check("a re-tap after a failure retries the fetch") {
+        val sound = InventoryItem(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            lmFolder, "A sound", 1, 1, "", null,
+        )
+        val failed = SoundPreviewState(sound.id, sound.name, SoundPreviewPhase.FAILED)
+        failed.tap(sound) == SoundPreviewTap.Start(sound)
+    }
+    check("ready moves LOADING to PLAYING and leaves other phases alone") {
+        val loading = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.LOADING,
+        )
+        val idle = SoundPreviewState.IDLE
+        loading.withReady().phase == SoundPreviewPhase.PLAYING &&
+            loading.withReady().itemId == loading.itemId &&
+            idle.withReady() == idle
+    }
+    check("failed moves LOADING to FAILED and leaves PLAYING alone") {
+        val loading = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.LOADING,
+        )
+        val playing = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.PLAYING,
+        )
+        loading.withFailed().phase == SoundPreviewPhase.FAILED &&
+            playing.withFailed() == playing
+    }
+    check("finished clears a PLAYING preview and leaves a LOADING one alone; stopped clears any phase") {
+        val playing = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.PLAYING,
+        )
+        val loading = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.LOADING,
+        )
+        val failed = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.FAILED,
+        )
+        playing.withFinished() == SoundPreviewState.IDLE &&
+            loading.withFinished() == loading &&
+            failed.withStopped() == SoundPreviewState.IDLE &&
+            playing.withStopped() == SoundPreviewState.IDLE
+    }
+    check("the status line names the sound while playing, LOADING... while loading, COULD NOT LOAD when failed") {
+        val playing = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.PLAYING,
+        )
+        val loading = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.LOADING,
+        )
+        val failed = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "A sound", SoundPreviewPhase.FAILED,
+        )
+        playing.statusLine() == "PLAYING A sound" &&
+            loading.statusLine() == "LOADING..." &&
+            failed.statusLine() == "COULD NOT LOAD" &&
+            SoundPreviewState.IDLE.statusLine() == ""
+    }
+    check("a blank sound name reads Sound, never a blank status") {
+        val playing = SoundPreviewState(
+            UUID.fromString("12121212-1212-1212-1212-121212121212"),
+            "", SoundPreviewPhase.PLAYING,
+        )
+        playing.statusLine() == "PLAYING Sound"
+    }
+    check("the preview rides channel 0, below the scene's channels") {
+        SOUND_PREVIEW_CHANNEL == 0
+    }
+    check("OggInfo parses the minimal Vorbis header and reads its length") {
+        val info = OggInfo.parse(oggFixture())
+        info.channels == 1 && info.sampleRate == 44100 &&
+            info.totalSamples == 44100L && info.durationMs == 1000L &&
+            info.nominalBitrate == 128000
+    }
+    check("OggInfo refuses a non-Ogg file") {
+        val wav = "RIFF----WAVEfmt ".toByteArray(Charsets.ISO_8859_1) + ByteArray(48)
+        val refused = try {
+            OggInfo.parse(wav)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        refused
+    }
+    check("OggInfo refuses a truncated header") {
+        val cut = oggFixture().copyOf(40)
+        val refused = try {
+            OggInfo.parse(cut)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        }
+        refused
+    }
+    check("OggInfo reads a stereo 48 kHz header") {
+        val info = OggInfo.parse(oggFixture(channels = 2, rate = 48000, granule = 96000L))
+        info.channels == 2 && info.sampleRate == 48000 &&
+            info.totalSamples == 96000L && info.durationMs == 2000L
+    }
+    check("the sound fetch asks ViewerAsset with sound_id and Accept application/ogg, and the bytes land ready") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val bytes = oggFixture()
+        val http = FakeSoundHttp(HttpResponse(200, bytes))
+        val scope = connectScope()
+        val fetcher = SoundFetcher(http, scope, { "http://127.0.0.1:9000/viewer-asset" })
+        fetcher.request(soundId)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.peek(soundId) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val sound = fetcher.peek(soundId)
+        val ok = sound != null && sound.bytes.contentEquals(bytes) &&
+            sound.info.durationMs == 1000L &&
+            http.soundCalls == 1 &&
+            http.lastSoundUrl?.contains("sound_id=$soundId") == true &&
+            http.lastSoundHeaders?.get("Accept") == "application/ogg"
+        scope.cancel()
+        ok
+    }
+    check("a second request for the same sound sends no second GET") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val http = FakeSoundHttp(HttpResponse(200, oggFixture()))
+        val scope = connectScope()
+        val fetcher = SoundFetcher(http, scope, { "http://127.0.0.1:9000/viewer-asset" })
+        fetcher.request(soundId)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.peek(soundId) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        fetcher.request(soundId)
+        runBlocking { kotlinx.coroutines.delay(100) }
+        val ok = http.soundCalls == 1 && fetcher.peek(soundId) != null
+        scope.cancel()
+        ok
+    }
+    check("a 404 answer is a failure, never a sound") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val http = FakeSoundHttp(HttpResponse(404, byteArrayOf()))
+        val scope = connectScope()
+        val fetcher = SoundFetcher(http, scope, { "http://127.0.0.1:9000/viewer-asset" })
+        fetcher.request(soundId)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.failure(soundId) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = fetcher.peek(soundId) == null && fetcher.failure(soundId) != null
+        scope.cancel()
+        ok
+    }
+    check("an over-large sound fails instead of caching") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val http = FakeSoundHttp(HttpResponse(200, oggFixture()))
+        val scope = connectScope()
+        val fetcher = SoundFetcher(http, scope, { "http://127.0.0.1:9000/viewer-asset" }, maxBytesPerSound = 10)
+        fetcher.request(soundId)
+        runBlocking {
+            for (i in 0 until 120) {
+                if (fetcher.failure(soundId) != null) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val ok = fetcher.peek(soundId) == null && fetcher.failure(soundId) != null
+        scope.cancel()
+        ok
+    }
+    check("the vendored scene asks for an unready one-shot and plays it once ready") {
+        val soundId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val played = ArrayList<Triple<Int, UUID, Boolean>>()
+        val backend = object : SoundBackend {
+            override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {
+                played += Triple(channel, soundId, loop)
+            }
+            override fun setVolume(channel: Int, left: Float, right: Float) {}
+            override fun stop(channel: Int) {}
+        }
+        val requested = ArrayList<UUID>()
+        var ready = false
+        val assets = object : SoundAssets {
+            override fun request(soundId: UUID) { requested += soundId }
+            override fun isReady(soundId: UUID): Boolean = ready
+        }
+        val scene = SoundScene(backend, assets)
+        val listener = Listener.atYaw(Vec3(0f, 0f, 0f), 0f)
+        scene.onEvent(
+            SoundEvent.Trigger(
+                soundId,
+                UUID.fromString("33333333-3333-3333-3333-333333333333"),
+                UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                Vec3(0f, 0f, 0f), 1f,
+            ),
+        )
+        // The event asks for the sound at once, and the tick
+        // re-asks while it is not ready — the request is
+        // cheap to call repeatedly, and nothing plays until
+        // the bytes are there.
+        val requestedAtEvent = requested.toList()
+        scene.tick(listener, SceneStore())
+        val asked = requestedAtEvent == listOf(soundId) &&
+            requested.all { it == soundId } && played.isEmpty() &&
+            scene.activeChannels == 0
+        ready = true
+        scene.tick(listener, SceneStore())
+        val playedOnce = played.size == 1 && played[0] == Triple(1, soundId, false) &&
+            scene.activeChannels == 1
+        scene.onChannelFinished(1)
+        val freed = scene.activeChannels == 0
+        asked && playedOnce && freed
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")
@@ -42664,6 +43047,34 @@ private class FakeTextureHttp(var textureResponse: HttpResponse) : Http {
         headers: Map<String, String>,
         timeoutMs: Int,
     ): HttpResponse = throw UnsupportedOperationException("FakeTextureHttp only speaks GET (texture)")
+}
+
+/**
+ * [Http] fake for the sound checks (M6 step 181): one canned
+ * response for any GET, with the requests recorded — the
+ * texture fake's shape, so a dedup check can prove the
+ * fetcher asked once and a header check can prove it asked
+ * for `application/ogg`.
+ */
+private class FakeSoundHttp(var soundResponse: HttpResponse) : Http {
+    var soundCalls = 0
+    var lastSoundUrl: String? = null
+    var lastSoundHeaders: Map<String, String>? = null
+
+    override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int): HttpResponse {
+        soundCalls++
+        lastSoundUrl = url
+        lastSoundHeaders = headers
+        return soundResponse
+    }
+
+    override suspend fun post(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): HttpResponse = throw UnsupportedOperationException("FakeSoundHttp only speaks GET (sound)")
 }
 
 private class GatedTextureHttp(

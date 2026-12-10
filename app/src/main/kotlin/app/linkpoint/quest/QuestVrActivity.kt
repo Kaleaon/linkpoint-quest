@@ -16,6 +16,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.linkpoint.core.audio.SoundFetcher
 import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.DirEventResult
@@ -51,6 +52,7 @@ import app.linkpoint.quest.login.TrunkCoreLogin
 import app.linkpoint.quest.login.loadQuestMfaHash
 import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
+import app.linkpoint.quest.audio.AndroidSoundBackend
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentEngineFactory
@@ -292,6 +294,11 @@ import app.linkpoint.quest.xr.TexturePreviewPanelHit
 import app.linkpoint.quest.xr.TexturePreviewPanelLayout
 import app.linkpoint.quest.xr.TexturePreviewPanelState
 import app.linkpoint.quest.xr.isTextureItem
+import app.linkpoint.quest.xr.SOUND_PREVIEW_CHANNEL
+import app.linkpoint.quest.xr.SoundPreviewPhase
+import app.linkpoint.quest.xr.SoundPreviewState
+import app.linkpoint.quest.xr.SoundPreviewTap
+import app.linkpoint.quest.xr.isSoundItem
 import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendListPanelHit
@@ -3903,6 +3910,23 @@ class QuestVrActivity : Activity() {
     private var lastTexturePreviewState: TexturePreviewPanelState? = null
 
     /**
+     * The sound preview's state (M6 step 181 — docs/M6-SOUND-PREVIEW.md):
+     * the sound a tap on an inventory row is playing, or
+     * loading, or failed — one volatile swap of the
+     * immutable model, so the loop thread (the tap, the
+     * pixels provider's tick) and the main thread (the
+     * backend's onFinished callback) share it without a
+     * lock. The preview has no panel of its own: its
+     * status line rides the inventory view's
+     * [inventoryStatus], which stays loop-thread only —
+     * the callback flips only this state, and the tick
+     * clears the line the next frame.
+     */
+    @Volatile
+    var soundPreview: SoundPreviewState = SoundPreviewState.IDLE
+        private set
+
+    /**
      * Whether the panel shows the inventory view instead of
      * the chat view (M6 step 14 — docs/M6-INVENTORY.md) — one
      * folder's entries, or the root when [inventoryFolderId]
@@ -5421,6 +5445,50 @@ class QuestVrActivity : Activity() {
     private val regionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
+     * The sound fetcher's HTTP client (M6 step 181): the
+     * fetcher is the activity's, not the region connect's
+     * — it lives across connects, reading the live
+     * region's ViewerAsset capability through its
+     * supplier, the flat viewer's SoundController shape
+     * (one fetcher, the capability changing per region).
+     */
+    private val soundHttp = UrlConnectionHttp()
+
+    /**
+     * The sound fetcher (M6 step 181): the trunk's
+     * SoundFetcher over the region's ViewerAsset
+     * capability (`?sound_id=`), Ogg Vorbis checked,
+     * size-limited LRU cache. Created once, on the
+     * region scope — a request that outlives the
+     * activity dies with it in onDestroy.
+     */
+    private val soundFetcher = SoundFetcher(soundHttp, regionScope, { regionConnect?.viewerAssetCapability })
+
+    /**
+     * The SoundPool backend (M6 step 181): created lazily
+     * on the first preview, so a wearer who never taps a
+     * sound never opens a SoundPool — released in
+     * onDestroy. Its onFinished flips only the volatile
+     * preview state: the callback fires on the main
+     * thread, and the inventory status line stays
+     * loop-thread only, cleared by the tick.
+     */
+    private var soundBackend: AndroidSoundBackend? = null
+
+    private fun soundBackend(): AndroidSoundBackend {
+        val existing = soundBackend
+        if (existing != null) return existing
+        val created = AndroidSoundBackend(this, soundFetcher)
+        created.onFinished = { channel ->
+            if (channel == SOUND_PREVIEW_CHANNEL && soundPreview.isPlaying) {
+                soundPreview = soundPreview.withFinished()
+            }
+        }
+        soundBackend = created
+        return created
+    }
+
+    /**
      * The Filament stereo renderer (M2 renderer step): created on
      * Enter VR after the swapchains, destroyed on Exit VR. Null
      * outside a VR session. The renderer owns its Vulkan engine
@@ -5608,6 +5676,12 @@ class QuestVrActivity : Activity() {
     override fun onDestroy() {
         // The circuit must not outlive the activity: stop the
         // loops, close the socket, drop the scope.
+        // The sound preview goes with it too (M6, step 181):
+        // the backend's SoundPool is released, so no preview
+        // outlives the activity — and the fetcher's in-flight
+        // requests die with the scope below.
+        soundBackend?.release()
+        soundBackend = null
         regionConnect?.disconnect()
         regionScope.cancel()
         super.onDestroy()
@@ -5706,6 +5780,55 @@ class QuestVrActivity : Activity() {
             } else {
                 null
             }
+        }
+        // The sound preview's fetch tick (M6 step 181):
+        // request once (the fetcher dedups), peek each
+        // frame, so the sound starts the frame its bytes
+        // decode. The tick rides the top of the provider,
+        // not the inventory branch — the preview has no
+        // panel of its own, so its tick must run whichever
+        // sub-view is up (a notecard reader opened while
+        // the sound loads must not strand it LOADING).
+        // The finished line clears here too: the backend's
+        // onFinished fires on the main thread, so it flips
+        // only the volatile state, and the loop thread
+        // clears the line the next frame — the status line
+        // stays loop-thread only.
+        if (soundPreview.isLoading) {
+            val previewId = soundPreview.itemId
+            if (previewId == null) {
+                soundPreview = soundPreview.withFailed()
+                inventoryStatus = soundPreview.statusLine()
+                inventoryStatusError = true
+            } else {
+                soundFetcher.request(previewId)
+                val sound = soundFetcher.peek(previewId)
+                if (sound != null) {
+                    // Stop first, the playSound rule: the
+                    // preview rides one channel, and a play
+                    // over a channel whose one-shot finish is
+                    // still scheduled would let the stale
+                    // finish drop the new sound.
+                    soundBackend().stop(SOUND_PREVIEW_CHANNEL)
+                    soundBackend().play(SOUND_PREVIEW_CHANNEL, previewId, false, 1f, 1f)
+                    soundPreview = soundPreview.withReady()
+                    inventoryStatus = soundPreview.statusLine()
+                    inventoryStatusError = false
+                } else if (soundFetcher.failure(previewId) != null) {
+                    soundPreview = soundPreview.withFailed()
+                    inventoryStatus = soundPreview.statusLine()
+                    inventoryStatusError = true
+                } else if (regionConnect == null) {
+                    soundPreview = soundPreview.withFailed()
+                    inventoryStatus = "NOT CONNECTED"
+                    inventoryStatusError = true
+                }
+            }
+        } else if (soundPreview.phase == SoundPreviewPhase.IDLE &&
+            inventoryStatus.startsWith("PLAYING ")
+        ) {
+            inventoryStatus = ""
+            inventoryStatusError = false
         }
         if (captureOpen) {
             val caps = session.captureCapabilities
@@ -19409,6 +19532,99 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Plays one sound from the inventory view (M6 step
+     * 181 — docs/M6-SOUND-PREVIEW.md), loop thread: the
+     * tap's decision from the pure model — a tap on the
+     * sound already playing stops it (the toggle), a tap
+     * on another sound re-targets, and a re-tap after a
+     * failure retries the fetch. The fetch itself rides
+     * the pixels provider's tick (the texture preview's
+     * shape): the fetcher dedups the request, so asking
+     * every frame costs nothing, and the sound starts
+     * the frame its bytes decode. The refusals land at
+     * once, the texture's idiom: no asset id, no region
+     * connect, and no ViewerAsset capability each read
+     * on the inventory view's status line, and the state
+     * carries the failure so a re-tap retries it.
+     */
+    private fun playSound(item: InventoryItem) {
+        when (val tap = soundPreview.tap(item)) {
+            SoundPreviewTap.Ignore -> return
+            SoundPreviewTap.Stop -> {
+                // The backend exists — it played the sound —
+                // but the nullable call keeps a stray state
+                // from opening a SoundPool just to stop
+                // nothing.
+                soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
+                soundPreview = soundPreview.withStopped()
+                inventoryStatus = ""
+                inventoryStatusError = false
+                return
+            }
+            is SoundPreviewTap.Start -> {
+                val assetId = item.assetId
+                if (assetId == null) {
+                    soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
+                    inventoryStatus = "NO ASSET ID"
+                    inventoryStatusError = true
+                    return
+                }
+                val rc = regionConnect ?: run {
+                    soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
+                    inventoryStatus = "NOT CONNECTED"
+                    inventoryStatusError = true
+                    return
+                }
+                if (rc.viewerAssetCapability == null) {
+                    soundPreview = SoundPreviewState(item.id, item.name, SoundPreviewPhase.FAILED)
+                    inventoryStatus = "NO VIEWERASSET CAPABILITY"
+                    inventoryStatusError = true
+                    return
+                }
+                // A different sound while one plays stops it
+                // first: the preview rides one channel, and
+                // the backend's play over a channel whose
+                // one-shot finish is still scheduled would let
+                // the stale finish drop the new sound (the
+                // flat backend's channel-reuse gap — the
+                // scene never reuses a channel, the preview
+                // does — so the stop rides every start).
+                soundBackend().stop(SOUND_PREVIEW_CHANNEL)
+                soundPreview = soundPreview.withLoading(item)
+                inventoryStatus = soundPreview.statusLine()
+                inventoryStatusError = false
+                soundFetcher.request(assetId)
+            }
+        }
+    }
+
+    /**
+     * Stops the sound preview (M6 step 181), loop thread:
+     * the panel close and the fresh login share it. The
+     * backend's stop cancels the one-shot's scheduled
+     * finish too, so nothing fires after the preview is
+     * gone. The status line clears only when it still
+     * reads the preview's own line — another action may
+     * have overwritten it while the sound played, and a
+     * stop must not wipe that.
+     */
+    private fun stopSoundPreview() {
+        if (!soundPreview.isActive && soundPreview.phase != SoundPreviewPhase.FAILED) return
+        soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
+        soundPreview = soundPreview.withStopped()
+        if (inventoryStatus == "LOADING..." ||
+            inventoryStatus.startsWith("PLAYING ") ||
+            inventoryStatus == "COULD NOT LOAD" ||
+            inventoryStatus == "NO ASSET ID" ||
+            inventoryStatus == "NOT CONNECTED" ||
+            inventoryStatus == "NO VIEWERASSET CAPABILITY"
+        ) {
+            inventoryStatus = ""
+            inventoryStatusError = false
+        }
+    }
+
+    /**
      * Opens one folder in the notice-attachment picker (M6,
      * step 62) — `openInventoryFolder`'s shape for the
      * picker's own folder: the page resets, the picker's
@@ -20314,6 +20530,24 @@ class QuestVrActivity : Activity() {
         // action and never opens a preview.
         if (isTextureItem(item)) {
             openTexturePreview(item)
+            return
+        }
+        // A sound item plays instead of wearing (M6 step
+        // 181 — docs/M6-SOUND-PREVIEW.md): the tap plays
+        // the sound once, flat, through the flat viewer's
+        // SoundPool backend, and the row never answers "NOT
+        // WEARABLE" for a sound. Without this branch a
+        // sound would fall through to "NOT WEARABLE",
+        // because no wear kind claims it. The branch sits
+        // before the wear dispatch like the notecard's, the
+        // script's, the landmark's, the calling card's and
+        // the texture's, and the arms still win over it —
+        // wearItem is only reached when DELETE, MOVE, COPY,
+        // GIVE, RENAME and NEW FOLDER are all disarmed — so
+        // a tap on a sound while an arm is latched does the
+        // arm's action and never plays.
+        if (isSoundItem(item)) {
+            playSound(item)
             return
         }
         // An animation item plays or stops instead of
@@ -21770,6 +22004,12 @@ class QuestVrActivity : Activity() {
         texturePreviewFailed = false
         texturePreviewStatus = ""
         texturePreviewStatusError = false
+        // The sound preview goes with it too (M6, step
+        // 181) — the notecard reader's rule, the same
+        // shape: the sound belongs to this panel's
+        // inventory view, and closing the panel stops it
+        // playing, so no sound outlives its view.
+        stopSoundPreview()
         // The membership list goes with it too (M6, step 55) —
         // it is a sub-view of the group view, so it closes with
         // the chat panel; the membership stands, and the wearer
@@ -24202,6 +24442,13 @@ class QuestVrActivity : Activity() {
                         texturePreviewFailed = false
                         texturePreviewStatus = ""
                         texturePreviewStatusError = false
+                        // The sound preview goes with it (M6,
+                        // step 181): the sound belongs to the old
+                        // login's inventory too — a fresh login
+                        // starts with no sound playing — and the
+                        // view closes with the panel, like the
+                        // texture preview it mirrors.
+                        stopSoundPreview()
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
                         // waiting in the new one.

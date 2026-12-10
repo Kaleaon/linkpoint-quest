@@ -1124,6 +1124,61 @@ renderer. The fetch is NOT in linkpoint-base remote main
 (f251ca87) — it lives in the Android trunk's core module.
 See docs/M6-NOTECARD.md.
 
+## Sound preview (M6 step 181 — play a sound)
+
+The preview vendors the trunk's audio closure the same
+way — byte-identical, SHA-pinned, re-sync by re-fetch +
+harness check. Trunk head: `fe51689d` (Dec 9, 2026) —
+the head the notecard parser carries.
+
+- `core/src/main/kotlin/app/linkpoint/core/audio/SoundFetcher.kt`
+  — blob `b99d6e73f6f66d9c666e70826e690c5b01b0cc68`
+  (the ViewerAsset `?sound_id=` fetch, Ogg Vorbis
+  checked by `OggInfo`, size-limited LRU cache; pure
+  Kotlin + coroutines + the trunk `Http`.)
+- `core/src/main/kotlin/app/linkpoint/core/audio/OggInfo.kt`
+  — blob `5fa1abbd6deceeda1d09b656afe308f9ffeddf85`
+  (the Vorbis identification header + the length from
+  the last page's granule position; pure Kotlin,
+  self-contained.)
+- `core/src/main/kotlin/app/linkpoint/core/audio/SoundScene.kt`
+  — blob `f988f4cf615a2d240b5c9833ea8024efc2c313cc`
+  (the 3D mixer over SoundTrigger / AttachedSound /
+  Preload, with the `SoundBackend` interface the
+  backend implements; pure Kotlin over the vendored
+  `SceneStore` / `SimObject` / `SoundFlags` / `Vec3`.)
+- `core/src/main/kotlin/app/linkpoint/core/audio/SpatialAudio.kt`
+  — blob `4159106ade819ef0a3a3f6e3a4f2cc3ee4492464`
+  (the `Listener` + the inverse-distance / constant-power
+  pan model; pure Kotlin + `Vec3`.)
+- `core/src/main/kotlin/app/linkpoint/core/audio/SoundEvents.kt`
+  — blob `4da02a8e830c047263b1f91813675122a06a5bfb`
+  (the Trigger / Attached / GainChange / Preload
+  shapes; pure Kotlin + `Vec3`.)
+
+Vendored at: `app/src/main/kotlin/app/linkpoint/core/audio/`
+(same path as the trunk). The harness asserts the blob SHAs.
+
+**Ported, not vendored:** `quest/audio/AndroidSoundBackend.kt`
+(the flat viewer's SoundPool backend, from
+`app/src/main/kotlin/app/linkpoint/viewer/audio/AndroidSoundBackend.kt`
+at the same head — ported field-for-field apart from its
+package, `app.linkpoint.viewer.audio` →
+`app.linkpoint.quest.audio`; source blob
+`5361abbd3c9fa0ca68bd08e36d172f3f0395f80e`, ported blob
+`fe6280bf4afd7880660f15b43f70d4e6bfcd0682`).
+The harness asserts the ported blob SHA. The backend
+implements the vendored scene's `SoundBackend` interface;
+it is the preview's player this step, and the world's
+when the scene is wired. One divergence note, carried
+as usage, not as a file change: the flat backend never
+reuses a channel (the scene numbers from 1 up), so its
+play over a channel whose one-shot finish is still
+scheduled would let the stale finish drop the new
+sound — the activity stops the preview channel before
+every play, so the preview never meets it.
+See docs/M6-SOUND-PREVIEW.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

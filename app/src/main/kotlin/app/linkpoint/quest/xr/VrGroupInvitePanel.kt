@@ -63,6 +63,153 @@ import kotlin.math.max
 /** How many group invitations the list shows — the newest ones, latest first. */
 const val GROUP_INVITE_PANEL_VISIBLE_INVITES: Int = 9
 
+/**
+ * The longest group-invite-filter query the keyboard
+ * takes (step 214 — docs/M6-GROUP-INVITE-FILTER.md):
+ * the longest entry name, the friend-request filter's
+ * cap.
+ */
+const val GROUP_INVITE_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The group invitations narrowed to [query] (step 214):
+ * the log caps at twenty ([GROUP_INVITE_MAX_ENTRIES])
+ * but until this step only the first nine showed at
+ * all, so invitation ten onward could not be opened
+ * from VR. A blank query is the identity — the whole
+ * list, [listedInvites]' order untouched. Otherwise
+ * the query is trimmed and matched case-insensitively
+ * as a substring of the resolved group name
+ * ([groupNames], step 52 — an unresolved group has no
+ * name haystack, never a UUID) OR the inviter's
+ * display name ([GroupInviteEntry.fromName]) OR the
+ * invitation message ([GroupInviteEntry.text], blank
+ * when the grid sent none — a blank message matches no
+ * non-blank query) OR the answer-state word (PENDING /
+ * ACCEPTED / DECLINED, the detail's STATUS word).
+ * Each haystack is checked alone, never concatenated,
+ * so a query cannot match across a boundary. The state
+ * words are safe as substrings — none of PENDING /
+ * ACCEPTED / DECLINED sits inside another, unlike the
+ * IM/group lists' read/unread pair (steps 210/211).
+ * Order preserved. Purely local: no wire, no re-fetch,
+ * and an invitation arriving (or a group name
+ * resolving) under a standing query is narrowed the
+ * same way.
+ */
+fun groupInviteFilter(
+    invites: List<GroupInviteEntry>,
+    query: String,
+    groupNames: Map<UUID, String> = emptyMap(),
+): List<GroupInviteEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return invites
+    return invites.filter { invite ->
+        groupNames[invite.groupId]?.contains(needle, ignoreCase = true) == true ||
+            invite.fromName.contains(needle, ignoreCase = true) ||
+            invite.text.contains(needle, ignoreCase = true) ||
+            invite.answer.name.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 214). */
+sealed interface GroupInviteFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupInviteFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupInviteFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 214): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([groupInviteFilterApply]).
+ */
+fun groupInviteFilterTap(query: String): GroupInviteFilterTap =
+    if (query.isBlank()) GroupInviteFilterTap.OpenKeyboard else GroupInviteFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 214): the
+ * draft trimmed, capped at
+ * [GROUP_INVITE_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun groupInviteFilterApply(draft: String): String =
+    draft.trim().take(GROUP_INVITE_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 214) —
+ * the query and the match count against the whole
+ * list; a blank query (the clear) reads empty.
+ */
+fun groupInviteFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) group-invite list runs
+ * to (step 214) — nine rows a page, at least one page
+ * even when the list holds nobody, the friend-request
+ * list's shape.
+ */
+fun groupInvitePageCount(invites: List<GroupInviteEntry>): Int {
+    val count = (invites.size + GROUP_INVITE_PANEL_VISIBLE_INVITES - 1) / GROUP_INVITE_PANEL_VISIBLE_INVITES
+    return maxOf(count, 1)
+}
+
+/**
+ * The invitations on one page (step 214) — the page
+ * clamped into range, so a stale page (a filter that
+ * narrowed the list, an answer that dropped a row out
+ * of a "pending" match) never reads past the end.
+ */
+fun groupInvitePageRows(invites: List<GroupInviteEntry>, page: Int): List<GroupInviteEntry> {
+    val count = groupInvitePageCount(invites)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * GROUP_INVITE_PANEL_VISIBLE_INVITES
+    val to = minOf(from + GROUP_INVITE_PANEL_VISIBLE_INVITES, invites.size)
+    if (from >= invites.size) return emptyList()
+    return invites.subList(from, to)
+}
+
+/** One page back (step 214) — a no-op on the first page. */
+fun groupInvitePageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 214) — a no-op on the last page. */
+fun groupInvitePageDown(page: Int, inviteCount: Int): Int {
+    val count = maxOf(
+        1,
+        (inviteCount + GROUP_INVITE_PANEL_VISIBLE_INVITES - 1) / GROUP_INVITE_PANEL_VISIBLE_INVITES,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The group-invite list's title (step 214): "GROUP
+ * INVITES", with the count and the page when there is
+ * more than one. Filtered, the count is matches
+ * against the whole list — "GROUP INVITES (3/20)" —
+ * even at zero matches.
+ */
+fun groupInviteTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "GROUP INVITES$count$paging"
+}
+
 /** Which group-invite view the panel shows — the invite list, or one invitation. */
 enum class GroupInvitePanelMode {
     LIST,
@@ -96,6 +243,24 @@ data class GroupInvitePanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The group-invite filter query standing (step 214
+     * — docs/M6-GROUP-INVITE-FILTER.md): blank is no
+     * filter. Non-blank, [invites] / [listedCount] are
+     * the matches, FILTER draws lit, the title carries
+     * matches against [totalCount], and an empty match
+     * reads "NO MATCHES", never "NO GROUP INVITES
+     * YET". List-only: the detail never passes it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 214) — [invites] is one page of them. */
+    val listedCount: Int = invites.size,
+    /** The whole list's count (step 214) — SAVE dims on this, never on the page. */
+    val totalCount: Int = listedCount,
+    /** The list page shown (step 214). */
+    val listPage: Int = 0,
+    /** How many pages the (filtered) list runs to (step 214) — at least one. */
+    val listPageCount: Int = 1,
 )
 
 /**
@@ -133,6 +298,23 @@ sealed interface GroupInvitePanelHit {
  * `when` reads as invites, not threads.
  */
 object GroupInvitePanelLayout {
+    /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 214): the friend-request list's
+     * geometry (y 0.625, h 0.1016, x 0.0469 / 0.3594 /
+     * 0.6719, w 0.2812), clear of the rows above and of
+     * SAVE / BACK below. The hit test does NOT cover
+     * them ([hitAt] rides the shared
+     * [ImPanelLayout.hitAt]) — the activity checks
+     * these rects first, before [hitAt], on the
+     * group-invite list only, the saveButton
+     * discipline.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
     /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
@@ -348,9 +530,15 @@ fun renderGroupInvitePanelPixels(
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
     } else {
-        // Title, centred.
+        // Title, centred — count and page ride it
+        // (step 214), matches against total filtered.
         drawTextCentred(
-            pixels, width, height, "GROUP INVITES", titleScale,
+            pixels, width, height,
+            groupInviteTitle(
+                state.listedCount, state.listPage, state.listPageCount,
+                state.filterQuery, state.totalCount,
+            ),
+            titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
@@ -365,7 +553,10 @@ fun renderGroupInvitePanelPixels(
         val linePitch = pxScale(14, height) * 2
         if (state.invites.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO GROUP INVITES YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+                else "NO GROUP INVITES YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -419,7 +610,8 @@ fun renderGroupInvitePanelPixels(
         )
         val saveHovered = state.hover?.let { ImPanelLayout.saveButton.contains(it.u, it.v) } ?: false
         val saveFill = when {
-            state.invites.isEmpty() -> BUTTON_FILL_BUSY
+            // Whole log's count (step 214), never the page.
+            state.totalCount == 0 -> BUTTON_FILL_BUSY
             saveHovered -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
@@ -429,6 +621,40 @@ fun renderGroupInvitePanelPixels(
         }
         val saveY = sy + (sh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "SAVE", valueScale, sx + sw / 2, saveY, BUTTON_TEXT)
+
+        // FILTER / PREV / NEXT (step 214) — the free
+        // band's thirds, the friend-request list's
+        // geometry. FILTER lit while a query stands;
+        // PREV / NEXT dimmed past their end.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, tx, ty, tw, th, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+        }
+        drawBandButton(
+            GroupInvitePanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(), dimmed = false,
+        )
+        drawBandButton(GroupInvitePanelLayout.prevButton, "PREV", lit = false, dimmed = state.listPage <= 0)
+        drawBandButton(
+            GroupInvitePanelLayout.nextButton, "NEXT",
+            lit = false, dimmed = state.listPage >= state.listPageCount - 1,
+        )
     }
 
     // The status line, centred at the bottom — red when it is an error.

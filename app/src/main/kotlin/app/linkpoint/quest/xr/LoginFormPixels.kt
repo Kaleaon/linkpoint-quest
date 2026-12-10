@@ -523,6 +523,19 @@ enum class LoginFormField {
      * state.
      */
     FRIEND_REQUEST_FILTER,
+    /**
+     * The group-invite-filter draft (M6 step 214) —
+     * the VR keyboard's field when it types the
+     * group/name/message/state query narrowing the
+     * group-invite list. Same discipline as
+     * FRIEND_REQUEST_FILTER: no form rect, opened from
+     * the group-invite-list view, never from a form
+     * tap. A separate field from GROUP_LIST_FILTER
+     * (step 211, the group session list) and from
+     * GROUP_INVITE_NAME (the invite-sending name) so
+     * none of them share state.
+     */
+    GROUP_INVITE_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -664,6 +677,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_LIST_FILTER -> "FILTER"
         LoginFormField.OFFER_LIST_FILTER -> "FILTER"
         LoginFormField.FRIEND_REQUEST_FILTER -> "FILTER"
+        LoginFormField.GROUP_INVITE_FILTER -> "FILTER"
     }
 
     /**
@@ -707,6 +721,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_LIST_FILTER &&
                 it != LoginFormField.OFFER_LIST_FILTER &&
                 it != LoginFormField.FRIEND_REQUEST_FILTER &&
+                it != LoginFormField.GROUP_INVITE_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -910,6 +925,11 @@ object LoginFormLayout {
         // on it from the friend-request-list view, M6
         // step 213).
         LoginFormField.FRIEND_REQUEST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP INVITE FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard opens
+        // on it from the group-invite-list view, M6
+        // step 214).
+        LoginFormField.GROUP_INVITE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

@@ -593,7 +593,16 @@ import app.linkpoint.quest.xr.LurePanelState
 import app.linkpoint.quest.xr.VrLureLog
 import app.linkpoint.quest.xr.listedLures
 import app.linkpoint.quest.xr.renderTeleportLurePanelPixels
-import app.linkpoint.quest.xr.GROUP_INVITE_PANEL_VISIBLE_INVITES
+import app.linkpoint.quest.xr.GROUP_INVITE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupInviteFilterTap
+import app.linkpoint.quest.xr.groupInviteFilter
+import app.linkpoint.quest.xr.groupInviteFilterApply
+import app.linkpoint.quest.xr.groupInviteFilterStatus
+import app.linkpoint.quest.xr.groupInviteFilterTap
+import app.linkpoint.quest.xr.groupInvitePageCount
+import app.linkpoint.quest.xr.groupInvitePageDown
+import app.linkpoint.quest.xr.groupInvitePageRows
+import app.linkpoint.quest.xr.groupInvitePageUp
 import app.linkpoint.quest.xr.GroupInviteDetailHit
 import app.linkpoint.quest.xr.GroupInviteDetailLayout
 import app.linkpoint.quest.xr.GroupInvitePanelHit
@@ -5032,6 +5041,24 @@ class QuestVrActivity : Activity() {
     private var groupInviteStatusError: Boolean = false
 
     /**
+     * The group-invite filter query standing (step
+     * 214) — blank is no filter. Cleared on list open /
+     * BACK out of the list / panel close / fresh login;
+     * STANDS across a detail visit (the offer/friend
+     * rule, steps 212/213: answering happens in the
+     * detail, so a filtered queue is worked invitation
+     * by invitation, page clamped). Draft + cursor on
+     * GROUP_INVITE_FILTER — not GROUP_LIST_FILTER
+     * (the group session list's, step 211) and not
+     * GROUP_INVITE_NAME (invite sending).
+     * [groupInviteFilterPage] pages nine rows at a time.
+     */
+    private var groupInviteFilterQuery: String = ""
+    private var groupInviteFilterDraft: String = ""
+    private var groupInviteFilterCursor: Int = 0
+    private var groupInviteFilterPage: Int = 0
+
+    /**
      * The invitations whose capability answer is in flight
      * (M6, step 51): an offline invitation's AcceptGroupInvite
      * / DeclineGroupInvite POST runs on the region scope, and
@@ -6811,6 +6838,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterDraft
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterDraft
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterDraft
+                    LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6860,6 +6888,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterCursor
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterCursor
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterCursor
+                    LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -7269,13 +7298,28 @@ class QuestVrActivity : Activity() {
                     statusError = groupInviteStatusError,
                 )
             } else {
+                // Filter narrows before paging (step 214),
+                // page clamped against the live log; the
+                // resolved group names are a haystack.
+                val allInvites = groupInviteLog.listedInvites()
+                val filteredInvites = groupInviteFilter(
+                    allInvites, groupInviteFilterQuery, groupProfiles.names,
+                )
+                groupInviteFilterPage = groupInviteFilterPage.coerceIn(
+                    0, groupInvitePageCount(filteredInvites) - 1,
+                )
                 GroupInvitePanelState(
                     mode = GroupInvitePanelMode.LIST,
-                    invites = groupInviteLog.listedInvites().take(GROUP_INVITE_PANEL_VISIBLE_INVITES),
+                    invites = groupInvitePageRows(filteredInvites, groupInviteFilterPage),
                     groupNames = groupProfiles.names,
                     hover = hover,
                     status = groupInviteStatus,
                     statusError = groupInviteStatusError,
+                    filterQuery = groupInviteFilterQuery,
+                    listedCount = filteredInvites.size,
+                    totalCount = allInvites.size,
+                    listPage = groupInviteFilterPage,
+                    listPageCount = groupInvitePageCount(filteredInvites),
                 )
             }
             val cached = lastGroupInvitePixels
@@ -11646,9 +11690,9 @@ class QuestVrActivity : Activity() {
         // below, which types the draft).
         // The group-invite view (M6, step 51): the invite list,
         // or one invitation's ACCEPT / DECLINE — the click goes
-        // to its hits instead, and never to the keyboard (the
-        // invite view has no composer, so no keyboard ever opens
-        // from it). A row opens that invitation; BACK returns to
+        // to its hits instead, and to the keyboard only from the
+        // list's FILTER button (step 214). A row opens that
+        // invitation; BACK returns to
         // the group view from the list or to the list from an
         // invitation; an answer tap sends the answer and marks
         // the entry only after the send succeeds, so a failed
@@ -11674,13 +11718,49 @@ class QuestVrActivity : Activity() {
                 }
                 return
             }
+            // FILTER / PREV / NEXT (step 214) — list-only
+            // band thirds, checked before hitAt (shared
+            // ImPanelLayout test gains no arm).
+            if (GroupInvitePanelLayout.filterButton.contains(click.u, click.v)) {
+                when (groupInviteFilterTap(groupInviteFilterQuery)) {
+                    GroupInviteFilterTap.OpenKeyboard -> {
+                        groupInviteFilterDraft = ""
+                        groupInviteFilterCursor = 0
+                        this.keyboardField = LoginFormField.GROUP_INVITE_FILTER
+                        keyboard.reset()
+                        groupInviteStatus = "TYPE GROUP, NAME, MESSAGE OR STATE"
+                        groupInviteStatusError = false
+                    }
+                    GroupInviteFilterTap.Clear -> {
+                        groupInviteFilterQuery = ""
+                        groupInviteFilterPage = 0
+                        groupInviteStatus = ""
+                        groupInviteStatusError = false
+                    }
+                }
+                return
+            }
+            if (GroupInvitePanelLayout.prevButton.contains(click.u, click.v)) {
+                groupInviteFilterPage = groupInvitePageUp(groupInviteFilterPage)
+                return
+            }
+            if (GroupInvitePanelLayout.nextButton.contains(click.u, click.v)) {
+                val count = groupInviteFilter(
+                    groupInviteLog.listedInvites(),
+                    groupInviteFilterQuery,
+                    groupProfiles.names,
+                ).size
+                groupInviteFilterPage = groupInvitePageDown(groupInviteFilterPage, count)
+                return
+            }
             // SAVE (M6 step 174 — docs/M6-OFFER-EXPORT.md):
             // bottom-left of BACK — the activity checks the
             // rect first, before hitAt, on the list only (the
             // FRIENDS / INVITES idiom, M6 steps 39 / 51): one
             // tap exports the whole invitation log as a
             // plain-text file. The detail has no SAVE — the
-            // list is the log's view.
+            // list is the log's view. SAVE still exports
+            // the whole log while a filter stands (step 214).
             if (ImPanelLayout.saveButton.contains(click.u, click.v)) {
                 exportGroupInviteLog()
                 return
@@ -11688,14 +11768,28 @@ class QuestVrActivity : Activity() {
             when (val hit = GroupInvitePanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 GroupInvitePanelHit.Back -> {
-                    // BACK to the group view — the status clears
-                    // with the view.
+                    // BACK to the group view — the status and
+                    // filter clear with the view (step 214).
                     groupInviteOpen = false
                     groupInviteSessionId = null
                     groupInviteStatus = ""
+                    groupInviteFilterQuery = ""
+                    groupInviteFilterDraft = ""
+                    groupInviteFilterCursor = 0
+                    groupInviteFilterPage = 0
                 }
                 is GroupInvitePanelHit.InviteRow -> {
-                    val invites = groupInviteLog.listedInvites().take(GROUP_INVITE_PANEL_VISIBLE_INVITES)
+                    // Resolve against the FILTERED page
+                    // (step 214); query stands across the
+                    // detail visit.
+                    val invites = groupInvitePageRows(
+                        groupInviteFilter(
+                            groupInviteLog.listedInvites(),
+                            groupInviteFilterQuery,
+                            groupProfiles.names,
+                        ),
+                        groupInviteFilterPage,
+                    )
                     val invite = invites.getOrNull(hit.index) ?: return
                     // Opening an invitation marks nothing — only
                     // an answer clears the unanswered count,
@@ -13341,14 +13435,20 @@ class QuestVrActivity : Activity() {
                 groupInviteOpen = true
                 groupInviteSessionId = null
                 groupInviteStatus = ""
+                // Fresh visit: whole list, first page (step 214).
+                groupInviteFilterQuery = ""
+                groupInviteFilterDraft = ""
+                groupInviteFilterCursor = 0
+                groupInviteFilterPage = 0
                 // Opening the list asks for the names it does not
                 // have yet (step 52): an invitation that arrived
                 // before this login's cache, or whose arrival-time
                 // request had nowhere to go, gets its name here —
                 // the lookup dedups, so a group already asked for
-                // costs nothing.
+                // costs nothing. The whole log is asked (step
+                // 214, was the first nine): paging and the
+                // group-name filter haystack reach every row.
                 groupInviteLog.listedInvites()
-                    .take(GROUP_INVITE_PANEL_VISIBLE_INVITES)
                     .forEach { requestGroupProfileFor(it.groupId) }
                 return
             }
@@ -15649,6 +15749,19 @@ class QuestVrActivity : Activity() {
                         )
                         friendStatusError = false
                     }
+                    if (keyboardField == LoginFormField.GROUP_INVITE_FILTER) {
+                        // DONE applies query (step 214): trimmed,
+                        // blank clears, page 0, status counts.
+                        groupInviteFilterQuery = groupInviteFilterApply(groupInviteFilterDraft)
+                        groupInviteFilterPage = 0
+                        val all = groupInviteLog.listedInvites()
+                        groupInviteStatus = groupInviteFilterStatus(
+                            groupInviteFilterQuery,
+                            groupInviteFilter(all, groupInviteFilterQuery, groupProfiles.names).size,
+                            all.size,
+                        )
+                        groupInviteStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16333,6 +16446,12 @@ class QuestVrActivity : Activity() {
                         friendRequestFilterCursor = result.cursor.coerceAtMost(friendRequestFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_INVITE_FILTER) {
+                        val result = applyKeyboardEdit(groupInviteFilterDraft, groupInviteFilterCursor, edit) ?: return
+                        groupInviteFilterDraft = result.text.take(GROUP_INVITE_FILTER_MAX_LENGTH)
+                        groupInviteFilterCursor = result.cursor.coerceAtMost(groupInviteFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16746,6 +16865,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 213): keyboard opens from the
                 // friend-request-list view, never a form tap.
                 LoginFormField.FRIEND_REQUEST_FILTER -> {}
+                // GROUP INVITE FILTER unreachable here too
+                // (M6 step 214): keyboard opens from the
+                // group-invite-list view, never a form tap.
+                LoginFormField.GROUP_INVITE_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25186,6 +25309,11 @@ class QuestVrActivity : Activity() {
         friendRequestFilterDraft = ""
         friendRequestFilterCursor = 0
         friendRequestPage = 0
+        // Group-invite filter too (step 214).
+        groupInviteFilterQuery = ""
+        groupInviteFilterDraft = ""
+        groupInviteFilterCursor = 0
+        groupInviteFilterPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -28261,6 +28389,11 @@ class QuestVrActivity : Activity() {
                         friendRequestFilterDraft = ""
                         friendRequestFilterCursor = 0
                         friendRequestPage = 0
+                        // Group-invite filter too (step 214).
+                        groupInviteFilterQuery = ""
+                        groupInviteFilterDraft = ""
+                        groupInviteFilterCursor = 0
+                        groupInviteFilterPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

@@ -987,6 +987,17 @@ import app.linkpoint.quest.xr.serializeGroupInviteLog
 import app.linkpoint.quest.xr.VrGroupProfiles
 import app.linkpoint.quest.xr.listedInvites
 import app.linkpoint.quest.xr.renderGroupInvitePanelPixels
+import app.linkpoint.quest.xr.GROUP_INVITE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupInviteFilterTap
+import app.linkpoint.quest.xr.groupInviteFilter
+import app.linkpoint.quest.xr.groupInviteFilterApply
+import app.linkpoint.quest.xr.groupInviteFilterStatus
+import app.linkpoint.quest.xr.groupInviteFilterTap
+import app.linkpoint.quest.xr.groupInvitePageCount
+import app.linkpoint.quest.xr.groupInvitePageDown
+import app.linkpoint.quest.xr.groupInvitePageRows
+import app.linkpoint.quest.xr.groupInvitePageUp
+import app.linkpoint.quest.xr.groupInviteTitle
 import app.linkpoint.quest.xr.VrBalance
 import app.linkpoint.quest.xr.BALANCE_REFRESH_TIMEOUT_MS
 import app.linkpoint.quest.xr.BALANCE_STATUS_ASKING
@@ -46555,6 +46566,155 @@ fun main(args: Array<String>) {
         row.sessionId == sen.sessionId &&
             friendFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
             friendFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
+            !detail.contentEquals(list)
+    }
+
+    // --- 268. M6, filter the group-invite list by
+    // group, inviter, message or state, step 214
+    // (docs/M6-GROUP-INVITE-FILTER.md): log keeps
+    // twenty but only first nine showed; FILTER narrows
+    // locally, list pages. State words safe substrings;
+    // an unresolved group has no name haystack.
+    check("the group-invite filter matches group, inviter, message or state word, order kept") {
+        fun entry(id: Long, from: String, text: String, answer: GroupInviteAnswerState) =
+            GroupInviteEntry(
+                UUID(0, 1900L + id), UUID(0, 2000L + id), from, text,
+                0, null, UUID(0, 1900L + id), false, answer,
+            )
+        val pyn = entry(1, "Pyn", "join us", GroupInviteAnswerState.PENDING)
+        val sen = entry(2, "Sen", "hello cub", GroupInviteAnswerState.ACCEPTED)
+        val blank = entry(3, "Jorge", "", GroupInviteAnswerState.DECLINED)
+        val pyn2 = entry(4, "Pyn", "again please", GroupInviteAnswerState.PENDING)
+        val rows = listOf(pyn, sen, blank, pyn2)
+        val names = mapOf(pyn.groupId to "Furries", sen.groupId to "Builders")
+        groupInviteFilter(rows, "", names) == rows &&
+            groupInviteFilter(rows, "   ", names) == rows &&
+            groupInviteFilter(rows, "furries", names) == listOf(pyn) &&
+            groupInviteFilter(rows, "furries") == emptyList<GroupInviteEntry>() &&
+            groupInviteFilter(rows, "pyn", names) == listOf(pyn, pyn2) &&
+            groupInviteFilter(rows, " HELLO ", names) == listOf(sen) &&
+            groupInviteFilter(rows, "jorge", names) == listOf(blank) &&
+            groupInviteFilter(rows, "pending", names) == listOf(pyn, pyn2) &&
+            groupInviteFilter(rows, "accepted", names) == listOf(sen) &&
+            groupInviteFilter(rows, "accept", names) == listOf(sen) &&
+            groupInviteFilter(rows, "declined", names) == listOf(blank) &&
+            groupInviteFilter(rows, "furries pyn", names).isEmpty() &&
+            groupInviteFilter(rows, "pyn pending", names).isEmpty() &&
+            groupInviteFilter(rows, "zzz", names).isEmpty()
+    }
+    check("the group-invite FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        groupInviteFilterTap("") == GroupInviteFilterTap.OpenKeyboard &&
+            groupInviteFilterTap("pyn") == GroupInviteFilterTap.Clear &&
+            groupInviteFilterApply("  pyn ") == "pyn" &&
+            groupInviteFilterApply("   ") == "" &&
+            groupInviteFilterApply("x".repeat(80)).length == GROUP_INVITE_FILTER_MAX_LENGTH &&
+            groupInviteFilterStatus("pyn", 3, 20) == "FILTER \"pyn\": 3 OF 20" &&
+            groupInviteFilterStatus("", 20, 20) == ""
+    }
+    check("the group-invite band rects sit in the free thirds clear of SAVE and BACK, and the shared hit test gains no arm") {
+        val filter = GroupInvitePanelLayout.filterButton
+        val prev = GroupInvitePanelLayout.prevButton
+        val next = GroupInvitePanelLayout.nextButton
+        filter == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            prev == PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f) &&
+            next == PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            GroupInvitePanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            GroupInvitePanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) == null &&
+            GroupInvitePanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) == null &&
+            ImPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) == null &&
+            GroupInvitePanelLayout.hitAt(0.1641f, 0.8086f) == null &&
+            ImPanelLayout.saveButton.contains(0.1641f, 0.8086f) &&
+            GroupInvitePanelLayout.hitAt(0.5f, 0.8086f) == GroupInvitePanelHit.Back &&
+            GroupInvitePanelLayout.hitAt(0.5f, 0.12f) == GroupInvitePanelHit.InviteRow(0) &&
+            GroupInvitePanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.GROUP_INVITE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_INVITE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_INVITE_FILTER) == "FILTER"
+    }
+    check("a filtered group-invite title carries matches of total, and NO MATCHES is not NO GROUP INVITES YET") {
+        val noMatches = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.LIST, invites = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 20,
+            ), 1024, 512,
+        )
+        val none = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.LIST), 1024, 512,
+        )
+        val pyn = GroupInviteEntry(
+            UUID(0, 1901), UUID(0, 2001), "Pyn", "hi",
+            0, null, UUID(0, 1901), false,
+        )
+        val lit = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.LIST, invites = listOf(pyn),
+                filterQuery = "pyn", listedCount = 1, totalCount = 20,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.LIST, invites = listOf(pyn),
+                listedCount = 20, totalCount = 20,
+            ), 1024, 512,
+        )
+        groupInviteTitle(3, 0, 1, "pyn", 20) == "GROUP INVITES (3/20)" &&
+            groupInviteTitle(0, 0, 1, "zzz", 20) == "GROUP INVITES (0/20)" &&
+            groupInviteTitle(10, 1, 2, "pending", 20) == "GROUP INVITES (10/20) (2/2)" &&
+            groupInviteTitle(20, 2, 3) == "GROUP INVITES (20) (3/3)" &&
+            groupInviteTitle(0, 0, 1) == "GROUP INVITES" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered group-invite paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            GroupInviteEntry(
+                UUID(0, 2100L + i), UUID(0, 2200L + i),
+                if (i % 2 == 0) "Pyn" else "Sen", "invite $i",
+                0, null, UUID(0, 2100L + i), false,
+            )
+        }
+        val filtered = groupInviteFilter(rows, "pyn")
+        filtered.size == 10 &&
+            groupInvitePageCount(filtered) == 2 &&
+            groupInvitePageCount(rows) == 3 &&
+            groupInvitePageCount(emptyList()) == 1 &&
+            groupInvitePageRows(filtered, 0).first().text == "invite 2" &&
+            groupInvitePageRows(filtered, 1).map { it.text } == listOf("invite 20") &&
+            groupInvitePageRows(filtered, 0).getOrNull(1)?.text == "invite 4" &&
+            groupInvitePageRows(rows, 2).map { it.text } == listOf("invite 19", "invite 20") &&
+            groupInvitePageRows(filtered, 99).map { it.text } == listOf("invite 20") &&
+            groupInvitePageRows(emptyList(), 0).isEmpty() &&
+            groupInvitePageDown(0, filtered.size) == 1 &&
+            groupInvitePageDown(1, filtered.size) == 1 &&
+            groupInvitePageUp(1) == 0 &&
+            groupInvitePageUp(0) == 0
+    }
+    check("a filtered group-invite row opens its own invitation, and answering drops it from a pending match") {
+        val pyn = GroupInviteEntry(
+            UUID(0, 1901), UUID(0, 2001), "Pyn", "hi there",
+            0, null, UUID(0, 1901), false,
+        )
+        val sen = GroupInviteEntry(
+            UUID(0, 1902), UUID(0, 2002), "Sen", "squeak hello",
+            0, null, UUID(0, 1902), false,
+        )
+        val rows = groupInvitePageRows(groupInviteFilter(listOf(pyn, sen), "squeak"), 0)
+        val row = rows.single()
+        val detail = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(mode = GroupInvitePanelMode.INVITE, invite = row), 1024, 512,
+        )
+        val list = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.LIST, invites = rows,
+                filterQuery = "squeak", listedCount = 1, totalCount = 2,
+            ), 1024, 512,
+        )
+        val answered = row.copy(answer = GroupInviteAnswerState.ACCEPTED)
+        row.sessionId == sen.sessionId &&
+            groupInviteFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
+            groupInviteFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
             !detail.contentEquals(list)
     }
 

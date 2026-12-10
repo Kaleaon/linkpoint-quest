@@ -734,6 +734,14 @@ import app.linkpoint.quest.xr.MoveFolderPanelState
 import app.linkpoint.quest.xr.moveFolderPageCount
 import app.linkpoint.quest.xr.moveFolderPageRows
 import app.linkpoint.quest.xr.moveFolders
+import app.linkpoint.quest.xr.MOVE_FOLDER_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MoveFolderFilterHit
+import app.linkpoint.quest.xr.MoveFolderFilterPanelLayout
+import app.linkpoint.quest.xr.MoveFolderFilterTap
+import app.linkpoint.quest.xr.moveFolderFilter
+import app.linkpoint.quest.xr.moveFolderFilterApply
+import app.linkpoint.quest.xr.moveFolderFilterStatus
+import app.linkpoint.quest.xr.moveFolderFilterTap
 import app.linkpoint.quest.xr.renderMoveFolderPanelPixels
 import app.linkpoint.quest.xr.InventoryPanelHit
 import app.linkpoint.quest.xr.InventoryPanelLayout
@@ -4788,6 +4796,25 @@ class QuestVrActivity : Activity() {
     private var moveFolderStatusError: Boolean = false
 
     /**
+     * The move-folder filter query standing
+     * (step 226) — blank is no filter. Cleared on
+     * picker open / BACK out of the picker / the
+     * move / panel close / fresh login (both
+     * blocks) / every inventory path that closes
+     * the picker, all through
+     * [clearMoveFolderFilter]; STANDS across a
+     * refused move (the picker has no sub-visit —
+     * a row tap moves and closes, a send with
+     * nowhere to go leaves it open on the narrowed
+     * list), page clamped. Draft + cursor on
+     * MOVE_FOLDER_FILTER. [moveFolderPage] pages
+     * the matches.
+     */
+    private var moveFolderFilterQuery: String = ""
+    private var moveFolderFilterDraft: String = ""
+    private var moveFolderFilterCursor: Int = 0
+
+    /**
      * The last move-folder pixels rendered for the panel +
      * the state they were rendered from (M6 step 40) —
      * loop-thread only, the move-folder half of the
@@ -7118,6 +7145,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterDraft
                     LoginFormField.ATTACHMENT_POINT_FILTER -> attachmentPointFilterDraft
                     LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterDraft
+                    LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7179,6 +7207,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_TITLES_FILTER -> groupTitlesFilterCursor
                     LoginFormField.ATTACHMENT_POINT_FILTER -> attachmentPointFilterCursor
                     LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterCursor
+                    LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9110,15 +9139,27 @@ class QuestVrActivity : Activity() {
             // inventory view with the picked row still marked.
             val pendingId = inventoryMove.pendingId
             val all = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
-            val count = moveFolderPageCount(all)
+            // Filter narrows before paging (step 226),
+            // page clamped against the live list and
+            // written back. showFilter is set here
+            // alone — the copy / task / notice /
+            // picture modes sharing this state never
+            // set it, so their pixels stay exact.
+            val filtered = moveFolderFilter(all, moveFolderFilterQuery)
+            val count = moveFolderPageCount(filtered)
             val page = moveFolderPage.coerceIn(0, count - 1)
+            moveFolderPage = page
             val state = MoveFolderPanelState(
-                rows = moveFolderPageRows(all, page),
+                rows = moveFolderPageRows(filtered, page),
                 page = page,
                 pageCount = count,
                 hover = hover,
                 status = moveFolderStatus,
                 statusError = moveFolderStatusError,
+                showFilter = true,
+                filterQuery = moveFolderFilterQuery,
+                listedCount = all.size,
+                matchedCount = filtered.size,
             )
             val cached = lastMoveFolderPixels
             if (cached != null && lastMoveFolderState == state) return cached
@@ -10956,31 +10997,69 @@ class QuestVrActivity : Activity() {
         }
         // The move-folder picker (M6 step 40): the
         // destination folders for the picked item — but only
-        // when the keyboard is not up from it (the view opens
-        // no keyboard, so this is the whole branch). A folder
+        // when the keyboard is not up from it (FILTER is
+        // the one keyboard it opens, step 226). A folder
         // row moves the picked item there; PREV / NEXT walk
         // the pages; BACK returns to the inventory view with
         // the pick standing, so the wearer can pick a
-        // different folder instead of starting over.
+        // different folder instead of starting over. The
+        // hit test is the picker's own wrapper
+        // (`MoveFolderFilterPanelLayout.hitAt`, step 226):
+        // FILTER is its own rect, everything else maps
+        // from the shared test untouched, so the copy /
+        // task / notice-attachment / picture pickers
+        // keep their exact hits.
         if (moveFolderOpen && keyboardField == null) {
             val pendingId = inventoryMove.pendingId
-            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+            when (val hit = MoveFolderFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
-                MoveFolderHit.Back -> {
+                MoveFolderFilterHit.Filter -> {
+                    // FILTER (step 226): keyboard for a
+                    // query, or clear the standing one.
+                    when (moveFolderFilterTap(moveFolderFilterQuery)) {
+                        MoveFolderFilterTap.OpenKeyboard -> {
+                            moveFolderFilterDraft = ""
+                            moveFolderFilterCursor = 0
+                            this.keyboardField = LoginFormField.MOVE_FOLDER_FILTER
+                            keyboard.reset()
+                            moveFolderStatus = "TYPE FOLDER NAME"
+                            moveFolderStatusError = false
+                        }
+                        MoveFolderFilterTap.Clear -> {
+                            moveFolderFilterQuery = ""
+                            moveFolderPage = 0
+                            moveFolderStatus = ""
+                            moveFolderStatusError = false
+                        }
+                    }
+                }
+                MoveFolderFilterHit.Back -> {
                     moveFolderOpen = false
+                    clearMoveFolderFilter()
                     moveFolderStatus = ""
                     moveFolderStatusError = false
                 }
-                MoveFolderHit.Prev -> {
+                MoveFolderFilterHit.Prev -> {
                     moveFolderPage = (moveFolderPage - 1).coerceAtLeast(0)
                 }
-                MoveFolderHit.Next -> {
-                    val rows = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
+                MoveFolderFilterHit.Next -> {
+                    // NEXT walks the FILTERED pages (step 226).
+                    val rows = moveFolderFilter(
+                        pendingId?.let { moveFolders(inventory, it) } ?: emptyList(),
+                        moveFolderFilterQuery,
+                    )
                     moveFolderPage = (moveFolderPage + 1)
                         .coerceAtMost(moveFolderPageCount(rows) - 1)
                 }
-                is MoveFolderHit.FolderRow -> {
-                    val rows = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
+                is MoveFolderFilterHit.FolderRow -> {
+                    // Resolve against the FILTERED page
+                    // (step 226); picking still moves to
+                    // the picked folder id, and a refused
+                    // move leaves the query standing.
+                    val rows = moveFolderFilter(
+                        pendingId?.let { moveFolders(inventory, it) } ?: emptyList(),
+                        moveFolderFilterQuery,
+                    )
                     val count = moveFolderPageCount(rows)
                     val page = moveFolderPage.coerceIn(0, count - 1)
                     val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
@@ -11700,6 +11779,7 @@ class QuestVrActivity : Activity() {
                     newFolderDraft = ""
                     newFolderCursor = 0
                     moveFolderOpen = false
+                    clearMoveFolderFilter()
                     copyFolderOpen = false
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
@@ -11759,6 +11839,7 @@ class QuestVrActivity : Activity() {
                     newFolderDraft = ""
                     newFolderCursor = 0
                     moveFolderOpen = false
+                    clearMoveFolderFilter()
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
                     inventoryStatus =
@@ -11788,6 +11869,7 @@ class QuestVrActivity : Activity() {
                     newFolderDraft = ""
                     newFolderCursor = 0
                     moveFolderOpen = false
+                    clearMoveFolderFilter()
                     copyFolderOpen = false
                     inventoryStatus =
                         if (inventoryGive.armed) "GIVE ARMED — TAP AN ITEM" else ""
@@ -11839,6 +11921,7 @@ class QuestVrActivity : Activity() {
                         inventoryCopy = inventoryCopy.disarm()
                         inventoryGive = inventoryGive.disarm()
                         moveFolderOpen = false
+                        clearMoveFolderFilter()
                         copyFolderOpen = false
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
@@ -11880,6 +11963,7 @@ class QuestVrActivity : Activity() {
                             renameDraft = ""
                             renameCursor = 0
                             moveFolderOpen = false
+                            clearMoveFolderFilter()
                             copyFolderOpen = false
                             giveRecipientOpen = false
                             clearGiveRecipientFilter()
@@ -11978,6 +12062,7 @@ class QuestVrActivity : Activity() {
                         newFolderDraft = ""
                         newFolderCursor = 0
                         moveFolderOpen = false
+                        clearMoveFolderFilter()
                         copyFolderOpen = false
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
@@ -12130,6 +12215,8 @@ class QuestVrActivity : Activity() {
                                                     is InventoryMoveTap.Picked -> {
                                                         moveFolderOpen = true
                                                         moveFolderPage = 0
+                                                        // Fresh visit: whole list, first page (step 226).
+                                                        clearMoveFolderFilter()
                                                         moveFolderStatus = "PICK THE DESTINATION FOLDER"
                                                         moveFolderStatusError = false
                                                     }
@@ -16819,6 +16906,22 @@ class QuestVrActivity : Activity() {
                         )
                         giveRecipientStatusError = false
                     }
+                    if (keyboardField == LoginFormField.MOVE_FOLDER_FILTER) {
+                        // DONE applies query (step 226): trimmed,
+                        // blank clears, page 0, status counts.
+                        moveFolderFilterQuery =
+                            moveFolderFilterApply(moveFolderFilterDraft)
+                        moveFolderPage = 0
+                        val all = inventoryMove.pendingId?.let {
+                            moveFolders(inventory, it)
+                        } ?: emptyList()
+                        moveFolderStatus = moveFolderFilterStatus(
+                            moveFolderFilterQuery,
+                            moveFolderFilter(all, moveFolderFilterQuery).size,
+                            all.size,
+                        )
+                        moveFolderStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17607,6 +17710,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(giveRecipientFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.MOVE_FOLDER_FILTER) {
+                        val result = applyKeyboardEdit(
+                            moveFolderFilterDraft, moveFolderFilterCursor, edit,
+                        ) ?: return
+                        moveFolderFilterDraft =
+                            result.text.take(MOVE_FOLDER_FILTER_MAX_LENGTH)
+                        moveFolderFilterCursor =
+                            result.cursor.coerceAtMost(moveFolderFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18068,6 +18181,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 225): keyboard opens from
                 // the give-picker view, never a form tap.
                 LoginFormField.GIVE_RECIPIENT_FILTER -> {}
+                // MOVE FOLDER FILTER unreachable here
+                // too (M6 step 226): keyboard opens from
+                // the move-picker view, never a form tap.
+                LoginFormField.MOVE_FOLDER_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25980,6 +26097,7 @@ class QuestVrActivity : Activity() {
         inventory = inventory.withMoved(item.id, folderId)
         inventoryMove = inventoryMove.clearPending()
         moveFolderOpen = false
+        clearMoveFolderFilter()
         moveFolderStatus = ""
         moveFolderStatusError = false
         inventoryStatus = "MOVED $name TO $folderLabel"
@@ -26022,6 +26140,21 @@ class QuestVrActivity : Activity() {
         inventoryStatus = "COPIED $name TO $folderLabel"
         inventoryStatusError = false
         refetchInventoryFolder(folderId)
+    }
+
+    /**
+     * Clears the move-folder filter (step 226):
+     * query, draft and cursor together, so a query
+     * never stands while the picker is closed and
+     * a stale draft never reopens. Called on open,
+     * BACK, the move, panel close, fresh login and
+     * every inventory path that closes the picker;
+     * a refused move does not call it.
+     */
+    private fun clearMoveFolderFilter() {
+        moveFolderFilterQuery = ""
+        moveFolderFilterDraft = ""
+        moveFolderFilterCursor = 0
     }
 
     /**
@@ -27030,6 +27163,7 @@ class QuestVrActivity : Activity() {
         // view, so it closes with the chat panel; the pick
         // itself stands until the inventory view re-arms.
         moveFolderOpen = false
+        clearMoveFolderFilter()
         moveFolderStatus = ""
         // The copy-folder picker goes with it too (M6
         // step 44) — the move picker's shape with a "COPY
@@ -29289,6 +29423,8 @@ class QuestVrActivity : Activity() {
                         attachmentPointFilterCursor = 0
                         // Give-recipient filter too (step 225).
                         clearGiveRecipientFilter()
+                        // Move-folder filter too (step 226).
+                        clearMoveFolderFilter()
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -29575,6 +29711,7 @@ class QuestVrActivity : Activity() {
                         // closes with it.
                         inventoryMove = InventoryMove.EMPTY
                         moveFolderOpen = false
+                        clearMoveFolderFilter()
                         moveFolderStatus = ""
                         moveFolderStatusError = false
                         // The copy arm goes with it too (M6,
@@ -29769,6 +29906,8 @@ class QuestVrActivity : Activity() {
                         attachmentPointFilterCursor = 0
                         // Give-recipient filter too (step 225).
                         clearGiveRecipientFilter()
+                        // Move-folder filter too (step 226).
+                        clearMoveFolderFilter()
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

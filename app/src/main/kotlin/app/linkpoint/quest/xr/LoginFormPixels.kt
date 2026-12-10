@@ -672,6 +672,18 @@ enum class LoginFormField {
      * from a form tap.
      */
     GIVE_RECIPIENT_FILTER,
+
+    /**
+     * The move-folder filter (M6, step 226 —
+     * docs/M6-MOVE-FOLDER-FILTER.md) — the VR
+     * keyboard's field when it types the
+     * folder-label query narrowing the
+     * move-folder picker. Same discipline as
+     * GIVE_RECIPIENT_FILTER: no form rect,
+     * opened from the move-picker view, never
+     * from a form tap.
+     */
+    MOVE_FOLDER_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -825,6 +837,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_TITLES_FILTER -> "FILTER"
         LoginFormField.ATTACHMENT_POINT_FILTER -> "FILTER"
         LoginFormField.GIVE_RECIPIENT_FILTER -> "FILTER"
+        LoginFormField.MOVE_FOLDER_FILTER -> "FILTER"
     }
 
     /**
@@ -880,6 +893,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_TITLES_FILTER &&
                 it != LoginFormField.ATTACHMENT_POINT_FILTER &&
                 it != LoginFormField.GIVE_RECIPIENT_FILTER &&
+                it != LoginFormField.MOVE_FOLDER_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1139,6 +1153,11 @@ object LoginFormLayout {
         // keyboard opens on it from the give-picker
         // view, M6 step 225).
         LoginFormField.GIVE_RECIPIENT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // MOVE FOLDER FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the move-picker
+        // view, M6 step 226).
+        LoginFormField.MOVE_FOLDER_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

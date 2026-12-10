@@ -36,6 +36,30 @@ import kotlin.math.max
  * refusal on its status line, so the wearer retries from
  * the same row instead of losing it.
  *
+ * FILTER (M6, step 226 — docs/M6-MOVE-FOLDER-
+ * FILTER.md): the band between the rows and the
+ * footer was wholly free, so FILTER holds it full
+ * width, narrowing the move picker by the
+ * displayed folder label, lit while a query
+ * stands. This state + renderer are SHARED with
+ * the copy-folder, task move/copy, notice-
+ * attachment and profile / first-life picture
+ * pickers, so the filter is gated to the move
+ * mode alone: [MoveFolderPanelState.showFilter]
+ * defaults off and only the inventory move picker
+ * sets it — every other mode's pixels stay exact
+ * — and the move picker wraps the shared hit test
+ * in its own [MoveFolderFilterPanelLayout] /
+ * [MoveFolderFilterHit], checking its own FILTER
+ * rect first and mapping the shared hits for
+ * everything else, so [MoveFolderPanelLayout.hitAt]
+ * and [MoveFolderHit] are untouched and the band
+ * stays no-hit for every other picker. The picker
+ * has no sub-visit — a row tap moves and closes, a
+ * refused move leaves it open on the narrowed
+ * list — so the query stands until BACK, the move,
+ * the panel close or a fresh login.
+ *
  * Honesty rules: the picker lists destination folders and
  * nothing else — the item's own folder never appears as a
  * row, and a tap sends the tapped row's folder id, never a
@@ -72,6 +96,32 @@ data class MoveFolderPanelState(
     val status: String = "",
     val statusError: Boolean = false,
     val emptyText: String = "NO FOLDERS YET",
+    /**
+     * Whether FILTER draws at all (step 226 —
+     * docs/M6-MOVE-FOLDER-FILTER.md): default off,
+     * set only by the inventory move picker, so
+     * the copy / task / notice-attachment /
+     * picture modes sharing this state keep their
+     * exact pixels — no FILTER, no title counts,
+     * [emptyText] unchanged — whatever the fields
+     * below hold.
+     */
+    val showFilter: Boolean = false,
+    /**
+     * The move-folder filter query standing (step
+     * 226): blank is no filter. Non-blank (and
+     * [showFilter] on), [rows] is one page of the
+     * [matchedCount] matches against the
+     * [listedCount]-row listed list, FILTER draws
+     * lit, the title carries matches against the
+     * listed count, and an empty match reads
+     * "NO MATCHES".
+     */
+    val filterQuery: String = "",
+    /** The listed list's count (step 226) — the whole folder list before filtering. */
+    val listedCount: Int = rows.size,
+    /** The matches' count (step 226) — [rows] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /** One hit of the move-folder picker — a folder row (by visible index) or a footer button. */
@@ -119,6 +169,160 @@ object MoveFolderPanelLayout {
     }
 }
 
+/** The longest move-folder-filter query the keyboard takes (step 226 — docs/M6-MOVE-FOLDER-FILTER.md): the longest entry name, the give-recipient filter's cap. */
+const val MOVE_FOLDER_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The folder rows narrowed to [query] (step
+ * 226): the picker already pages nine rows a page
+ * (step 40) but had no filter, so finding one
+ * folder among many meant paging through all of
+ * it. A blank query is the identity — the whole
+ * list, the sorted order untouched. Otherwise
+ * the query is trimmed and matched
+ * case-insensitively as a substring of exactly
+ * what the row displays: the label — the name,
+ * with the parent riding a shared name ("NAME —
+ * in PARENT", so "in parent" narrows too) and
+ * the root reading "INVENTORY". The folder id is
+ * never a haystack. Order preserved. Purely
+ * local: no wire, no re-fetch.
+ */
+fun moveFolderFilter(
+    rows: List<MoveFolderRow>,
+    query: String,
+): List<MoveFolderRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 226). */
+sealed interface MoveFolderFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : MoveFolderFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : MoveFolderFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 226): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([moveFolderFilterApply]).
+ */
+fun moveFolderFilterTap(query: String): MoveFolderFilterTap =
+    if (query.isBlank()) MoveFolderFilterTap.OpenKeyboard
+    else MoveFolderFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 226):
+ * the draft trimmed, capped at
+ * [MOVE_FOLDER_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun moveFolderFilterApply(draft: String): String =
+    draft.trim().take(MOVE_FOLDER_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 226) — the query and the match count against
+ * the whole listed list; a blank query (the
+ * clear) reads empty.
+ */
+fun moveFolderFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The move picker's title: [base] ("MOVE TO"),
+ * with its page when there is more than one —
+ * the step-40 shape. Filtered (step 226), the
+ * count is matches against the listed list —
+ * "(3/40)", even at zero matches — before the
+ * page, so a filtered list never reads as the
+ * whole picker. The counts' longest realistic
+ * form, "(255/255) (29/29)", is 18 chars after
+ * "MOVE TO", inside the title's 42-character
+ * clip at 1024 wide. The renderer calls this
+ * with a blank query for every mode but the
+ * move picker, so their titles stay exact.
+ */
+fun moveFolderTitle(
+    base: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "$base$count$paging"
+}
+
+/** One hit of the move-folder picker with its filter — a folder row (by visible index), FILTER, or a footer button (step 226). */
+sealed interface MoveFolderFilterHit {
+    /** A tap on the [index]-th visible folder row — moves the picked item there. */
+    data class FolderRow(val index: Int) : MoveFolderFilterHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : MoveFolderFilterHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : MoveFolderFilterHit
+    /** BACK — closes the picker back to the inventory view. */
+    object Back : MoveFolderFilterHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 226). */
+    object Filter : MoveFolderFilterHit
+}
+
+/**
+ * The move picker's own hit test (step 226) —
+ * the shared-renderer trap avoided by
+ * construction: the rows and footer are shared
+ * with the copy, task move/copy,
+ * notice-attachment and picture pickers, but
+ * FILTER is the move picker's alone, so
+ * [MoveFolderPanelLayout.hitAt] and
+ * [MoveFolderHit] stay untouched and every other
+ * picker keeps its exact hits (the free band
+ * stays no-hit for them). Here the FILTER rect
+ * is checked first and every other hit maps from
+ * the shared test, so the lists still can never
+ * drift.
+ */
+object MoveFolderFilterPanelLayout {
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 226): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free before this step.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when
+     * the click lands on no hit (title, gaps,
+     * status line). A non-finite UV is no hit,
+     * never a crash — the shared test's rule,
+     * kept here before the FILTER check.
+     */
+    fun hitAt(u: Float, v: Float): MoveFolderFilterHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return MoveFolderFilterHit.Filter
+        return when (val hit = MoveFolderPanelLayout.hitAt(u, v)) {
+            null -> null
+            MoveFolderHit.Back -> MoveFolderFilterHit.Back
+            MoveFolderHit.Prev -> MoveFolderFilterHit.Prev
+            MoveFolderHit.Next -> MoveFolderFilterHit.Next
+            is MoveFolderHit.FolderRow -> MoveFolderFilterHit.FolderRow(hit.index)
+        }
+    }
+}
+
 /**
  * Renders the move-folder picker into RGBA8 pixels, top row
  * first — the same convention as the form, the keyboard,
@@ -155,14 +359,18 @@ fun renderMoveFolderPanelPixels(
     drawPanelBackground(pixels, width, height)
 
     // Title, centred — the picker's title ("MOVE TO" or
-    // "COPY TO", M6 step 44), with the page when there
-    // is more than one, clipped to the panel like the status
-    // line, so a long title never draws off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "${state.title} (${state.page + 1}/${state.pageCount})"
-    } else {
-        state.title
-    }
+    // "COPY TO", M6 step 44), with the matches against
+    // the listed list when a move filter stands (step
+    // 226, gated on showFilter so every other mode's
+    // title stays exact) and the page when there is
+    // more than one, clipped to the panel like the
+    // status line, so a long title never draws off the
+    // panel's edge.
+    val title = moveFolderTitle(
+        state.title, state.page, state.pageCount,
+        if (state.showFilter) state.filterQuery else "",
+        state.matchedCount, state.listedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -185,8 +393,22 @@ fun renderMoveFolderPanelPixels(
     val linePitch = pxScale(14, height) * 2
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
+        // No rows: an empty move-filter match reads
+        // "NO MATCHES" (step 226) — never the mode's
+        // [emptyText] ("NO FOLDERS YET" stays the
+        // no-folders state; a query standing over an
+        // emptied list, listedCount 0, still reads
+        // it, because no folder is there to match).
+        // Gated on showFilter: the other modes read
+        // their emptyText exactly as before.
         drawText(
-            pixels, width, height, state.emptyText, lineScale,
+            pixels, width, height,
+            if (state.showFilter && state.filterQuery.isNotBlank() && state.listedCount > 0) {
+                "NO MATCHES"
+            } else {
+                state.emptyText
+            },
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -226,6 +448,34 @@ fun renderMoveFolderPanelPixels(
     drawFooterButton(MoveFolderPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(MoveFolderPanelLayout.backButton, "BACK", false)
     drawFooterButton(MoveFolderPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // FILTER (M6, step 226): full width in the free
+    // band, lit while a query stands, so the wearer
+    // sees it without reading the status line; a
+    // hovered button wears the hover fill + outline.
+    // Gated on showFilter — the move picker's alone;
+    // the copy / task / notice-attachment / picture
+    // modes draw nothing here, pixels exact.
+    if (state.showFilter) {
+        val (fx, fy, fw, fh) = intArrayOf(
+            (MoveFolderFilterPanelLayout.filterButton.x * width).toInt(),
+            (MoveFolderFilterPanelLayout.filterButton.y * height).toInt(),
+            (MoveFolderFilterPanelLayout.filterButton.w * width).toInt(),
+            (MoveFolderFilterPanelLayout.filterButton.h * height).toInt(),
+        )
+        val filterHovered = state.hover?.let {
+            MoveFolderFilterPanelLayout.filterButton.contains(it.u, it.v)
+        } ?: false
+        fillRect(
+            pixels, width, height, fx, fy, fw, fh,
+            if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+        )
+        if (filterHovered) {
+            drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val filterY = fy + (fh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

@@ -679,6 +679,19 @@ import app.linkpoint.quest.xr.FriendEntry
 import app.linkpoint.quest.xr.FriendListPanelHit
 import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
+import app.linkpoint.quest.xr.FRIEND_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.FriendListFilterTap
+import app.linkpoint.quest.xr.FriendRow
+import app.linkpoint.quest.xr.friendListFilter
+import app.linkpoint.quest.xr.friendListFilterApply
+import app.linkpoint.quest.xr.friendListFilterStatus
+import app.linkpoint.quest.xr.friendListFilterTap
+import app.linkpoint.quest.xr.friendListPageCount
+import app.linkpoint.quest.xr.friendListPageDown
+import app.linkpoint.quest.xr.friendListPageRows
+import app.linkpoint.quest.xr.friendListPageUp
+import app.linkpoint.quest.xr.friendListTitle
+import app.linkpoint.quest.xr.friendStateLabel
 import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.GroupActivate
@@ -20358,7 +20371,10 @@ fun main(args: Array<String>) {
     check("friends list hit: row, BACK, and misses") {
         FriendListPanelLayout.hitAt(0.5f, 0.1211f) == FriendListPanelHit.Row(0) &&
             FriendListPanelLayout.hitAt(0.5f, 0.8086f) == FriendListPanelHit.Back &&
-            FriendListPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            // The band between rows and footer is FILTER /
+            // PREV / NEXT since step 208 — its centre is
+            // PREV, no longer a miss.
+            FriendListPanelLayout.hitAt(0.5f, 0.65f) == FriendListPanelHit.Prev &&
             FriendListPanelLayout.hitAt(0.5f, 0.05f) == null
     }
     check("friends list render draws BACK teal and needs a positive size") {
@@ -22720,9 +22736,11 @@ fun main(args: Array<String>) {
         FriendListPanelLayout.hitAt(0.1641f, 0.8086f) == FriendListPanelHit.Remove &&
             FriendListPanelLayout.hitAt(0.5f, 0.8086f) == FriendListPanelHit.Back &&
             FriendListPanelLayout.hitAt(0.5f, 0.12f) == FriendListPanelHit.Row(0) &&
-            // Between the rows and BACK is no hit (the gap is
-            // not a row), and neither is the status line.
-            FriendListPanelLayout.hitAt(0.5f, 0.65f) == null &&
+            // Between the rows and BACK is the FILTER /
+            // PREV / NEXT band since step 208 (its centre
+            // is PREV, not a row), and the status line is
+            // still no hit.
+            FriendListPanelLayout.hitAt(0.5f, 0.65f) == FriendListPanelHit.Prev &&
             FriendListPanelLayout.hitAt(0.5f, 0.95f) == null &&
             FriendListPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
@@ -45647,6 +45665,130 @@ fun main(args: Array<String>) {
             !detail.contentEquals(list) &&
             MuteListDetailLayout.hitAt(unmute.x + unmute.w / 2, unmute.y + unmute.h / 2) ==
             MuteListDetailHit.Unmute
+    }
+
+    // --- 262. M6, filter the friends list by name/state,
+    // step 208 (docs/M6-FRIENDS-FILTER.md): the list
+    // showed only its first nine rows at all; FILTER
+    // narrows it locally (SEARCH stays the directory
+    // search), no wire, and the list pages. Blank is the
+    // identity, a second FILTER tap (or a blank DONE)
+    // clears, the state word matches alone ("online"
+    // never matches an offline row), and no match never
+    // reads as no friends yet.
+    check("the friends-list filter matches name or state word, fallback included, order kept") {
+        val pyn = FriendRow(UUID(0, 81), "Pyn", true, 0)
+        val door = FriendRow(UUID(0, 82), "Door Mouse", false, 0)
+        val resident = FriendRow(UUID(0, 83), "Resident", true, 0)
+        val rows = listOf(pyn, resident, door)
+        friendListFilter(rows, "") == rows &&
+            friendListFilter(rows, "   ") == rows &&
+            friendListFilter(rows, "door") == listOf(door) &&
+            friendListFilter(rows, " DOOR ") == listOf(door) &&
+            friendListFilter(rows, "online") == listOf(pyn, resident) &&
+            friendListFilter(rows, "onl") == listOf(pyn, resident) &&
+            friendListFilter(rows, "offline") == listOf(door) &&
+            friendListFilter(rows, "off") == listOf(door) &&
+            friendListFilter(rows, "line") == rows &&
+            friendListFilter(rows, "resident") == listOf(resident) &&
+            friendListFilter(rows, "zzz").isEmpty() &&
+            friendStateLabel(true) == "ONLINE" &&
+            friendStateLabel(false) == "OFFLINE"
+    }
+    check("the friends-list FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        friendListFilterTap("") == FriendListFilterTap.OpenKeyboard &&
+            friendListFilterTap("door") == FriendListFilterTap.Clear &&
+            friendListFilterApply("  door ") == "door" &&
+            friendListFilterApply("   ") == "" &&
+            friendListFilterApply("x".repeat(80)).length == FRIEND_LIST_FILTER_MAX_LENGTH &&
+            friendListFilterStatus("door", 3, 40) == "FILTER \"door\": 3 OF 40" &&
+            friendListFilterStatus("", 40, 40) == ""
+    }
+    check("the friends-list panel hit-tests FILTER/PREV/NEXT in the free band thirds") {
+        val filter = FriendListPanelLayout.filterButton
+        val prev = FriendListPanelLayout.prevButton
+        val next = FriendListPanelLayout.nextButton
+        FriendListPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+            FriendListPanelHit.Filter &&
+            FriendListPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) ==
+            FriendListPanelHit.Prev &&
+            FriendListPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) ==
+            FriendListPanelHit.Next &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= prev.x && prev.x + prev.w <= next.x &&
+            FriendListPanelLayout.hitAt(0.14f, 0.06f) == FriendListPanelHit.Add &&
+            FriendListPanelLayout.hitAt(0.86f, 0.06f) == FriendListPanelHit.Search &&
+            FriendListPanelLayout.hitAt(0.1641f, 0.8086f) == FriendListPanelHit.Remove &&
+            FriendListPanelLayout.hitAt(0.5f, 0.8086f) == FriendListPanelHit.Back &&
+            FriendListPanelLayout.hitAt(0.836f, 0.8086f) == FriendListPanelHit.Rights &&
+            FriendListPanelLayout.hitAt(0.5f, 0.12f) == FriendListPanelHit.Row(0) &&
+            FriendListPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.FRIEND_LIST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.FRIEND_LIST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.FRIEND_LIST_FILTER) == "FILTER"
+    }
+    check("a filtered friends-list title carries matches of total, and NO MATCHES is not NO FRIENDS YET") {
+        val noMatches = renderFriendListPanelPixels(
+            FriendListPanelState(
+                rows = emptyList(),
+                filterQuery = "zzz", listedCount = 0, totalCount = 40,
+            ), 1024, 512,
+        )
+        val noFriends = renderFriendListPanelPixels(
+            FriendListPanelState(rows = emptyList()),
+            1024, 512,
+        )
+        val pyn = FriendRow(UUID(0, 81), "Pyn", true, 0)
+        val lit = renderFriendListPanelPixels(
+            FriendListPanelState(
+                rows = listOf(pyn),
+                filterQuery = "pyn", listedCount = 1, totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderFriendListPanelPixels(
+            FriendListPanelState(rows = listOf(pyn)),
+            1024, 512,
+        )
+        friendListTitle(3, 0, 1, "door", 40) == "FRIENDS (3/40)" &&
+            friendListTitle(0, 0, 1, "zzz", 40) == "FRIENDS (0/40)" &&
+            friendListTitle(40, 1, 5) == "FRIENDS (40) (2/5)" &&
+            friendListTitle(0, 0, 1) == "FRIENDS" &&
+            !noMatches.contentEquals(noFriends) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered friends-list paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            FriendRow(
+                UUID(0, 100L + i),
+                if (i % 2 == 0) "Door $i" else "Rock $i",
+                i % 2 == 0, 0,
+            )
+        }
+        val filtered = friendListFilter(rows, "door")
+        filtered.size == 10 &&
+            friendListPageCount(filtered) == 2 &&
+            friendListPageCount(rows) == 3 &&
+            friendListPageRows(filtered, 0).first().name == "Door 2" &&
+            friendListPageRows(filtered, 1).map { it.name } == listOf("Door 20") &&
+            friendListPageRows(filtered, 0).getOrNull(1)?.name == "Door 4" &&
+            friendListPageRows(filtered, 99).map { it.name } == listOf("Door 20") &&
+            friendListPageDown(0, filtered.size) == 1 &&
+            friendListPageDown(1, filtered.size) == 1 &&
+            friendListPageUp(1) == 0 &&
+            friendListPageUp(0) == 0
+    }
+    check("a filtered friend row arms its own removal exactly as unfiltered") {
+        val pyn = FriendRow(UUID(0, 81), "Pyn", true, 0)
+        val door = FriendRow(UUID(0, 82), "Door Mouse", false, 0)
+        val rows = friendListPageRows(friendListFilter(listOf(pyn, door), "offline"), 0)
+        val row = rows.single()
+        val armed = FriendRemove.EMPTY.toggleArmed()
+        val (marked, first) = armed.tap(row.id)
+        val (_, second) = marked.tap(row.id)
+        row.id == door.id &&
+            first is FriendRemoveTap.FirstTap &&
+            marked.pendingId == door.id &&
+            second is FriendRemoveTap.Confirm
     }
 
     println()

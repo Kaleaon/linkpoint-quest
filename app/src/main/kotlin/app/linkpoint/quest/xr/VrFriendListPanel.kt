@@ -52,8 +52,158 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** How many friends the list shows — the newest ones, online first then by name. */
+/** How many friends one page of the list shows — online first then by name (step 208 pages past the first nine). */
 const val FRIEND_LIST_PANEL_VISIBLE_ROWS: Int = 9
+
+/**
+ * The longest friends-list-filter query the keyboard
+ * takes (step 208 — docs/M6-FRIENDS-FILTER.md): the
+ * longest entry name, the mute-list filter's cap — a
+ * query longer than any name or state word could never
+ * match, so the draft is trimmed to it as it is typed.
+ */
+const val FRIEND_LIST_FILTER_MAX_LENGTH: Int = 63
+
+/** A friend row's state word — the row's "(online)" / "(offline)" text and the filter's state word (step 208). */
+fun friendStateLabel(online: Boolean): String = if (online) "ONLINE" else "OFFLINE"
+
+/**
+ * The friends narrowed to [query] (step 208): the list
+ * can run far past one page — until this step only the
+ * first nine rows showed at all, so friend ten onward
+ * could not be IMed, removed or rights-edited from VR.
+ * A blank query is the identity — the whole list, the
+ * online-first by-name order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively as a
+ * substring of the row's name OR its state word
+ * ("online" finds every online friend whatever they are
+ * called; an unresolved row matches its "Resident"
+ * fallback too, the text the wearer actually sees).
+ * The state word is the row's OWN word, checked alone:
+ * "online" is not a substring of "offline", so the
+ * query "online" (or "onl") never matches an offline
+ * row, and "off" never matches an online one — a needle
+ * both words share ("line") matches both, as it should,
+ * being in both. Order preserved. Purely local: no
+ * wire, no re-fetch, and NOT the SEARCH flow — that is
+ * a people-directory search; this narrows the friends
+ * already held, and a friend coming online under a
+ * standing query is narrowed the same way.
+ */
+fun friendListFilter(rows: List<FriendRow>, query: String): List<FriendRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row ->
+        row.name.contains(needle, ignoreCase = true) ||
+            friendStateLabel(row.online).contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 208). */
+sealed interface FriendListFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : FriendListFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : FriendListFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 208): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([friendListFilterApply]).
+ */
+fun friendListFilterTap(query: String): FriendListFilterTap =
+    if (query.isBlank()) FriendListFilterTap.OpenKeyboard else FriendListFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 208): the
+ * draft trimmed, capped at [FRIEND_LIST_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun friendListFilterApply(draft: String): String =
+    draft.trim().take(FRIEND_LIST_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 208) —
+ * the query and the match count against the whole
+ * list, so a narrowed list never reads as the whole
+ * friends list; a blank query (the clear) reads empty,
+ * the arms' disarm shape. The title carries the
+ * standing count pair while the query stands.
+ */
+fun friendListFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) friends list runs to
+ * (step 208) — nine rows a page, at least one page
+ * even when the list holds nobody, the mute list's
+ * shape. The list pages now, filtered or not: until
+ * this step only the first nine rows showed at all.
+ */
+fun friendListPageCount(rows: List<FriendRow>): Int {
+    val count = (rows.size + FRIEND_LIST_PANEL_VISIBLE_ROWS - 1) / FRIEND_LIST_PANEL_VISIBLE_ROWS
+    return maxOf(count, 1)
+}
+
+/**
+ * The rows on one page (step 208) — the page clamped
+ * into range, so a stale page (a removal that shrank
+ * the list, a filter that narrowed it) never reads
+ * past the end. The order is [listedFriends]' own:
+ * online first, then by name.
+ */
+fun friendListPageRows(rows: List<FriendRow>, page: Int): List<FriendRow> {
+    val count = friendListPageCount(rows)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * FRIEND_LIST_PANEL_VISIBLE_ROWS
+    val to = minOf(from + FRIEND_LIST_PANEL_VISIBLE_ROWS, rows.size)
+    if (from >= rows.size) return emptyList()
+    return rows.subList(from, to)
+}
+
+/** One page back (step 208) — a no-op on the first page. */
+fun friendListPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 208) — a no-op on the last page. */
+fun friendListPageDown(page: Int, rowCount: Int): Int {
+    val count = maxOf(
+        1,
+        (rowCount + FRIEND_LIST_PANEL_VISIBLE_ROWS - 1) / FRIEND_LIST_PANEL_VISIBLE_ROWS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The friends list's title (step 208): "FRIENDS", with
+ * the count and the page when there is more than one,
+ * so a long list never reads as one page. Filtered,
+ * the count is matches against the whole list —
+ * "FRIENDS (3/40)" — even at zero matches, so the
+ * title never lets a narrowed list read as the whole
+ * set.
+ */
+fun friendListTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "FRIENDS$count$paging"
+}
 
 /**
  * One snapshot of the friends list view, as the panel draws
@@ -75,9 +225,28 @@ data class FriendListPanelState(
     val rightsArmed: Boolean = false,
     val addArmed: Boolean = false,
     val searchArmed: Boolean = false,
+    /**
+     * The friends-list filter query standing (step 208
+     * — docs/M6-FRIENDS-FILTER.md): blank is no filter
+     * — the whole list, FILTER unlit. Non-blank, [rows]
+     * / [listedCount] are the matches, the FILTER
+     * button draws lit, the title carries matches
+     * against [totalCount], and an empty match reads
+     * "NO MATCHES", never "NO FRIENDS YET" — the list
+     * is not empty, the query just found nothing.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 208) — [rows] is one page of them; the whole list's count unfiltered. */
+    val listedCount: Int = rows.size,
+    /** The whole friends list's count (step 208) — equal to [listedCount] unfiltered. */
+    val totalCount: Int = listedCount,
+    /** The page shown (step 208) — the list pages nine rows at a time, filtered or not. */
+    val page: Int = 0,
+    /** How many pages the (filtered) list runs to (step 208) — at least one. */
+    val pageCount: Int = 1,
 )
 
-/** One hit of the friends list — a friend row (by visible index), ADD, SEARCH, REMOVE, RIGHTS, or BACK. */
+/** One hit of the friends list — a friend row (by visible index), ADD, SEARCH, FILTER, PREV, NEXT, REMOVE, RIGHTS, or BACK. */
 sealed interface FriendListPanelHit {
     /** A tap on the [index]-th visible row — opens that friend's IM thread, or arms/confirms a removal. */
     data class Row(val index: Int) : FriendListPanelHit
@@ -91,6 +260,12 @@ sealed interface FriendListPanelHit {
     object Rights : FriendListPanelHit
     /** BACK — returns to the IM thread list. */
     object Back : FriendListPanelHit
+    /** FILTER — opens the keyboard for a name/state query, or clears the standing one (step 208). */
+    object Filter : FriendListPanelHit
+    /** PREV — one page back through the (filtered) rows (step 208). */
+    object Prev : FriendListPanelHit
+    /** NEXT — one page forward through the (filtered) rows (step 208). */
+    object Next : FriendListPanelHit
 }
 
 /**
@@ -145,6 +320,27 @@ object FriendListPanelLayout {
     val rightsButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
+     * FILTER / PREV / NEXT — the free band between the
+     * rows (ending y 0.586) and the footer (y 0.7656),
+     * in thirds (step 208): the title row is occupied
+     * (ADD left, SEARCH right) and the footer is full
+     * (REMOVE / BACK / RIGHTS), so the filter and the
+     * paging ride the band the group-members view's
+     * profile / roles / eject thirds already use (y
+     * 0.625, h 0.1016, x 0.0469 / 0.3594 / 0.6719, w
+     * 0.2812) — clear of the rows above and the footer
+     * below, and the title keeps its centre for its
+     * count and page. The hit test does NOT cover them
+     * through [ImPanelLayout.hitAt] — the shared hit
+     * test must not gain new arms — the activity checks
+     * these rects here, before delegating, on the
+     * friends list only.
+     */
+    val filterButton = PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f)
+    val prevButton = PanelRect(0.3594f, 0.625f, 0.2812f, 0.1016f)
+    val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
+
+    /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). REMOVE wins
      * over a row — the rects do not overlap, so the order is
@@ -158,8 +354,12 @@ object FriendListPanelLayout {
      * of BACK, by the same rule.
      */
     fun hitAt(u: Float, v: Float): FriendListPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
         if (addButton.contains(u, v)) return FriendListPanelHit.Add
         if (searchButton.contains(u, v)) return FriendListPanelHit.Search
+        if (filterButton.contains(u, v)) return FriendListPanelHit.Filter
+        if (prevButton.contains(u, v)) return FriendListPanelHit.Prev
+        if (nextButton.contains(u, v)) return FriendListPanelHit.Next
         if (ImPanelLayout.friendsButton.contains(u, v)) return FriendListPanelHit.Remove
         if (rightsButton.contains(u, v)) return FriendListPanelHit.Rights
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
@@ -208,9 +408,15 @@ fun renderFriendListPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred.
+    // Title, centred — the count and page ride it (step
+    // 208), matches against total while filtered.
     drawTextCentred(
-        pixels, width, height, "FRIENDS", titleScale,
+        pixels, width, height,
+        friendListTitle(
+            state.listedCount, state.page, state.pageCount,
+            state.filterQuery, state.totalCount,
+        ),
+        titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -266,8 +472,15 @@ fun renderFriendListPanelPixels(
     )
     val linePitch = pxScale(14, height) * 2
     if (state.rows.isEmpty()) {
+        // An empty match is not an empty list (step
+        // 208): "NO MATCHES" while a query stands over a
+        // non-empty list, "NO FRIENDS YET" only when the
+        // list holds nobody at all.
         drawTextCentred(
-            pixels, width, height, "NO FRIENDS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO FRIENDS YET",
+            lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -350,6 +563,43 @@ fun renderFriendListPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // FILTER / PREV / NEXT (step 208) — the free band's
+    // thirds, between the rows and the footer. FILTER
+    // draws lit while a query stands — the arms' lit
+    // shape, so the wearer sees the list is narrowed
+    // before paging it; a tap then clears the query.
+    // PREV / NEXT page the (filtered) rows and draw
+    // dimmed past their end, the mute list's idiom.
+    fun drawBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            lit || hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx, ty, tw, th, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+    }
+    drawBandButton(
+        FriendListPanelLayout.filterButton, "FILTER",
+        lit = state.filterQuery.isNotBlank(), dimmed = false,
+    )
+    drawBandButton(FriendListPanelLayout.prevButton, "PREV", lit = false, dimmed = state.page <= 0)
+    drawBandButton(
+        FriendListPanelLayout.nextButton, "NEXT",
+        lit = false, dimmed = state.page >= state.pageCount - 1,
+    )
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

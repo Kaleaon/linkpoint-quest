@@ -451,6 +451,18 @@ enum class LoginFormField {
      * filter starts blank, not prefilled with it.
      */
     MUTE_LIST_FILTER,
+    /**
+     * The friends-list-filter draft (M6 step 208) — the
+     * VR keyboard's field when it types the name/state
+     * query narrowing the friends list. Same discipline
+     * as MUTE_LIST_FILTER: no form rect, opened from
+     * the friends-list view, never from a form tap. A
+     * separate field from the mute-list filter and from
+     * PEOPLE_SEARCH_NAME (the directory search) so none
+     * of them share state — a query typed here starts
+     * blank, not prefilled with another view's.
+     */
+    FRIEND_LIST_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -586,6 +598,7 @@ object LoginFormLayout {
         LoginFormField.TASK_CONTENTS_FILTER -> "FILTER"
         LoginFormField.INVENTORY_FILTER -> "FILTER"
         LoginFormField.MUTE_LIST_FILTER -> "FILTER"
+        LoginFormField.FRIEND_LIST_FILTER -> "FILTER"
     }
 
     /**
@@ -623,6 +636,7 @@ object LoginFormLayout {
                 it != LoginFormField.TASK_CONTENTS_FILTER &&
                 it != LoginFormField.INVENTORY_FILTER &&
                 it != LoginFormField.MUTE_LIST_FILTER &&
+                it != LoginFormField.FRIEND_LIST_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -801,6 +815,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the mute-list view, M6 step 207).
         LoginFormField.MUTE_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // FRIEND LIST FILTER has no form rect either —
+        // same discipline as CHAT (the keyboard opens on
+        // it from the friends-list view, M6 step 208).
+        LoginFormField.FRIEND_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

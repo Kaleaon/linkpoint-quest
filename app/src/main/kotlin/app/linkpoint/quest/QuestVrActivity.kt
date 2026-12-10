@@ -333,11 +333,20 @@ import app.linkpoint.quest.xr.isSoundItem
 import app.linkpoint.quest.xr.listenerFromHead
 import app.linkpoint.quest.xr.worldSoundTickDue
 import app.linkpoint.quest.xr.renderTexturePreviewPanelPixels
-import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
+import app.linkpoint.quest.xr.FRIEND_LIST_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.FriendListFilterTap
 import app.linkpoint.quest.xr.FriendListPanelHit
 import app.linkpoint.quest.xr.FriendListPanelLayout
 import app.linkpoint.quest.xr.FriendListPanelState
 import app.linkpoint.quest.xr.VrFriends
+import app.linkpoint.quest.xr.friendListFilter
+import app.linkpoint.quest.xr.friendListFilterApply
+import app.linkpoint.quest.xr.friendListFilterStatus
+import app.linkpoint.quest.xr.friendListFilterTap
+import app.linkpoint.quest.xr.friendListPageCount
+import app.linkpoint.quest.xr.friendListPageDown
+import app.linkpoint.quest.xr.friendListPageRows
+import app.linkpoint.quest.xr.friendListPageUp
 import app.linkpoint.quest.xr.renderFriendListPanelPixels
 import app.linkpoint.quest.xr.FriendRightsDraft
 import app.linkpoint.quest.xr.FriendRightsPanelHit
@@ -3156,6 +3165,26 @@ class QuestVrActivity : Activity() {
     /** The friends list view's status line (M6 step 39) — loop-thread only, like the view flag above. */
     private var friendListStatus: String = ""
     private var friendListStatusError: Boolean = false
+
+    /**
+     * The friends-list filter query standing (step
+     * 208) — blank is no filter. Applied on the
+     * keyboard's DONE, cleared by a second FILTER tap
+     * or a blank DONE, and cleared on open / BACK /
+     * panel close / fresh login, so a reopen starts on
+     * the whole list. It stands across a rights-editor
+     * visit and a removal: the list the wearer returns
+     * to is narrowed the same way, its page clamped
+     * against the live list. The draft + cursor are the
+     * keyboard's, on FRIEND_LIST_FILTER, the mute-list
+     * filter's shape. [friendListPage] is the page
+     * shown — the list pages nine rows at a time (step
+     * 208), filtered or not.
+     */
+    private var friendListFilterQuery: String = ""
+    private var friendListFilterDraft: String = ""
+    private var friendListFilterCursor: Int = 0
+    private var friendListPage: Int = 0
 
     /**
      * The remove arm (M6 step 50 — docs/M6-FRIENDS-LIST.md):
@@ -6626,6 +6655,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterDraft
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterDraft
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterDraft
+                    LoginFormField.FRIEND_LIST_FILTER -> friendListFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6669,6 +6699,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterCursor
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterCursor
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterCursor
+                    LoginFormField.FRIEND_LIST_FILTER -> friendListFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8172,8 +8203,18 @@ class QuestVrActivity : Activity() {
             // unresolved friend reads "Resident" until the
             // lookup answers, never a UUID.
             val names = regionConnect?.displayNames?.names ?: emptyMap()
+            // The filter (step 208) narrows the list
+            // before paging: rows, count and page count
+            // are the matches', the title carries matches
+            // against the whole, and a friend coming
+            // online (or a removal landing) under a
+            // standing query is narrowed the same way,
+            // the page clamped against the live list.
+            val allFriends = friends.listedFriends(names)
+            val filteredFriends = friendListFilter(allFriends, friendListFilterQuery)
+            friendListPage = friendListPage.coerceIn(0, friendListPageCount(filteredFriends) - 1)
             val state = FriendListPanelState(
-                rows = friends.listedFriends(names).take(FRIEND_LIST_PANEL_VISIBLE_ROWS),
+                rows = friendListPageRows(filteredFriends, friendListPage),
                 hover = hover,
                 status = friendListStatus,
                 statusError = friendListStatusError,
@@ -8190,6 +8231,11 @@ class QuestVrActivity : Activity() {
                 // standing for its second tap) or a search is
                 // in flight (M6 step 135).
                 searchArmed = peopleSearchArmed || peopleSearchSearch != null,
+                filterQuery = friendListFilterQuery,
+                listedCount = filteredFriends.size,
+                totalCount = allFriends.size,
+                page = friendListPage,
+                pageCount = friendListPageCount(filteredFriends),
             )
             val cached = lastFriendListPixels
             if (cached != null && lastFriendListState == state) return cached
@@ -13059,10 +13105,70 @@ class QuestVrActivity : Activity() {
                     // step 135) — a standing name or a standing
                     // search can never fire later by surprise.
                     clearPeopleSearch()
+                    // The filter goes with the view (step
+                    // 208): a reopen starts on the whole
+                    // list.
+                    friendListFilterQuery = ""
+                    friendListFilterDraft = ""
+                    friendListFilterCursor = 0
+                    friendListPage = 0
+                }
+                FriendListPanelHit.Filter -> {
+                    // FILTER (step 208): no query standing
+                    // opens the keyboard on
+                    // FRIEND_LIST_FILTER (draft blank); a
+                    // query standing clears on the tap,
+                    // the arms' toggle — the whole list
+                    // returns at page 0. DONE applies the
+                    // typed query (blank clears the same
+                    // way). The remove/rights arms stand
+                    // across the change — they name a
+                    // friend by id, never a row index.
+                    when (friendListFilterTap(friendListFilterQuery)) {
+                        FriendListFilterTap.OpenKeyboard -> {
+                            friendListFilterDraft = ""
+                            friendListFilterCursor = 0
+                            this.keyboardField = LoginFormField.FRIEND_LIST_FILTER
+                            keyboard.reset()
+                            friendListStatus = "TYPE A NAME OR STATE"
+                            friendListStatusError = false
+                        }
+                        FriendListFilterTap.Clear -> {
+                            friendListFilterQuery = ""
+                            friendListPage = 0
+                            friendListStatus = ""
+                            friendListStatusError = false
+                        }
+                    }
+                }
+                FriendListPanelHit.Prev -> {
+                    friendListPage = friendListPageUp(friendListPage)
+                }
+                FriendListPanelHit.Next -> {
+                    // The filtered count (step 208):
+                    // paging walks the matches, never
+                    // the whole list behind the filter.
+                    val names = regionConnect?.displayNames?.names ?: emptyMap()
+                    val count = friendListFilter(
+                        friends.listedFriends(names),
+                        friendListFilterQuery,
+                    ).size
+                    friendListPage = friendListPageDown(friendListPage, count)
                 }
                 is FriendListPanelHit.Row -> {
+                    // Resolve against the FILTERED page
+                    // (step 208): the row the wearer sees
+                    // is the friend whose thread opens /
+                    // whose removal arms / whose rights
+                    // editor opens.
                     val names = regionConnect?.displayNames?.names ?: emptyMap()
-                    val rows = friends.listedFriends(names).take(FRIEND_LIST_PANEL_VISIBLE_ROWS)
+                    val rows = friendListPageRows(
+                        friendListFilter(
+                            friends.listedFriends(names),
+                            friendListFilterQuery,
+                        ),
+                        friendListPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     if (friendRightsArmed) {
                         openFriendRights(row.id)
@@ -13091,6 +13197,13 @@ class QuestVrActivity : Activity() {
                             // a standing search can never fire
                             // later by surprise.
                             clearPeopleSearch()
+                            // The filter closes with the list
+                            // too (step 208): a reopen starts
+                            // on the whole list.
+                            friendListFilterQuery = ""
+                            friendListFilterDraft = ""
+                            friendListFilterCursor = 0
+                            friendListPage = 0
                             imStatus = ""
                         }
                         is FriendRemoveTap.FirstTap -> {
@@ -13229,6 +13342,12 @@ class QuestVrActivity : Activity() {
                 friendsOpen = true
                 friendListStatus = ""
                 friendListStatusError = false
+                // A fresh visit starts on the whole
+                // list, first page (step 208).
+                friendListFilterQuery = ""
+                friendListFilterDraft = ""
+                friendListFilterCursor = 0
+                friendListPage = 0
                 val unresolved = friends.ids
                     .filter { regionConnect?.displayNames?.names?.get(it) == null }
                     .toSet()
@@ -14806,6 +14925,29 @@ class QuestVrActivity : Activity() {
                         )
                         muteListStatusError = false
                     }
+                    if (keyboardField == LoginFormField.FRIEND_LIST_FILTER) {
+                        // DONE on the friends-list-filter
+                        // keyboard returns to the friends
+                        // list with the query applied (step
+                        // 208): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole list — a narrowed list
+                        // never reads as the whole friends
+                        // list. The remove/rights arms stand
+                        // across the change.
+                        friendListFilterQuery = friendListFilterApply(friendListFilterDraft)
+                        friendListPage = 0
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val all = friends.listedFriends(names)
+                        friendListStatus = friendListFilterStatus(
+                            friendListFilterQuery,
+                            friendListFilter(all, friendListFilterQuery).size,
+                            all.size,
+                        )
+                        friendListStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -15401,6 +15543,23 @@ class QuestVrActivity : Activity() {
                         muteListFilterCursor = result.cursor.coerceAtMost(muteListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.FRIEND_LIST_FILTER) {
+                        // The friends-list-filter draft is
+                        // the same, on the
+                        // FRIEND_LIST_FILTER field (step
+                        // 208): the edit applies here, on
+                        // the loop thread, and the next
+                        // frame's pixels show it. DONE
+                        // returns to the friends list, not
+                        // the form. The draft is trimmed to
+                        // the longest entry name as it is
+                        // typed, so the query the wearer
+                        // sees is the query that filters.
+                        val result = applyKeyboardEdit(friendListFilterDraft, friendListFilterCursor, edit) ?: return
+                        friendListFilterDraft = result.text.take(FRIEND_LIST_FILTER_MAX_LENGTH)
+                        friendListFilterCursor = result.cursor.coerceAtMost(friendListFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -15780,6 +15939,12 @@ class QuestVrActivity : Activity() {
                 // step 207): the keyboard opens on it from
                 // the mute-list view, never from a form tap.
                 LoginFormField.MUTE_LIST_FILTER -> {}
+                // FRIEND LIST FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6
+                // step 208): the keyboard opens on it from
+                // the friends-list view, never from a form
+                // tap.
+                LoginFormField.FRIEND_LIST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24187,6 +24352,13 @@ class QuestVrActivity : Activity() {
         friendsOpen = false
         friendRemove = FriendRemove.EMPTY
         friendListStatus = ""
+        // The friends-list filter goes with it too (step
+        // 208): a query never stands while the panel is
+        // down.
+        friendListFilterQuery = ""
+        friendListFilterDraft = ""
+        friendListFilterCursor = 0
+        friendListPage = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -27211,6 +27383,14 @@ class QuestVrActivity : Activity() {
                         friendsOpen = false
                         friendListStatus = ""
                         friendListStatusError = false
+                        // The friends-list filter goes with
+                        // it too (step 208): a query from
+                        // the old account's list never
+                        // narrows the new one's.
+                        friendListFilterQuery = ""
+                        friendListFilterDraft = ""
+                        friendListFilterCursor = 0
+                        friendListPage = 0
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

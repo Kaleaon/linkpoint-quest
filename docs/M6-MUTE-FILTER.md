@@ -88,7 +88,10 @@ re-fetch.
   The same shape would fit either if one runs long in
   practice; the friends list already pages nowhere
   either, but its SEARCH flow is a directory search,
-  not a local filter, so it is its own call.
+  not a local filter, so it is its own call. (Step
+  208 took that call: the friends list filters and
+  pages now, SEARCH staying the directory search —
+  docs/M6-FRIENDS-FILTER.md.)
 - The Asset Blacklist, per-account and persisted, only
   if Joe wants it (step-150 doc).
 

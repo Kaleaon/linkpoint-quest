@@ -70,10 +70,10 @@ directory views say SEARCH — no wire, no re-request.
   The toggle is the arms' idiom; prefill-and-edit is
   a later call if clearing to retype proves annoying
   on device.
-- No filter on the inventory view or other lists —
-  this step is the contents list only. The same
-  shape would fit inventory folders, which can also
-  run long.
+- No filter on other lists (friends, groups, mute
+  list) — this step is the contents list only. (The
+  inventory view got the same shape in step 206 —
+  docs/M6-INVENTORY-FILTER.md.)
 - The Asset Blacklist, per-account and persisted,
   only if Joe wants it (step-150 doc).
 
@@ -95,6 +95,8 @@ walking the matches; the COPY/MOVE/DELETE gates
 acting on a filtered row exactly as unfiltered.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: unlisted — the next genuinely workable M6 piece
-is the next run's call. Still owed: first run on a
+Next: step 206 landed the same shape on the inventory
+view (docs/M6-INVENTORY-FILTER.md); after that,
+unlisted — the next genuinely workable M6 piece is
+the next run's call. Still owed: first run on a
 Quest.

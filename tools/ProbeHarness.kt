@@ -1034,8 +1034,17 @@ import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.LandmarkPanelLayout
 import app.linkpoint.quest.xr.LandmarkPanelState
+import app.linkpoint.quest.xr.LANDMARK_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.LandmarkFilterTap
+import app.linkpoint.quest.xr.landmarkFilter
+import app.linkpoint.quest.xr.landmarkFilterApply
+import app.linkpoint.quest.xr.landmarkFilterStatus
+import app.linkpoint.quest.xr.landmarkFilterTap
 import app.linkpoint.quest.xr.landmarkPageCount
+import app.linkpoint.quest.xr.landmarkPageDown
 import app.linkpoint.quest.xr.landmarkPageRows
+import app.linkpoint.quest.xr.landmarkPageUp
+import app.linkpoint.quest.xr.landmarkTitle
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.isLandmarkItem
 import app.linkpoint.quest.xr.landmarkEntryOf
@@ -46716,6 +46725,131 @@ fun main(args: Array<String>) {
             groupInviteFilter(listOf(pyn, sen), "pending") == listOf(pyn, sen) &&
             groupInviteFilter(listOf(pyn, answered), "pending") == listOf(pyn) &&
             !detail.contentEquals(list)
+    }
+
+    // --- 269. M6, filter the landmark list by name,
+    // step 215 (docs/M6-LANDMARK-FILTER.md): paging
+    // already walked the folder; FILTER narrows by
+    // name locally. The entry carries no region or
+    // description, so the name (or its UNNAMED
+    // LANDMARK label) is the only haystack.
+    check("the landmark filter matches name or unnamed label, order kept, never the item id") {
+        val home = LandmarkEntry(UUID(0, 2301), "Home Beach")
+        val shop = LandmarkEntry(UUID(0, 2302), "Beach Shop")
+        val blank = LandmarkEntry(UUID(0, 2303), "")
+        val home2 = LandmarkEntry(UUID(0, 2304), "home away")
+        val rows = listOf(home, shop, blank, home2)
+        landmarkFilter(rows, "") == rows &&
+            landmarkFilter(rows, "   ") == rows &&
+            landmarkFilter(rows, "home") == listOf(home, home2) &&
+            landmarkFilter(rows, " BEACH ") == listOf(home, shop) &&
+            landmarkFilter(rows, "unnamed") == listOf(blank) &&
+            landmarkFilter(rows, "home beach shop").isEmpty() &&
+            landmarkFilter(rows, "2301").isEmpty() &&
+            landmarkFilter(rows, "zzz").isEmpty()
+    }
+    check("the landmark FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        landmarkFilterTap("") == LandmarkFilterTap.OpenKeyboard &&
+            landmarkFilterTap("home") == LandmarkFilterTap.Clear &&
+            landmarkFilterApply("  home ") == "home" &&
+            landmarkFilterApply("   ") == "" &&
+            landmarkFilterApply("x".repeat(80)).length == LANDMARK_FILTER_MAX_LENGTH &&
+            landmarkFilterStatus("home", 3, 40) == "FILTER \"home\": 3 OF 40" &&
+            landmarkFilterStatus("", 40, 40) == ""
+    }
+    check("the landmark FILTER rect sits in the gap clear of rows and NEW LANDMARK, hit test its own") {
+        val filter = LandmarkPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.5938f, 0.9062f, 0.0625f) &&
+            filter.y >= 0.586f &&
+            filter.y + filter.h <= LandmarkPanelLayout.newLandmarkButton.y &&
+            LandmarkPanelLayout.newLandmarkButton.y + LandmarkPanelLayout.newLandmarkButton.h <=
+                LandmarkPanelLayout.prevButton.y &&
+            LandmarkPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                LandmarkHit.Filter &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.7071f) == LandmarkHit.NewLandmark &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.8086f) == LandmarkHit.Back &&
+            LandmarkPanelLayout.hitAt(0.1641f, 0.8086f) == LandmarkHit.Prev &&
+            LandmarkPanelLayout.hitAt(0.8359f, 0.8086f) == LandmarkHit.Next &&
+            LandmarkPanelLayout.hitAt(0.5f, 0.12f) == LandmarkHit.LandmarkRow(0) &&
+            LandmarkPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.LANDMARK_LIST_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.LANDMARK_LIST_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.LANDMARK_LIST_FILTER) == "FILTER" &&
+            LoginFormField.LANDMARK_LIST_FILTER != LoginFormField.LANDMARK
+    }
+    check("a filtered landmark title carries matches of total, and NO MATCHES is not NO LANDMARKS YET") {
+        val noMatches = renderLandmarkPanelPixels(
+            LandmarkPanelState(
+                entries = emptyList(), filterQuery = "zzz",
+                listedCount = 0, totalCount = 40,
+            ), 1024, 512,
+        )
+        val none = renderLandmarkPanelPixels(LandmarkPanelState(), 1024, 512)
+        val home = LandmarkEntry(UUID(0, 2301), "Home Beach")
+        val lit = renderLandmarkPanelPixels(
+            LandmarkPanelState(
+                entries = listOf(home), filterQuery = "home",
+                listedCount = 1, totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderLandmarkPanelPixels(
+            LandmarkPanelState(
+                entries = listOf(home), listedCount = 40, totalCount = 40,
+            ), 1024, 512,
+        )
+        landmarkTitle(3, 0, 1, "home", 40) == "LANDMARKS (3/40)" &&
+            landmarkTitle(0, 0, 1, "zzz", 40) == "LANDMARKS (0/40)" &&
+            landmarkTitle(10, 1, 2, "beach", 40) == "LANDMARKS (10/40) (2/2)" &&
+            landmarkTitle(40, 2, 5) == "LANDMARKS (3/5)" &&
+            landmarkTitle(0, 0, 1) == "LANDMARKS" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered landmark paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            LandmarkEntry(
+                UUID(0, 2400L + i),
+                if (i % 2 == 0) "Beach $i" else "Hill $i",
+            )
+        }
+        val filtered = landmarkFilter(rows, "beach")
+        filtered.size == 10 &&
+            landmarkPageCount(filtered) == 2 &&
+            landmarkPageCount(rows) == 3 &&
+            landmarkPageCount(emptyList()) == 1 &&
+            landmarkPageRows(filtered, 0).first().name == "Beach 2" &&
+            landmarkPageRows(filtered, 1).map { it.name } == listOf("Beach 20") &&
+            landmarkPageRows(filtered, 0).getOrNull(1)?.name == "Beach 4" &&
+            landmarkPageRows(rows, 2).map { it.name } == listOf("Hill 19", "Beach 20") &&
+            landmarkPageRows(filtered, 99).map { it.name } == listOf("Beach 20") &&
+            landmarkPageRows(filtered, -1).first().name == "Beach 2" &&
+            landmarkPageRows(emptyList(), 0).isEmpty() &&
+            landmarkPageDown(0, filtered.size) == 1 &&
+            landmarkPageDown(1, filtered.size) == 1 &&
+            landmarkPageUp(1) == 0 &&
+            landmarkPageUp(0) == 0
+    }
+    check("a filtered landmark row teleports to its own item id, same-name rows distinct") {
+        val first = LandmarkEntry(UUID(0, 2501), "Home")
+        val second = LandmarkEntry(UUID(0, 2502), "Home")
+        val other = LandmarkEntry(UUID(0, 2503), "Away")
+        val rows = landmarkPageRows(landmarkFilter(listOf(first, other, second), "home"), 0)
+        val row = rows.getOrNull(1)
+        val filtered = renderLandmarkPanelPixels(
+            LandmarkPanelState(
+                entries = rows, filterQuery = "home",
+                listedCount = 2, totalCount = 3,
+            ), 1024, 512,
+        )
+        val whole = renderLandmarkPanelPixels(
+            LandmarkPanelState(
+                entries = listOf(first, other, second),
+                listedCount = 3, totalCount = 3,
+            ), 1024, 512,
+        )
+        rows == listOf(first, second) &&
+            row?.itemId == second.itemId &&
+            !filtered.contentEquals(whole)
     }
 
     println()

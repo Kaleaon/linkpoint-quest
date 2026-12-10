@@ -43,6 +43,14 @@ import kotlin.math.max
  * band between the rows and the footer, lit while the
  * create arm is latched: it opens the VR keyboard for the
  * name, and a second tap applies the standing draft.
+ * FILTER (M6 step 215, docs/M6-LANDMARK-FILTER.md)
+ * sits full width in the gap between the rows and NEW
+ * LANDMARK — the thirds band is NEW LANDMARK's and
+ * PREV / NEXT already hold the footer — lit while a
+ * name query stands; the filtered list drives the
+ * rows, the page count and the title's "(m/t)", and
+ * an empty match reads "NO MATCHES", never "NO
+ * LANDMARKS YET".
  *
  * Honesty rules: the picker lists the Landmarks folder's
  * landmark items and nothing else — an item of another
@@ -74,6 +82,19 @@ data class LandmarkPanelState(
     val statusError: Boolean = false,
     /** Whether NEW LANDMARK is latched (M6 step 77) — the button draws lit while the arm is live. */
     val createArmed: Boolean = false,
+    /**
+     * The landmark filter query standing (step 215 —
+     * docs/M6-LANDMARK-FILTER.md): blank is no filter.
+     * Non-blank, [entries] / [listedCount] are the
+     * matches, FILTER draws lit, the title carries
+     * matches against [totalCount], and an empty match
+     * reads "NO MATCHES", never "NO LANDMARKS YET".
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 215) — [entries] is one page of them. */
+    val listedCount: Int = entries.size,
+    /** The whole list's count (step 215). */
+    val totalCount: Int = listedCount,
 )
 
 /** One hit of the landmark picker — a landmark row (by visible index) or a footer button. */
@@ -92,6 +113,12 @@ sealed interface LandmarkHit {
      * draft when the arm is latched and the draft is valid.
      */
     object NewLandmark : LandmarkHit
+    /**
+     * FILTER — opens the VR keyboard for a name query
+     * (M6 step 215), or clears the standing query when
+     * one stands (the arms' toggle).
+     */
+    object Filter : LandmarkHit
 }
 
 /**
@@ -119,6 +146,20 @@ object LandmarkPanelLayout {
      * starts below it, so it overlaps neither.
      */
     val newLandmarkButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /**
+     * FILTER — full width in the gap between the rows
+     * (ending y 0.586) and NEW LANDMARK (y 0.6641)
+     * (M6 step 215): the band the other lists split in
+     * thirds is already NEW LANDMARK's full width here
+     * and PREV / NEXT already sit in the footer, so
+     * FILTER takes the one free strip, at the title-row
+     * FILTER height (h 0.0625, the inventory/mute
+     * adaptation), clear of the rows above and of NEW
+     * LANDMARK below. The hit test is the picker's own,
+     * so FILTER rides [hitAt] like NEW LANDMARK does —
+     * no shared-layout arm.
+     */
+    val filterButton = PanelRect(0.0469f, 0.5938f, 0.9062f, 0.0625f)
 
     /**
      * The picker hit at a click's UV, or null when the click
@@ -133,6 +174,7 @@ object LandmarkPanelLayout {
         if (prevButton.contains(u, v)) return LandmarkHit.Prev
         if (nextButton.contains(u, v)) return LandmarkHit.Next
         if (newLandmarkButton.contains(u, v)) return LandmarkHit.NewLandmark
+        if (filterButton.contains(u, v)) return LandmarkHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return LandmarkHit.LandmarkRow(row)
     }
@@ -176,11 +218,10 @@ fun renderLandmarkPanelPixels(
     // Title, centred — "LANDMARKS", with the page when there
     // is more than one, clipped to the panel like the status
     // line, so a long title never draws off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "LANDMARKS (${state.page + 1}/${state.pageCount})"
-    } else {
-        "LANDMARKS"
-    }
+    val title = landmarkTitle(
+        state.listedCount, state.page, state.pageCount,
+        state.filterQuery, state.totalCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -207,7 +248,10 @@ fun renderLandmarkPanelPixels(
         )
     } else if (state.entries.isEmpty()) {
         drawText(
-            pixels, width, height, "NO LANDMARKS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO LANDMARKS YET",
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -219,6 +263,26 @@ fun renderLandmarkPanelPixels(
             )
         }
     }
+
+    // FILTER: teal, full width in the gap between the
+    // rows and NEW LANDMARK (M6 step 215,
+    // docs/M6-LANDMARK-FILTER.md); lit while a query
+    // stands, so the wearer sees the list is narrowed
+    // before tapping a row — and a second tap clears.
+    val (fx, fy, fw, fh) = intArrayOf(
+        (LandmarkPanelLayout.filterButton.x * width).toInt(),
+        (LandmarkPanelLayout.filterButton.y * height).toInt(),
+        (LandmarkPanelLayout.filterButton.w * width).toInt(),
+        (LandmarkPanelLayout.filterButton.h * height).toInt(),
+    )
+    val filterHovered = state.hover?.let { LandmarkPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+    val filterFill = if (state.filterQuery.isNotBlank()) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, fx, fy, fw, fh, if (filterHovered) BUTTON_FILL_HOVER else filterFill)
+    if (filterHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val filterY = fy + (fh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
     // NEW LANDMARK: teal, full width in the free band
     // between the rows and the footer (M6 step 77,

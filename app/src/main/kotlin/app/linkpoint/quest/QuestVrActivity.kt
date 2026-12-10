@@ -961,8 +961,16 @@ import app.linkpoint.quest.xr.LandmarkEntry
 import app.linkpoint.quest.xr.LandmarkHit
 import app.linkpoint.quest.xr.LandmarkPanelLayout
 import app.linkpoint.quest.xr.LandmarkPanelState
+import app.linkpoint.quest.xr.LANDMARK_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.LandmarkFilterTap
+import app.linkpoint.quest.xr.landmarkFilter
+import app.linkpoint.quest.xr.landmarkFilterApply
+import app.linkpoint.quest.xr.landmarkFilterStatus
+import app.linkpoint.quest.xr.landmarkFilterTap
 import app.linkpoint.quest.xr.landmarkPageCount
+import app.linkpoint.quest.xr.landmarkPageDown
 import app.linkpoint.quest.xr.landmarkPageRows
+import app.linkpoint.quest.xr.landmarkPageUp
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.isLandmarkItem
 import app.linkpoint.quest.xr.landmarkEntryOf
@@ -4867,6 +4875,21 @@ class QuestVrActivity : Activity() {
     private var landmarkDraft: String = ""
     private var landmarkCursor: Int = 0
 
+    /**
+     * The landmark filter query standing (step 215) —
+     * blank is no filter. Cleared on picker open / BACK
+     * out of the picker / panel close / fresh login.
+     * There is no detail visit to stand across: a row
+     * tap teleports and the picker stays open on the
+     * same filtered list, page clamped, so a narrowed
+     * list can be worked landmark by landmark. Draft +
+     * cursor on LANDMARK_LIST_FILTER — not LANDMARK
+     * (the create name, step 77).
+     */
+    private var landmarkFilterQuery: String = ""
+    private var landmarkFilterDraft: String = ""
+    private var landmarkFilterCursor: Int = 0
+
     /** The last landmark-picker pixels rendered + the state they were rendered from (M6 step 21). */
     private var lastLandmarkPixels: ByteArray? = null
     private var lastLandmarkState: LandmarkPanelState? = null
@@ -6839,6 +6862,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterDraft
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterDraft
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterDraft
+                    LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6889,6 +6913,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterCursor
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterCursor
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterCursor
+                    LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9120,11 +9145,15 @@ class QuestVrActivity : Activity() {
             // never reads past the end. The status is the
             // picker's own — the teleport listeners write it
             // while this view is open, through setTeleportStatus.
+            // Filter narrows before paging (step 215),
+            // page clamped against the live list.
             val all = landmarks(inventory)
-            val count = landmarkPageCount(all)
+            val filtered = landmarkFilter(all, landmarkFilterQuery)
+            val count = landmarkPageCount(filtered)
             val page = landmarkPage.coerceIn(0, count - 1)
+            landmarkPage = page
             val state = LandmarkPanelState(
-                entries = landmarkPageRows(all, page),
+                entries = landmarkPageRows(filtered, page),
                 page = page,
                 pageCount = count,
                 loading = landmarkLoading,
@@ -9132,6 +9161,9 @@ class QuestVrActivity : Activity() {
                 status = landmarkStatus,
                 statusError = landmarkStatusError,
                 createArmed = landmarkCreate.armed,
+                filterQuery = landmarkFilterQuery,
+                listedCount = filtered.size,
+                totalCount = all.size,
             )
             val cached = lastLandmarkPixels
             if (cached != null && lastLandmarkState == state) return cached
@@ -14076,17 +14108,47 @@ class QuestVrActivity : Activity() {
                         landmarkDraft = ""
                         landmarkCursor = 0
                     }
+                    // Resolve against the FILTERED page
+                    // (step 215): the tap teleports to the
+                    // landmark the row names, never the
+                    // same index into the whole list. The
+                    // query stands — there is no detail
+                    // visit, the picker stays open.
                     val entries = landmarkPageRows(
-                        landmarks(inventory), landmarkPage,
+                        landmarkFilter(landmarks(inventory), landmarkFilterQuery),
+                        landmarkPage,
                     )
                     entries.getOrNull(hit.index)?.let { sendTeleportLandmark(it) }
                 }
                 LandmarkHit.Prev -> {
-                    if (landmarkPage > 0) landmarkPage--
+                    landmarkPage = landmarkPageUp(landmarkPage)
                 }
                 LandmarkHit.Next -> {
-                    val count = landmarkPageCount(landmarks(inventory))
-                    if (landmarkPage < count - 1) landmarkPage++
+                    val count = landmarkFilter(
+                        landmarks(inventory), landmarkFilterQuery,
+                    ).size
+                    landmarkPage = landmarkPageDown(landmarkPage, count)
+                }
+                LandmarkHit.Filter -> {
+                    // FILTER (step 215): no query standing
+                    // opens the keyboard; a standing query
+                    // clears, page back to 0.
+                    when (landmarkFilterTap(landmarkFilterQuery)) {
+                        LandmarkFilterTap.OpenKeyboard -> {
+                            landmarkFilterDraft = ""
+                            landmarkFilterCursor = 0
+                            this.keyboardField = LoginFormField.LANDMARK_LIST_FILTER
+                            keyboard.reset()
+                            landmarkStatus = "TYPE LANDMARK NAME"
+                            landmarkStatusError = false
+                        }
+                        LandmarkFilterTap.Clear -> {
+                            landmarkFilterQuery = ""
+                            landmarkPage = 0
+                            landmarkStatus = ""
+                            landmarkStatusError = false
+                        }
+                    }
                 }
                 LandmarkHit.NewLandmark -> {
                     // NEW LANDMARK: apply the standing draft — or
@@ -14123,6 +14185,12 @@ class QuestVrActivity : Activity() {
                     landmarkCreate = landmarkCreate.disarm()
                     landmarkDraft = ""
                     landmarkCursor = 0
+                    // The filter clears with the view
+                    // (step 215).
+                    landmarkFilterQuery = ""
+                    landmarkFilterDraft = ""
+                    landmarkFilterCursor = 0
+                    landmarkPage = 0
                 }
             }
             return
@@ -15762,6 +15830,19 @@ class QuestVrActivity : Activity() {
                         )
                         groupInviteStatusError = false
                     }
+                    if (keyboardField == LoginFormField.LANDMARK_LIST_FILTER) {
+                        // DONE applies query (step 215): trimmed,
+                        // blank clears, page 0, status counts.
+                        landmarkFilterQuery = landmarkFilterApply(landmarkFilterDraft)
+                        landmarkPage = 0
+                        val all = landmarks(inventory)
+                        landmarkStatus = landmarkFilterStatus(
+                            landmarkFilterQuery,
+                            landmarkFilter(all, landmarkFilterQuery).size,
+                            all.size,
+                        )
+                        landmarkStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -16452,6 +16533,12 @@ class QuestVrActivity : Activity() {
                         groupInviteFilterCursor = result.cursor.coerceAtMost(groupInviteFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.LANDMARK_LIST_FILTER) {
+                        val result = applyKeyboardEdit(landmarkFilterDraft, landmarkFilterCursor, edit) ?: return
+                        landmarkFilterDraft = result.text.take(LANDMARK_FILTER_MAX_LENGTH)
+                        landmarkFilterCursor = result.cursor.coerceAtMost(landmarkFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -16869,6 +16956,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 214): keyboard opens from the
                 // group-invite-list view, never a form tap.
                 LoginFormField.GROUP_INVITE_FILTER -> {}
+                // LANDMARK LIST FILTER unreachable here too
+                // (M6 step 215): keyboard opens from the
+                // landmark picker, never a form tap.
+                LoginFormField.LANDMARK_LIST_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -18080,6 +18171,10 @@ class QuestVrActivity : Activity() {
         landmarkPage = 0
         landmarkStatus = ""
         landmarkStatusError = false
+        // Fresh visit: whole list, first page (step 215).
+        landmarkFilterQuery = ""
+        landmarkFilterDraft = ""
+        landmarkFilterCursor = 0
         val folder = inventory.folderByType(LANDMARKS_FOLDER_TYPE) ?: run {
             setTeleportStatus("NO LANDMARKS FOLDER", true)
             return
@@ -25314,6 +25409,10 @@ class QuestVrActivity : Activity() {
         groupInviteFilterDraft = ""
         groupInviteFilterCursor = 0
         groupInviteFilterPage = 0
+        // Landmark filter too (step 215).
+        landmarkFilterQuery = ""
+        landmarkFilterDraft = ""
+        landmarkFilterCursor = 0
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -27082,6 +27181,10 @@ class QuestVrActivity : Activity() {
                     landmarkStatus = ""
                     landmarkStatusError = false
                     landmarkLoading = false
+                    // The landmark filter too (step 215).
+                    landmarkFilterQuery = ""
+                    landmarkFilterDraft = ""
+                    landmarkFilterCursor = 0
                     // The history picker goes with it too (M6
                     // step 60) — a picker from the old login
                     // never rides into the new one — and its
@@ -28673,6 +28776,10 @@ class QuestVrActivity : Activity() {
                         landmarkCreate = LandmarkCreate.EMPTY
                         landmarkDraft = ""
                         landmarkCursor = 0
+                        // The landmark filter too (step 215).
+                        landmarkFilterQuery = ""
+                        landmarkFilterDraft = ""
+                        landmarkFilterCursor = 0
                         // The sit pose goes with it too (M6 step
                         // 31): a fresh login's avatar starts
                         // standing, and the old login's touched

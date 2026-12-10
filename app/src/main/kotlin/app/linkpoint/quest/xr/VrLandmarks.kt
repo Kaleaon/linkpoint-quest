@@ -141,6 +141,106 @@ fun landmarkPageRows(entries: List<LandmarkEntry>, page: Int): List<LandmarkEntr
     return entries.subList(from, to)
 }
 
+/** One page back (step 215) — a no-op on the first page. */
+fun landmarkPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 215) — a no-op on the last page. */
+fun landmarkPageDown(page: Int, entryCount: Int): Int {
+    val count = maxOf(
+        1,
+        (entryCount + LANDMARK_PICKER_VISIBLE_ROWS - 1) / LANDMARK_PICKER_VISIBLE_ROWS,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The longest landmark-filter query the keyboard takes
+ * (step 215 — docs/M6-LANDMARK-FILTER.md): the longest
+ * entry name, the group-invite filter's cap.
+ */
+const val LANDMARK_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The landmarks narrowed to [query] (step 215): paging
+ * already walked the whole folder nine rows at a time
+ * (step 21), but a wearer with hundreds of landmarks
+ * still paged to find one. A blank query is the
+ * identity — the whole list, [landmarks]' sorted order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the landmark's
+ * name — the entry carries no region or description
+ * (the destination data lives in the asset, which the
+ * shell never reads), so the name is the only haystack,
+ * and the item id is never one (a UUID query matches
+ * nothing). A blank name matches on its row label
+ * ("UNNAMED LANDMARK"), the text the wearer actually
+ * sees, so an unnamed row is findable too. Order
+ * preserved. Purely local: no wire, no re-fetch, and a
+ * landmark arriving under a standing query is narrowed
+ * the same way.
+ */
+fun landmarkFilter(entries: List<LandmarkEntry>, query: String): List<LandmarkEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return entries
+    return entries.filter { it.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 215). */
+sealed interface LandmarkFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : LandmarkFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : LandmarkFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 215): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([landmarkFilterApply]).
+ */
+fun landmarkFilterTap(query: String): LandmarkFilterTap =
+    if (query.isBlank()) LandmarkFilterTap.OpenKeyboard else LandmarkFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 215): the
+ * draft trimmed, capped at [LANDMARK_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun landmarkFilterApply(draft: String): String =
+    draft.trim().take(LANDMARK_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 215) —
+ * the query and the match count against the whole
+ * list; a blank query (the clear) reads empty.
+ */
+fun landmarkFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The landmark picker's title (step 215): "LANDMARKS",
+ * with the page when there is more than one — the
+ * step-21 shape, unchanged unfiltered. Filtered, the
+ * count is matches against the whole list —
+ * "LANDMARKS (3/40)" — even at zero matches, and the
+ * page rides after it when the matches run past one.
+ */
+fun landmarkTitle(
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($listedCount/$totalCount)" else ""
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "LANDMARKS$count$paging"
+}
+
 /**
  * M6 parity, step 77 — create a landmark at the wearer's
  * current position from VR (docs/M6-LANDMARK-CREATE.md).

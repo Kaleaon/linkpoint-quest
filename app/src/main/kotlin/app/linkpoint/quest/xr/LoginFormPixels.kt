@@ -536,6 +536,18 @@ enum class LoginFormField {
      * none of them share state.
      */
     GROUP_INVITE_FILTER,
+    /**
+     * The landmark-list-filter draft (M6 step 215) —
+     * the VR keyboard's field when it types the name
+     * query narrowing the landmark picker. Same
+     * discipline as GROUP_INVITE_FILTER: no form rect,
+     * opened from the landmark picker, never from a
+     * form tap. A separate field from LANDMARK (step
+     * 77, the create name) so the two never share
+     * state — filtering never renames, creating never
+     * narrows.
+     */
+    LANDMARK_LIST_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -678,6 +690,7 @@ object LoginFormLayout {
         LoginFormField.OFFER_LIST_FILTER -> "FILTER"
         LoginFormField.FRIEND_REQUEST_FILTER -> "FILTER"
         LoginFormField.GROUP_INVITE_FILTER -> "FILTER"
+        LoginFormField.LANDMARK_LIST_FILTER -> "FILTER"
     }
 
     /**
@@ -722,6 +735,7 @@ object LoginFormLayout {
                 it != LoginFormField.OFFER_LIST_FILTER &&
                 it != LoginFormField.FRIEND_REQUEST_FILTER &&
                 it != LoginFormField.GROUP_INVITE_FILTER &&
+                it != LoginFormField.LANDMARK_LIST_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -930,6 +944,10 @@ object LoginFormLayout {
         // on it from the group-invite-list view, M6
         // step 214).
         LoginFormField.GROUP_INVITE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // LANDMARK LIST FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard opens
+        // on it from the landmark picker, M6 step 215).
+        LoginFormField.LANDMARK_LIST_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

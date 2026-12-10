@@ -121,6 +121,157 @@ fun VrInventory.folderTitle(folderId: UUID?): String {
 }
 
 /**
+ * The longest inventory-filter query the keyboard takes
+ * (step 206 — docs/M6-INVENTORY-FILTER.md): the longest
+ * entry name, the contents filter's cap — a query longer
+ * than any name or type label could never match, so the
+ * draft is trimmed to it as it is typed.
+ */
+const val INVENTORY_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * One folder's entries narrowed to [query] (step 206):
+ * a folder can hold far more than nine rows a page, and
+ * paging was the only way to find an entry in it. A
+ * blank query is the identity — the whole folder, the
+ * subfolders-first-then-items order untouched.
+ * Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the entry's name
+ * OR its type label: an item matches its asset-type
+ * label ("script" finds every Script whatever it is
+ * called) and a folder matches "Folder" — the trunk's
+ * asset-type-8 label, the same word its blank name
+ * falls back to — so "folder" finds every subfolder.
+ * Order preserved. Purely local: no wire, no re-fetch
+ * — the filter narrows the folder already loaded, and
+ * a fetch landing under a standing query is narrowed
+ * the same way.
+ */
+fun inventoryFilter(entries: List<InventoryEntry>, query: String): List<InventoryEntry> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return entries
+    return entries.filter { entry ->
+        when (entry) {
+            is InventoryEntry.Folder ->
+                entry.folder.name.contains(needle, ignoreCase = true) ||
+                    PendingOffer.assetTypeLabelFor(8).contains(needle, ignoreCase = true)
+            is InventoryEntry.Item ->
+                entry.item.name.contains(needle, ignoreCase = true) ||
+                    PendingOffer.assetTypeLabelFor(entry.item.assetType)
+                        .contains(needle, ignoreCase = true)
+        }
+    }
+}
+
+/** What a tap on the FILTER button means (step 206). */
+sealed interface InventoryFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : InventoryFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : InventoryFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 206): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole folder
+ * returns — the arms' toggle, so clearing never means
+ * backspacing a query away. DONE on the keyboard with
+ * a blank draft clears the same way
+ * ([inventoryFilterApply]).
+ */
+fun inventoryFilterTap(query: String): InventoryFilterTap =
+    if (query.isBlank()) InventoryFilterTap.OpenKeyboard else InventoryFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 206): the
+ * draft trimmed, capped at [INVENTORY_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ * The applied query is what the panel carries and the
+ * status names, never the raw draft's padding.
+ */
+fun inventoryFilterApply(draft: String): String =
+    draft.trim().take(INVENTORY_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 206) —
+ * the query and the match count against the whole
+ * folder, so a narrowed list never reads as the
+ * folder's whole contents; a blank query (the clear)
+ * reads empty, the arms' disarm shape. The title
+ * carries the standing count pair while the query
+ * stands.
+ */
+fun inventoryFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a (filtered) folder runs to (step
+ * 206) — nine rows a page, at least one page even
+ * when the folder is empty, the contents list's shape.
+ * The folder pages now, filtered or not: until this
+ * step only the first nine entries showed at all.
+ */
+fun inventoryPageCount(entries: List<InventoryEntry>): Int {
+    val count = (entries.size + INVENTORY_PANEL_VISIBLE_ENTRIES - 1) / INVENTORY_PANEL_VISIBLE_ENTRIES
+    return maxOf(count, 1)
+}
+
+/**
+ * The entries on one page (step 206) — the page
+ * clamped into range, so a stale page (a fetch that
+ * shrank the folder, a filter that narrowed it) never
+ * reads past the end. The order is [listedEntries]'
+ * own: subfolders first, then items.
+ */
+fun inventoryPageRows(entries: List<InventoryEntry>, page: Int): List<InventoryEntry> {
+    val count = inventoryPageCount(entries)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * INVENTORY_PANEL_VISIBLE_ENTRIES
+    val to = minOf(from + INVENTORY_PANEL_VISIBLE_ENTRIES, entries.size)
+    if (from >= entries.size) return emptyList()
+    return entries.subList(from, to)
+}
+
+/** One page back (step 206) — a no-op on the first page. */
+fun inventoryPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward (step 206) — a no-op on the last page. */
+fun inventoryPageDown(page: Int, entryCount: Int): Int {
+    val count = maxOf(
+        1,
+        (entryCount + INVENTORY_PANEL_VISIBLE_ENTRIES - 1) / INVENTORY_PANEL_VISIBLE_ENTRIES,
+    )
+    return (page + 1).coerceAtMost(count - 1)
+}
+
+/**
+ * The inventory title (step 206): the folder's name,
+ * with the count and the page when there is more than
+ * one, so a long folder never reads as one page.
+ * Filtered, the count is matches against the whole
+ * folder — "OBJECTS (3/40)" — even at zero matches,
+ * so the title never lets a narrowed list read as the
+ * folder's whole contents.
+ */
+fun inventoryTitle(
+    folderTitle: String,
+    listedCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    totalCount: Int = listedCount,
+): String {
+    val count = when {
+        filterQuery.isNotBlank() -> " ($listedCount/$totalCount)"
+        listedCount > 0 -> " ($listedCount)"
+        else -> ""
+    }
+    val paging = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "$folderTitle$count$paging"
+}
+
+/**
  * One snapshot of the inventory view, as the panel draws it.
  * [folderTitle] is the open folder's title
  * ([VrInventory.folderTitle]); [entries] is the visible slice
@@ -238,6 +389,25 @@ data class InventoryPanelState(
      * the arm is live before tapping it to apply.
      */
     val newFolderArmed: Boolean = false,
+    /**
+     * The inventory filter query standing (M6 step 206 —
+     * docs/M6-INVENTORY-FILTER.md): blank is no filter —
+     * the whole folder, FILTER unlit. Non-blank,
+     * [entries] / [listedCount] are the matches, the
+     * FILTER button draws lit, the title carries matches
+     * against [totalCount], and an empty match reads "NO
+     * MATCHES", never "EMPTY FOLDER" — the folder is not
+     * empty, the query just found nothing.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 206) — [entries] is one page of them; the whole folder's count unfiltered. */
+    val listedCount: Int = entries.size,
+    /** The folder's whole entry count (step 206) — equal to [listedCount] unfiltered. */
+    val totalCount: Int = listedCount,
+    /** The page shown (step 206) — the folder pages nine rows at a time, filtered or not. */
+    val page: Int = 0,
+    /** How many pages the (filtered) list runs to (step 206) — at least one. */
+    val pageCount: Int = 1,
 )
 
 /** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the COPY button, the GIVE button, the RENAME button, the NEW FOLDER button, or BACK. */
@@ -307,6 +477,12 @@ sealed interface InventoryPanelHit {
     object NewFolder : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
+    /** FILTER — opens the keyboard for a name/type query, or clears the standing one (step 206). */
+    object Filter : InventoryPanelHit
+    /** PREV — one page back through the (filtered) entries (step 206). */
+    object Prev : InventoryPanelHit
+    /** NEXT — one page forward through the (filtered) entries (step 206). */
+    object Next : InventoryPanelHit
 }
 
 /**
@@ -403,6 +579,28 @@ object InventoryPanelLayout {
     val newFolderButton = PanelRect(0.7578f, 0.6600f, 0.2188f, 0.0859f)
 
     /**
+     * FILTER — title row, top-left, the contents view's
+     * FILTER geometry (step 206): opens the keyboard for
+     * a name/type query narrowing this folder, or clears
+     * the standing one. The title row was free — the
+     * band and the bottom row are full — so the button
+     * takes the free slot without moving anything.
+     */
+    val filterButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
+
+    /**
+     * PREV / NEXT — title row, top-right (step 206):
+     * the folder pages nine rows at a time. NEXT takes
+     * the contents view's REFRESH rect; PREV sits left
+     * of it at the same size. The bottom corners the
+     * contents view pages from hold MUTED / DELETE
+     * here, so paging rides the title row's free right
+     * half, clear of FILTER and the rows.
+     */
+    val prevButton = PanelRect(0.5625f, 0.0312f, 0.1875f, 0.0625f)
+    val nextButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
+
+    /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). MUTED,
      * DELETE, MOVE, COPY, GIVE, RENAME and NEW FOLDER win over a row — the rects do not
@@ -417,6 +615,9 @@ object InventoryPanelLayout {
         if (giveButton.contains(u, v)) return InventoryPanelHit.Give
         if (renameButton.contains(u, v)) return InventoryPanelHit.Rename
         if (newFolderButton.contains(u, v)) return InventoryPanelHit.NewFolder
+        if (filterButton.contains(u, v)) return InventoryPanelHit.Filter
+        if (prevButton.contains(u, v)) return InventoryPanelHit.Prev
+        if (nextButton.contains(u, v)) return InventoryPanelHit.Next
         return when (val hit = ImPanelLayout.hitAt(u, v)) {
             null -> null
             ImPanelHit.Back -> InventoryPanelHit.Back
@@ -496,7 +697,12 @@ fun renderInventoryPanelPixels(
     // draws off the panel's edge.
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
-        pixels, width, height, state.folderTitle.take(maxTitleChars), titleScale,
+        pixels, width, height,
+        inventoryTitle(
+            state.folderTitle, state.listedCount, state.page, state.pageCount,
+            state.filterQuery, state.totalCount,
+        ).take(maxTitleChars),
+        titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -512,6 +718,11 @@ fun renderInventoryPanelPixels(
     if (state.entries.isEmpty()) {
         val hint = when {
             !state.hasInventory -> "NO INVENTORY"
+            // Filtered to nothing (step 206) reads "NO
+            // MATCHES" — the folder holds entries, the
+            // query found none; "EMPTY FOLDER" is only
+            // for a folder that loaded with nothing.
+            state.filterQuery.isNotBlank() && state.totalCount > 0 -> "NO MATCHES"
             state.loading -> "LOADING..."
             else -> "EMPTY FOLDER"
         }
@@ -744,6 +955,43 @@ fun renderInventoryPanelPixels(
     }
     val newFolderY = ny + (nh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "NEW FOLDER", valueScale, nx + nw / 2, newFolderY, BUTTON_TEXT)
+
+    // FILTER / PREV / NEXT: title-row buttons (step
+    // 206). FILTER draws lit while a query stands — the
+    // arms' lit shape, so the wearer sees the folder is
+    // narrowed before paging it; a tap then clears the
+    // query. PREV / NEXT page the (filtered) entries
+    // and draw dimmed past their end, the contents
+    // view's footer idiom.
+    fun drawTitleButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            lit || hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx, ty, tw, th, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+    }
+    drawTitleButton(
+        InventoryPanelLayout.filterButton, "FILTER",
+        lit = state.filterQuery.isNotBlank(), dimmed = false,
+    )
+    drawTitleButton(InventoryPanelLayout.prevButton, "PREV", lit = false, dimmed = state.page <= 0)
+    drawTitleButton(
+        InventoryPanelLayout.nextButton, "NEXT",
+        lit = false, dimmed = state.page >= state.pageCount - 1,
+    )
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

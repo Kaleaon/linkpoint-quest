@@ -554,6 +554,17 @@ import app.linkpoint.quest.xr.scriptRunToggleTarget
 import app.linkpoint.quest.xr.scriptTitle
 import app.linkpoint.quest.xr.InventoryEntry
 import app.linkpoint.quest.xr.InventoryPanelHit
+import app.linkpoint.quest.xr.INVENTORY_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.InventoryFilterTap
+import app.linkpoint.quest.xr.inventoryFilter
+import app.linkpoint.quest.xr.inventoryFilterApply
+import app.linkpoint.quest.xr.inventoryFilterStatus
+import app.linkpoint.quest.xr.inventoryFilterTap
+import app.linkpoint.quest.xr.inventoryPageCount
+import app.linkpoint.quest.xr.inventoryPageDown
+import app.linkpoint.quest.xr.inventoryPageRows
+import app.linkpoint.quest.xr.inventoryPageUp
+import app.linkpoint.quest.xr.inventoryTitle
 import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
 import app.linkpoint.quest.xr.DEFAULT_ATTACHMENT_POINT
@@ -45364,6 +45375,139 @@ fun main(args: Array<String>) {
             taskMovePick(rows[1], root) == TaskMovePick.Picked(noCopy) &&
             taskDeleteTap(rows[0], null) == TaskDeleteTap.Marked(copyable) &&
             taskDeleteTap(rows[0], copyable.itemId) == TaskDeleteTap.Confirmed(copyable)
+    }
+
+    // --- 260. M6, filter the inventory view by name/type,
+    // step 206 (docs/M6-INVENTORY-FILTER.md): a folder can
+    // hold far more than nine rows and only the first nine
+    // showed at all; FILTER narrows it locally, no wire,
+    // and the folder pages. Blank is the identity, a
+    // second FILTER tap (or a blank DONE) clears, folders
+    // match their name or "Folder", and no match never
+    // reads as empty.
+    check("the inventory filter matches name or type, folders included, order kept") {
+        val root = UUID(0, 70)
+        val doors = InventoryEntry.Folder(InventoryFolder(UUID(0, 71), root, "Doors", -1, 1))
+        val script = InventoryEntry.Item(
+            InventoryItem(UUID(0, 72), root, "Door Opener", 10, 10, "", UUID(0, 92)),
+        )
+        val card = InventoryEntry.Item(
+            InventoryItem(UUID(0, 73), root, "Read Me", 7, 7, "", UUID(0, 93)),
+        )
+        val bell = InventoryEntry.Item(
+            InventoryItem(UUID(0, 74), root, "Door Bell", 6, 6, "", UUID(0, 94)),
+        )
+        val entries = listOf(doors, script, card, bell)
+        inventoryFilter(entries, "") == entries &&
+            inventoryFilter(entries, "   ") == entries &&
+            inventoryFilter(entries, "door") == listOf(doors, script, bell) &&
+            inventoryFilter(entries, " DOOR ") == listOf(doors, script, bell) &&
+            inventoryFilter(entries, "script") == listOf(script) &&
+            inventoryFilter(entries, "NOTECARD") == listOf(card) &&
+            inventoryFilter(entries, "folder") == listOf(doors) &&
+            inventoryFilter(entries, "zzz").isEmpty()
+    }
+    check("the inventory FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        inventoryFilterTap("") == InventoryFilterTap.OpenKeyboard &&
+            inventoryFilterTap("door") == InventoryFilterTap.Clear &&
+            inventoryFilterApply("  door ") == "door" &&
+            inventoryFilterApply("   ") == "" &&
+            inventoryFilterApply("x".repeat(80)).length == INVENTORY_FILTER_MAX_LENGTH &&
+            inventoryFilterStatus("door", 3, 40) == "FILTER \"door\": 3 OF 40" &&
+            inventoryFilterStatus("", 40, 40) == ""
+    }
+    check("the inventory panel hit-tests FILTER and PREV/NEXT in the title row, clear of rows and band") {
+        val filter = InventoryPanelLayout.filterButton
+        val prev = InventoryPanelLayout.prevButton
+        val next = InventoryPanelLayout.nextButton
+        InventoryPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+            InventoryPanelHit.Filter &&
+            InventoryPanelLayout.hitAt(prev.x + prev.w / 2, prev.y + prev.h / 2) ==
+            InventoryPanelHit.Prev &&
+            InventoryPanelLayout.hitAt(next.x + next.w / 2, next.y + next.h / 2) ==
+            InventoryPanelHit.Next &&
+            filter.x + filter.w <= prev.x &&
+            prev.x + prev.w <= next.x &&
+            filter.y + filter.h <= 0.0938f &&
+            next.y + next.h <= 0.0938f &&
+            InventoryPanelLayout.hitAt(0.5f, 0.12f) == InventoryPanelHit.EntryRow(0) &&
+            LoginFormLayout.rect(LoginFormField.INVENTORY_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.INVENTORY_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.INVENTORY_FILTER) == "FILTER"
+    }
+    check("a filtered inventory title carries matches of total, and NO MATCHES is not EMPTY FOLDER") {
+        val noMatches = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "OBJECTS", entries = emptyList(), hasInventory = true,
+                filterQuery = "zzz", listedCount = 0, totalCount = 40,
+            ), 1024, 512,
+        )
+        val emptyFolder = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = "OBJECTS", entries = emptyList(), hasInventory = true),
+            1024, 512,
+        )
+        val item = InventoryEntry.Item(
+            InventoryItem(UUID(0, 72), UUID(0, 70), "Door Opener", 10, 10, "", UUID(0, 92)),
+        )
+        val lit = renderInventoryPanelPixels(
+            InventoryPanelState(
+                folderTitle = "OBJECTS", entries = listOf(item), hasInventory = true,
+                filterQuery = "door", listedCount = 1, totalCount = 40,
+            ), 1024, 512,
+        )
+        val unlit = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = "OBJECTS", entries = listOf(item), hasInventory = true),
+            1024, 512,
+        )
+        inventoryTitle("OBJECTS", 3, 0, 1, "door", 40) == "OBJECTS (3/40)" &&
+            inventoryTitle("OBJECTS", 0, 0, 1, "zzz", 40) == "OBJECTS (0/40)" &&
+            inventoryTitle("OBJECTS", 40, 1, 5) == "OBJECTS (40) (2/5)" &&
+            inventoryTitle("OBJECTS", 0, 0, 1) == "OBJECTS" &&
+            !noMatches.contentEquals(emptyFolder) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered inventory paging and row resolution walk the matches, not the whole folder") {
+        val root = UUID(0, 70)
+        val entries = (1..20).map { i ->
+            InventoryEntry.Item(
+                InventoryItem(
+                    UUID(0, 100L + i), root,
+                    if (i % 2 == 0) "Door $i" else "Rock $i",
+                    6, 6, "", UUID(0, 200L + i),
+                ),
+            )
+        }
+        val filtered = inventoryFilter(entries, "door")
+        filtered.size == 10 &&
+            inventoryPageCount(filtered) == 2 &&
+            inventoryPageCount(entries) == 3 &&
+            inventoryPageRows(filtered, 0).first().describe() == "Door 2 (Object)" &&
+            inventoryPageRows(filtered, 1).map { it.describe() } == listOf("Door 20 (Object)") &&
+            inventoryPageRows(filtered, 0).getOrNull(1)?.describe() == "Door 4 (Object)" &&
+            inventoryPageDown(0, filtered.size) == 1 &&
+            inventoryPageDown(1, filtered.size) == 1 &&
+            inventoryPageUp(1) == 0 &&
+            inventoryPageUp(0) == 0
+    }
+    check("the DELETE arm marks and confirms on a filtered row exactly as unfiltered") {
+        val root = UUID(0, 70)
+        val door = InventoryEntry.Item(
+            InventoryItem(UUID(0, 72), root, "Door Opener", 10, 10, "", UUID(0, 92)),
+        )
+        val rock = InventoryEntry.Item(
+            InventoryItem(UUID(0, 73), root, "Rock", 6, 6, "", UUID(0, 93)),
+        )
+        val rows = inventoryPageRows(inventoryFilter(listOf(rock, door), "door"), 0)
+        val row = rows.single() as InventoryEntry.Item
+        val armed = InventoryDelete.EMPTY.toggleArmed()
+        val (marked, first) = armed.tap(row.item.id)
+        val (_, second) = marked.tap(row.item.id)
+        row.item.id == door.item.id &&
+            first is InventoryDeleteTap.FirstTap &&
+            (first as InventoryDeleteTap.FirstTap).itemId == door.item.id &&
+            marked.pendingId == door.item.id &&
+            second is InventoryDeleteTap.Confirm &&
+            (second as InventoryDeleteTap.Confirm).itemId == door.item.id
     }
 
     println()

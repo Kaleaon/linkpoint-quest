@@ -637,6 +637,16 @@ import app.linkpoint.quest.xr.InventoryPanelLayout
 import app.linkpoint.quest.xr.InventoryPanelState
 import app.linkpoint.quest.xr.folderTitle
 import app.linkpoint.quest.xr.listedEntries
+import app.linkpoint.quest.xr.INVENTORY_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.InventoryFilterTap
+import app.linkpoint.quest.xr.inventoryFilter
+import app.linkpoint.quest.xr.inventoryFilterApply
+import app.linkpoint.quest.xr.inventoryFilterStatus
+import app.linkpoint.quest.xr.inventoryFilterTap
+import app.linkpoint.quest.xr.inventoryPageCount
+import app.linkpoint.quest.xr.inventoryPageDown
+import app.linkpoint.quest.xr.inventoryPageRows
+import app.linkpoint.quest.xr.inventoryPageUp
 import app.linkpoint.quest.xr.listedFriends
 import app.linkpoint.quest.xr.listedOffers
 import app.linkpoint.quest.xr.listedSessions
@@ -4363,6 +4373,25 @@ class QuestVrActivity : Activity() {
     private var inventoryStatusError: Boolean = false
 
     /**
+     * The inventory filter query standing (step 206) —
+     * blank is no filter. Applied on the keyboard's
+     * DONE, cleared by a second FILTER tap or a blank
+     * DONE, and cleared on open / folder navigation /
+     * close / fresh login, so a query typed in one
+     * folder never silently narrows another. It stands
+     * across a fetch landing: the filled-in folder is
+     * narrowed the same way. The draft + cursor are
+     * the keyboard's, on INVENTORY_FILTER, the contents
+     * filter's shape. [inventoryPage] is the page
+     * shown — the folder pages nine rows at a time
+     * (step 206), filtered or not.
+     */
+    private var inventoryFilterQuery: String = ""
+    private var inventoryFilterDraft: String = ""
+    private var inventoryFilterCursor: Int = 0
+    private var inventoryPage: Int = 0
+
+    /**
      * The inventory delete arm (M6 step 38 —
      * docs/M6-INVENTORY.md): whether DELETE is latched and
      * which item id waits for its confirming second tap.
@@ -6567,6 +6596,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchDraft
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchDraft
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterDraft
+                    LoginFormField.INVENTORY_FILTER -> inventoryFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -6608,6 +6638,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_SEARCH_NAME -> groupSearchCursor
                     LoginFormField.PEOPLE_SEARCH_NAME -> peopleSearchCursor
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterCursor
+                    LoginFormField.INVENTORY_FILTER -> inventoryFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8666,9 +8697,18 @@ class QuestVrActivity : Activity() {
             // know lists nothing, never a guessed folder.
             val folderId = inventoryFolderId ?: inventory.rootId
             val inv = inventory
+            // The filter (step 206) narrows the folder
+            // before paging: rows, count and page count
+            // are the matches', the title carries matches
+            // against the whole, and a fetch landing
+            // under a standing query is narrowed the
+            // same way.
+            val allEntries = folderId?.let { inv.listedEntries(it) } ?: emptyList()
+            val filteredEntries = inventoryFilter(allEntries, inventoryFilterQuery)
+            inventoryPage = inventoryPage.coerceIn(0, inventoryPageCount(filteredEntries) - 1)
             val state = InventoryPanelState(
                 folderTitle = inv.folderTitle(folderId),
-                entries = folderId?.let { inv.listedEntries(it) } ?: emptyList(),
+                entries = inventoryPageRows(filteredEntries, inventoryPage),
                 loading = folderId != null &&
                     inventoryLoadingFolder == folderId &&
                     folderId !in inv.state.loaded,
@@ -8691,6 +8731,11 @@ class QuestVrActivity : Activity() {
                 renameArmed = inventoryRename.armed,
                 pendingRenameId = inventoryRename.pendingId,
                 newFolderArmed = inventoryFolderCreate.armed,
+                filterQuery = inventoryFilterQuery,
+                listedCount = filteredEntries.size,
+                totalCount = allEntries.size,
+                page = inventoryPage,
+                pageCount = inventoryPageCount(filteredEntries),
             )
             val cached = lastInventoryPixels
             if (cached != null && lastInventoryState == state) return cached
@@ -10821,6 +10866,47 @@ class QuestVrActivity : Activity() {
                         inventoryStatusError = false
                     }
                 }
+                InventoryPanelHit.Filter -> {
+                    // FILTER (step 206): no query standing
+                    // opens the keyboard on
+                    // INVENTORY_FILTER (draft blank); a
+                    // query standing clears on the tap,
+                    // the arms' toggle — the whole folder
+                    // returns at page 0. DONE applies the
+                    // typed query (blank clears the same
+                    // way). Arms and picks stand across
+                    // the change; their sends re-resolve
+                    // by id.
+                    when (inventoryFilterTap(inventoryFilterQuery)) {
+                        InventoryFilterTap.OpenKeyboard -> {
+                            inventoryFilterDraft = ""
+                            inventoryFilterCursor = 0
+                            this.keyboardField = LoginFormField.INVENTORY_FILTER
+                            keyboard.reset()
+                            inventoryStatus = "TYPE A NAME OR TYPE"
+                            inventoryStatusError = false
+                        }
+                        InventoryFilterTap.Clear -> {
+                            inventoryFilterQuery = ""
+                            inventoryPage = 0
+                            inventoryStatus = ""
+                            inventoryStatusError = false
+                        }
+                    }
+                }
+                InventoryPanelHit.Prev -> {
+                    inventoryPage = inventoryPageUp(inventoryPage)
+                }
+                InventoryPanelHit.Next -> {
+                    // The filtered count (step 206):
+                    // paging walks the matches, never
+                    // the whole folder behind the filter.
+                    val count = inventoryFilter(
+                        folderId?.let { inventory.listedEntries(it) } ?: emptyList(),
+                        inventoryFilterQuery,
+                    ).size
+                    inventoryPage = inventoryPageDown(inventoryPage, count)
+                }
                 InventoryPanelHit.Back -> {
                     // BACK: up one level — to the parent folder
                     // when the open folder has one in the
@@ -10849,6 +10935,13 @@ class QuestVrActivity : Activity() {
                     if (parent == null) {
                         inventoryOpen = false
                         inventoryFolderId = null
+                        // The filter goes with the view
+                        // (step 206): a reopen starts on
+                        // the whole folder.
+                        inventoryFilterQuery = ""
+                        inventoryFilterDraft = ""
+                        inventoryFilterCursor = 0
+                        inventoryPage = 0
                         closePointPicker()
                         inventoryDelete = inventoryDelete.disarm()
                         inventoryMove = inventoryMove.disarm()
@@ -10869,7 +10962,19 @@ class QuestVrActivity : Activity() {
                     }
                 }
                 is InventoryPanelHit.EntryRow -> {
-                    val entries = folderId?.let { inventory.listedEntries(it) } ?: emptyList()
+                    // Resolve against the FILTERED page
+                    // (step 206): the row the wearer sees
+                    // is the row the tap acts on — opens,
+                    // wears and the DELETE / MOVE / COPY /
+                    // GIVE / RENAME picks included, their
+                    // sends re-resolving by id.
+                    val entries = inventoryPageRows(
+                        inventoryFilter(
+                            folderId?.let { inventory.listedEntries(it) } ?: emptyList(),
+                            inventoryFilterQuery,
+                        ),
+                        inventoryPage,
+                    )
                     val entry = entries.getOrNull(hit.index) ?: return
                     // A folder opens; an item wears (or
                     // detaches, when this login rezzed it) —
@@ -14545,6 +14650,28 @@ class QuestVrActivity : Activity() {
                         )
                         taskContentsStatusError = false
                     }
+                    if (keyboardField == LoginFormField.INVENTORY_FILTER) {
+                        // DONE on the inventory-filter
+                        // keyboard returns to the inventory
+                        // view with the query applied (step
+                        // 206): the draft trimmed, blank
+                        // clearing the filter, page back to
+                        // 0, and the status naming the query
+                        // and the match count against the
+                        // whole folder — a narrowed list
+                        // never reads as the folder's whole
+                        // contents.
+                        inventoryFilterQuery = inventoryFilterApply(inventoryFilterDraft)
+                        inventoryPage = 0
+                        val folderId = inventoryFolderId ?: inventory.rootId
+                        val all = folderId?.let { inventory.listedEntries(it) } ?: emptyList()
+                        inventoryStatus = inventoryFilterStatus(
+                            inventoryFilterQuery,
+                            inventoryFilter(all, inventoryFilterQuery).size,
+                            all.size,
+                        )
+                        inventoryStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -15107,6 +15234,23 @@ class QuestVrActivity : Activity() {
                         taskContentsFilterCursor = result.cursor.coerceAtMost(taskContentsFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.INVENTORY_FILTER) {
+                        // The inventory-filter draft is the
+                        // same, on the INVENTORY_FILTER
+                        // field (M6 step 206): the edit
+                        // applies here, on the loop thread,
+                        // and the next frame's pixels show
+                        // it. DONE returns to the inventory
+                        // view, not the form. The draft is
+                        // trimmed to the longest entry name
+                        // as it is typed, so the query the
+                        // wearer sees is the query that
+                        // filters.
+                        val result = applyKeyboardEdit(inventoryFilterDraft, inventoryFilterCursor, edit) ?: return
+                        inventoryFilterDraft = result.text.take(INVENTORY_FILTER_MAX_LENGTH)
+                        inventoryFilterCursor = result.cursor.coerceAtMost(inventoryFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -15476,6 +15620,11 @@ class QuestVrActivity : Activity() {
                 // 205): the keyboard opens on it from the
                 // contents view, never from a form tap.
                 LoginFormField.TASK_CONTENTS_FILTER -> {}
+                // INVENTORY FILTER is unreachable here too —
+                // the same zero-rect discipline as CHAT (M6
+                // step 206): the keyboard opens on it from
+                // the inventory view, never from a form tap.
+                LoginFormField.INVENTORY_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -21100,6 +21249,14 @@ class QuestVrActivity : Activity() {
         inventoryFolderId = folderId
         inventoryStatus = ""
         inventoryStatusError = false
+        // The filter goes with the navigation (step
+        // 206): a query typed in one folder never
+        // silently narrows another, and the new folder
+        // starts on its first page.
+        inventoryFilterQuery = ""
+        inventoryFilterDraft = ""
+        inventoryFilterCursor = 0
+        inventoryPage = 0
         if (folderId == null) return
         if (folderId in inventory.state.loaded) return
         val rc = regionConnect ?: return
@@ -24275,6 +24432,13 @@ class QuestVrActivity : Activity() {
         rolePowersDraftRoleId = null
         rolesPowersEditPage = 0
         inventoryFolderId = null
+        // The inventory filter goes with it too (step
+        // 206): a query never stands while the panel is
+        // down.
+        inventoryFilterQuery = ""
+        inventoryFilterDraft = ""
+        inventoryFilterCursor = 0
+        inventoryPage = 0
         closePointPicker()
         inventoryStatus = ""
         // The move-folder picker goes with it too (M6
@@ -27128,6 +27292,14 @@ class QuestVrActivity : Activity() {
                         inventoryFolderId = null
                         inventoryStatus = ""
                         inventoryStatusError = false
+                        // The inventory filter goes with it
+                        // too (step 206): a query from the
+                        // old account's folder never
+                        // narrows the new one's list.
+                        inventoryFilterQuery = ""
+                        inventoryFilterDraft = ""
+                        inventoryFilterCursor = 0
+                        inventoryPage = 0
                         // The teleport view goes with it too (M6,
                         // step 19): the view closes with the panel
                         // and the form resets to the defaults — a

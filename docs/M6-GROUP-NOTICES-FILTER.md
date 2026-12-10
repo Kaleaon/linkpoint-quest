@@ -90,7 +90,8 @@ Next: the group-notices list now filters and
 pages. The group-members list pages already
 (nine rows a page, INVITE full width in the
 band, PREV / BACK / NEXT footer) but has no
-filter — the next genuinely workable M6 piece.
-Still owed: first run on a Quest; the Asset
-Blacklist, per-account and persisted, only if
-Joe wants it.
+filter — that landed as step 220
+(docs/M6-GROUP-MEMBERS-FILTER.md). Still owed:
+first run on a Quest; the Asset Blacklist,
+per-account and persisted, only if Joe wants
+it.

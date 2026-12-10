@@ -103,19 +103,20 @@ geometry check broke — the shared hit test
 did not change. UNVERIFIED-ON-DEVICE until a
 real Quest runs it.
 
-Next: the give-recipient picker now filters
-and pages. The remaining unfiltered paging
-pickers all share the move-folder shape: the
-move-folder picker (step 40) is next — nine
-rows a page, PREV / BACK / NEXT footer, band
-y 0.6641 wholly free — narrowing by the
-displayed folder label; its renderer
-(`MoveFolderPanelState`) is shared with the
-copy, task move/copy, notice-attachment and
-picture pickers, so FILTER must be gated to
-the move mode (a show-filter state flag,
-default off) with its own hit wrapper like
-this step, leaving the other modes' pixels
-and hits exact. Still owed: first run on a
-Quest; the Asset Blacklist, per-account and
-persisted, only if Joe wants it.
+Next: step 226 landed the move-folder filter
+this paragraph named
+(docs/M6-MOVE-FOLDER-FILTER.md) — FILTER in
+the free band narrowing by the displayed
+folder label, gated to the move mode
+(showFilter, default off) behind the move
+picker's own MoveFolderFilterPanelLayout
+wrapper so the shared state, renderer and hit
+test the copy, task move/copy,
+notice-attachment and picture pickers use
+stayed exact for them. The remaining
+unfiltered paging pickers all share the
+move-folder shape; the copy-folder picker
+(step 44) is next, riding the same gate.
+Still owed: first run on a Quest; the Asset
+Blacklist, per-account and persisted, only
+if Joe wants it.

@@ -104,6 +104,7 @@ dropping it from a "pending" match.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: every first-nine list now filters and pages;
-the next genuinely workable M6 piece is unlisted —
-the next run's call. Still owed: first run on a
-Quest.
+the landmark picker, which already paged but had no
+filter, landed as step 215
+(docs/M6-LANDMARK-FILTER.md). Still owed: first run
+on a Quest.

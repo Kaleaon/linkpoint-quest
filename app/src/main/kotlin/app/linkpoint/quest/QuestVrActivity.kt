@@ -442,6 +442,8 @@ import app.linkpoint.quest.xr.TaskDeleteTap
 import app.linkpoint.quest.xr.taskDeleteTap
 import app.linkpoint.quest.xr.taskDeleteConfirmStatus
 import app.linkpoint.quest.xr.taskDeleteStatus
+import app.linkpoint.quest.xr.TaskContentsRefresh
+import app.linkpoint.quest.xr.taskContentsRefresh
 import app.linkpoint.quest.xr.taskContentsPageDown
 import app.linkpoint.quest.xr.taskContentsPageRows
 import app.linkpoint.quest.xr.taskContentsPageUp
@@ -10418,6 +10420,9 @@ class QuestVrActivity : Activity() {
                     closeTaskContents()
                     inspectOpen = true
                 }
+                TaskInventoryPanelHit.Refresh -> {
+                    refreshTaskContents()
+                }
                 TaskInventoryPanelHit.Copy -> {
                     taskCopyArmed = !taskCopyArmed
                     // Disarming drops any standing pick with
@@ -17337,6 +17342,69 @@ class QuestVrActivity : Activity() {
         }
         taskFetchObjectId = objectId
         taskContents = taskContents.markLoading(objectId)
+        if (!rc.requestTaskInventory(objectId, localId)) {
+            taskContentsStatus = "TRY AGAIN"
+            taskContentsStatusError = false
+            taskContents = taskContents.markFailed(objectId)
+            taskFetchObjectId = null
+        }
+    }
+
+    /**
+     * Re-asks for the open object's contents in place
+     * (M6 step 204 — docs/M6-TASK-REFRESH.md) — loop
+     * thread, the REFRESH title-row tap. The copy /
+     * move / delete sends (steps 199-203) get no
+     * acknowledgement and the row stands until a
+     * refresh; before this the only refresh was BACK +
+     * reopen, losing the page and the arms. The gate
+     * is [taskContentsRefresh]: no open object does
+     * nothing, a fetch already in flight for this
+     * object is a no-op (never re-asked, never marked
+     * failed — the open path's early return), and
+     * otherwise the cached list stands while the new
+     * request flies ("REFRESHING..." on the status
+     * line, the provider's narration), page and arms
+     * standing — picks/marks re-resolve by item id at
+     * send time, so a list that changed under them
+     * refuses honestly instead of acting stale. A
+     * fetch in flight for another object is abandoned
+     * and marked failed, the open path's rule. The
+     * local id resolves from the live snapshot at tap
+     * time; gone refuses "OBJECT GONE", no connect
+     * "NOT CONNECTED", a refused request "TRY AGAIN"
+     * — the open path's words, so the two routes can
+     * never drift.
+     */
+    private fun refreshTaskContents() {
+        val objectId = when (val decision = taskContentsRefresh(taskContentsObjectId, taskFetchObjectId)) {
+            TaskContentsRefresh.NoObject -> return
+            TaskContentsRefresh.AlreadyLoading -> return
+            is TaskContentsRefresh.Ready -> decision.objectId
+        }
+        val abandoned = taskFetchObjectId
+        if (abandoned != null && abandoned != objectId) {
+            taskContents = taskContents.markFailed(abandoned)
+        }
+        val localId = viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == objectId }?.localId
+        if (localId == null) {
+            taskContentsStatus = "OBJECT GONE"
+            taskContentsStatusError = true
+            taskFetchObjectId = null
+            return
+        }
+        val rc = regionConnect
+        if (rc == null) {
+            taskContentsStatus = "NOT CONNECTED"
+            taskContentsStatusError = true
+            taskContents = taskContents.markFailed(objectId)
+            taskFetchObjectId = null
+            return
+        }
+        taskFetchObjectId = objectId
+        taskContents = taskContents.markLoading(objectId)
+        taskContentsStatus = ""
+        taskContentsStatusError = false
         if (!rc.requestTaskInventory(objectId, localId)) {
             taskContentsStatus = "TRY AGAIN"
             taskContentsStatusError = false

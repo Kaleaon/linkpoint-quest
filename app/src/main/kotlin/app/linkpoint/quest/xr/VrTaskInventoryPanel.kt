@@ -166,6 +166,8 @@ sealed interface TaskInventoryPanelHit {
     object Move : TaskInventoryPanelHit
     /** DELETE — latches / drops the delete-from-object arm (step 203). */
     object Delete : TaskInventoryPanelHit
+    /** REFRESH — re-asks for this object's contents in place (step 204). */
+    object Refresh : TaskInventoryPanelHit
 }
 
 /**
@@ -191,6 +193,8 @@ object TaskInventoryPanelLayout {
     val moveButton = PanelRect(0.3560f, 0.6600f, 0.2880f, 0.0859f)
     /** DELETE — the band's right third (step 203). */
     val deleteButton = PanelRect(0.6640f, 0.6600f, 0.2880f, 0.0859f)
+    /** REFRESH — title row, top-right, the friends list's SEARCH geometry (step 204); the band and footer are full. */
+    val refreshButton = PanelRect(0.7656f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -206,6 +210,7 @@ object TaskInventoryPanelLayout {
         if (copyButton.contains(u, v)) return TaskInventoryPanelHit.Copy
         if (moveButton.contains(u, v)) return TaskInventoryPanelHit.Move
         if (deleteButton.contains(u, v)) return TaskInventoryPanelHit.Delete
+        if (refreshButton.contains(u, v)) return TaskInventoryPanelHit.Refresh
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return TaskInventoryPanelHit.Row(row)
     }
@@ -378,6 +383,11 @@ fun renderTaskInventoryPanelPixels(
     drawArmButton(TaskInventoryPanelLayout.copyButton, "COPY", state.copyArmed)
     drawArmButton(TaskInventoryPanelLayout.moveButton, "MOVE", state.moveArmed)
     drawArmButton(TaskInventoryPanelLayout.deleteButton, "DELETE", state.deleteArmed)
+    // REFRESH (step 204): title-row button, dimmed
+    // while a fetch for this object is already in
+    // flight — a tap then is a no-op, so it never
+    // draws live for a request it cannot make.
+    drawFooterButton(TaskInventoryPanelLayout.refreshButton, "REFRESH", state.loading)
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {

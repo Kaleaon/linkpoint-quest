@@ -755,6 +755,40 @@ fun taskDeleteStatus(item: TaskInventoryItem): String =
     "DELETED ${item.name.ifBlank { item.typeLabel }}"
 
 /**
+ * What a REFRESH tap on the contents view means (step
+ * 204 — docs/M6-TASK-REFRESH.md): re-ask the grid for
+ * the open object's contents in place, instead of
+ * BACK + reopen — the route a copy / move / delete
+ * (steps 199-203) needs, since those sends get no
+ * acknowledgement and the row stands until a refresh.
+ */
+sealed interface TaskContentsRefresh {
+    /** No contents view stands — nothing to refresh, send nothing. */
+    object NoObject : TaskContentsRefresh
+    /** This object's fetch is already in flight — the view is already refreshing; re-asking would be refused by the fetch and must never mark the list failed. */
+    object AlreadyLoading : TaskContentsRefresh
+    /** Re-ask for [objectId]'s contents; the cached list stands while it flies. */
+    data class Ready(val objectId: UUID) : TaskContentsRefresh
+}
+
+/**
+ * One REFRESH tap, gated (step 204): no open object
+ * refuses, a fetch already in flight for this same
+ * object is a no-op (never a second request, never a
+ * failure mark — [TaskInventoryFetch.request] refuses
+ * a non-idle fetch, and the open path's early return
+ * is the precedent), and anything else — including a
+ * fetch in flight for another object, which the
+ * connect abandons — is [TaskContentsRefresh.Ready].
+ */
+fun taskContentsRefresh(objectId: UUID?, fetchObjectId: UUID?): TaskContentsRefresh =
+    when {
+        objectId == null -> TaskContentsRefresh.NoObject
+        fetchObjectId == objectId -> TaskContentsRefresh.AlreadyLoading
+        else -> TaskContentsRefresh.Ready(objectId)
+    }
+
+/**
  * The inventory item the readers take, built from one
  * task item: the readers ([openScript] / [openNotecard])
  * ride the item's id + asset id only, so a task item

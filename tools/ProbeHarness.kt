@@ -798,6 +798,8 @@ import app.linkpoint.quest.xr.taskMovePick
 import app.linkpoint.quest.xr.isTaskDeletePending
 import app.linkpoint.quest.xr.TaskDeleteTap
 import app.linkpoint.quest.xr.taskDeleteTap
+import app.linkpoint.quest.xr.TaskContentsRefresh
+import app.linkpoint.quest.xr.taskContentsRefresh
 import app.linkpoint.quest.xr.taskDeleteConfirmStatus
 import app.linkpoint.quest.xr.taskDeleteStatus
 import app.linkpoint.quest.xr.taskContentsRowLine
@@ -45215,6 +45217,51 @@ fun main(args: Array<String>) {
             r.u32() == 4242L && r.uuid() == item && r.remaining == 0
         rc.disconnect(); scope.cancel()
         ok
+    }
+
+    // --- 258. M6, refresh a contents list in place, step
+    // 204 (docs/M6-TASK-REFRESH.md): copy/move/delete get
+    // no acknowledgement and the row stands until a
+    // refresh; REFRESH re-asks without BACK + reopen.
+    // Already-loading is a no-op, never a failure mark.
+    check("the refresh decision gates no-object and already-loading") {
+        val id = UUID(0, 7)
+        val other = UUID(0, 8)
+        taskContentsRefresh(null, null) == TaskContentsRefresh.NoObject &&
+            taskContentsRefresh(null, id) == TaskContentsRefresh.NoObject &&
+            taskContentsRefresh(id, id) == TaskContentsRefresh.AlreadyLoading &&
+            taskContentsRefresh(id, null) == TaskContentsRefresh.Ready(id) &&
+            taskContentsRefresh(id, other) == TaskContentsRefresh.Ready(id)
+    }
+    check("the contents panel hit-tests REFRESH in the title row, clear of the rows") {
+        val refresh = TaskInventoryPanelLayout.refreshButton
+        TaskInventoryPanelLayout.hitAt(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2) == TaskInventoryPanelHit.Refresh &&
+            refresh.y + refresh.h <= 0.0938f &&
+            TaskInventoryPanelLayout.hitAt(0.5f, 0.12f) == TaskInventoryPanelHit.Row(0)
+    }
+    check("REFRESH renders, and dims while the fetch is in flight") {
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        val live = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val loading = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(item), listedCount = 1, hasList = true, loading = true), 1024, 512,
+        )
+        !live.contentEquals(loading)
+    }
+    check("a refresh re-ask marks loading and keeps the cached list standing") {
+        val id = UUID(0, 7)
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        val cache = VrTaskContents.EMPTY.withItems(id, listOf(item)).markLoading(id)
+        cache.isLoading(id) && cache.itemsFor(id) == listOf(item) && !cache.hasFailed(id)
+    }
+    check("a refresh after a failed fetch clears the failure and keeps the list") {
+        val id = UUID(0, 7)
+        val item = TaskInventoryItem(UUID(0, 1), UUID(0, 0), UUID(0, 99), "Home", "", 3, 3)
+        val failed = VrTaskContents.EMPTY.withItems(id, listOf(item)).markFailed(id)
+        val retry = failed.markLoading(id)
+        failed.hasFailed(id) && retry.isLoading(id) && !retry.hasFailed(id) &&
+            retry.itemsFor(id) == listOf(item)
     }
 
     println()

@@ -27,6 +27,7 @@ import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.ParcelInfo
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidator
+import app.linkpoint.core.model.TaskInventoryItem
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
@@ -60,6 +61,8 @@ import app.linkpoint.quest.xr.MUTE_TYPE_RESIDENT
 import app.linkpoint.quest.xr.MuteListFetch
 import app.linkpoint.quest.xr.MuteListFetchResult
 import app.linkpoint.quest.xr.MuteListSeed
+import app.linkpoint.quest.xr.TaskInventoryFetch
+import app.linkpoint.quest.xr.TaskInventoryFetchResult
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.noticeAttachmentBucket
 import app.linkpoint.quest.xr.soundEventOf
@@ -1145,6 +1148,31 @@ class RegionConnect(
      */
     private val onMuteListSeeded: ((MuteListSeed) -> Unit)? = null,
     /**
+     * Called with one object's contents once the task-inventory
+     * fetch completes it (M6 step 189 —
+     * docs/M6-TASK-INVENTORY.md): the object id the request
+     * was asked for, and the parsed list — scripts first,
+     * then by name, the parser's order. The activity passes
+     * a lambda that merges it into this login's contents
+     * cache. Null means nobody listens: the fetch still
+     * runs, the list is dropped. Invoked on the circuit's
+     * collection scope — the activity posts to the UI thread
+     * itself.
+     */
+    private val onTaskInventory: ((UUID, List<TaskInventoryItem>) -> Unit)? = null,
+    /**
+     * Called when one object's contents fetch ends without a
+     * list (M6 step 189): the object id the request was
+     * asked for, and the fetch's failure — a gap, a
+     * truncation, an abort, an empty filename. The activity
+     * passes a lambda that marks the object failed, so the
+     * view reads "COULD NOT LOAD" instead of "LOADING..."
+     * forever. Null means nobody listens: the failure is
+     * dropped. Invoked on the circuit's collection scope —
+     * the activity posts to the UI thread itself.
+     */
+    private val onTaskInventoryFailed: ((UUID, String) -> Unit)? = null,
+    /**
      * Called with each simulator sound event (M6 world sounds,
      * step 182 — docs/M6-WORLD-SOUND.md): the decoded
      * `Incoming.SoundTrigger` / `AttachedSound` /
@@ -1230,6 +1258,26 @@ class RegionConnect(
      * instead of waiting on a dead download.
      */
     private val muteListFetch = MuteListFetch()
+
+    /**
+     * One object's task-inventory fetch (M6 step 189 —
+     * docs/M6-TASK-INVENTORY.md): one request → one reply →
+     * at most one Xfer download, fed from [onMessage] on
+     * the collection scope. Reset when the circuit closes,
+     * so a re-enter starts a fresh request instead of
+     * waiting on a dead download — and reset when the
+     * wearer opens another object's contents while one is
+     * in flight, so the abandoned download's stale packets
+     * can never match the new download's id (the fetch's
+     * counter keeps moving across the reset).
+     * [taskInventoryObjectId] is the object the in-flight
+     * request was asked for, so the completion (or the
+     * failure) reaches the listener keyed by the right
+     * object — set by [requestTaskInventory] before the
+     * request goes out, so no packet can land before it.
+     */
+    private val taskInventoryFetch = TaskInventoryFetch()
+    private var taskInventoryObjectId: UUID? = null
 
     /**
      * The region-name lookup waiting for the simulator's
@@ -1760,6 +1808,12 @@ class RegionConnect(
         // waiting on packets that can never arrive. The cache
         // store is NOT reset — it is the point of the CRC.
         muteListFetch.reset()
+        // The task-inventory fetch belongs to this circuit too
+        // (M6 step 189): a download in flight is dead with it,
+        // so the next connect starts a fresh request instead of
+        // waiting on packets that can never arrive — and a
+        // re-enter never reads the old circuit's contents.
+        taskInventoryFetch.reset()
         circuit?.close()
         circuit = null
     }
@@ -2316,6 +2370,17 @@ class RegionConnect(
                 // connection.
                 onInviteGroupResponse?.invoke(m)
             }
+            is Incoming.ReplyTaskInventory -> {
+                // The simulator answered our contents request
+                // (M6 step 189 — docs/M6-TASK-INVENTORY.md):
+                // the reply names the contents file, and the
+                // fetch starts its Xfer download; the list
+                // lands when the last packet arrives (the
+                // SendXferPacket arm below). A reply for a
+                // request we never sent is ignored by the
+                // fetch.
+                deliverTaskFetch(taskInventoryFetch.onReplyTaskInventory(m))
+            }
             is Incoming.MuteListUpdate -> {
                 // The simulator announced a mute list file
                 // (M6 step 36 — docs/M6-MUTE-SEED.md): start
@@ -2333,17 +2398,25 @@ class RegionConnect(
                 deliverMuteFetch(muteListFetch.onUseCached(muteCacheStore.load(agentId())))
             }
             is Incoming.SendXferPacket -> {
-                // One chunk of the mute list download (M6 step
-                // 36): the fetch confirms it, and completes
-                // the seed on the EOF packet. A chunk for
-                // another transfer is ignored, never appended.
+                // One chunk of a download (M6 step 36, the
+                // mute list; M6 step 189, an object's
+                // contents): each fetch takes the chunks for
+                // its own transfer and ignores the other's —
+                // the two downloads never share an xfer id
+                // (the contents request refuses while the
+                // mute fetch runs), so a chunk can only ever
+                // belong to one of them. A chunk for another
+                // transfer is ignored, never appended.
                 deliverMuteFetch(muteListFetch.onPacket(m))
+                deliverTaskFetch(taskInventoryFetch.onPacket(m))
             }
             is Incoming.AbortXfer -> {
-                // The simulator aborted the mute list download
-                // (M6 step 36): the fetch ends without a seed.
+                // The simulator aborted a download (M6 step
+                // 36, the mute list; M6 step 189, an object's
+                // contents): the fetch ends without its list.
                 // An abort for another transfer is ignored.
                 deliverMuteFetch(muteListFetch.onAbort(m.xferId))
+                deliverTaskFetch(taskInventoryFetch.onAbort(m.xferId))
             }
             is Incoming.GenericMessage -> {
                 // A `GenericMessage "emptymutelist"` (M6 step
@@ -5241,6 +5314,70 @@ class RegionConnect(
         val seed = result.seed ?: return
         muteCacheStore.save(agentId(), seed.rawText, seed.crc)
         onMuteListSeeded?.invoke(seed)
+    }
+
+    /**
+     * Ask the simulator for one object's contents (M6 step
+     * 189 — docs/M6-TASK-INVENTORY.md): a reliable
+     * `RequestTaskInventory` (Low 289) carrying the
+     * object's local id. The reply arrives as
+     * `Incoming.ReplyTaskInventory` on the dispatch arm,
+     * and the list (or the failure) reaches the activity
+     * on [onTaskInventory] / [onTaskInventoryFailed],
+     * keyed by [objectId] — the caller owns the cache (the
+     * activity caches it by object id). Returns false —
+     * and sends nothing — when not CONNECTED or with no
+     * circuit; when the mute seed's fetch is not idle (its
+     * download owns the xfer ids the contents fetch would
+     * take — the two counters both start at 1, so the
+     * downloads must never run together); or when this
+     * object's own fetch is already in flight (the view
+     * is already loading — the caller shows it instead of
+     * re-asking). A fetch in flight for ANOTHER object is
+     * abandoned first (reset, so its stale packets can
+     * never match the new download's id — the counter
+     * keeps moving across the reset), and the caller
+     * marks that object failed, so its view retries on
+     * reopen instead of reading LOADING... forever.
+     */
+    fun requestTaskInventory(objectId: UUID, localId: Long): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (muteListFetch.state != MuteListFetch.State.IDLE) return false
+        if (taskInventoryFetch.state != TaskInventoryFetch.State.IDLE &&
+            taskInventoryObjectId != objectId
+        ) {
+            taskInventoryFetch.reset()
+        }
+        val result = taskInventoryFetch.request(agentId(), sessionId(), localId)
+        if (result.sends.isEmpty()) return false
+        taskInventoryObjectId = objectId
+        deliverTaskFetch(result)
+        return true
+    }
+
+    /**
+     * Deliver one [TaskInventoryFetchResult]: send its
+     * outgoings on the circuit, and when it carries a
+     * list, hand it to the listener keyed by the object
+     * the request was asked for (the activity caches it
+     * by object id); when it carries a failure, hand
+     * that to the failure listener instead, so the view
+     * reads "COULD NOT LOAD" instead of "LOADING..."
+     * forever. A result that carries neither sends
+     * nothing more — a refused request, or a chunk for
+     * another transfer.
+     */
+    private fun deliverTaskFetch(result: TaskInventoryFetchResult) {
+        val c = circuit
+        result.sends.forEach { c?.send(it) }
+        val items = result.items
+        if (items != null) {
+            taskInventoryObjectId?.let { onTaskInventory?.invoke(it, items) }
+            return
+        }
+        val failed = result.failed ?: return
+        taskInventoryObjectId?.let { onTaskInventoryFailed?.invoke(it, failed) }
     }
 
     /**

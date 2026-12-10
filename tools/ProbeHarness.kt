@@ -39,6 +39,8 @@ import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidationResult
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.model.PendingOffer
+import app.linkpoint.core.model.TaskInventoryItem
+import app.linkpoint.core.model.TaskInventoryParser
 import app.linkpoint.core.scene.AnimConstraints
 import app.linkpoint.core.scene.AnimDecoder
 import app.linkpoint.core.scene.AnimationPlayer
@@ -632,6 +634,7 @@ import app.linkpoint.quest.xr.MUTE_TYPE_GROUP
 import app.linkpoint.quest.xr.MUTE_TYPE_OBJECT
 import app.linkpoint.quest.xr.MuteKind
 import app.linkpoint.quest.xr.MuteListFetch
+import app.linkpoint.quest.xr.TaskInventoryFetch
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.MUTE_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.MuteListDetailHit
@@ -759,6 +762,19 @@ import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.permWords
 import app.linkpoint.quest.xr.saleTypeWord
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
+import app.linkpoint.quest.xr.VrTaskContents
+import app.linkpoint.quest.xr.TaskInventoryPanelHit
+import app.linkpoint.quest.xr.TaskInventoryPanelLayout
+import app.linkpoint.quest.xr.TaskInventoryPanelState
+import app.linkpoint.quest.xr.contentsTitle
+import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
+import app.linkpoint.quest.xr.taskContentsPageCount
+import app.linkpoint.quest.xr.taskContentsPageDown
+import app.linkpoint.quest.xr.taskContentsPageRows
+import app.linkpoint.quest.xr.taskContentsPageUp
+import app.linkpoint.quest.xr.taskContentsRowLine
+import app.linkpoint.quest.xr.taskItemToInventoryItem
 import app.linkpoint.quest.xr.TRANS_OBJECT_SALE
 import app.linkpoint.quest.xr.BuyNotice
 import app.linkpoint.quest.xr.ObjectBuyArm
@@ -43756,6 +43772,408 @@ fun main(args: Array<String>) {
             PendingOffer.assetTypeLabelFor(snapshot.assetType) == "Snapshot" &&
             !isSnapshotItem(texture) &&
             PendingOffer.assetTypeLabelFor(texture.assetType) == "Texture"
+    }
+
+    // --- 243. M6, an object's contents from the inspector,
+    // step 189 (docs/M6-TASK-INVENTORY.md): the CONTENTS
+    // button in the inspector's title row opens the scripts
+    // and notecards (and everything else) inside the tapped
+    // object, on the same quad panel — the step-177 doc's
+    // named gap (the running-state badge needs objectId +
+    // itemId, which only an object context supplies) and
+    // the script editor's enabling step (UpdateScriptTask
+    // is object-context too). The wire is the mute seed's
+    // shape, one request → one reply → at most one Xfer
+    // download: RequestTaskInventory (Low 289, agentData +
+    // u32 localId, reliable) answered by ReplyTaskInventory
+    // (Low 290: task id, serial, filename), the file
+    // downloaded over Xfer (LL_PATH_CACHE) and parsed by
+    // the trunk's TaskInventoryParser — scripts first,
+    // then by name. The two downloads never share an xfer
+    // id: the contents request refuses while the mute
+    // seed's fetch runs (both counters start at 1), and a
+    // reset keeps the counter moving, so stale packets can
+    // never match a new download's id. The activity wiring
+    // (the CONTENTS dispatch, the open / close sites, the
+    // fresh-login reset) is covered by the Android compile,
+    // not the harness — the harness owns the fetch, the
+    // parser, the rows, the paging, the cache, and the
+    // pixels. The inspector RETURN wiring bug found in this
+    // step (the dispatch called hitAt without returnVisible,
+    // so the drawn button was dead) is an activity-only fix,
+    // covered by the compile too.
+    val taskAgent = muteAgent
+    val taskSession = muteSession
+    val taskObjectId = UUID.fromString("12121212-1212-1212-1212-121212121212")
+    fun taskFileText(): String = """
+        inv_item
+        {
+        item_id 11111111-1111-1111-1111-111111111111
+        parent_id 00000000-0000-0000-0000-000000000000
+        asset_id 22222222-2222-2222-2222-222222222222
+        name Greeter|
+        desc A greeter script|
+        type lsltext
+        inv_type 10
+        flags 0
+        owner_mask 7fffffff
+        next_mask 7fffffff
+        }
+        inv_item
+        {
+        item_id 33333333-3333-3333-3333-333333333333
+        parent_id 00000000-0000-0000-0000-000000000000
+        asset_id 44444444-4444-4444-4444-444444444444
+        name Card|
+        desc |
+        type notecard
+        inv_type 7
+        flags 0
+        owner_mask 7fffffff
+        next_mask 7fffffff
+        }
+        inv_item
+        {
+        item_id 55555555-5555-5555-5555-555555555555
+        parent_id 00000000-0000-0000-0000-000000000000
+        asset_id 66666666-6666-6666-6666-666666666666
+        name Brick|
+        desc |
+        type 0
+        inv_type 0
+        flags 0
+        owner_mask 7fffffff
+        next_mask 7fffffff
+        }
+        """.trimIndent()
+    fun taskReply(filename: String) =
+        Incoming.ReplyTaskInventory(taskObjectId, 0, filename)
+    check("a contents request sends a reliable RequestTaskInventory with agent, session and the object's local id") {
+        val fetch = TaskInventoryFetch()
+        val result = fetch.request(taskAgent, taskSession, 4242L)
+        val msg = result.sends.singleOrNull()
+        val r = msg?.let { WireReader(it.body) }
+        fetch.state == TaskInventoryFetch.State.REQUESTED &&
+            msg != null && msg.id == Msg.RequestTaskInventory && msg.reliable &&
+            r?.uuid() == taskAgent && r?.uuid() == taskSession && r?.u32() == 4242L
+    }
+    check("a second contents request while one is in flight sends nothing") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.request(taskAgent, taskSession, 4242L).sends.isEmpty()
+    }
+    check("a contents reply while idle is ignored") {
+        val fetch = TaskInventoryFetch()
+        val result = fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        result.sends.isEmpty() && result.items == null && result.failed == null &&
+            fetch.state == TaskInventoryFetch.State.IDLE
+    }
+    check("a blank-filename reply fails the fetch") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        val result = fetch.onReplyTaskInventory(taskReply("   "))
+        result.sends.isEmpty() && result.items == null && result.failed != null &&
+            fetch.state == TaskInventoryFetch.State.IDLE
+    }
+    check("a reply starts an Xfer download on LL_PATH_CACHE with the announced filename, xfer id 1") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        val result = fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        val msg = result.sends.singleOrNull()
+        val r = msg?.let { WireReader(it.body) }
+        fetch.state == TaskInventoryFetch.State.DOWNLOADING &&
+            msg != null && msg.id == Msg.RequestXfer && msg.reliable &&
+            r?.u64() == 1L && r?.str1() == "contents-abc.dat" &&
+            r?.u8() == Messages.XFER_FILE_PATH_CACHE
+    }
+    check("a second reply while downloading sends nothing") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        fetch.onReplyTaskInventory(taskReply("contents-def.dat")).sends.isEmpty() &&
+            fetch.state == TaskInventoryFetch.State.DOWNLOADING
+    }
+    check("packets assemble the contents file, confirm each chunk, and complete the list on EOF") {
+        val text = taskFileText()
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val half = bytes.size / 2
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        val first = fetch.onPacket(xferPacket0(1L, bytes.size, bytes.copyOfRange(0, half)))
+        val firstConfirm = first.sends.singleOrNull()
+        val fr = firstConfirm?.let { WireReader(it.body) }
+        val firstOk = first.items == null && first.failed == null &&
+            firstConfirm != null && firstConfirm.id == Msg.ConfirmXferPacket &&
+            !firstConfirm.reliable && fr?.u64() == 1L && fr?.u32() == 0L
+        val last = fetch.onPacket(xferPacket(1L, 1, bytes.copyOfRange(half, bytes.size), true))
+        val lastConfirm = last.sends.singleOrNull()
+        val lr = lastConfirm?.let { WireReader(it.body) }
+        val items = last.items
+        firstOk && last.failed == null && items != null && items.size == 3 &&
+            lastConfirm != null && lastConfirm.id == Msg.ConfirmXferPacket &&
+            lr?.u64() == 1L && lr?.u32() == 1L &&
+            items.map { it.name } == listOf("Greeter", "Brick", "Card") &&
+            items[0].isScript && items[1].assetType == 0 && items[2].isNotecard
+    }
+    check("a duplicate contents packet re-confirms without appending twice") {
+        val text = taskFileText()
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        val dup = fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        val confirm = dup.sends.singleOrNull()
+        val r = confirm?.let { WireReader(it.body) }
+        val dupOk = dup.items == null && dup.failed == null &&
+            confirm != null && confirm.id == Msg.ConfirmXferPacket &&
+            r?.u64() == 1L && r?.u32() == 0L
+        val last = fetch.onPacket(xferPacket(1L, 1, byteArrayOf(), true))
+        dupOk && last.items?.map { it.name } == listOf("Greeter", "Brick", "Card")
+    }
+    check("an out-of-order contents packet fails the fetch and a later request starts clean") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        val bad = fetch.onPacket(xferPacket(1L, 1, byteArrayOf(1, 2, 3), false))
+        val again = fetch.request(taskAgent, taskSession, 4242L)
+        bad.items == null && bad.failed != null &&
+            fetch.state == TaskInventoryFetch.State.REQUESTED &&
+            again.sends.singleOrNull()?.id == Msg.RequestTaskInventory
+    }
+    check("a contents packet for another xfer id is ignored") {
+        val text = taskFileText()
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        val stray = fetch.onPacket(xferPacket(99L, 0, bytes, true))
+        val real = fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        stray.sends.isEmpty() && stray.items == null && stray.failed == null &&
+            real.items == null && fetch.state == TaskInventoryFetch.State.DOWNLOADING
+    }
+    check("a simulator abort fails the contents download and a later request starts clean") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        val aborted = fetch.onAbort(1L)
+        val again = fetch.request(taskAgent, taskSession, 4242L)
+        aborted.items == null && aborted.failed != null &&
+            fetch.state == TaskInventoryFetch.State.REQUESTED &&
+            again.sends.singleOrNull()?.id == Msg.RequestTaskInventory
+    }
+    check("a truncated contents download fails without a list") {
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-abc.dat"))
+        // Packet 0 announces 10 bytes, carries 5, and claims EOF.
+        val data = WireWriter().s32(10).bytes("01234".toByteArray(Charsets.UTF_8)).toByteArray()
+        val done = fetch.onPacket(Incoming.SendXferPacket(1L, 0x80000000L, data))
+        done.items == null && done.failed != null && fetch.state == TaskInventoryFetch.State.IDLE
+    }
+    check("reset keeps the xfer counter moving: stale packets after reset and re-request are ignored") {
+        val text = taskFileText()
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val half = bytes.size / 2
+        val fetch = TaskInventoryFetch()
+        fetch.request(taskAgent, taskSession, 4242L)
+        fetch.onReplyTaskInventory(taskReply("contents-1.dat"))
+        fetch.reset()
+        fetch.request(taskAgent, taskSession, 4242L)
+        val second = fetch.onReplyTaskInventory(taskReply("contents-2.dat"))
+        val secondReq = second.sends.singleOrNull()?.let { WireReader(it.body) }
+        val stale = fetch.onPacket(xferPacket0(1L, bytes.size, bytes))
+        val staleOk = secondReq?.u64() == 2L &&
+            stale.sends.isEmpty() && stale.items == null && stale.failed == null &&
+            fetch.state == TaskInventoryFetch.State.DOWNLOADING
+        fetch.onPacket(xferPacket0(2L, bytes.size, bytes.copyOfRange(0, half)))
+        val last = fetch.onPacket(xferPacket(2L, 1, bytes.copyOfRange(half, bytes.size), true))
+        staleOk && last.failed == null && last.items?.map { it.name } == listOf("Greeter", "Brick", "Card")
+    }
+    check("the parser reads inv_item blocks: ids, names, descriptions, types by name and by number") {
+        val items = TaskInventoryParser.parse(taskFileText())
+        items.size == 3 &&
+            items[0].name == "Greeter" &&
+            items[0].itemId == UUID.fromString("11111111-1111-1111-1111-111111111111") &&
+            items[0].parentId == UUID(0, 0) &&
+            items[0].assetId == UUID.fromString("22222222-2222-2222-2222-222222222222") &&
+            items[0].description == "A greeter script" &&
+            items[0].assetType == 10 && items[0].invType == 10 &&
+            items[1].name == "Brick" && items[1].assetType == 0 && items[1].invType == 0 &&
+            items[2].name == "Card" && items[2].assetType == 7 && items[2].invType == 7
+    }
+    check("the parser sorts scripts first, then by name, case-insensitive") {
+        val text = """
+            inv_item
+            {
+            item_id 11111111-1111-1111-1111-111111111111
+            name zebra|
+            type lsltext
+            inv_type 10
+            }
+            inv_item
+            {
+            item_id 33333333-3333-3333-3333-333333333333
+            name Apple|
+            type lsltext
+            inv_type 10
+            }
+            inv_item
+            {
+            item_id 55555555-5555-5555-5555-555555555555
+            name banana|
+            type notecard
+            inv_type 7
+            }
+            """.trimIndent()
+        TaskInventoryParser.parse(text).map { it.name } == listOf("Apple", "zebra", "banana")
+    }
+    check("a blank name in the file reads Unnamed Item, never a blank row") {
+        val text = """
+            inv_item
+            {
+            item_id 11111111-1111-1111-1111-111111111111
+            name |
+            type lsltext
+            inv_type 10
+            }
+            """.trimIndent()
+        val items = TaskInventoryParser.parse(text)
+        items.singleOrNull()?.name == "Unnamed Item" &&
+            items.singleOrNull()?.let { taskContentsRowLine(it) } == "Unnamed Item (LSL Script)"
+    }
+    check("row lines read NAME (TYPE); a blank name reads the label alone") {
+        val script = TaskInventoryItem(
+            UUID.fromString("11111111-1111-1111-1111-111111111111"), UUID(0, 0), null,
+            "Greeter", "", 10, 10,
+        )
+        val blank = TaskInventoryItem(
+            UUID.fromString("33333333-3333-3333-3333-333333333333"), UUID(0, 0), null,
+            "", "", 10, 10,
+        )
+        val texture = TaskInventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID(0, 0), null,
+            "A texture", "", 0, 0,
+        )
+        taskContentsRowLine(script) == "Greeter (LSL Script)" &&
+            taskContentsRowLine(blank) == "LSL Script" &&
+            taskContentsRowLine(texture) == "A texture (Texture)"
+    }
+    check("only scripts and notecards are readable") {
+        val kinds = listOf(10 to true, 7 to true, 0 to false, 1 to false, 6 to false, 3 to false, 56 to false)
+        kinds.all { (type, readable) ->
+            isTaskItemReadable(
+                TaskInventoryItem(UUID(0, type.toLong()), UUID(0, 0), null, "X", "", type, type),
+            ) == readable
+        }
+    }
+    check("a task item maps to the readers' inventory item by id and asset id") {
+        val task = TaskInventoryItem(
+            UUID.fromString("11111111-1111-1111-1111-111111111111"),
+            UUID.fromString("77777777-7777-7777-7777-777777777777"),
+            UUID.fromString("22222222-2222-2222-2222-222222222222"),
+            "Greeter", "A greeter script", 10, 10,
+        )
+        val mapped = taskItemToInventoryItem(task)
+        mapped.id == task.itemId && mapped.assetId == task.assetId &&
+            mapped.name == "Greeter" && mapped.assetType == 10 && mapped.invType == 10 &&
+            mapped.parentId == task.parentId && mapped.description == "A greeter script"
+    }
+    check("paging is nine rows a page: count, rows, up and down clamp") {
+        val many = (0 until 20).map { i ->
+            TaskInventoryItem(UUID(0, i.toLong()), UUID(0, 0), null, "Item $i", "", 0, 0)
+        }
+        taskContentsPageCount(many) == 3 &&
+            taskContentsPageRows(many, 0).size == 9 &&
+            taskContentsPageRows(many, 1).size == 9 &&
+            taskContentsPageRows(many, 2).size == 2 &&
+            taskContentsPageRows(many, 9).size == 2 &&
+            taskContentsPageUp(0) == 0 && taskContentsPageUp(2) == 1 &&
+            taskContentsPageDown(0, 20) == 1 && taskContentsPageDown(2, 20) == 2 &&
+            taskContentsPageCount(emptyList()) == 1 &&
+            taskContentsPageRows(emptyList(), 0).isEmpty()
+    }
+    check("the contents cache holds one list per object; loading and failed are disjoint, and a retry clears the failure") {
+        val objectA = UUID.fromString("12121212-1212-1212-1212-121212121212")
+        val objectB = UUID.fromString("34343434-3434-3434-3434-343434343434")
+        val items = TaskInventoryParser.parse(taskFileText())
+        var cache = VrTaskContents.EMPTY
+        cache = cache.markLoading(objectA)
+        val loadingOk = cache.isLoading(objectA) && !cache.hasFailed(objectA) && cache.itemsFor(objectA) == null
+        cache = cache.withItems(objectA, items)
+        val landedOk = cache.itemsFor(objectA) == items && !cache.isLoading(objectA) && !cache.hasFailed(objectA)
+        cache = cache.markLoading(objectB)
+        cache = cache.markFailed(objectB)
+        val failedOk = cache.hasFailed(objectB) && !cache.isLoading(objectB) && cache.itemsFor(objectA) == items
+        cache = cache.markLoading(objectB)
+        val retryOk = cache.isLoading(objectB) && !cache.hasFailed(objectB)
+        loadingOk && landedOk && failedOk && retryOk
+    }
+    check("the contents panel hit test claims rows and the footer, and nothing else") {
+        TaskInventoryPanelLayout.hitAt(0.5f, 0.12f) == TaskInventoryPanelHit.Row(0) &&
+            TaskInventoryPanelLayout.hitAt(0.5f, 0.56f) == TaskInventoryPanelHit.Row(8) &&
+            TaskInventoryPanelLayout.hitAt(0.5f, 0.8085f) == TaskInventoryPanelHit.Back &&
+            TaskInventoryPanelLayout.hitAt(0.1641f, 0.8085f) == TaskInventoryPanelHit.Prev &&
+            TaskInventoryPanelLayout.hitAt(0.836f, 0.8085f) == TaskInventoryPanelHit.Next &&
+            TaskInventoryPanelLayout.hitAt(0.5f, 0.039f) == null &&
+            TaskInventoryPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            TaskInventoryPanelLayout.hitAt(0.5f, Float.NaN) == null
+    }
+    check("the contents panel draws LOADING... dim in the rows area while loading with no list") {
+        val pixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(loading = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+    check("the contents panel draws COULD NOT LOAD dim when the request failed with no list") {
+        val pixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(failed = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+    check("the contents panel draws NO CONTENTS dim when the reply landed empty") {
+        val pixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(hasList = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(pixels, 1024, lx, ly, lw, lh, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, lx, ly, lw, lh, 235, 240, 245) == 0
+    }
+    check("the contents panel draws readable rows bright and unreadable rows dim") {
+        val scriptItem = TaskInventoryItem(
+            UUID.fromString("11111111-1111-1111-1111-111111111111"), UUID(0, 0), null,
+            "Greeter", "", 10, 10,
+        )
+        val textureItem = TaskInventoryItem(
+            UUID.fromString("55555555-5555-5555-5555-555555555555"), UUID(0, 0), null,
+            "Brick", "", 0, 0,
+        )
+        val scriptPixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(scriptItem), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val texturePixels = renderTaskInventoryPanelPixels(
+            TaskInventoryPanelState(items = listOf(textureItem), listedCount = 1, hasList = true), 1024, 512,
+        )
+        val (lx, ly, lw, lh) = formRectPx(ImPanelLayout.threadArea, 1024, 512)
+        formCount(scriptPixels, 1024, lx, ly, lw, lh, 235, 240, 245) >
+            formCount(texturePixels, 1024, lx, ly, lw, lh, 235, 240, 245) &&
+            formCount(texturePixels, 1024, lx, ly, lw, lh, 203, 213, 225) >
+                formCount(scriptPixels, 1024, lx, ly, lw, lh, 203, 213, 225)
+    }
+    check("the inspector CONTENTS hit reads Contents at the new rect's centre, and null while no record stands") {
+        ObjectInspectPanelLayout.hitAt(0.1406f, 0.0625f, contentsVisible = true) == ObjectInspectPanelHit.Contents &&
+            ObjectInspectPanelLayout.hitAt(0.1406f, 0.0625f, contentsVisible = false) == null
+    }
+    check("the contents title carries the count and the page") {
+        contentsTitle(3, 0, 1) == "CONTENTS (3)" &&
+            contentsTitle(3, 1, 3) == "CONTENTS (3) (2/3)" &&
+            contentsTitle(0, 0, 1) == "CONTENTS" &&
+            contentsTitle(10, 0, 2) == "CONTENTS (10) (1/2)"
     }
 
     println()

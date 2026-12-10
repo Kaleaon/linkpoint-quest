@@ -1,0 +1,433 @@
+package app.linkpoint.quest.xr
+
+import app.linkpoint.core.model.InventoryItem
+import app.linkpoint.core.model.TaskInventoryItem
+import app.linkpoint.core.model.TaskInventoryParser
+import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.net.Messages
+import app.linkpoint.core.net.Outgoing
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+import kotlin.math.max
+
+/**
+ * M6 parity, step 189 — one object's task inventory from VR
+ * (docs/M6-TASK-INVENTORY.md).
+ *
+ * Pure Kotlin, no Android imports: an object's contents —
+ * the scripts and notecards (and everything else) inside
+ * it — as the grid sends them, over the trunk's
+ * `RequestTaskInventory` (Low 289) / `ReplyTaskInventory`
+ * (Low 290) pair and the Xfer download the reply names,
+ * parsed by the vendored trunk's `TaskInventoryParser`.
+ * The inspector (M6 step 81) shows the object's
+ * properties; this is the step that opens the object
+ * itself — a tap on a script row reads the script in the
+ * step-177 reader, a tap on a notecard row reads the card
+ * in the step-176 reader, and every other kind answers
+ * "NOT READABLE" on the view's status line instead of
+ * opening a reader it cannot fill.
+ *
+ * The flow, all of it the trunk's wire (vendored
+ * `Messages` builders + decodes + parser):
+ *
+ * - `request` sends `RequestTaskInventory` (Low 289,
+ *   reliable) carrying the object's local id — the
+ *   activity resolves it from the world snapshot the
+ *   take flow's way (`snapshotProvider.snapshot()
+ *   .objects.firstOrNull { it.fullId == objectId }
+ *   ?.localId`), so an object the snapshot lost reads
+ *   "OBJECT GONE" instead of a request for an id the
+ *   grid would not recognise.
+ * - The simulator answers `ReplyTaskInventory` (Low
+ *   290): the task id, a serial, and the filename of
+ *   the task-inventory file. `onReplyTaskInventory`
+ *   starts its Xfer download (`RequestXfer`, Low 156,
+ *   `LL_PATH_CACHE`) — the mute seed's shape (M6 step
+ *   36), and Lumiya's `SLTaskInventories` does exactly
+ *   this: the reply's filename goes to its xfer
+ *   manager.
+ * - `SendXferPacket` (High 18) chunks carry the file,
+ *   each confirmed (`ConfirmXferPacket`, High 19,
+ *   unreliable). Packet 0 prefixes a 4-byte S32 total
+ *   size; the last packet carries the EOF bit
+ *   (`0x80000000`). Completion parses the bytes as the
+ *   `taskinventory` text (`TaskInventoryParser.parse`)
+ *   — `inv_item` blocks, scripts first then by name
+ *   (the parser's order, not this file's).
+ *
+ * Honesty rules, all harness-checked, the mute seed's
+ * discipline carried over:
+ * - The xfer id is ours: an incrementing counter
+ *   from 1, one per download. A packet for another
+ *   id — another transfer's, or a stale download's —
+ *   is ignored, never appended.
+ * - Packets arrive in order on the circuit. A
+ *   duplicate is re-confirmed, never appended
+ *   twice; a gap fails the fetch (no contents, no
+ *   partial list) and a later request starts clean.
+ * - The download completes only when the EOF packet
+ *   lands with exactly the announced size — a
+ *   truncated file fails, never lists half an object.
+ * - A simulator abort fails the fetch the same way.
+ * - Best-effort, no timeout, no retry: a simulator
+ *   that never answers the request leaves the view
+ *   reading LOADING... until the wearer closes it —
+ *   the profile's discipline, not a timeout the
+ *   shell invented. A second request while one is in
+ *   flight sends nothing (the connect resets an
+ *   in-flight fetch for another object first — the
+ *   reset keeps the counter moving, so the abandoned
+ *   download's stale packets can never match the new
+ *   download's id).
+ * - A shell guard, not a protocol value: a file
+ *   larger than 1 MiB fails instead of growing
+ *   memory without bound.
+ * - The fetch never shares an xfer id with the mute
+ *   seed's download: the connect refuses a contents
+ *   request while the mute fetch is not idle, so the
+ *   two downloads can never run with the same id
+ *   (each fetch counts from 1). The mute seed runs
+ *   once per connect, before any inspect can happen,
+ *   so the refusal is a sub-second window the wearer
+ *   retries with one more tap.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** How many contents rows the panel shows per page — the lists' nine rows. */
+const val TASK_CONTENTS_PANEL_VISIBLE_ROWS: Int = 9
+
+/** One step of the fetch: the outgoings to send on the circuit, and — when the step completes the list — the contents itself. `failed` names a fetch that ended without a list (the caller sends nothing more for it; a later request starts clean). */
+data class TaskInventoryFetchResult(
+    val sends: List<Outgoing> = emptyList(),
+    val items: List<TaskInventoryItem>? = null,
+    val failed: String? = null,
+)
+
+/**
+ * One object's task-inventory fetch: one request → one
+ * reply → at most one download. Single-threaded by
+ * construction — the region connect feeds it from its
+ * message-collection scope only.
+ */
+class TaskInventoryFetch {
+    /** The fetch's phase: idle, waiting for the simulator's reply, or downloading. */
+    enum class State { IDLE, REQUESTED, DOWNLOADING }
+
+    companion object {
+        /**
+         * Shell guard on a downloaded task-inventory file
+         * (not a protocol value): a contents list is a
+         * small text file; anything larger is a broken or
+         * hostile simulator, and the fetch fails instead of
+         * growing memory without bound — the mute seed's
+         * 1 MiB guard, the same shape.
+         */
+        const val MAX_TASK_INVENTORY_BYTES: Int = 1_048_576
+    }
+
+    var state: State = State.IDLE
+        private set
+
+    /** The xfer id the next download takes (one per download, from 1). */
+    private var nextXferId: Long = 1L
+
+    /** The xfer id of the download in flight, 0 when none. */
+    private var downloadXferId: Long = 0L
+
+    /** The total size packet 0 announced, null until it lands. */
+    private var expectedSize: Int? = null
+
+    /** The next packet number the download accepts. */
+    private var nextPacket: Int = 0
+
+    /** The file bytes so far (packet 0's size prefix stripped). */
+    private val received = ByteArrayOutputStream()
+
+    /**
+     * Ask the simulator for one object's contents: a
+     * reliable `RequestTaskInventory` carrying [localId].
+     * Sends nothing when a request (or a download) is
+     * already in flight — the simulator answers once.
+     */
+    fun request(agentId: UUID, sessionId: UUID, localId: Long): TaskInventoryFetchResult {
+        if (state != State.IDLE) return TaskInventoryFetchResult()
+        state = State.REQUESTED
+        return TaskInventoryFetchResult(
+            sends = listOf(Messages.requestTaskInventory(agentId, sessionId, localId)),
+        )
+    }
+
+    /**
+     * The simulator answered with the contents file's
+     * name: start its Xfer download (`RequestXfer`,
+     * `LL_PATH_CACHE`). Ignored while a download runs —
+     * the in-flight file is already the newer list in
+     * the common case. A blank filename fails the fetch:
+     * there is nothing to download. Only meaningful as
+     * the answer to our request; a stray reply otherwise
+     * is ignored.
+     */
+    fun onReplyTaskInventory(reply: Incoming.ReplyTaskInventory): TaskInventoryFetchResult {
+        if (state != State.REQUESTED) return TaskInventoryFetchResult()
+        if (reply.filename.isBlank()) {
+            state = State.IDLE
+            return TaskInventoryFetchResult(failed = "simulator announced an empty contents filename")
+        }
+        val xferId = nextXferId++
+        downloadXferId = xferId
+        expectedSize = null
+        nextPacket = 0
+        received.reset()
+        state = State.DOWNLOADING
+        return TaskInventoryFetchResult(sends = listOf(Messages.requestXfer(xferId, reply.filename)))
+    }
+
+    /**
+     * One Xfer chunk. A packet for another transfer —
+     * or when no download runs — is ignored. A
+     * duplicate is re-confirmed, never appended
+     * twice. A gap fails the fetch: no contents, no
+     * partial list, and a later request starts clean
+     * (no abort is sent — the simulator's own retry
+     * window ends the transfer). The EOF packet
+     * completes the list only when the bytes landed
+     * match the size packet 0 announced.
+     */
+    fun onPacket(packet: Incoming.SendXferPacket): TaskInventoryFetchResult {
+        if (state != State.DOWNLOADING || packet.xferId != downloadXferId) {
+            return TaskInventoryFetchResult()
+        }
+        if (packet.packetNum < nextPacket) {
+            // Duplicate (a retransmit we already confirmed):
+            // confirm again, append nothing.
+            return TaskInventoryFetchResult(
+                sends = listOf(Messages.confirmXferPacket(packet.xferId, packet.packetNum.toLong())),
+            )
+        }
+        if (packet.packetNum > nextPacket) {
+            state = State.IDLE
+            return TaskInventoryFetchResult(
+                failed = "out-of-order Xfer packet ${packet.packetNum} (expected $nextPacket)",
+            )
+        }
+        var data = packet.data
+        if (nextPacket == 0) {
+            if (data.size < 4) {
+                state = State.IDLE
+                return TaskInventoryFetchResult(failed = "first Xfer packet has no size prefix")
+            }
+            val size = ByteBuffer.wrap(data, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (size < 0 || size > MAX_TASK_INVENTORY_BYTES) {
+                state = State.IDLE
+                return TaskInventoryFetchResult(failed = "contents size $size is out of range")
+            }
+            expectedSize = size
+            data = data.copyOfRange(4, data.size)
+        }
+        received.write(data)
+        val total = received.size()
+        val expected = expectedSize
+        if (expected != null && total > expected) {
+            state = State.IDLE
+            return TaskInventoryFetchResult(
+                failed = "contents overran its announced size",
+            )
+        }
+        if (total > MAX_TASK_INVENTORY_BYTES) {
+            state = State.IDLE
+            return TaskInventoryFetchResult(
+                failed = "contents exceeds $MAX_TASK_INVENTORY_BYTES bytes",
+            )
+        }
+        val sends = listOf(Messages.confirmXferPacket(packet.xferId, packet.packetNum.toLong()))
+        nextPacket++
+        if (!packet.isLastPacket) return TaskInventoryFetchResult(sends = sends)
+        if (expected != null && total != expected) {
+            state = State.IDLE
+            return TaskInventoryFetchResult(
+                failed = "truncated contents: $total of $expected bytes",
+            )
+        }
+        val bytes = received.toByteArray()
+        val text = String(bytes, Charsets.UTF_8)
+        state = State.IDLE
+        return TaskInventoryFetchResult(
+            sends = sends,
+            items = TaskInventoryParser.parse(text),
+        )
+    }
+
+    /**
+     * The simulator aborted the download: the fetch
+     * ends without a list. An abort for another
+     * transfer — or when no download runs — is
+     * ignored.
+     */
+    fun onAbort(xferId: Long): TaskInventoryFetchResult {
+        if (state != State.DOWNLOADING || xferId != downloadXferId) {
+            return TaskInventoryFetchResult()
+        }
+        state = State.IDLE
+        return TaskInventoryFetchResult(failed = "simulator aborted the contents download")
+    }
+
+    /**
+     * Forget an in-flight request or download (the
+     * circuit is gone — a disconnect or a re-enter
+     * teardown — so no answer can arrive for it, or
+     * the wearer opened another object's contents and
+     * this download is abandoned). A later request
+     * starts clean. The xfer-id counter is NOT reset:
+     * it keeps moving, so the abandoned download's
+     * stale packets can never match the next
+     * download's id.
+     */
+    fun reset() {
+        state = State.IDLE
+        downloadXferId = 0L
+        expectedSize = null
+        nextPacket = 0
+        received.reset()
+    }
+}
+
+/**
+ * One object's contents this login, keyed by object id —
+ * an immutable value, so one volatile write swaps the
+ * whole cache (the profile discipline): the region scope
+ * writes it (the task-inventory listener) while the loop
+ * thread reads it (the pixels provider) and the loop
+ * thread writes it too (opening a contents view marks it
+ * loading) — no torn reads. [loading] is the ids with a
+ * request in flight; [failed] the ids whose last request
+ * failed (a failed id retries when the wearer reopens the
+ * view — [markLoading] clears the failure, so a retry is
+ * never stuck on a stale error). A fresh login starts
+ * empty.
+ */
+data class VrTaskContents(
+    val items: Map<UUID, List<TaskInventoryItem>> = emptyMap(),
+    val loading: Set<UUID> = emptySet(),
+    val failed: Set<UUID> = emptySet(),
+) {
+    companion object {
+        val EMPTY = VrTaskContents()
+    }
+
+    /** The cached contents for [id], or null when none arrived yet. */
+    fun itemsFor(id: UUID): List<TaskInventoryItem>? = items[id]
+
+    /** True while a request for [id] is in flight. */
+    fun isLoading(id: UUID): Boolean = id in loading
+
+    /** True when [id]'s last request failed (and no retry is in flight). */
+    fun hasFailed(id: UUID): Boolean = id in failed
+
+    /**
+     * Mark [id] loading — a fresh request, or a retry after a
+     * failure (the failure clears, so the retry is never stuck
+     * on the old error). A cached list stands: a re-request
+     * never drops the contents the wearer already saw.
+     */
+    fun markLoading(id: UUID): VrTaskContents =
+        copy(loading = loading + id, failed = failed - id)
+
+    /**
+     * Mark [id] failed — the request had nowhere to go (not
+     * connected) — and no longer loading, so the view reads
+     * "COULD NOT LOAD" instead of "LOADING..." forever. A
+     * cached list stands: a failed re-request never drops the
+     * contents the wearer already saw.
+     */
+    fun markFailed(id: UUID): VrTaskContents =
+        copy(loading = loading - id, failed = failed + id)
+
+    /** Record [items] for [id], clearing its loading mark (and any failure — the answer arrived). */
+    fun withItems(id: UUID, items: List<TaskInventoryItem>): VrTaskContents =
+        copy(
+            items = this.items + (id to items),
+            loading = loading - id,
+            failed = failed - id,
+        )
+}
+
+/**
+ * The row's text: "NAME (TYPE)" — the trunk's
+ * `TaskInventoryItem.typeLabel` ("LSL Script",
+ * "Notecard", "Texture" ...), the inventory row's shape
+ * in the task inventory's own words (the inventory label
+ * reads "Script" where this one reads "LSL Script" — the
+ * parser's label, not a second table). A blank name reads
+ * as the type label alone — never as a blank row — the
+ * inventory row's discipline.
+ */
+fun taskContentsRowLine(item: TaskInventoryItem): String =
+    if (item.name.isBlank()) item.typeLabel else "${item.name} (${item.typeLabel})"
+
+/**
+ * Whether a tap on [item] opens a reader: a script opens
+ * the step-177 reader, a notecard the step-176 reader.
+ * Every other kind answers "NOT READABLE" on the view's
+ * status line — the texture and sound previews are later
+ * chunks, and an object, a landmark or a setting has no
+ * reader to open.
+ */
+fun isTaskItemReadable(item: TaskInventoryItem): Boolean =
+    item.isScript || item.isNotecard
+
+/**
+ * The inventory item the readers take, built from one
+ * task item: the readers ([openScript] / [openNotecard])
+ * ride the item's id + asset id only, so a task item
+ * opens exactly like an inventory item — the id is the
+ * task item's id, so a late fetch still guards on the
+ * open view, and the asset id is the script's or the
+ * card's asset, so the ViewerAsset GET fetches the same
+ * bytes the inventory row would have.
+ */
+fun taskItemToInventoryItem(item: TaskInventoryItem): InventoryItem =
+    InventoryItem(
+        id = item.itemId,
+        parentId = item.parentId,
+        name = item.name,
+        assetType = item.assetType,
+        invType = item.invType,
+        description = item.description,
+        assetId = item.assetId,
+    )
+
+/** How many pages [items] need at nine rows a page — at least one, so an empty list still has a page to draw "NO CONTENTS" on. */
+fun taskContentsPageCount(items: List<TaskInventoryItem>): Int {
+    val count = (items.size + TASK_CONTENTS_PANEL_VISIBLE_ROWS - 1) / TASK_CONTENTS_PANEL_VISIBLE_ROWS
+    return maxOf(count, 1)
+}
+
+/**
+ * The items on one page — the page clamped into range,
+ * so a stale page (a view left open across a list reply
+ * that shrank the list, or a tap racing a page turn)
+ * never reads past the end. The list is the parser's
+ * order — scripts first, then by name — so the readable
+ * rows sit at the top of the first page.
+ */
+fun taskContentsPageRows(items: List<TaskInventoryItem>, page: Int): List<TaskInventoryItem> {
+    val count = taskContentsPageCount(items)
+    val clamped = page.coerceIn(0, count - 1)
+    val from = clamped * TASK_CONTENTS_PANEL_VISIBLE_ROWS
+    val to = minOf(from + TASK_CONTENTS_PANEL_VISIBLE_ROWS, items.size)
+    if (from >= items.size) return emptyList()
+    return items.subList(from, to)
+}
+
+/** One page back — a no-op on the first page. */
+fun taskContentsPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward — a no-op on the last page. */
+fun taskContentsPageDown(page: Int, itemCount: Int): Int {
+    val count = maxOf(1, (itemCount + TASK_CONTENTS_PANEL_VISIBLE_ROWS - 1) / TASK_CONTENTS_PANEL_VISIBLE_ROWS)
+    return (page + 1).coerceAtMost(count - 1)
+}

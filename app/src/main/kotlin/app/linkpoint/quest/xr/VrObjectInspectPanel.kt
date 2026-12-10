@@ -259,9 +259,16 @@ data class ObjectInspectPanelState(
      * inspector is the way to show it again).
      */
     val hidden: Boolean = false,
+    /**
+     * While a record stands (M6 step 189 — the CONTENTS
+     * button shows then, in the title row top-left, the
+     * HIDE rule: without a record there is no object
+     * whose contents to ask for).
+     */
+    val contentsVisible: Boolean = false,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), or HIDE (M6 step 150). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), HIDE (M6 step 150), or CONTENTS (M6 step 189). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -361,6 +368,21 @@ sealed interface ObjectInspectPanelHit {
      * is hidden.
      */
     object Hide : ObjectInspectPanelHit
+    /**
+     * CONTENTS — opens this object's contents (M6 step
+     * 189): the scripts and notecards (and everything
+     * else) inside it, on the same quad panel. Drawn only
+     * while a record stands ([contentsVisible]) — in the
+     * title row, top-left, the friends list's SEARCH
+     * geometry mirrored left: the band below is full and
+     * the title row's right side already holds RETURN +
+     * HIDE, while the centred title ("OBJECT", ending at
+     * x 584 px at 1024 wide) leaves the left side free.
+     * The label "CONTENTS" is 8 characters at value type
+     * — 144 px at the panel's scale, inside its 192 px
+     * width with room.
+     */
+    object Contents : ObjectInspectPanelHit
 }
 
 /**
@@ -559,6 +581,23 @@ object ObjectInspectPanelLayout {
     val returnButton = PanelRect(0.5938f, 0.0312f, 0.1562f, 0.0625f)
 
     /**
+     * CONTENTS — top-left in the title row (M6 step 189):
+     * the friends list's SEARCH geometry (M6 step 117:
+     * 192×32 px at x 784..976, y 16..48) mirrored left —
+     * the band below is full (REFRESH / BUY / TAKE COPY /
+     * PAY) and the title row's right side already holds
+     * RETURN + HIDE, so the contents lives where the
+     * hide lives, beside the centred title, never over it
+     * (the title, "OBJECT", ends at x 584 px at 1024
+     * wide; this rect ends at x 240). The label
+     * "CONTENTS" is 8 characters at value type — 144 px
+     * at the panel's scale, inside its 192 px width with
+     * room. Drawn only while [ObjectInspectPanelState
+     * .contentsVisible] holds.
+     */
+    val contentsButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
+
+    /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK is checked first — the rects do not overlap, so
@@ -604,14 +643,18 @@ object ObjectInspectPanelLayout {
      * Hide on a rect that is not drawn; RETURN never shows
      * with TAKE or DELETE, which are own-only. [hideVisible] is whether
      * a record stands: while it hides, the title-row button
-     * is not drawn and a tap there is no hit. A non-finite UV
+     * is not drawn and a tap there is no hit. [contentsVisible] is whether
+     * a record stands: while it hides, the title-row button
+     * is not drawn and a tap there is no hit — the HIDE rule,
+     * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
         if (returnVisible && returnButton.contains(u, v)) return ObjectInspectPanelHit.Return
+        if (contentsVisible && contentsButton.contains(u, v)) return ObjectInspectPanelHit.Contents
         val actionShows = takeVisible || buyVisible
         if (takeCopyVisible && buyVisible && payVisible) {
             if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
@@ -1124,6 +1167,26 @@ fun renderObjectInspectPanelPixels(
         }
         val returnY = ry2 + (rh2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, rx2 + rw2 / 2, returnY, BUTTON_TEXT)
+    }
+
+    // CONTENTS (M6 step 189): top-left in the title row —
+    // the SEARCH geometry mirrored left — drawn only while
+    // a record stands. Teal, with the hover fill + outline
+    // while hovered; a tap opens the object's contents.
+    if (state.contentsVisible) {
+        val (cx2, cy2, cw2, ch2) = intArrayOf(
+            (ObjectInspectPanelLayout.contentsButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.contentsButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.contentsButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.contentsButton.h * height).toInt(),
+        )
+        val contentsHovered = state.hover?.let { ObjectInspectPanelLayout.contentsButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, cx2, cy2, cw2, ch2, if (contentsHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (contentsHovered) {
+            drawRectOutline(pixels, width, height, cx2, cy2, cw2, ch2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val contentsY = cy2 + (ch2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "CONTENTS", valueScale, cx2 + cw2 / 2, contentsY, BUTTON_TEXT)
     }
 
     // The status line, centred at the bottom — red when it is an error.

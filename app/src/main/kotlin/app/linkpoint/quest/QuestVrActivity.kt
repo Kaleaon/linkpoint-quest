@@ -30,6 +30,7 @@ import app.linkpoint.core.model.MediaPlayback
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
+import app.linkpoint.core.model.TaskInventoryItem
 import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.net.ImDialog
@@ -412,6 +413,18 @@ import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
+import app.linkpoint.quest.xr.VrTaskContents
+import app.linkpoint.quest.xr.TaskInventoryPanelHit
+import app.linkpoint.quest.xr.TaskInventoryPanelLayout
+import app.linkpoint.quest.xr.TaskInventoryPanelState
+import app.linkpoint.quest.xr.contentsTitle
+import app.linkpoint.quest.xr.isTaskItemReadable
+import app.linkpoint.quest.xr.renderTaskInventoryPanelPixels
+import app.linkpoint.quest.xr.taskContentsPageCount
+import app.linkpoint.quest.xr.taskContentsPageDown
+import app.linkpoint.quest.xr.taskContentsPageRows
+import app.linkpoint.quest.xr.taskContentsPageUp
+import app.linkpoint.quest.xr.taskItemToInventoryItem
 import app.linkpoint.quest.xr.VrDerender
 import app.linkpoint.quest.xr.derenderStatusLine
 import app.linkpoint.quest.xr.underenderStatusLine
@@ -3259,6 +3272,78 @@ class QuestVrActivity : Activity() {
      */
     private var lastInspectPixels: ByteArray? = null
     private var lastInspectState: ObjectInspectPanelState? = null
+
+    /**
+     * Whether the panel shows one object's contents instead
+     * of the inspector (M6 step 189 —
+     * docs/M6-TASK-INVENTORY.md) — the scripts and
+     * notecards (and everything else) inside the tapped
+     * object. The inspector closes while the contents is
+     * open (BACK re-shows the inspector on the same object),
+     * so the two never overlap; the contents is a sub-view
+     * of the inspector like the pay view is, but it reads
+     * from its own cache (the inspector's entry cache
+     * stands, so BACK needs no re-request). Volatile: the
+     * frame loop thread reads it (the pixels provider)
+     * while the loop thread writes it (a tap opens it, BACK
+     * closes it). The object ([taskContentsObjectId]) is
+     * loop-thread only, like [inspectObjectId]; the cache
+     * ([taskContents]) is the region scope's volatile swap.
+     */
+    @Volatile
+    var taskContentsOpen: Boolean = false
+        private set
+
+    /**
+     * The object whose contents the contents view shows, or
+     * null when no contents view is open (M6 step 189) —
+     * loop-thread only, like [taskContentsOpen].
+     */
+    @Volatile
+    var taskContentsObjectId: UUID? = null
+        private set
+
+    /**
+     * This login's contents cache, one entry per object (M6
+     * step 189) — the task-inventory lists the simulator
+     * sent us, keyed by object id, plus the objects still
+     * loading and the ones that failed to load. Loop-thread
+     * only for reads; the fetch's listener swaps it from
+     * its UI-thread post (the mute-seed idiom), so a fetch
+     * landing while the view is open fills the rows in at
+     * once. Cleared on a fresh login, like the inspector's.
+     */
+    @Volatile
+    var taskContents: VrTaskContents = VrTaskContents.EMPTY
+        private set
+
+    /** The contents view's page (M6 step 189) — 0-based, 9 rows per page (the members list's paging shape). Loop-thread only, like the view flags above; clamped on every write by [taskContentsPageDown]. */
+    private var taskContentsPage: Int = 0
+
+    /** The contents view's status line (M6 step 189) — loop-thread only, like the view flags above, except the fetch's listener clearing the loading narration from its UI-thread post (the step-90 idiom). */
+    private var taskContentsStatus: String = ""
+    private var taskContentsStatusError: Boolean = false
+
+    /**
+     * The object whose contents fetch is in flight (M6 step
+     * 189) — null when none is. Opening another object's
+     * contents while one is in flight abandons the first
+     * (the connect resets its fetch, so its stale packets
+     * can never match the new download's id), and the
+     * abandoned object is marked failed in the cache, so
+     * its view retries on reopen instead of reading
+     * "LOADING..." forever. Loop-thread only.
+     */
+    private var taskFetchObjectId: UUID? = null
+
+    /**
+     * The last contents pixels rendered for the panel + the
+     * state they were rendered from (M6 step 189) —
+     * loop-thread only, the contents half of the inspector
+     * cache above.
+     */
+    private var lastTaskContentsPixels: ByteArray? = null
+    private var lastTaskContentsState: TaskInventoryPanelState? = null
 
     /**
      * Whether the panel shows the object pay view instead of
@@ -8261,6 +8346,62 @@ class QuestVrActivity : Activity() {
             lastSnapshotPreviewState = state
             return pixels
         }
+        if (taskContentsOpen) {
+            // The contents view (M6 step 189 —
+            // docs/M6-TASK-INVENTORY.md): one object's
+            // contents — the scripts and notecards (and
+            // everything else) inside it, read from this
+            // login's contents cache (the fetch's listener
+            // swaps it in on arrival, so a fetch landing
+            // while the view is open fills the rows in at
+            // once). The inspector is closed while the
+            // contents is open, so the two never overlap —
+            // BACK re-shows the inspector on the same object,
+            // from its entry cache, with no re-request. A
+            // cached list stands while the view refreshes, so
+            // reopening an object whose contents we already
+            // have shows its list at once and "REFRESHING..."
+            // on the status line until the new list lands
+            // (the step-84 inspector discipline); the rows
+            // area itself reads "LOADING..." / "COULD NOT
+            // LOAD" / "NO CONTENTS" when there is no list to
+            // show, so the status line carries only the
+            // refresh narration and the transient refusals.
+            // The readers sit above this branch (notecard,
+            // script), so opening one from the contents draws
+            // over it, and its BACK falls back to the
+            // contents.
+            val contentsObjectId = taskContentsObjectId
+            val contentsItems = if (contentsObjectId != null) taskContents.items[contentsObjectId] else null
+            val contentsLoading = contentsObjectId != null && taskContents.loading.contains(contentsObjectId)
+            val contentsFailed = contentsObjectId != null && taskContents.failed.contains(contentsObjectId)
+            val contentsStatus = when {
+                taskContentsStatusError -> taskContentsStatus
+                contentsItems != null && contentsLoading -> "REFRESHING..."
+                else -> taskContentsStatus
+            }
+            taskContentsPage = taskContentsPage.coerceIn(0, taskContentsPageCount(contentsItems ?: emptyList()) - 1)
+            val state = TaskInventoryPanelState(
+                items = taskContentsPageRows(contentsItems ?: emptyList(), taskContentsPage),
+                listedCount = contentsItems?.size ?: 0,
+                hasList = contentsItems != null,
+                loading = contentsLoading,
+                failed = contentsFailed,
+                page = taskContentsPage,
+                pageCount = taskContentsPageCount(contentsItems ?: emptyList()),
+                hover = hover,
+                status = contentsStatus,
+                statusError = taskContentsStatusError,
+            )
+            val cached = lastTaskContentsPixels
+            if (cached != null && lastTaskContentsState == state) return cached
+            val pixels = renderTaskInventoryPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastTaskContentsPixels = pixels
+            lastTaskContentsState = state
+            return pixels
+        }
         if (inventoryOpen) {
             // The inventory view (M6 step 14): one folder's
             // entries — the folder's subfolders (the skeleton
@@ -9120,9 +9261,19 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid))) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null)) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
+                ObjectInspectPanelHit.Contents -> {
+                    // M6 step 189 — the contents view: the
+                    // scripts and notecards (and everything
+                    // else) inside this object. A record must
+                    // stand — without one there is no object
+                    // whose contents to ask for — so the tap is
+                    // inert while loading.
+                    val id = inspectObjectId
+                    if (id != null && inspectEntry != null) openTaskContents(id)
+                }
                 ObjectInspectPanelHit.Hide -> {
                     // M6 step 150 — the derender toggle, local
                     // only: no wire rides the tap, the world
@@ -9935,6 +10086,54 @@ class QuestVrActivity : Activity() {
                     snapshotPreviewFailed = false
                     snapshotPreviewStatus = ""
                     snapshotPreviewStatusError = false
+                }
+            }
+            return
+        }
+        if (taskContentsOpen && keyboardField == null) {
+            // The contents view (M6 step 189 —
+            // docs/M6-TASK-INVENTORY.md): PREV / NEXT walk the
+            // object's contents pages, BACK re-shows the
+            // inspector on the same object (its entry cache
+            // stands, so no re-request). A readable row (a
+            // script or a notecard) opens the reader for it —
+            // the reader rides the task item's id + asset id,
+            // so it opens exactly like an inventory item —
+            // and an unreadable row says so on the status
+            // line instead of opening a reader that has
+            // nothing to read. The readers sit above this
+            // branch in the dispatch too, so BACK from a
+            // reader falls back to the contents. A tap on a
+            // row slot past the list's end is no hit, never
+            // a page turn: the panel's hit test claims only
+            // the rows + footer.
+            when (val hit = TaskInventoryPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                TaskInventoryPanelHit.Prev -> {
+                    taskContentsPage = taskContentsPageUp(taskContentsPage)
+                }
+                TaskInventoryPanelHit.Next -> {
+                    val count = taskContentsObjectId?.let { taskContents.items[it]?.size } ?: 0
+                    taskContentsPage = taskContentsPageDown(taskContentsPage, count)
+                }
+                TaskInventoryPanelHit.Back -> {
+                    closeTaskContents()
+                    inspectOpen = true
+                }
+                is TaskInventoryPanelHit.Row -> {
+                    val items = taskContentsObjectId?.let { taskContents.items[it] } ?: emptyList()
+                    val item = taskContentsPageRows(items, taskContentsPage).getOrNull(hit.index)
+                    if (item == null) {
+                        // No row there — the tap landed on a row
+                        // slot past the list's end; nothing to open.
+                    } else if (!isTaskItemReadable(item)) {
+                        taskContentsStatus = "NOT READABLE"
+                        taskContentsStatusError = false
+                    } else if (item.isScript) {
+                        openScript(taskItemToInventoryItem(item))
+                    } else {
+                        openNotecard(taskItemToInventoryItem(item))
+                    }
                 }
             }
             return
@@ -15750,6 +15949,59 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Lands one object's contents in this login's contents
+     * cache (M6 step 189 — region scope): the fetch's list,
+     * keyed by the object id the request was asked for, so
+     * the view reads it the next frame (the pixels provider
+     * reads the live cache each frame). The in-flight mark
+     * clears with the landing — a reopen re-asks, the
+     * step-84 discipline — and the status line clears, so
+     * a "REFRESHING..." narration does not outlive the
+     * list it narrated. A list for an object whose fetch
+     * was abandoned (another object's contents opened
+     * while it was in flight) still lands in the cache —
+     * the fetch's counter kept moving across the reset, so
+     * a stale list can never arrive here at all. The cache
+     * write is one volatile swap, the listeners'
+     * discipline; the status rewrite posts to the UI
+     * thread, the step-90 idiom.
+     */
+    private fun onTaskContentsArrived(objectId: UUID, items: List<TaskInventoryItem>) {
+        taskContents = taskContents.withItems(objectId, items)
+        if (taskFetchObjectId == objectId) {
+            taskFetchObjectId = null
+        }
+        if (taskContentsObjectId == objectId) {
+            taskContentsStatus = ""
+            taskContentsStatusError = false
+        }
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * Marks one object's contents failed in this login's
+     * contents cache (M6 step 189 — region scope): a gap,
+     * a truncation, an abort, an empty filename — the view
+     * reads "COULD NOT LOAD" instead of "LOADING..."
+     * forever, and a reopen retries. The in-flight mark
+     * clears with the failure, so the retry can ask again.
+     * The cache write is one volatile swap, the listeners'
+     * discipline; the status rewrite posts to the UI
+     * thread, the step-90 idiom.
+     */
+    private fun onTaskContentsFailed(objectId: UUID, reason: String) {
+        taskContents = taskContents.markFailed(objectId)
+        if (taskFetchObjectId == objectId) {
+            taskFetchObjectId = null
+        }
+        if (taskContentsObjectId == objectId) {
+            taskContentsStatus = reason
+            taskContentsStatusError = true
+        }
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
      * Closes the question view when the queue is empty (M6
      * step 30 — loop thread): the view falls back to
      * whatever was open before the request arrived, and the
@@ -16588,6 +16840,94 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Opens one object's contents in the contents view (M6
+     * step 189 — docs/M6-TASK-INVENTORY.md): the scripts
+     * and notecards (and everything else) inside it. The
+     * inspector closes while the contents is open — BACK
+     * re-shows it on the same object, from its entry cache,
+     * with no re-request — so the two never overlap. A
+     * cached list stands while the view refreshes (the
+     * step-84 inspector discipline): reopening an object
+     * whose contents we already have shows its list at once
+     * and "REFRESHING..." until the new list lands. A fetch
+     * already in flight for this object is not re-asked —
+     * the view just shows it (the fetch's listener fills
+     * the rows in when it lands). A fetch in flight for
+     * ANOTHER object is abandoned first (the connect resets
+     * its fetch, so its stale packets can never match the
+     * new download's id), and the abandoned object is
+     * marked failed in the cache, so its view retries on
+     * reopen instead of reading "LOADING..." forever. The
+     * local id resolves from the live world snapshot by the
+     * object's full id at open time — a tap's local id goes
+     * stale on a region crossing — and a snapshot that no
+     * longer carries the object refuses "OBJECT GONE", the
+     * buy's idiom. A refusal while the mute seed's fetch
+     * runs reads "TRY AGAIN" — the two downloads share the
+     * xfer ids, so they never run together; the mute seed
+     * runs once per connect, before any inspect can happen,
+     * so the window is sub-second.
+     */
+    private fun openTaskContents(objectId: UUID) {
+        taskContentsObjectId = objectId
+        taskContentsOpen = true
+        taskContentsPage = 0
+        taskContentsStatus = ""
+        taskContentsStatusError = false
+        inspectOpen = false
+        if (taskFetchObjectId == objectId) {
+            // Already in flight for this object — the view
+            // just shows it; the listener fills the rows in
+            // when the list lands.
+            return
+        }
+        val abandoned = taskFetchObjectId
+        if (abandoned != null && abandoned != objectId) {
+            taskContents = taskContents.markFailed(abandoned)
+        }
+        val localId = viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == objectId }?.localId
+        if (localId == null) {
+            taskContentsStatus = "OBJECT GONE"
+            taskContentsStatusError = true
+            taskFetchObjectId = null
+            return
+        }
+        val rc = regionConnect
+        if (rc == null) {
+            taskContentsStatus = "NOT CONNECTED"
+            taskContentsStatusError = true
+            taskContents = taskContents.markFailed(objectId)
+            taskFetchObjectId = null
+            return
+        }
+        taskFetchObjectId = objectId
+        taskContents = taskContents.markLoading(objectId)
+        if (!rc.requestTaskInventory(objectId, localId)) {
+            taskContentsStatus = "TRY AGAIN"
+            taskContentsStatusError = false
+            taskContents = taskContents.markFailed(objectId)
+            taskFetchObjectId = null
+        }
+    }
+
+    /**
+     * Closes the contents view (M6 step 189) — loop thread.
+     * The object id goes with the view; the cache stands (a
+     * reopen re-asks, the step-84 discipline), and a fetch
+     * still in flight keeps running — its arrival still
+     * lands in the cache, so reopening shows the list at
+     * once. The page and the status go with the view, so a
+     * reopen starts at page 0 with a clean status.
+     */
+    private fun closeTaskContents() {
+        taskContentsOpen = false
+        taskContentsObjectId = null
+        taskContentsPage = 0
+        taskContentsStatus = ""
+        taskContentsStatusError = false
+    }
+
+    /**
      * Re-asks the grid for the open inspector's object
      * properties (M6 object inspector, steps 84 + 89 —
      * docs/M6-OBJECT-INSPECT-REFRESH.md,
@@ -17274,6 +17614,11 @@ class QuestVrActivity : Activity() {
         // inspector closes it and clears its selection and
         // draft.
         closePayObjectView()
+        // M6 step 189 — the contents view goes with the view:
+        // it is the inspector's sub-view, so closing the
+        // inspector closes it too. The cache stands, so a
+        // reopen re-asks from the step-84 discipline.
+        closeTaskContents()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         if (inspectOpenedPanel) {
@@ -22577,6 +22922,13 @@ class QuestVrActivity : Activity() {
         returnArm = returnArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
+        // M6 step 189 — the contents view goes with the
+        // inspector: it is the inspector's sub-view, so it
+        // closes with the chat panel too. The cache stands,
+        // and the in-flight mark stands with it — a fetch
+        // already sent is untouched, its arrival still lands
+        // in the cache.
+        closeTaskContents()
         // The pay arm goes with the profile (M6 step 49) —
         // a standing draft can never fire later by surprise.
         // A payment in flight, already sent, is untouched
@@ -25506,6 +25858,21 @@ class QuestVrActivity : Activity() {
                         objectInspect = VrObjectInspect.EMPTY
                         inspectStatus = ""
                         inspectStatusError = false
+                        // The contents view goes with it too (M6
+                        // step 189): it closes with the thread
+                        // list — and the cache clears, so a new
+                        // account never reads the old one's
+                        // contents, and the in-flight mark
+                        // clears with it, so a fetch from the old
+                        // login can never complete into the new
+                        // one's view.
+                        taskContentsOpen = false
+                        taskContentsObjectId = null
+                        taskContents = VrTaskContents.EMPTY
+                        taskContentsPage = 0
+                        taskContentsStatus = ""
+                        taskContentsStatusError = false
+                        taskFetchObjectId = null
                         // Step 150 — the derender set goes with
                         // the login too: a fresh session starts
                         // with nothing derendered (the base's
@@ -27686,6 +28053,19 @@ class QuestVrActivity : Activity() {
                                 // the region scope, so the rewrite
                                 // posts to the UI thread.
                                 onMuteListSeeded = { seed -> seedMutedObjects(seed) },
+                                // One object's contents, fetched from
+                                // the simulator (M6 step 189 —
+                                // docs/M6-TASK-INVENTORY.md): the list
+                                // lands in this login's contents
+                                // cache, keyed by the object id the
+                                // request was asked for — or the
+                                // failure marks that object failed, so
+                                // the view reads "COULD NOT LOAD"
+                                // instead of "LOADING..." forever. The
+                                // callbacks fire on the region scope,
+                                // so the rewrites post to the UI thread.
+                                onTaskInventory = { objectId, items -> onTaskContentsArrived(objectId, items) },
+                                onTaskInventoryFailed = { objectId, reason -> onTaskContentsFailed(objectId, reason) },
                                 // World sounds (M6 step 182 —
                                 // docs/M6-WORLD-SOUND.md): each
                                 // simulator sound event goes to the

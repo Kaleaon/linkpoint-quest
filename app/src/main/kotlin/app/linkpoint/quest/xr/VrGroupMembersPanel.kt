@@ -70,8 +70,95 @@ import kotlin.math.max
  * the whole group. The list is the grid's order by name —
  * the model owns the order, the panel only pages it.
  *
+ * FILTER (M6, step 220 — docs/M6-GROUP-MEMBERS-
+ * FILTER.md): the band INVITE held full width (step
+ * 151) splits into halves — FILTER left, INVITE right
+ * — narrowing the list by name, title or status mark,
+ * lit while a query stands; the query stands across a
+ * member-detail, role-picker and invite visit, so a
+ * filtered list is worked member by member.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
+
+/** The longest group-members-filter query the keyboard takes (step 220 — docs/M6-GROUP-MEMBERS-FILTER.md): the longest entry name, the group-notices filter's cap. */
+const val GROUP_MEMBERS_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The group members narrowed to [query] (step 220):
+ * the list already pages nine rows a page (step 66)
+ * but had no filter, so finding one member in a
+ * 255-row list (more over the caps path) meant paging
+ * through all of it. A blank query is the identity —
+ * the whole list, the grid's order untouched.
+ * Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of the display
+ * name ([GroupMemberRow.displayName]) OR the group
+ * title ([GroupMemberRow.title]) OR the status mark
+ * the row shows ([GroupMemberRow.statusMark] —
+ * "Online", "Offline", or "last seen <date>", so a
+ * date narrows to when they were last seen). Each
+ * haystack is checked alone, never concatenated, so
+ * a query cannot match across a boundary. The state
+ * words are safe: no one of "Online" / "Offline" /
+ * "last seen" is a substring of another, so "online"
+ * never matches an offline member. The owner flag
+ * and the contribution are detail-only, never row
+ * text, so neither is a haystack; the member id
+ * never is either. Order preserved. Purely local:
+ * no wire, no re-fetch, and a member arriving under
+ * a standing query is narrowed the same way.
+ */
+fun groupMembersFilter(
+    members: List<GroupMemberRow>,
+    query: String,
+): List<GroupMemberRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return members
+    return members.filter { member ->
+        member.displayName.contains(needle, ignoreCase = true) ||
+            member.title.contains(needle, ignoreCase = true) ||
+            member.statusMark().contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 220). */
+sealed interface GroupMembersFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupMembersFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupMembersFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 220): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([groupMembersFilterApply]).
+ */
+fun groupMembersFilterTap(query: String): GroupMembersFilterTap =
+    if (query.isBlank()) GroupMembersFilterTap.OpenKeyboard
+    else GroupMembersFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 220): the
+ * draft trimmed, capped at
+ * [GROUP_MEMBERS_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun groupMembersFilterApply(draft: String): String =
+    draft.trim().take(GROUP_MEMBERS_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 220)
+ * — the query and the match count against the whole
+ * listed list; a blank query (the clear) reads empty.
+ */
+fun groupMembersFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
 
 /** Which group-members view the panel shows — the member list, one member, one member's role picker, or one invitee's role picker. */
 enum class GroupMembersPanelMode {
@@ -142,6 +229,21 @@ data class GroupMembersPanelState(
      * the flow's state without reading the status line.
      */
     val inviteLit: Boolean = false,
+    /**
+     * The group-members filter query standing (step
+     * 220 — docs/M6-GROUP-MEMBERS-FILTER.md): blank
+     * is no filter. Non-blank, [members] is one page
+     * of the [matchedCount] matches against the
+     * [listedCount]-row listed list, FILTER draws
+     * lit, the title carries matches against the
+     * listed count (and the grid's total when the
+     * list is partial), and an empty match reads "NO
+     * MATCHES", never "NO MEMBERS YET". List-only:
+     * the detail and the pickers never pass it.
+     */
+    val filterQuery: String = "",
+    /** The matches' count (step 220) — [members] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
     val roles: List<GroupRoleRow> = emptyList(),
     val assignedRoleIds: Set<UUID> = emptySet(),
     val rolesForName: String = "",
@@ -156,6 +258,8 @@ sealed interface GroupMembersPanelHit {
     data class Row(val index: Int) : GroupMembersPanelHit
     /** INVITE — invites a resident to this group (M6, step 151). */
     object Invite : GroupMembersPanelHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 220). */
+    object Filter : GroupMembersPanelHit
     /** PREV — one page back (a no-op on the first page). */
     object Prev : GroupMembersPanelHit
     /** NEXT — one page forward (a no-op on the last page). */
@@ -170,23 +274,36 @@ sealed interface GroupMembersPanelHit {
  * The panel is 1024×512 by default (VrPanelGeometry.DEFAULT);
  * the fractions are the 1024×512 pixel layout (the rows at y
  * 48..300 — the IM thread list's area, nine rows at 28 px
- * pitch — INVITE at y 340..384, full width in the free band
- * below the rows (M6, step 151) — PREV / BACK / NEXT at y
+ * pitch — FILTER / INVITE at y 340..384, halves of the band
+ * below the rows (M6, steps 151 + 220) — PREV / BACK / NEXT at y
  * 392..436, the form's button rect, the status line at y 478),
  * so the layout survives any panel size.
  */
 object GroupMembersPanelLayout {
     /**
-     * INVITE — full width in the free band between the rows
-     * and the footer (M6, step 151): the rows end at y 300
+     * FILTER — left half of the band between the rows
+     * and the footer (M6, step 220): the band was not
+     * free (INVITE held it full width since step 151,
+     * and PREV / BACK / NEXT hold the footer), so the
+     * band splits into halves at its own y 340..384 —
+     * FILTER left, INVITE right, neither broken. It
+     * draws only on the list; on the role pickers,
+     * which share this layout's hit test, its rect is
+     * inert like INVITE's.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.4297f, 0.0859f)
+    /**
+     * INVITE — right half of the band between the rows
+     * and the footer (M6, step 151; halved step 220 to
+     * seat FILTER beside it): the rows end at y 300
      * and the footer starts at y 392, so the band at y
      * 340..384 holds the button that invites a resident to
-     * this group — the teleport view's HISTORY shape, teal.
-     * It draws only on the list, never on a member's detail
-     * or the role picker: the invite is about the list's
-     * group, and the detail's composer row is full.
+     * this group — teal. It draws only on the list, never
+     * on a member's detail or the role picker: the invite
+     * is about the list's group, and the detail's composer
+     * row is full.
      */
-    val inviteButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    val inviteButton = PanelRect(0.5234f, 0.6641f, 0.4297f, 0.0859f)
     /** PREV — left of BACK in the footer band, the form's button rect. */
     val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
     /** BACK — the list layout's own BACK, centred under the rows. */
@@ -205,6 +322,7 @@ object GroupMembersPanelLayout {
         if (backButton.contains(u, v)) return GroupMembersPanelHit.Back
         if (prevButton.contains(u, v)) return GroupMembersPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupMembersPanelHit.Next
+        if (filterButton.contains(u, v)) return GroupMembersPanelHit.Filter
         if (inviteButton.contains(u, v)) return GroupMembersPanelHit.Invite
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         return GroupMembersPanelHit.Row(row)
@@ -298,10 +416,30 @@ object GroupMembersDetailLayout {
  * whole, "MEMBERS (12 OF 300)" when it is partial — and the
  * page when there is more than one, so a partial list never
  * reads as the whole group and a long list never reads as
- * one page.
+ * one page. Filtered (step 220), the count is matches
+ * against the listed list — "MEMBERS (3/12)", even at zero
+ * matches — keeping the grid's total after it when the
+ * list is partial ("MEMBERS (3/12 OF 300)"), so a filtered
+ * partial list still never reads as the whole group. The
+ * longest realistic form, "MEMBERS (255/255 OF 300)
+ * (29/29)", is 32 chars, inside the 42-char title clip at
+ * 1024 wide.
  */
-fun membersTitle(listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): String {
+fun membersTitle(
+    listedCount: Int,
+    totalCount: Int?,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = listedCount,
+): String {
     val count = when {
+        filterQuery.isNotBlank() ->
+            if (totalCount != null && listedCount < totalCount) {
+                " ($matchedCount/$listedCount OF $totalCount)"
+            } else {
+                " ($matchedCount/$listedCount)"
+            }
         totalCount == null -> ""
         listedCount < totalCount -> " ($listedCount OF $totalCount)"
         else -> " ($totalCount)"
@@ -347,9 +485,12 @@ fun rolesForTitle(memberName: String, listedCount: Int, totalCount: Int?, page: 
  * ([GroupMemberRow.rowLine]) — all bright, because every
  * row opens a detail; or "LOADING..." while the reply is
  * still on its way, "NO MEMBERS YET" when the reply landed
- * empty, so a slow answer never reads as an empty group —
- * plus the INVITE button (M6, step 151), full width in the
- * free band between the rows and the footer, lit while the
+ * empty, "NO MATCHES" when a standing filter (step 220)
+ * matches none of a landed list, so a slow answer never
+ * reads as an empty group and a filter never reads as
+ * one either — plus FILTER / INVITE (M6, steps 151 +
+ * 220) halving the band between the rows and the footer,
+ * FILTER lit while a query stands, INVITE lit while the
  * invite flow is live. MEMBER: the member's details — NAME, TITLE,
  * CONTRIBUTION, OWNER, STATUS — plus the PROFILE, ROLES and
  * EJECT buttons, teal and in thirds in the composer band,
@@ -560,7 +701,10 @@ fun renderGroupMembersPanelPixels(
     } else {
         // Title, centred — with the count and the page, so a
         // partial list never reads as the whole group.
-        val title = membersTitle(state.listedCount, state.totalCount, state.page, state.pageCount)
+        val title = membersTitle(
+            state.listedCount, state.totalCount, state.page, state.pageCount,
+            state.filterQuery, state.matchedCount,
+        )
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
             pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -584,7 +728,10 @@ fun renderGroupMembersPanelPixels(
             )
         } else if (state.members.isEmpty()) {
             drawTextCentred(
-                pixels, width, height, "NO MEMBERS YET", lineScale,
+                pixels, width, height,
+                if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+                else "NO MEMBERS YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -625,27 +772,37 @@ fun renderGroupMembersPanelPixels(
             val labelY = by + (bh - 7 * valueScale) / 2
             drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
         }
-        // INVITE (M6, step 151): teal, full width in the free
-        // band between the rows and the footer — the
-        // teleport HISTORY shape. Lit while the invite flow
-        // is live, so the wearer sees it without reading the
-        // status line; a hovered button wears the hover fill
-        // + outline. It draws only on the list: the member
-        // detail and the role picker have no invite.
-        val (ix, iy, iw, ih) = intArrayOf(
-            (GroupMembersPanelLayout.inviteButton.x * width).toInt(),
-            (GroupMembersPanelLayout.inviteButton.y * height).toInt(),
-            (GroupMembersPanelLayout.inviteButton.w * width).toInt(),
-            (GroupMembersPanelLayout.inviteButton.h * height).toInt(),
-        )
-        val inviteHovered = state.hover?.let { GroupMembersPanelLayout.inviteButton.contains(it.u, it.v) } ?: false
-        val inviteFill = if (state.inviteLit || inviteHovered) BUTTON_FILL_HOVER else BUTTON_FILL
-        fillRect(pixels, width, height, ix, iy, iw, ih, inviteFill)
-        if (inviteHovered) {
-            drawRectOutline(pixels, width, height, ix, iy, iw, ih, pxScale(2, height), HOVER_OUTLINE)
+        // FILTER / INVITE (M6, steps 151 + 220): the band
+        // between the rows and the footer in halves —
+        // FILTER lit while a query stands, INVITE lit
+        // while the invite flow is live, so the wearer
+        // sees either without reading the status line; a
+        // hovered button wears the hover fill + outline.
+        // They draw only on the list: the member detail
+        // and the role picker have neither.
+        fun drawBandButton(rect: PanelRect, label: String, lit: Boolean) {
+            val (tx, ty, tw, th) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            fillRect(
+                pixels, width, height, tx, ty, tw, th,
+                if (lit || hovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+            )
+            if (hovered) {
+                drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = ty + (th - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
         }
-        val inviteY = iy + (ih - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, "INVITE", valueScale, ix + iw / 2, inviteY, BUTTON_TEXT)
+        drawBandButton(
+            GroupMembersPanelLayout.filterButton, "FILTER",
+            lit = state.filterQuery.isNotBlank(),
+        )
+        drawBandButton(GroupMembersPanelLayout.inviteButton, "INVITE", lit = state.inviteLit)
         drawFooterButton(GroupMembersPanelLayout.prevButton, "PREV", state.page <= 0)
         drawFooterButton(GroupMembersPanelLayout.backButton, "BACK", false)
         drawFooterButton(GroupMembersPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)

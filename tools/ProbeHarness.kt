@@ -1467,6 +1467,12 @@ import app.linkpoint.quest.xr.GroupMemberRow
 import app.linkpoint.quest.xr.MemberEject
 import app.linkpoint.quest.xr.MemberEjectTap
 import app.linkpoint.quest.xr.VrGroupMembers
+import app.linkpoint.quest.xr.GROUP_MEMBERS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GroupMembersFilterTap
+import app.linkpoint.quest.xr.groupMembersFilter
+import app.linkpoint.quest.xr.groupMembersFilterApply
+import app.linkpoint.quest.xr.groupMembersFilterStatus
+import app.linkpoint.quest.xr.groupMembersFilterTap
 import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.membersTitle
@@ -38026,8 +38032,11 @@ fun main(args: Array<String>) {
         result is RegionConnectResult.Connected && !selfSent && noInvite && coldOk
     }
     check("GroupMembersPanelLayout hit-tests INVITE in the free band and nothing else") {
-        GroupMembersPanelLayout.inviteButton == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
-            GroupMembersPanelLayout.hitAt(0.5f, 0.707f) == GroupMembersPanelHit.Invite &&
+        // INVITE halved step 220 to seat FILTER beside it:
+        // right half of the band, the centre gap hits nothing.
+        GroupMembersPanelLayout.inviteButton == PanelRect(0.5234f, 0.6641f, 0.4297f, 0.0859f) &&
+            GroupMembersPanelLayout.hitAt(0.7383f, 0.707f) == GroupMembersPanelHit.Invite &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.707f) == null &&
             GroupMembersPanelLayout.hitAt(0.5f, 0.12f) == GroupMembersPanelHit.Row(0) &&
             GroupMembersPanelLayout.hitAt(0.5f, 0.63f) == null &&
             GroupMembersPanelLayout.hitAt(0.5f, 0.758f) == null &&
@@ -47414,6 +47423,143 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         row.noticeId == build.noticeId &&
+            !detail.contentEquals(list)
+    }
+
+    // --- 274. M6, filter the group-members list by
+    // name, title or status, step 220
+    // (docs/M6-GROUP-MEMBERS-FILTER.md): the list
+    // already paged nine a page but had no filter.
+    // The row shows name, title and the status mark
+    // (Online / Offline / last seen <date>); the
+    // owner flag and contribution are detail-only
+    // and never haystacks, nor is the member id.
+    check("the group-members filter matches name, title or status, order kept") {
+        val pyn = GroupMemberRow(UUID(0, 3101), "Pyn", true, "Officer", true, 777)
+        val sen = GroupMemberRow(UUID(0, 3102), "Sen", false, "Officer", false, 0)
+        val jorge = GroupMemberRow(
+            UUID(0, 3103), "Jorge", false, "", false, 0, lastLogin = "2026-12-01",
+        )
+        val rows = listOf(pyn, sen, jorge)
+        pyn.statusMark() == "Online" && sen.statusMark() == "Offline" &&
+            jorge.statusMark() == "last seen 2026-12-01" &&
+            groupMembersFilter(rows, "") == rows &&
+            groupMembersFilter(rows, "   ") == rows &&
+            groupMembersFilter(rows, "officer") == listOf(pyn, sen) &&
+            groupMembersFilter(rows, " PYN ") == listOf(pyn) &&
+            groupMembersFilter(rows, "online") == listOf(pyn) &&
+            groupMembersFilter(rows, "offline") == listOf(sen) &&
+            groupMembersFilter(rows, "last seen") == listOf(jorge) &&
+            groupMembersFilter(rows, "2026-12") == listOf(jorge) &&
+            groupMembersFilter(rows, "777").isEmpty() &&
+            groupMembersFilter(rows, "owner").isEmpty() &&
+            groupMembersFilter(rows, "3101").isEmpty() &&
+            groupMembersFilter(rows, "pyn officer").isEmpty() &&
+            groupMembersFilter(rows, "officer online").isEmpty() &&
+            groupMembersFilter(rows, "zzz").isEmpty()
+    }
+    check("the group-members FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        groupMembersFilterTap("") == GroupMembersFilterTap.OpenKeyboard &&
+            groupMembersFilterTap("pyn") == GroupMembersFilterTap.Clear &&
+            groupMembersFilterApply("  pyn ") == "pyn" &&
+            groupMembersFilterApply("   ") == "" &&
+            groupMembersFilterApply("x".repeat(80)).length ==
+                GROUP_MEMBERS_FILTER_MAX_LENGTH &&
+            groupMembersFilterStatus("pyn", 3, 20) == "FILTER \"pyn\": 3 OF 20" &&
+            groupMembersFilterStatus("", 20, 20) == ""
+    }
+    check("the group-members band halves seat FILTER beside INVITE clear of the footer") {
+        val filter = GroupMembersPanelLayout.filterButton
+        val invite = GroupMembersPanelLayout.inviteButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.4297f, 0.0859f) &&
+            invite == PanelRect(0.5234f, 0.6641f, 0.4297f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= invite.x &&
+            GroupMembersPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                GroupMembersPanelHit.Filter &&
+            GroupMembersPanelLayout.hitAt(invite.x + invite.w / 2, invite.y + invite.h / 2) ==
+                GroupMembersPanelHit.Invite &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.707f) == null &&
+            GroupMembersPanelLayout.hitAt(0.1641f, 0.8086f) == GroupMembersPanelHit.Prev &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.8086f) == GroupMembersPanelHit.Back &&
+            GroupMembersPanelLayout.hitAt(0.836f, 0.8086f) == GroupMembersPanelHit.Next &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.12f) == GroupMembersPanelHit.Row(0) &&
+            GroupMembersPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            LoginFormLayout.rect(LoginFormField.GROUP_MEMBERS_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_MEMBERS_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_MEMBERS_FILTER) == "FILTER"
+    }
+    check("a filtered group-members title carries matches of listed, and NO MATCHES is not NO MEMBERS YET") {
+        val noMatches = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = emptyList(),
+                listedCount = 20, totalCount = 20, hasList = true,
+                filterQuery = "zzz", matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.LIST, hasList = true), 1024, 512,
+        )
+        val one = GroupMemberRow(UUID(0, 3101), "Pyn", true, "Officer", true, 100)
+        val lit = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = listOf(one),
+                listedCount = 20, totalCount = 20, hasList = true,
+                filterQuery = "pyn", matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = listOf(one),
+                listedCount = 20, totalCount = 20, hasList = true,
+            ), 1024, 512,
+        )
+        membersTitle(12, 12, 0, 1, "pyn", 3) == "MEMBERS (3/12)" &&
+            membersTitle(12, 12, 0, 1, "zzz", 0) == "MEMBERS (0/12)" &&
+            membersTitle(12, 300, 0, 1, "pyn", 3) == "MEMBERS (3/12 OF 300)" &&
+            membersTitle(255, 255, 28, 29, "2026", 255) == "MEMBERS (255/255) (29/29)" &&
+            membersTitle(255, 300, 28, 29, "2026", 255) == "MEMBERS (255/255 OF 300) (29/29)" &&
+            membersTitle(12, 12, 1, 3) == "MEMBERS (12) (2/3)" &&
+            membersTitle(12, 300, 0, 1) == "MEMBERS (12 OF 300)" &&
+            membersTitle(0, null, 0, 1) == "MEMBERS" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered group-members paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { i ->
+            GroupMemberRow(
+                UUID(0, 3100L + i), if (i % 2 == 0) "Pyn $i" else "Sen $i",
+                i % 2 == 0, "", false, 0,
+            )
+        }
+        val filtered = groupMembersFilter(rows, "pyn")
+        filtered.size == 10 &&
+            membersPageCount(filtered) == 2 &&
+            membersPageCount(rows) == 3 &&
+            membersPageCount(emptyList()) == 1 &&
+            membersPageRows(filtered, 0).first().displayName == "Pyn 2" &&
+            membersPageRows(filtered, 1).map { it.displayName } == listOf("Pyn 20") &&
+            membersPageRows(filtered, 0).getOrNull(1)?.displayName == "Pyn 4" &&
+            membersPageRows(filtered, 99).map { it.displayName } == listOf("Pyn 20") &&
+            membersPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered group-members row opens its own member") {
+        val pyn = GroupMemberRow(UUID(0, 3101), "Pyn", true, "Officer", true, 100)
+        val sen = GroupMemberRow(UUID(0, 3102), "Sen", false, "", false, 0)
+        val rows = membersPageRows(groupMembersFilter(listOf(pyn, sen), "sen"), 0)
+        val row = rows.single()
+        val detail = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(mode = GroupMembersPanelMode.MEMBER, member = row),
+            1024, 512,
+        )
+        val list = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.LIST, members = rows,
+                listedCount = 2, totalCount = 2, hasList = true,
+                filterQuery = "sen", matchedCount = 1,
+            ), 1024, 512,
+        )
+        row.id == sen.id &&
             !detail.contentEquals(list)
     }
 

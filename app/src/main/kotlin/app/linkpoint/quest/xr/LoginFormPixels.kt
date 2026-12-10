@@ -596,6 +596,19 @@ enum class LoginFormField {
      * sends, sending never narrows.
      */
     GROUP_NOTICES_FILTER,
+    /**
+     * The group-members-filter draft (M6 step 220)
+     * — the VR keyboard's field when it types the
+     * name/title/status query narrowing the
+     * group-members list. Same discipline as
+     * GROUP_NOTICES_FILTER: no form rect, opened
+     * from the members-list view, never from a form
+     * tap. A separate field from GROUP_INVITE_NAME
+     * (step 151, the invitee name) so the drafts
+     * never share state — filtering never invites,
+     * inviting never narrows.
+     */
+    GROUP_MEMBERS_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -743,6 +756,7 @@ object LoginFormLayout {
         LoginFormField.TELEPORT_LURE_FILTER -> "FILTER"
         LoginFormField.TELEPORT_REQUEST_FILTER -> "FILTER"
         LoginFormField.GROUP_NOTICES_FILTER -> "FILTER"
+        LoginFormField.GROUP_MEMBERS_FILTER -> "FILTER"
     }
 
     /**
@@ -792,6 +806,7 @@ object LoginFormLayout {
                 it != LoginFormField.TELEPORT_LURE_FILTER &&
                 it != LoginFormField.TELEPORT_REQUEST_FILTER &&
                 it != LoginFormField.GROUP_NOTICES_FILTER &&
+                it != LoginFormField.GROUP_MEMBERS_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1022,6 +1037,11 @@ object LoginFormLayout {
         // keyboard opens on it from the notices-list
         // view, M6 step 219).
         LoginFormField.GROUP_NOTICES_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP MEMBERS FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the members-list
+        // view, M6 step 220).
+        LoginFormField.GROUP_MEMBERS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

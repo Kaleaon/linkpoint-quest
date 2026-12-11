@@ -62,6 +62,8 @@ sealed interface AreaSearchPanelHit {
     object Next : AreaSearchPanelHit
     /** A tap on the [index]-th visible result row — opens that hit's inspector. */
     data class ResultRow(val index: Int) : AreaSearchPanelHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 242). */
+    object Filter : AreaSearchPanelHit
 }
 
 /**
@@ -105,6 +107,17 @@ object AreaSearchPanelLayout {
     val nextButton = ObjectsPanelLayout.nextButton
     /** The query line's band — the objects list's header band, between the rows and the footer. */
     val headerBand = ObjectsPanelLayout.headerBand
+    /**
+     * FILTER — the objects list's own filter geometry
+     * (step 221), reused directly (step 242): left
+     * third of the header band, the query line
+     * narrowed into the right two-thirds
+     * ([countsBand]), so the two lists' bands can
+     * never drift.
+     */
+    val filterButton = ObjectsPanelLayout.filterButton
+    /** The query line narrowed beside FILTER (step 242) — the objects list's counts band, centred text clipped to this width. */
+    val countsBand = ObjectsPanelLayout.countsBand
 
     /** The form hit at a click's UV, or null when the click lands on no field or button. */
     fun formHitAt(u: Float, v: Float): AreaSearchPanelHit? {
@@ -124,6 +137,7 @@ object AreaSearchPanelLayout {
         if (backButton.contains(u, v)) return AreaSearchPanelHit.Back
         if (prevButton.contains(u, v)) return AreaSearchPanelHit.Prev
         if (nextButton.contains(u, v)) return AreaSearchPanelHit.Next
+        if (filterButton.contains(u, v)) return AreaSearchPanelHit.Filter
         val row = ImPanelLayout.rowAt(u, v) ?: return null
         if (row >= minOf(rowCount, OBJECTS_LIST_ROWS)) return null
         return AreaSearchPanelHit.ResultRow(row)
@@ -175,7 +189,46 @@ data class AreaSearchResultsState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The results filter query standing (step 242 —
+     * docs/M6-AREA-SEARCH-FILTER.md): blank is no
+     * filter. Non-blank, [rows] is one page of the
+     * [matchedCount] matches against the
+     * [totalCount]-hit result, FILTER draws lit,
+     * the title carries matches against the total,
+     * and an empty match reads "NO MATCHES" (once
+     * the search is no longer in flight), never
+     * "NO OBJECTS FOUND".
+     */
+    val filterQuery: String = "",
+    /** The result's hit count (step 242) — the whole result the filter narrows; [rows] is one page of the matches. */
+    val totalCount: Int = rows.size,
+    /** The matches' count (step 242) — [rows] is one page of them; the whole result unfiltered. */
+    val matchedCount: Int = totalCount,
 )
+
+/**
+ * The results title (step 242): "AREA SEARCH", with
+ * the page when there is more than one — the
+ * step-143 shape unfiltered. Filtered, the count
+ * is matches against the whole result — "AREA
+ * SEARCH (3/20)", even at zero matches — with the
+ * page after it when there is more than one. The
+ * longest form, "AREA SEARCH (300/300) (34/34)",
+ * is 29 chars, inside the 42-char title clip at
+ * 1024 wide.
+ */
+fun areaSearchTitle(
+    totalCount: Int,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = totalCount,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$totalCount)" else ""
+    val pagePart = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "AREA SEARCH$count$pagePart"
+}
 
 /**
  * Renders the search form into RGBA8 pixels, top row
@@ -277,11 +330,10 @@ fun renderAreaSearchResultsPixels(
     // Title, centred — "AREA SEARCH", with the page when there
     // is more than one, clipped to the panel like the status
     // line, so a long title never draws off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "AREA SEARCH (${state.page + 1}/${state.pageCount})"
-    } else {
-        "AREA SEARCH"
-    }
+    val title = areaSearchTitle(
+        state.totalCount, state.page, state.pageCount,
+        state.filterQuery, state.matchedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -304,7 +356,18 @@ fun renderAreaSearchResultsPixels(
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
-            pixels, width, height, if (state.searching) "SEARCHING..." else "NO OBJECTS FOUND", lineScale,
+            pixels, width, height,
+            when {
+                // SEARCHING... takes precedence (step
+                // 242): while properties are still in
+                // flight more hits may land and match,
+                // so an empty page is not yet a
+                // no-match verdict.
+                state.searching -> "SEARCHING..."
+                state.filterQuery.isNotBlank() && state.totalCount > 0 -> "NO MATCHES"
+                else -> "NO OBJECTS FOUND"
+            },
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -338,13 +401,13 @@ fun renderAreaSearchResultsPixels(
     // the query the wearer sent, so a results view left open
     // across a region change still names what it searched for.
     if (state.header.isNotEmpty()) {
-        val maxHeaderChars = max(1, width / (6 * lineScale))
         val (hx, hy, hw, hh) = intArrayOf(
-            (AreaSearchPanelLayout.headerBand.x * width).toInt(),
-            (AreaSearchPanelLayout.headerBand.y * height).toInt(),
-            (AreaSearchPanelLayout.headerBand.w * width).toInt(),
-            (AreaSearchPanelLayout.headerBand.h * height).toInt(),
+            (AreaSearchPanelLayout.countsBand.x * width).toInt(),
+            (AreaSearchPanelLayout.countsBand.y * height).toInt(),
+            (AreaSearchPanelLayout.countsBand.w * width).toInt(),
+            (AreaSearchPanelLayout.countsBand.h * height).toInt(),
         )
+        val maxHeaderChars = max(1, hw / (6 * lineScale))
         drawTextCentred(
             pixels, width, height, state.header.uppercase().take(maxHeaderChars), lineScale,
             hx + hw / 2, hy + (hh - 7 * lineScale) / 2, LABEL_TEXT,
@@ -358,6 +421,14 @@ fun renderAreaSearchResultsPixels(
     drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.prevButton, "PREV", valueScale, dimmed = state.page <= 0)
     drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.backButton, "BACK", valueScale, dimmed = false)
     drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.nextButton, "NEXT", valueScale, dimmed = state.page >= state.pageCount - 1)
+    // FILTER (M6, step 242): left third of the header
+    // band beside the narrowed query line, lit while
+    // a query stands, so the wearer sees the narrow
+    // without reading the status line.
+    drawAreaSearchButton(
+        pixels, width, height, state.hover, AreaSearchPanelLayout.filterButton, "FILTER", valueScale,
+        dimmed = false, lit = state.filterQuery.isNotBlank(),
+    )
 
     // The status line, centred at the bottom — red when it is an error.
     if (state.status.isNotEmpty()) {
@@ -440,6 +511,7 @@ private fun drawAreaSearchButton(
     label: String,
     valueScale: Int,
     dimmed: Boolean,
+    lit: Boolean = false,
 ) {
     val (bx, by, bw, bh) = intArrayOf(
         (rect.x * width).toInt(),
@@ -450,7 +522,7 @@ private fun drawAreaSearchButton(
     val hovered = !dimmed && hover?.let { rect.contains(it.u, it.v) } ?: false
     val fill = when {
         dimmed -> BUTTON_FILL_BUSY
-        hovered -> BUTTON_FILL_HOVER
+        lit || hovered -> BUTTON_FILL_HOVER
         else -> BUTTON_FILL
     }
     fillRect(pixels, width, height, bx, by, bw, bh, fill)

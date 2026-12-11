@@ -130,6 +130,8 @@ import app.linkpoint.quest.xr.transactionsFilterStatus
 import app.linkpoint.quest.xr.transactionsFilterTap
 import app.linkpoint.quest.xr.serializeLedgerEntries
 import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
+import app.linkpoint.quest.xr.AREA_SEARCH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.AreaSearchFilterTap
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
 import app.linkpoint.quest.xr.AreaSearchField
@@ -140,6 +142,10 @@ import app.linkpoint.quest.xr.AreaSearchQuery
 import app.linkpoint.quest.xr.AreaSearchResultsState
 import app.linkpoint.quest.xr.AreaSearchScope
 import app.linkpoint.quest.xr.areaSearchCandidates
+import app.linkpoint.quest.xr.areaSearchFilter
+import app.linkpoint.quest.xr.areaSearchFilterApply
+import app.linkpoint.quest.xr.areaSearchFilterStatus
+import app.linkpoint.quest.xr.areaSearchFilterTap
 import app.linkpoint.quest.xr.areaSearchDoneLine
 import app.linkpoint.quest.xr.areaSearchHeaderLine
 import app.linkpoint.quest.xr.areaSearchHits
@@ -3449,6 +3455,26 @@ class QuestVrActivity : Activity() {
     /** The search views' status line (M6 step 143) — loop-thread only, like the view flag above. */
     private var areaSearchStatus: String = ""
     private var areaSearchStatusError: Boolean = false
+
+    /**
+     * The results filter query standing (step 242) —
+     * blank is no filter, distinct from
+     * [areaSearchQuery] (the search the form sent).
+     * STANDS across an inspector visit and while
+     * properties are still landing (the objects
+     * filter's rule, step 221: a filtered result is
+     * worked hit by hit); CLEARS on a new SEARCH
+     * run, on BACK from the results to the form, on
+     * a fresh form open, and wherever the search
+     * closes ([clearAreaSearch] — the form's BACK,
+     * chat-panel close incl. Exit VR, radar close,
+     * fresh login). Draft + cursor on
+     * AREA_SEARCH_FILTER. [areaSearchPage] pages the
+     * matches.
+     */
+    private var areaSearchFilterQuery: String = ""
+    private var areaSearchFilterDraft: String = ""
+    private var areaSearchFilterCursor: Int = 0
 
     /**
      * The latest coarse nearby list (M6 step 28 —
@@ -7533,6 +7559,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.CHAT_LOG_FILTER -> chatLogFilterDraft
                     LoginFormField.IM_LOG_FILTER -> imLogFilterDraft
                     LoginFormField.GROUP_LOG_FILTER -> groupLogFilterDraft
+                    LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7611,6 +7638,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.CHAT_LOG_FILTER -> chatLogFilterCursor
                     LoginFormField.IM_LOG_FILTER -> imLogFilterCursor
                     LoginFormField.GROUP_LOG_FILTER -> groupLogFilterCursor
+                    LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -10452,13 +10480,26 @@ class QuestVrActivity : Activity() {
                     candidates, objectInspect, selfPosition, query,
                     derendered = derendered.ids,
                 ) { id -> regionConnect?.displayNames?.names?.get(id) }
-                val pageCount = areaSearchPageCount(hits)
+                // The matches drive the rows and the
+                // page clamp (step 242), written back
+                // here so a page that emptied under a
+                // standing query never reads past the
+                // matches. The header line keeps the
+                // search's own count — the unfiltered
+                // total the query found — while the
+                // title and the status carry matches
+                // against that total.
+                val matched = areaSearchFilter(hits, areaSearchFilterQuery)
+                val pageCount = areaSearchPageCount(matched)
                 if (areaSearchPage >= pageCount) areaSearchPage = pageCount - 1
                 val state = AreaSearchResultsState(
-                    rows = areaSearchPageRows(hits, areaSearchPage),
+                    rows = areaSearchPageRows(matched, areaSearchPage),
                     page = areaSearchPage,
                     pageCount = pageCount,
                     header = areaSearchHeaderLine(query, hits.size),
+                    filterQuery = areaSearchFilterQuery,
+                    totalCount = hits.size,
+                    matchedCount = matched.size,
                     searching = areaSearchStillLoading(areaSearchAskedIds, objectInspect),
                     hover = hover,
                     status = areaSearchStatus,
@@ -16527,20 +16568,47 @@ class QuestVrActivity : Activity() {
                     candidates, objectInspect, selfPosition, query,
                     derendered = derendered.ids,
                 ) { id -> regionConnect?.displayNames?.names?.get(id) }
-                val pageRows = areaSearchPageRows(hits, areaSearchPage)
+                // Resolve against the FILTERED hits
+                // (step 242); the query stands across
+                // an inspector visit.
+                val matched = areaSearchFilter(hits, areaSearchFilterQuery)
+                val pageRows = areaSearchPageRows(matched, areaSearchPage)
                 when (val hit = AreaSearchPanelLayout.resultsHitAt(click.u, click.v, pageRows.size)) {
                     null -> return
                     AreaSearchPanelHit.Back -> {
                         areaSearchResultsOpen = false
                         areaSearchPage = 0
+                        clearAreaSearchFilter()
                         areaSearchStatus = ""
                         areaSearchStatusError = false
+                    }
+                    AreaSearchPanelHit.Filter -> {
+                        // FILTER (step 242): keyboard for
+                        // a query, or clear the standing
+                        // one.
+                        when (areaSearchFilterTap(areaSearchFilterQuery)) {
+                            AreaSearchFilterTap.OpenKeyboard -> {
+                                areaSearchFilterDraft = ""
+                                areaSearchFilterCursor = 0
+                                this.keyboardField = LoginFormField.AREA_SEARCH_FILTER
+                                keyboard.reset()
+                                areaSearchStatus =
+                                    "TYPE NAME, KIND, HOVER TEXT, DISTANCE OR HIDDEN"
+                                areaSearchStatusError = false
+                            }
+                            AreaSearchFilterTap.Clear -> {
+                                clearAreaSearchFilter()
+                                areaSearchPage = 0
+                                areaSearchStatus = ""
+                                areaSearchStatusError = false
+                            }
+                        }
                     }
                     AreaSearchPanelHit.Prev -> {
                         areaSearchPage = areaSearchPageUp(areaSearchPage)
                     }
                     AreaSearchPanelHit.Next -> {
-                        areaSearchPage = areaSearchPageDown(areaSearchPage, hits.size)
+                        areaSearchPage = areaSearchPageDown(areaSearchPage, matched.size)
                     }
                     is AreaSearchPanelHit.ResultRow -> {
                         val row = pageRows.getOrNull(hit.index) ?: return
@@ -16631,6 +16699,7 @@ class QuestVrActivity : Activity() {
                     areaSearchScope = AreaSearchScope.ROOTS
                     areaSearchAskedIds = emptyList()
                     areaSearchPage = 0
+                    clearAreaSearchFilter()
                     areaSearchStatus = ""
                     areaSearchStatusError = false
                 }
@@ -18367,6 +18436,30 @@ class QuestVrActivity : Activity() {
                         )
                         groupStatusError = false
                     }
+                    if (keyboardField == LoginFormField.AREA_SEARCH_FILTER) {
+                        // DONE applies query (step 242):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the live
+                        // result.
+                        areaSearchFilterQuery =
+                            areaSearchFilterApply(areaSearchFilterDraft)
+                        areaSearchPage = 0
+                        val snapshotObjects =
+                            viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList()
+                        val selfPosition = regionConnect?.avatarPosition()
+                        val query = areaSearchQuery ?: AreaSearchQuery()
+                        val hits = areaSearchHits(
+                            areaSearchCandidates(snapshotObjects, selfPosition, query),
+                            objectInspect, selfPosition, query,
+                            derendered = derendered.ids,
+                        ) { id -> regionConnect?.displayNames?.names?.get(id) }
+                        areaSearchStatus = areaSearchFilterStatus(
+                            areaSearchFilterQuery,
+                            areaSearchFilter(hits, areaSearchFilterQuery).size,
+                            hits.size,
+                        )
+                        areaSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -19325,6 +19418,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupLogFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.AREA_SEARCH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            areaSearchFilterDraft, areaSearchFilterCursor, edit,
+                        ) ?: return
+                        areaSearchFilterDraft =
+                            result.text.take(AREA_SEARCH_FILTER_MAX_LENGTH)
+                        areaSearchFilterCursor =
+                            result.cursor.coerceAtMost(areaSearchFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19860,6 +19963,11 @@ class QuestVrActivity : Activity() {
                 // row, never a form tap.
                 LoginFormField.IM_LOG_FILTER -> {}
                 LoginFormField.GROUP_LOG_FILTER -> {}
+                // AREA SEARCH FILTER unreachable here
+                // too (M6 step 242): keyboard opens
+                // from the Area Search results view,
+                // never a form tap.
+                LoginFormField.AREA_SEARCH_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24326,7 +24434,15 @@ class QuestVrActivity : Activity() {
      * while it is down, and the panel closes clear it
      * themselves.
      */
+    /** Clears the results filter (step 242) — query, draft and cursor together, wherever the view's rule says it goes. */
+    private fun clearAreaSearchFilter() {
+        areaSearchFilterQuery = ""
+        areaSearchFilterDraft = ""
+        areaSearchFilterCursor = 0
+    }
+
     private fun clearAreaSearch() {
+        clearAreaSearchFilter()
         areaSearchOpen = false
         areaSearchResultsOpen = false
         areaSearchNameDraft = ""
@@ -24396,6 +24512,9 @@ class QuestVrActivity : Activity() {
         areaSearchAskedIds = missing
         areaSearchQuery = query
         areaSearchPage = 0
+        // A new search starts whole (step 242): the
+        // old result's narrow never rides the new one.
+        clearAreaSearchFilter()
         areaSearchResultsOpen = true
         areaSearchStatus = if (missing.isNotEmpty() && sent == 0) "NOT CONNECTED" else ""
         areaSearchStatusError = missing.isNotEmpty() && sent == 0

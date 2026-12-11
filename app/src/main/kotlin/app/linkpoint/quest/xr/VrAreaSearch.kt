@@ -462,3 +462,86 @@ fun areaSearchPageDown(page: Int, hitCount: Int): Int {
     val count = maxOf(1, (hitCount + OBJECTS_LIST_ROWS - 1) / OBJECTS_LIST_ROWS)
     return (page + 1).coerceAtMost(count - 1)
 }
+
+/** The longest area-search-filter query the keyboard takes (step 242 — docs/M6-AREA-SEARCH-FILTER.md): the longest object name, the objects filter's cap. */
+const val AREA_SEARCH_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The hits narrowed to [query] (step 242): the
+ * results already page nine rows a page (step 143)
+ * but had no quick narrow, so finding one hit in a
+ * 300-row result meant paging through all of it —
+ * or re-running the search with different typed
+ * filters. This is the objects filter (step 221)
+ * over what the result row already shows. A blank
+ * query is the identity — the whole result,
+ * nearest-first order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively
+ * as a substring of the name the row shows
+ * ([AreaSearchHit.name], when properties gave it
+ * one) OR the kind OR the hover text OR the
+ * distance the row shows ("12 m") OR the
+ * "(HIDDEN)" mark a derendered hit carries (step
+ * 171). Each haystack is checked alone, never
+ * concatenated, so a query cannot match across a
+ * boundary. The local id the row shows and the
+ * full id behind it are ids, never haystacks; the
+ * owner and description are not row text (they
+ * are search-form filters, step 143), so neither
+ * is a haystack either. Order preserved. Purely
+ * local: no wire, no re-search, and a hit whose
+ * properties land under a standing query is
+ * narrowed the same way.
+ */
+fun areaSearchFilter(
+    hits: List<AreaSearchHit>,
+    query: String,
+): List<AreaSearchHit> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return hits
+    return hits.filter { hit ->
+        (hit.name?.contains(needle, ignoreCase = true) ?: false) ||
+            hit.kind.contains(needle, ignoreCase = true) ||
+            (hit.hoverText?.contains(needle, ignoreCase = true) ?: false) ||
+            (hit.distanceM?.let { "${it.toInt()} m".contains(needle, ignoreCase = true) } ?: false) ||
+            (hit.hidden && "(HIDDEN)".contains(needle, ignoreCase = true))
+    }
+}
+
+/** What a tap on the FILTER button means (step 242). */
+sealed interface AreaSearchFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : AreaSearchFilterTap
+    /** A query stands — the tap clears it, the objects filter's toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : AreaSearchFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 242): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * result returns. DONE on the keyboard with a
+ * blank draft clears the same way
+ * ([areaSearchFilterApply]).
+ */
+fun areaSearchFilterTap(query: String): AreaSearchFilterTap =
+    if (query.isBlank()) AreaSearchFilterTap.OpenKeyboard
+    else AreaSearchFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 242):
+ * the draft trimmed, capped at
+ * [AREA_SEARCH_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun areaSearchFilterApply(draft: String): String =
+    draft.trim().take(AREA_SEARCH_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 242)
+ * — the query and the match count against the
+ * whole result; a blank query (the clear) reads
+ * empty.
+ */
+fun areaSearchFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

@@ -1233,7 +1233,9 @@ import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_OWNER_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_MAX_PROPERTIES_ASK
+import app.linkpoint.quest.xr.AREA_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.AreaSearchField
+import app.linkpoint.quest.xr.AreaSearchFilterTap
 import app.linkpoint.quest.xr.AreaSearchFormState
 import app.linkpoint.quest.xr.AreaSearchHit
 import app.linkpoint.quest.xr.AreaSearchPanelHit
@@ -1242,6 +1244,11 @@ import app.linkpoint.quest.xr.AreaSearchQuery
 import app.linkpoint.quest.xr.AreaSearchResultsState
 import app.linkpoint.quest.xr.AreaSearchScope
 import app.linkpoint.quest.xr.areaSearchCandidates
+import app.linkpoint.quest.xr.areaSearchFilter
+import app.linkpoint.quest.xr.areaSearchFilterApply
+import app.linkpoint.quest.xr.areaSearchFilterStatus
+import app.linkpoint.quest.xr.areaSearchFilterTap
+import app.linkpoint.quest.xr.areaSearchTitle
 import app.linkpoint.quest.xr.areaSearchDoneLine
 import app.linkpoint.quest.xr.areaSearchHeaderLine
 import app.linkpoint.quest.xr.areaSearchHits
@@ -50855,6 +50862,174 @@ fun main(args: Array<String>) {
         !noMatch.contentEquals(unfilteredEmpty) &&
             !match.contentEquals(unfiltered) &&
             !match.contentEquals(noMatch)
+    }
+
+
+    // --- 296. M6, filter the Area Search results by
+    // their displayed rows, step 242
+    // (docs/M6-AREA-SEARCH-FILTER.md): the objects
+    // filter (step 221) over the result rows. FILTER
+    // reuses the objects list's band geometry, the
+    // query line narrows beside it, the header keeps
+    // the search's unfiltered total while the title
+    // counts matches, SEARCHING... outranks NO
+    // MATCHES while properties are in flight, and
+    // the query stands across an inspector visit
+    // and landing properties, clearing on a new
+    // SEARCH, BACK to the form, a fresh form open,
+    // and wherever the search closes.
+    check("area search filter matches name, kind and hover text, blank is identity, order kept") {
+        val hits = listOf(
+            AreaSearchHit(11L, UUID(0, 11), "Red Chair", "Mesh", null, 12.4f),
+            AreaSearchHit(12L, UUID(0, 12), "Blue Table", "Prim", "sit here", 30f),
+            AreaSearchHit(13L, UUID(0, 13), null, "Mesh", "CHAIR rental", 5f),
+            AreaSearchHit(14L, UUID(0, 14), "Lamp", "Sculpt", null, null),
+        )
+        areaSearchFilter(hits, "") == hits &&
+            areaSearchFilter(hits, "  ") == hits &&
+            areaSearchFilter(hits, " chair ") == listOf(hits[0], hits[2]) &&
+            areaSearchFilter(hits, "MESH") == listOf(hits[0], hits[2]) &&
+            areaSearchFilter(hits, "sit") == listOf(hits[1]) &&
+            areaSearchFilter(hits, "nowhere").isEmpty()
+    }
+    check("area search filter matches shown distance and HIDDEN, never ids or across boundaries") {
+        val hits = listOf(
+            AreaSearchHit(1234L, UUID(0, 9876), "Red Chair", "Mesh", null, 12.4f),
+            AreaSearchHit(22L, UUID(0, 22), "Table", "Prim", null, 12.9f, hidden = true),
+            AreaSearchHit(23L, UUID(0, 23), "Lamp", "Mesh", null, null),
+        )
+        areaSearchFilter(hits, "12 m") == listOf(hits[0], hits[1]) &&
+            areaSearchFilter(hits, "(hidden)") == listOf(hits[1]) &&
+            // The local id the row shows and the full
+            // id behind it are ids, never haystacks.
+            areaSearchFilter(hits, "1234").isEmpty() &&
+            areaSearchFilter(hits, "9876").isEmpty() &&
+            // Each haystack alone: name-end + kind
+            // and kind + distance never concatenate.
+            areaSearchFilter(hits, "chairmesh").isEmpty() &&
+            areaSearchFilter(hits, "mesh12").isEmpty() &&
+            // No distance shown, no distance match.
+            areaSearchFilter(hits, "0 m").isEmpty()
+    }
+    check("area search filter tap toggles, DONE trims and caps, status words") {
+        areaSearchFilterTap("") == AreaSearchFilterTap.OpenKeyboard &&
+            areaSearchFilterTap("chair") == AreaSearchFilterTap.Clear &&
+            areaSearchFilterApply("  chair  ") == "chair" &&
+            areaSearchFilterApply("   ") == "" &&
+            areaSearchFilterApply("x".repeat(80)).length == AREA_SEARCH_FILTER_MAX_LENGTH &&
+            AREA_SEARCH_FILTER_MAX_LENGTH == 63 &&
+            areaSearchFilterStatus("chair", 3, 20) == "FILTER \"chair\": 3 OF 20" &&
+            areaSearchFilterStatus("", 20, 20) == ""
+    }
+    check("FILTER reuses the objects band geometry and hits there, query line narrowed beside it") {
+        val filter = AreaSearchPanelLayout.filterButton
+        filter == ObjectsPanelLayout.filterButton &&
+            filter == PanelRect(0.0469f, 0.6641f, 0.2812f, 0.0859f) &&
+            AreaSearchPanelLayout.countsBand == ObjectsPanelLayout.countsBand &&
+            AreaSearchPanelLayout.countsBand == PanelRect(0.3438f, 0.6641f, 0.6093f, 0.0859f) &&
+            AreaSearchPanelLayout.resultsHitAt(
+                filter.x + filter.w / 2f, filter.y + filter.h / 2f, 9,
+            ) == AreaSearchPanelHit.Filter &&
+            // The narrowed query line's band is not
+            // the button.
+            AreaSearchPanelLayout.resultsHitAt(0.65f, filter.y + filter.h / 2f, 9) == null
+    }
+    check("the area search filter keyboard field is zero-rect, labelled FILTER, state defaults whole") {
+        LoginFormLayout.rect(LoginFormField.AREA_SEARCH_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.AREA_SEARCH_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.AREA_SEARCH_FILTER) == "FILTER" &&
+            AreaSearchResultsState().filterQuery == "" &&
+            AreaSearchResultsState(
+                rows = listOf(AreaSearchHit(1L, UUID(0, 1), "Chair", "Mesh", null, 1f)),
+            ).let { it.totalCount == 1 && it.matchedCount == 1 }
+    }
+    check("the results title counts matches while filtered, page after the count") {
+        areaSearchTitle(20, 0, 3) == "AREA SEARCH (1/3)" &&
+            areaSearchTitle(20, 0, 1) == "AREA SEARCH" &&
+            areaSearchTitle(20, 0, 1, "chair", 3) == "AREA SEARCH (3/20)" &&
+            areaSearchTitle(20, 1, 2, "chair", 10) == "AREA SEARCH (10/20) (2/2)" &&
+            areaSearchTitle(20, 0, 1, "nowhere", 0) == "AREA SEARCH (0/20)"
+    }
+    check("empty results: SEARCHING outranks NO MATCHES, NO OBJECTS FOUND unfiltered or zero total") {
+        val searching = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(
+                searching = true, filterQuery = "nowhere",
+                totalCount = 20, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val noMatches = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(
+                filterQuery = "nowhere", totalCount = 20, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val noObjects = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(), 1024, 512,
+        )
+        val zeroTotal = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(
+                filterQuery = "nowhere", totalCount = 0, matchedCount = 0,
+            ), 1024, 512,
+        )
+        !searching.contentEquals(noMatches) &&
+            !noMatches.contentEquals(noObjects) &&
+            !searching.contentEquals(noObjects) &&
+            // Zero hits to narrow reads NO OBJECTS
+            // FOUND under the title's (0/0) count, so
+            // it differs from both empties above only
+            // by that title — never NO MATCHES.
+            !zeroTotal.contentEquals(noMatches)
+    }
+    check("FILTER draws lit while a query stands, plain while none does") {
+        val hit = AreaSearchHit(1L, UUID(0, 1), "Chair", "Mesh", null, 1f)
+        val lit = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(
+                rows = listOf(hit), filterQuery = "chair",
+                totalCount = 20, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val plain = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(rows = listOf(hit)), 1024, 512,
+        )
+        // A pixel inside the button's top-left, clear
+        // of its centred label: lit fill vs plain.
+        val offset = ((0.675f * 512).toInt() * 1024 + (0.06f * 1024).toInt()) * 4
+        !lit.copyOfRange(offset, offset + 4)
+            .contentEquals(plain.copyOfRange(offset, offset + 4))
+    }
+    check("filtered results page the matches, NEXT stops at the last match page") {
+        val hits = (1..20).map { i ->
+            AreaSearchHit(
+                i.toLong(), UUID(0, i.toLong()),
+                if (i % 2 == 0) "Chair $i" else "Table $i",
+                "Mesh", null, i.toFloat(),
+            )
+        }
+        val matched = areaSearchFilter(hits, "chair")
+        matched.size == 10 &&
+            areaSearchPageCount(matched) == 2 &&
+            areaSearchPageRows(matched, 0).size == 9 &&
+            areaSearchPageRows(matched, 0)[0].name == "Chair 2" &&
+            areaSearchPageRows(matched, 1).map { it.name } == listOf("Chair 20") &&
+            areaSearchPageDown(0, matched.size) == 1 &&
+            areaSearchPageDown(1, matched.size) == 1 &&
+            areaSearchPageRows(matched, 99).map { it.name } == listOf("Chair 20")
+    }
+    check("a filtered row tap reads the filtered slice, opening that hit") {
+        val hits = (1..20).map { i ->
+            AreaSearchHit(
+                i.toLong(), UUID(0, i.toLong()),
+                if (i % 2 == 0) "Chair $i" else "Table $i",
+                "Mesh", null, i.toFloat(),
+            )
+        }
+        val slice = areaSearchPageRows(areaSearchFilter(hits, "chair"), 1)
+        // The first visible row of the second match
+        // page is Chair 20, and its tap resolves
+        // through the slice the activity dispatches.
+        AreaSearchPanelLayout.resultsHitAt(0.5f, 0.11f, slice.size) ==
+            AreaSearchPanelHit.ResultRow(0) &&
+            slice[0].name == "Chair 20" &&
+            slice[0].fullId == UUID(0, 20)
     }
 
 

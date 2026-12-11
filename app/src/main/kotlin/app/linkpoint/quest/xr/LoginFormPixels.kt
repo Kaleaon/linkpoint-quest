@@ -870,6 +870,22 @@ enum class LoginFormField {
      * session list's.
      */
     GROUP_LOG_FILTER,
+
+    /**
+     * The area-search results filter (M6, step 242 —
+     * docs/M6-AREA-SEARCH-FILTER.md) — the VR
+     * keyboard's field when it types the name / kind
+     * / hover text / distance / hidden query
+     * narrowing the Area Search results. Same
+     * discipline as OBJECTS_FILTER: no form rect,
+     * opened from the results view, never from a
+     * form tap. Distinct from AREA_SEARCH_NAME /
+     * AREA_SEARCH_OWNER / AREA_SEARCH_DESCRIPTION
+     * (step 143, the search form) so the drafts
+     * never share state — filtering never searches,
+     * searching never narrows.
+     */
+    AREA_SEARCH_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1040,6 +1056,7 @@ object LoginFormLayout {
         LoginFormField.CHAT_LOG_FILTER -> "FILTER"
         LoginFormField.IM_LOG_FILTER -> "FILTER"
         LoginFormField.GROUP_LOG_FILTER -> "FILTER"
+        LoginFormField.AREA_SEARCH_FILTER -> "FILTER"
     }
 
     /**
@@ -1112,6 +1129,7 @@ object LoginFormLayout {
                 it != LoginFormField.CHAT_LOG_FILTER &&
                 it != LoginFormField.IM_LOG_FILTER &&
                 it != LoginFormField.GROUP_LOG_FILTER &&
+                it != LoginFormField.AREA_SEARCH_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1454,6 +1472,11 @@ object LoginFormLayout {
         // on it from the group session view's
         // scrollback row, M6 step 241).
         LoginFormField.GROUP_LOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // AREA SEARCH FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard
+        // opens on it from the Area Search results
+        // view, M6 step 242).
+        LoginFormField.AREA_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**
